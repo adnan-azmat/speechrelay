@@ -1,0 +1,85 @@
+# dicon_serve — CPU-only streaming multi-talker ASR.
+#
+# Build (rootless podman is the tested path; docker works the same):
+#   podman build -t dicon-serve:1.0.0 -f docker/Dockerfile .
+#
+# Run:
+#   podman run --rm \
+#       -v /srv/models:/models:ro -v "$PWD/audio":/audio:ro \
+#       --cpuset-cpus 0-15 \
+#       dicon-serve:1.0.0 --wav /audio/meeting.wav \
+#                         --prequant-artifact /models/se_dicon_int8 --threads 16
+#
+# See docker/README.md for volumes, CPU pinning and rootless notes.
+
+# bullseye, not bookworm, on purpose. Bookworm ships glibc 2.36, whose thread
+# creation uses the clone3 syscall; seccomp profiles shipped with older
+# container runtimes (podman <= 3.2, docker <= 20.10) block it, and every
+# threaded process inside the image then dies with "can't start new thread".
+# Bullseye's glibc 2.31 uses clone and works everywhere. Switch to bookworm
+# only if your runtime's seccomp profile is new enough — do NOT reach for
+# `--security-opt seccomp=unconfined` instead.
+FROM docker.io/library/python:3.10-slim-bullseye
+
+# No apt layer, deliberately. The two native libraries this needs are already
+# inside the wheels: `soundfile` >= 0.12 bundles libsndfile, and the torch
+# wheel bundles libgomp. Skipping apt keeps the image ~200 MB smaller and
+# avoids dpkg failing under rootless podman on older kernels.
+
+# The base image's pip is too old to parse the PyTorch index's wheel metadata
+# ("inconsistent Name: expected 'typing-extensions'"). Upgrade it first.
+RUN pip install --no-cache-dir --upgrade "pip>=24"
+
+# CPU-only torch. The default index would pull the CUDA build: ~2.5 GB of
+# libraries this image can never use.
+ARG TORCH_VERSION=2.6.0
+RUN pip install --no-cache-dir \
+        --index-url https://download.pytorch.org/whl/cpu \
+        --extra-index-url https://pypi.org/simple \
+        "torch==${TORCH_VERSION}"
+
+# NeMo's ASR extra, pinned to an exact commit.
+#
+# 2.8.0rc0 was never published to PyPI, and this is not a version we may drift
+# from: tests/test_nemo_api_pin.py hashes the source of six NeMo internals that
+# dicon_serve/model/encoder.py reimplements. Installed from the GitHub source
+# tarball rather than `git+https://` so the image needs no git binary.
+ARG NEMO_COMMIT=8cad3a635a36782cb91571edcb4d1c4ec07b836e
+RUN pip install --no-cache-dir \
+        "nemo_toolkit[asr] @ https://github.com/NVIDIA/NeMo/archive/${NEMO_COMMIT}.tar.gz" \
+        "numpy<2"
+
+WORKDIR /opt/dicon_serve
+COPY pyproject.toml README.md ./
+COPY dicon_serve ./dicon_serve
+COPY scripts ./scripts
+COPY tests ./tests
+# --no-deps: everything is already installed above at pinned versions, and we
+# do not want pip re-resolving NeMo's tree at image-build time.
+RUN pip install --no-cache-dir --no-deps -e . \
+    && python -c "import dicon_serve, soundfile, torch; print('ok', torch.__version__)"
+
+# Serving defaults. Threads are overridden per run with --threads; keep these in
+# step with it, or the OpenMP pool and torch disagree about how many workers
+# exist. See docs/CONFIGURATION.md §5.
+ENV OMP_NUM_THREADS=16 \
+    MKL_NUM_THREADS=16 \
+    OMP_PROC_BIND=close \
+    OMP_PLACES=cores \
+    KMP_BLOCKTIME=1 \
+    TOKENIZERS_PARALLELISM=false \
+    HF_HOME=/models/hf \
+    HF_HUB_OFFLINE=1 \
+    PYTHONUNBUFFERED=1
+
+# Weights are mounted, never baked in: they are 3.5 GB and separately licensed.
+VOLUME ["/models", "/audio"]
+
+# Rootless-friendly: an unprivileged UID, and nothing in the image needs to be
+# written at runtime. With `--userns=keep-id` podman maps your host UID straight
+# through, which is what makes bind-mounted audio readable without chowning it.
+RUN useradd --create-home --uid 1000 serve
+USER 1000
+
+ENTRYPOINT ["python", "-m", "dicon_serve"]
+CMD ["--help"]

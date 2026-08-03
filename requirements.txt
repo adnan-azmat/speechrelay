@@ -1,0 +1,14 @@
+# Versions this build is verified against (Python 3.10).
+#
+# The quantized artifact format is torch-version-specific: changing the torch
+# pin means rebuilding it with scripts/build_prequant_artifact.py.
+#
+# NeMo is pinned to an exact commit, not a release. 2.8.0rc0 was never
+# published to PyPI, and tests/test_nemo_api_pin.py hashes the source of six
+# NeMo internals that dicon_serve/model/encoder.py reimplements — drifting off
+# this commit is a correctness question, not a compatibility one.
+torch==2.6.0
+nemo_toolkit[asr] @ https://github.com/NVIDIA/NeMo/archive/8cad3a635a36782cb91571edcb4d1c4ec07b836e.tar.gz
+numpy==1.26.4
+omegaconf==2.3.0
+soundfile==0.13.1

@@ -1,0 +1,139 @@
+"""Command-line transcription for SE-DiCoN-en on CPU.
+
+    python -m dicon_serve --wav meeting.wav --nemo-path se_dicon.nemo --quantize
+
+Prints one transcript per detected speaker plus a speed and memory report. With
+`--enroll name=clean.wav` the matching speaker stream is conditioned on that
+speaker's enrollment audio (target-speaker mode); enrollments are assigned to
+speakers in diarizer slot order.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+import numpy as np
+
+from dicon_serve.pipeline import Pipeline, PipelineConfig
+
+
+def read_wav(path: str, sample_rate: int = 16000) -> np.ndarray:
+    import soundfile as sf
+
+    audio, sr = sf.read(path, dtype="float32")
+    if audio.ndim > 1:
+        audio = audio.mean(axis=1)
+    if sr != sample_rate:
+        raise SystemExit(f"{path}: expected {sample_rate} Hz mono, got {sr} Hz. "
+                         "Resample first, e.g. `ffmpeg -i in.wav -ar 16000 -ac 1 out.wav`.")
+    return audio
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="dicon_serve",
+        description="Streaming multi-talker ASR on CPU (SE-DiCoN-en).",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    p.add_argument("--wav", required=True, help="16 kHz mono wav")
+
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--nemo-path", help="path to se_dicon.nemo")
+    source.add_argument("--prequant-artifact",
+                        help="directory built by scripts/build_prequant_artifact.py; "
+                             "loads in 18.7 s at 3.80 GB peak instead of 32.3 s at 7.05 GB")
+
+    p.add_argument("--prequant-engine", choices=("x86", "fbgemm", "onednn", "qnnpack"),
+                   help="torch quantized backend for the artifact (process-wide). "
+                        "onednn loads 27.5%% faster but runs 4.5%% slower")
+    p.add_argument("--sortformer-nemo", help="override the streaming Sortformer checkpoint")
+
+    p.add_argument("--enroll", action="append", default=[], metavar="NAME=WAV",
+                   help="enrollment audio, repeatable; assigned in diarizer slot order")
+    p.add_argument("--att", default="70,13",
+                   help="encoder att_context_size; shortening it costs accuracy AND speed")
+    p.add_argument("--threads", type=int, default=16,
+                   help="torch thread budget in PHYSICAL cores")
+    p.add_argument("--quantize", action="store_true",
+                   help="dynamic per-channel int8 for the ASR encoder: 1.37x faster, "
+                        "measured accuracy-neutral (+0.04 pp cpWER). Recommended")
+    p.add_argument("--quantize-diar", action="store_true",
+                   help="also quantize the diarizer: NO speedup, +0.58 pp cpWER. "
+                        "Present only to reproduce the measurement")
+    p.add_argument("--min-active-s", type=float, default=1.0,
+                   help="minimum diarized speech before a speaker gets an ASR stream")
+    p.add_argument("--max-seconds", type=float, default=0.0, help="truncate the input")
+    p.add_argument("--no-batch", action="store_true",
+                   help="one encoder pass per speaker (slower; for A/B only)")
+    p.add_argument("--json", dest="json_out", default="", help="write the full result JSON here")
+    p.add_argument("--quiet", action="store_true")
+    return p
+
+
+def parse_enrollments(specs: list[str]) -> tuple[list[str], list[np.ndarray]]:
+    names, audio = [], []
+    for spec in specs:
+        if "=" not in spec:
+            raise SystemExit(f"--enroll expects NAME=WAV, got {spec!r}")
+        name, path = spec.split("=", 1)
+        names.append(name)
+        audio.append(read_wav(path))
+    return names, audio
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.prequant_engine and not args.prequant_artifact:
+        raise SystemExit("--prequant-engine requires --prequant-artifact")
+
+    audio = read_wav(args.wav)
+    if args.max_seconds:
+        audio = audio[: int(args.max_seconds * 16000)]
+    enroll_names, enroll_audio = parse_enrollments(args.enroll)
+
+    cfg = PipelineConfig(
+        nemo_path=args.nemo_path,
+        prequant_artifact=args.prequant_artifact,
+        prequant_engine=args.prequant_engine,
+        sortformer_nemo=args.sortformer_nemo,
+        att_context=[int(x) for x in args.att.split(",")],
+        threads=args.threads,
+        quantize_asr=args.quantize,
+        quantize_diar=args.quantize_diar,
+        min_active_s=args.min_active_s,
+        batched=not args.no_batch,
+    )
+
+    if not args.quiet:
+        source = args.prequant_artifact or args.nemo_path
+        print(f"loading {os.path.basename(source)} on CPU ({args.threads} threads)...",
+              file=sys.stderr, flush=True)
+    pipeline = Pipeline(cfg)
+    out = pipeline.transcribe(audio, enrollments=enroll_audio or None)
+
+    for i, speaker in enumerate(out["speakers"]):
+        label = enroll_names[i] if i < len(enroll_names) else f"speaker_{speaker['slot']}"
+        print(f"\n[{label}]  ({speaker['speech_s']:.1f}s speech, {speaker['n_words']} words)")
+        print(speaker["text"] or "(no speech recognized)")
+
+    t = out["timing"]
+    verdict = "faster than real time" if t["realtime_capable"] else "SLOWER THAN REAL TIME"
+    print(f"\n--- {out['audio_s']:.1f}s audio, {out['n_speakers']} speaker(s) ---")
+    print(f"pipeline RTF   {t['pipeline_rtf']:.3f}  ({verdict})")
+    print(f"  diarizer     {t.get('diarize_rtf', 0):.3f}")
+    print(f"  ASR          {t.get('asr_rtf', 0):.3f}")
+    print(f"latency        {out['config']['algorithmic_latency_s']:.2f}s algorithmic")
+    print(f"memory         {t['rss_gb']:.2f} GB resident (peak {t['peak_rss_gb']:.2f} GB)")
+
+    if args.json_out:
+        os.makedirs(os.path.dirname(args.json_out) or ".", exist_ok=True)
+        with open(args.json_out, "w") as f:
+            json.dump(out, f, indent=2)
+        print(f"wrote {args.json_out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -3,8 +3,8 @@
 This repo is a **serving extract**. The research project it comes from (DiCoNe)
 carries training, data pipelines, an evaluation harness and ~500 files of
 experiment history. Almost none of that belongs on a serving host, so this repo
-contains the inference dependency closure and nothing else: **~2,700 lines
-across 15 modules.**
+contains the inference dependency closure and nothing else: **~3,300 lines
+across 15 substantive modules.**
 
 ---
 
@@ -44,6 +44,11 @@ Two facts shape everything:
    on a frame until the diarizer has emitted that frame's mask. The two
    lookaheads add: 1.28 + 1.12 = 2.40 s. There is no way to overlap them without
    changing the architecture.
+
+The diagram describes the causal model protocol. The shipped `Pipeline` is a
+whole-utterance wrapper: it completes diarization first, then simulated-streaming
+ASR, and returns at the end of the file. `LiveDiCoNStreamer` and the live
+Sortformer methods are lower-level primitives, not an integrated live service.
 
 ## 2. Module map
 
@@ -104,7 +109,9 @@ That loop is a **deliberate copy of NeMo 2.8.0rc0's `forward_internal`**,
 including branches inert for this checkpoint (stochastic depth, reduction).
 `tests/test_nemo_api_pin.py` hashes the upstream source, so a NeMo upgrade fails
 loudly instead of silently diverging. Only interCTC capture was dropped; it
-requires an access context serving never enables.
+requires an access context serving never enables — **NeMo's access/capture mode
+is therefore unsupported here**, and code relying on it will not receive the
+intermediates it expects.
 
 One subtlety: the back-pointer is set with `object.__setattr__`, so it is *not*
 a registered submodule — otherwise there would be a module cycle and duplicated
@@ -149,14 +156,14 @@ corresponding optimization is unsound, not merely slower.
 | invariant | test |
 |---|---|
 | `enc_len(n)` equals the real encoder's frame count | `test_stno_length_matches_the_real_encoder` |
-| FDDT fusion reproduces the original forward on trained weights | `test_fused_and_unfused_agree_on_the_trained_weights`, `test_fddt_fusion_is_exact_to_one_ulp` |
+| FDDT fusion reproduces the original forward on trained weights | `test_fused_and_unfused_agree_on_the_trained_weights`, `test_fddt_fusion_stays_within_fp32_tolerance` |
 | batching N speakers is bit-identical to N separate passes | `test_batched_matches_per_speaker` |
 | an un-enrolled row in a mixed batch decodes as if enrollment were off | `test_enrollment_is_optional_per_speaker` |
 | int8 leaves the RNNT decode loop in fp32 | `test_int8_keeps_the_decode_loop_in_fp32` |
 | the live audio buffer plateaus instead of growing | `test_live_buffer_stays_bounded` |
 | live push mode still matches simulated streaming | `test_live_matches_simulated_streaming` |
 | a mask of the wrong length fails loudly | `test_mask_length_mismatch_fails_loudly` |
-| the artifact loader is bit-exact and restores its global patch | `test_prequant_units.py` |
+| toy quantized state transfer is bit-exact and the global patch is restored | `test_prequant_units.py` |
 | NeMo internals have not drifted | `test_nemo_api_pin.py` |
 | the shipped defaults are the measured ones | `test_defaults_are_the_measured_deployment_config` |
 
@@ -168,8 +175,9 @@ of concurrency is a **process**:
 
 * one `Pipeline` per worker process, pinned to its own core range;
 * several speakers per session are already batched inside one encoder pass;
-* several *sessions* per worker are supported by widening that batch, up to the
-  24-stream limit in [`DEPLOYMENT.md`](DEPLOYMENT.md);
+* multi-session scheduling is not implemented here; the measured 24-row ASR
+  batch ceiling and the diarizer batching primitive are inputs to such a
+  scheduler, not proof of end-to-end multi-session capacity;
 * several *workers* per host, `fork()`ed from one warm parent for a 19 ms start.
 
 `prequant.py` patches a global `nn.Module.register_parameter` while constructing

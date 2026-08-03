@@ -37,10 +37,10 @@ python scripts/build_prequant_artifact.py \
     --nemo /srv/models/se_dicon.nemo --out /srv/models/se_dicon_int8
 ```
 
-> **The artifact is version-locked.** Quantized packed parameters are specific
-> to the torch version and the quantized backend. The manifest records both and
-> loading *refuses* a mismatch rather than producing silent garbage. Rebuild
-> after any torch upgrade.
+> **The artifact is torch-version-locked.** The manifest also records its build
+> backend. Loading under another backend requires an explicit
+> `prequant_engine` override, which repacks the backend-neutral quantized tensors;
+> an implicit mismatch is refused. Rebuild after any torch upgrade.
 
 The ASR checkpoint is also found via `$DICON_NEMO_PATH` if no path is given.
 
@@ -52,7 +52,7 @@ The ASR checkpoint is also found via `$DICON_NEMO_PATH` if no path is given.
 | `quantize_asr` | `False` | dynamic per-channel int8. **Turn this on** (`--quantize`): 1.37x faster, measured accuracy-neutral (+0.04 pp cpWER end to end). Implied by `prequant_artifact` |
 | `quant_keep_fp32` | `()` | dotted-name substrings to hold at fp32. Nothing needs it on this checkpoint |
 | `batched` | `True` | all speakers in one encoder pass. Bit-exact against per-speaker, and uses less memory. Only turn off to A/B |
-| `fuse_fddt_layers` | `True` | collapse FDDT's four branches into one affine. Algebraically exact (~1 fp32 ULP) |
+| `fuse_fddt_layers` | `True` | collapse FDDT's four branches into one affine. Algebraically exact; measured max relative fp32 error 2.29e-07 after reassociation |
 
 ## 3. Diarizer
 

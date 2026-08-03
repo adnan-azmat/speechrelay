@@ -1,8 +1,8 @@
 """The prequant artifact loader, on a toy model.
 
-The real artifact test is `test_serving_real.py::test_prequant_artifact_matches`;
-these tests pin the two mechanisms that make the fast path fast, without paying
-for a 3 GB restore.
+These tests pin the loader's low-level placeholder/state transfer and global
+patch behavior without paying for a 3 GB restore. This repository currently has
+no real-artifact integration test; that remains a deployment verification gap.
 """
 from __future__ import annotations
 
@@ -63,3 +63,22 @@ def test_meta_patch_is_restored_even_on_error():
     except RuntimeError:
         pass
     assert nn.Module.register_parameter is original
+
+
+def test_meta_patch_does_not_affect_unrelated_threads():
+    """The lock serializes artifact loaders, but arbitrary module construction
+    in another thread does not take that lock and must retain real storage."""
+    import threading
+
+    from dicon_serve.prequant import _init_empty_weights
+
+    result = {}
+
+    def build_linear():
+        result["is_meta"] = nn.Linear(2, 2).weight.is_meta
+
+    with _init_empty_weights():
+        thread = threading.Thread(target=build_linear)
+        thread.start()
+        thread.join()
+    assert result["is_meta"] is False

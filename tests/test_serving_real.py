@@ -4,7 +4,7 @@ Run these on any host that will serve traffic. They assert the properties every
 optimization in this repo claims:
 
   * the STNO mask lines up with the encoder exactly, at awkward durations;
-  * FDDT fusion is exact to a float32 ULP;
+  * FDDT fusion stays within its measured fp32 tolerance;
   * batching N speakers is bit-identical to running them one at a time;
   * an all-target mask makes conditioning an identity;
   * int8 keeps the structure it is supposed to keep;
@@ -82,7 +82,7 @@ def test_stno_length_matches_the_real_encoder(model):
 
 # ------------------------------------------------------------------------ FDDT
 
-def test_fddt_fusion_is_exact_to_one_ulp(model):
+def test_fddt_fusion_stays_within_fp32_tolerance(model):
     from dicon_serve.model.fddt_fused import verify_fusion
 
     report = verify_fusion(model)
@@ -135,14 +135,27 @@ def test_batched_matches_per_speaker(model, audio):
 
 
 def test_mask_length_mismatch_fails_loudly(model, audio):
+    """A mask that does not line up with the encoder must raise, never be padded
+    or truncated into something plausible-looking."""
     from dicon_serve.streaming.asr import BatchedDiCoNStreamer
 
     clip = audio[: 5 * 16000]
     streamer = BatchedDiCoNStreamer(model, att_context_size=[70, 13])
-    bad = np.zeros((2, 4, streamer.aligner.enc_len(len(clip)) - 5), dtype=np.float32)
-    bad[:, 1] = 1.0
-    with pytest.raises(AssertionError):
-        streamer.stream_utterance(clip, bad)
+    t_enc = streamer.aligner.enc_len(len(clip))
+
+    bad_length = np.zeros((2, 4, t_enc - 5), dtype=np.float32)
+    bad_length[:, 1] = 1.0
+    with pytest.raises(ValueError, match="enc_len"):
+        streamer.stream_utterance(clip, bad_length)
+
+    bad_shape = np.zeros((2, 3, t_enc), dtype=np.float32)
+    with pytest.raises(ValueError, match=r"\(N,4,T\)"):
+        streamer.stream_utterance(clip, bad_shape)
+
+    nan_mask = np.zeros((1, 4, t_enc), dtype=np.float32)
+    nan_mask[0, 1] = np.nan
+    with pytest.raises(ValueError, match="finite"):
+        streamer.stream_utterance(clip, nan_mask)
 
 
 # ------------------------------------------------------------------ enrollment
@@ -163,6 +176,36 @@ def test_enrollment_is_optional_per_speaker(model, audio):
     streamer.set_enrollments([clip[: 4 * 16000], None])
     mixed = streamer.stream_utterance(clip, stno)
     assert mixed[1].text == plain, "the un-enrolled row was affected by its neighbour"
+
+
+def test_enrollment_does_not_leak_between_requests(audio):
+    """A worker serves many requests through one `Pipeline`. An enrolled request
+    followed by an un-enrolled one must not carry the first speaker's memories
+    into the second — the streamer is reused, so it has to be reset explicitly.
+    """
+    from conftest import nemo_path
+    from dicon_serve.pipeline import Pipeline, PipelineConfig
+
+    path = nemo_path()
+    if not os.path.exists(path):
+        pytest.skip(f"checkpoint not found: {path}")
+    pipeline = Pipeline(PipelineConfig(nemo_path=path,
+                                       threads=min(16, os.cpu_count() or 8)))
+    if pipeline.model.enroll_blocks is None:
+        pytest.skip("checkpoint has no enrollment blocks")
+
+    clip = audio[: 20 * 16000]
+    enrollment = audio[: 4 * 16000]
+
+    first_plain = pipeline.transcribe(clip)
+    pipeline.transcribe(clip, enrollments=[enrollment])       # enrolled request
+    second_plain = pipeline.transcribe(clip)                  # must be un-enrolled again
+
+    got = [s["text"] for s in second_plain["speakers"]]
+    want = [s["text"] for s in first_plain["speakers"]]
+    assert got == want, (
+        "an un-enrolled request inherited the previous request's enrollment:\n"
+        f" clean run: {want}\n after enrolled run: {got}")
 
 
 # --------------------------------------------------------------------- int8
@@ -217,6 +260,49 @@ def test_live_buffer_stays_bounded(model, audio):
     assert max(sizes[-10:]) <= max(sizes[10:20]) * 2, "buffer still growing"
     assert streamer._audio_offset > 0, "nothing was ever trimmed"
     assert streamer._audio_offset + len(streamer._audio_buf) == streamer._audio_seen
+
+
+def test_live_diarizer_buffer_stays_bounded_and_matches_offline(model, audio):
+    """The diarizer's live path must trim too — and trimming must change nothing.
+
+    Before the trim it kept the whole session's audio AND recomputed the STFT
+    over that growing prefix on every push, so a live session was quadratic in
+    its own length. The buffer is the visible symptom; the wasted work is the
+    real cost.
+    """
+    from dicon_serve.streaming.alignment import StnoAligner
+    from dicon_serve.streaming.diarizer import SortformerStreamingStno
+
+    aligner = StnoAligner.from_model(model)
+    diarizer = SortformerStreamingStno(aligner, device="cpu")
+
+    sr = 16000
+    clip = np.tile(audio, int(np.ceil(180 * sr / len(audio))))[: 180 * sr]
+    offline = diarizer.slot_probs_for_audio(clip)
+
+    diarizer.reset_stream()
+    sizes, emitted = [], []
+    for offset in range(0, len(clip), sr):
+        chunk = clip[offset: offset + sr]
+        if len(chunk) == 0:
+            break
+        emitted.append(diarizer.push_audio(chunk))
+        sizes.append(len(diarizer._audio_buf))
+    emitted.append(diarizer.flush())
+    live = np.concatenate([e for e in emitted if len(e)], axis=0)
+
+    retained = max(sizes[len(sizes) // 2:])          # ignore the warm-up ramp
+    assert retained < 10 * sr, (
+        f"retained {retained / sr:.1f}s of audio after {len(clip) / sr:.0f}s — not trimmed")
+    assert max(sizes[-10:]) <= max(sizes[10:20]) * 2, "buffer still growing"
+    assert diarizer._mel_offset > 0, "nothing was ever trimmed"
+
+    # Trimming must not perturb the probabilities. Live and offline consume the
+    # same chunks in the same order, so this should be near-exact; the tolerance
+    # covers STFT boundary effects only.
+    n = min(len(live), len(offline))
+    assert n >= int(170 * 12.5), f"live emitted only {n} frames for 180 s"
+    np.testing.assert_allclose(live[:n], offline[:n], atol=2e-3)
 
 
 def test_live_matches_simulated_streaming(model, audio):

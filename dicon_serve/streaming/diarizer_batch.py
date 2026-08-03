@@ -81,8 +81,8 @@ class BatchedSortformerStreamingStno:
         m.spkcache_len = int(spkcache_len)
         m.spkcache_update_period = int(spkcache_update_period)
         m._check_streaming_parameters()
-        assert getattr(self.model, "streaming_mode", False), \
-            "checkpoint must have streaming_mode=true"
+        if not getattr(self.model, "streaming_mode", False):
+            raise ValueError("Sortformer checkpoint must have streaming_mode=true")
 
         self.aligner = aligner
         self.device = device
@@ -108,7 +108,9 @@ class BatchedSortformerStreamingStno:
         if not audios:
             return []
         sr = sample_rate or self.aligner.sample_rate
-        assert sr == int(self.model.preprocessor._cfg.sample_rate), sr
+        expected_sr = int(self.model.preprocessor._cfg.sample_rate)
+        if sr != expected_sr:
+            raise ValueError(f"Sortformer expects {expected_sr} Hz audio, got {sr}")
         arrays = [np.ascontiguousarray(a, dtype=np.float32).reshape(-1) for a in audios]
         if any(len(a) == 0 for a in arrays):
             raise ValueError("Sortformer sessions must contain at least one audio sample")

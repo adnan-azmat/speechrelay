@@ -11,4 +11,6 @@ torch==2.6.0
 nemo_toolkit[asr] @ https://github.com/NVIDIA/NeMo/archive/8cad3a635a36782cb91571edcb4d1c4ec07b836e.tar.gz
 numpy==1.26.4
 omegaconf==2.3.0
-soundfile==0.13.1
+# Any 0.12+ works and bundles libsndfile, so the container needs no apt layer.
+# NeMo pulls its own; this pin is only for a bare pip install.
+soundfile>=0.12

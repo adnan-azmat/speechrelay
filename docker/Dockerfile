@@ -55,8 +55,10 @@ COPY dicon_serve ./dicon_serve
 COPY scripts ./scripts
 COPY tests ./tests
 # --no-deps: everything is already installed above at pinned versions, and we
-# do not want pip re-resolving NeMo's tree at image-build time.
+# do not want pip re-resolving NeMo's tree at image-build time. pytest comes
+# along so `docker/README.md`'s in-image verification actually works.
 RUN pip install --no-cache-dir --no-deps -e . \
+    && pip install --no-cache-dir "pytest>=8" \
     && python -c "import dicon_serve, soundfile, torch; print('ok', torch.__version__)"
 
 # Serving defaults. Threads are overridden per run with --threads; keep these in

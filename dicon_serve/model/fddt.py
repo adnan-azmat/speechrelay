@@ -90,6 +90,10 @@ def require_supported(fddt_cfg: dict) -> None:
         raise ValueError("fddt.is_diagonal=false (full-matrix FDDT) is not supported")
     if fddt_cfg.get("bias_only", False):
         raise ValueError("fddt.bias_only is not supported")
+    disabled = [name for name in ("silence", "target", "non_target", "overlap")
+                if fddt_cfg.get(f"use_{name}", True) is False]
+    if disabled:
+        raise ValueError(f"disabled FDDT branches are not supported: {disabled}")
     rank = int((fddt_cfg.get("low_rank") or {}).get("rank", 0) or 0)
     if rank:
         raise ValueError("low-rank FDDT is not supported (measured harmful; see docs/DECISIONS.md)")

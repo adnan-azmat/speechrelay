@@ -49,7 +49,7 @@ full fp32 state dict alongside the model; glibc never returns those pages. One
 `malloc_trim(0)` reclaims 2.74 GB.
 
 **8. FDDT fusion.** The four branches are diagonal, so the mask distributes.
-4.16x on the block, one fp32 ULP of error, byte-identical transcripts.
+4.16x on the block, 2.29e-07 max relative fp32 error, byte-identical transcripts.
 
 **9. Bounded the live-mode buffers.** `push()` accumulated raw audio for the
 session — ~230 MB/hour — and the STNO buffer did the same. Both now trim to the
@@ -161,8 +161,31 @@ to be a trap), and that NVIDIA publishes four streaming presets rather than two.
 
 ## What this repo is
 
-The serving extract of that branch: the inference dependency closure, restructured
-and re-documented, with training, data and evaluation removed. Verified equal to
-the source branch on real audio — identical transcripts and identical word
-timings at both fp32 and int8. See [`DESIGN.md`](DESIGN.md) for what was
-dropped and [`DECISIONS.md`](DECISIONS.md) for why each default is what it is.
+The serving extract of that branch: the inference dependency closure,
+restructured and re-documented, with training, data and evaluation removed. See
+[`DESIGN.md`](DESIGN.md) for what was dropped and
+[`DECISIONS.md`](DECISIONS.md) for why each default is what it is.
+
+### Verified equal to the source branch
+
+Restructuring inference code is exactly the kind of change that can be
+"obviously equivalent" and not be. So it was checked: both repos run the same
+audio with the same configuration, in separate processes, and the results are
+compared word by word.
+
+| audio | speakers | fp32 | int8 |
+|---|---|---|---|
+| `sess_01_LOTR_JANE_mixed` (33 s, heavy overlap) | 2 | identical | identical |
+| `HP_CITR` | 3 | identical | identical |
+| `adnan_jabra_tse` | 1 | identical | identical |
+| NOTSOFAR `MTG_32087` far-field | 4 | identical | identical |
+| NOTSOFAR `CT_22` close-talk | 2 | identical | identical |
+
+**Identical means identical**: the same transcripts *and* the same per-word
+start/end timings to the printed precision, for all ten runs. RTF and RSS agree
+to within run-to-run noise on a shared node (0.269–0.438 pipeline RTF, ±0.05).
+
+The reproduction script is not carried in this repo — it needs both checkouts —
+but it is three steps: run each repo's pipeline in a fresh subprocess with
+`PYTHONPATH` pointed at that repo, dump `transcribe()` to JSON, and compare
+`speakers[i].text` and `speakers[i].words` elementwise.

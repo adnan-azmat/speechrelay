@@ -14,10 +14,9 @@ W_eff and b_eff depend only on the mask, so this replaces four elementwise
 multiply-adds, four mask multiplies and three accumulations (~15 passes over a
 (B, T, D) tensor) with two small einsums and one fused multiply-add.
 
-**Algebraically exact, not bit-exact.** The summation is reassociated, which
-costs one float32 ULP (measured max relative error 2.29e-07 across all 25
-modules, against an fp32 epsilon of 1.19e-07). Transcripts were byte-identical
-in every A/B run.
+**Algebraically exact, not bit-exact.** The summation is reassociated; measured
+max relative error was 2.29e-07 across all 25 modules. (That measurement is not
+a ULP-distance calculation.) Transcripts were byte-identical in every A/B run.
 
 Measured in isolation over 24 layers: 5.476 ms -> 1.316 ms, **4.16x**; roughly
 1-4% end to end, since FDDT is only ~5% of an encoder step.
@@ -67,7 +66,15 @@ def _all_fddts(model):
 
 
 def fuse_fddt(model) -> dict:
-    """Rewrite every fusable FDDT on `model` to the collapsed form, in place."""
+    """Rewrite every fusable FDDT on `model` to the collapsed form, in place.
+
+    **Fusion snapshots the weights.** `_fused_w` / `_fused_b` are copies taken at
+    fuse time, so anything that mutates FDDT parameters afterwards — a second
+    `load_state_dict`, an in-place edit — would be silently ignored by the fused
+    forward. That is fine for serving, where the model is immutable once loaded,
+    and it is why fusion is the last step of `Pipeline.__init__`. If you ever
+    need to reload weights into a fused model, call `fuse_fddt` again.
+    """
     fused, skipped = [], []
     for name, fddt in _all_fddts(model):
         packed = _branches(fddt)
@@ -80,7 +87,7 @@ def fuse_fddt(model) -> dict:
         fddt.forward = _fused_forward.__get__(fddt, type(fddt))
         fused.append(name)
     return {"fused": len(fused), "skipped": skipped,
-            "note": "algebraically exact; reassociation costs ~1 fp32 ULP"}
+            "note": "algebraically exact; reassociation changes fp32 rounding"}
 
 
 @torch.inference_mode()

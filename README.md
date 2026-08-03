@@ -3,29 +3,46 @@
 Transcribe a meeting with several people talking at once, **who said what**,
 **in real time**, on **CPU only**. No GPU, no VRAM, no cloud call.
 
+Real output, two people talking over each other for 33 seconds, 16 cores:
+
 ```
 $ python -m dicon_serve --wav meeting.wav --nemo-path se_dicon.nemo --quantize
 
-[speaker_0]  (18.4s speech, 61 words)
-a humble hobbit inherits a powerful ring posed by the dark lord sauron ...
+[speaker_0]  (30.4s speech, 81 words)
+in a world called middle earth a humble hobbit inherits a powerful ring posed by
+the dark lord sauron to control all life joined by loyal friends and brave
+warriors rho must journey into the heart of darkness to destroy it in the fires
+of nondoom along the way friendship courage and hope battle against evil and
+temptation the lord of the rings is a timeless stage of sacrifice destiny and
+the fight for good in the face of overwhelming darkness
 
-[speaker_1]  (11.2s speech, 38 words)
-it is a truth universally acknowledged that a single man in possession ...
+[speaker_1]  (24.4s speech, 56 words)
+often grown guardians growls into a strong she becomes a governess at zero call
+and fourth in love with her mysterious employer mister roch but these dark
+secret threatens their happiness through heartbreak and resilience jane stays
+cool to her morals and solitude just a story of love freedom and the courage to
+follow my process
 
---- 33.0s audio, 2 speaker(s) ---
-pipeline RTF   0.308  (faster than real time)
-  diarizer     0.167
-  ASR          0.141
+--- 32.8s audio, 2 speaker(s) ---
+pipeline RTF   0.338  (faster than real time)
+  diarizer     0.181
+  ASR          0.157
 latency        2.40s algorithmic
-memory         2.93 GB resident
+memory         3.20 GB resident (peak 7.07 GB)
 ```
+
+Both speakers overlap for most of those 33 seconds, and each transcript contains
+only its own speaker's words — that is the whole point of the system. (Peak RSS
+is 7.07 GB here because this run restored the `.nemo` directly; the
+pre-quantized artifact peaks at 3.80 GB. Errors like "nondoom" for "Mount Doom"
+are the model's, on heavily overlapped audio.)
 
 | | |
 |---|---|
 | **Real-time factor** | **0.31** for 2 speakers on 16 physical cores |
 | **Algorithmic latency** | **2.40 s** (1.28 s diarizer + 1.12 s ASR) |
 | **Memory** | **2.2 GB** idle, ~2.9 GB serving, +50 MB per stream |
-| **Capacity** | **24 concurrent streams** per 16-core worker (≈12 two-speaker sessions) |
+| **Capacity** | **24 concurrent ASR streams** per 16-core worker (see the caveat in [`DEPLOYMENT.md`](docs/DEPLOYMENT.md#3-capacity)) |
 | **Accuracy cost of int8** | **+0.04 pp** cpWER against full fp32 |
 | **Cold start** | 32 s, or **18.7 s** from a pre-quantized artifact |
 | **Speakers** | up to 4 per session (the diarizer's slot limit) |
@@ -34,6 +51,13 @@ memory         2.93 GB resident
 Measured on a 2019 Xeon Gold 6238R. A 2021 Ice Lake part is ~1.8x faster at
 identical precision and accuracy. Full numbers and how they were obtained:
 [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
+
+The models and chunk protocol are streaming-causal, but the shipped `Pipeline`
+and CLI are **whole-utterance APIs**: they collect diarization for the file and
+then run ASR, returning only when the file is complete. The 2.40 s figure is the
+models' algorithmic lookahead, not the response latency of this API. Live ASR
+and diarizer primitives exist, but an integrated live/multi-session scheduler
+does not; see [`docs/OPEN_ITEMS.md`](docs/OPEN_ITEMS.md).
 
 ---
 
@@ -72,11 +96,14 @@ out and why.
 
 ```bash
 git clone <this repo> && cd dicon_serve
-pip install -r requirements.txt        # torch 2.6 + NeMo 2.8.0rc0, CPU wheels are fine
+# Install torch from its CPU index first; PyPI's Linux build pulls CUDA libraries.
+pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+pip install -r requirements.txt        # NeMo at the verified commit + pinned runtime deps
 pip install -e .
 ```
 
-Or use the container, which needs no conda and pins everything:
+Or use the container, which needs no conda and pins torch plus the exact NeMo
+commit (ordinary transitive utilities remain range-resolved):
 
 ```bash
 podman build -t dicon-serve -f docker/Dockerfile .        # or docker build
@@ -147,11 +174,11 @@ Audio must be **16 kHz mono float32**. Resample first:
 pytest tests/                              # fast unit tests, seconds
 DICON_RUN_SLOW=1 pytest tests/             # the real checkpoint, ~10 min, CPU only
 python scripts/benchmark.py --wav meeting.wav --prequant-artifact /srv/models/se_dicon_int8 \
-    --quantize --capacity 8 16 24 32
+    --capacity 8 16 24 32
 ```
 
 The slow suite asserts every property the optimizations claim: mask alignment
-against real encoder forwards, FDDT fusion exact to one float32 ULP, batching
+against real encoder forwards, FDDT fusion within its measured fp32 tolerance, batching
 bit-identical to per-speaker decoding, live buffers bounded, int8 leaving the
 decode loop in fp32. **Run it once on any host that will serve traffic.**
 

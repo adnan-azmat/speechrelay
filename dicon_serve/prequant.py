@@ -8,7 +8,8 @@ per-process: the result is the same every time.
 This module does it once and caches the merged NeMo config, the tokenizer
 assets, and the already-packed quantized state dict. Loading then:
 
-  1. constructs the architecture on PyTorch's `meta` device (no allocation),
+  1. replaces each registered parameter with `meta` storage immediately, so a
+     full fp32 model is never resident,
   2. installs empty quantized Linear modules,
   3. materializes storage straight from the mmapped checkpoint.
 
@@ -21,10 +22,10 @@ The trained fp32 Linear weights never exist in the serving process.
 The remaining load time is torch re-packing 233 FBGEMM matrices, which cannot
 be serialized in a backend-portable way.
 
-**Version-locked.** Quantized packed parameters are torch-version specific and
-engine specific, so the manifest records both and loading refuses a mismatch
-rather than producing silent garbage. Rebuild the artifact after any torch
-upgrade.
+**Torch-version-locked.** The manifest records both torch and the build engine.
+Loading refuses an implicit engine mismatch, but an explicit supported engine
+override repacks the backend-neutral quantized tensors. Rebuild the artifact
+after any torch upgrade.
 """
 from __future__ import annotations
 
@@ -79,10 +80,14 @@ def _init_empty_weights():
     """
     with _META_PATCH_LOCK:
         old_parameter = nn.Module.register_parameter
+        loader_thread = threading.get_ident()
 
         def register_parameter(module, name, param):
             old_parameter(module, name, param)
-            if param is not None:
+            # The monkeypatch is process-global, but its effect must not be.
+            # An unrelated thread may construct a module while this model is
+            # being built; giving that module meta weights corrupts it silently.
+            if param is not None and threading.get_ident() == loader_thread:
                 module._parameters[name] = nn.Parameter(
                     param.to(device="meta"), requires_grad=param.requires_grad)
 
@@ -256,7 +261,8 @@ def build_prequant_artifact(nemo_path: str, artifact_dir: str) -> dict:
 
 
 def load_prequant_artifact(artifact_dir: str, map_location: str = "cpu",
-                           quantized_engine: str | None = None):
+                           quantized_engine: str | None = None,
+                           fuse_fddt_layers: bool = True):
     """Load an artifact without ever allocating the trained fp32 Linear weights.
 
     `quantized_engine` is an explicit process-wide Torch backend override. The
@@ -327,7 +333,13 @@ def load_prequant_artifact(artifact_dir: str, map_location: str = "cpu",
         raise RuntimeError(f"artifact left meta buffers unmaterialized: {meta_buffers[:8]}")
 
     model.eval()
-    fusion_report = fuse_fddt(model) if manifest.get("fddt_fused_on_load") else None
+    artifact_supports_fusion = manifest.get("fddt_fused_on_load") is True
+    if fuse_fddt_layers and not artifact_supports_fusion:
+        raise RuntimeError(
+            "artifact does not declare load-time FDDT fusion support; rebuild it "
+            "or load with fuse_fddt_layers=False"
+        )
+    fusion_report = fuse_fddt(model) if fuse_fddt_layers else None
     model._prequant_report = {
         "artifact": str(root),
         "n_quantized_modules": n_replaced,

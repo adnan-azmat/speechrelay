@@ -69,7 +69,7 @@ class PipelineConfig:
     #: except to A/B it.
     batched: bool = True
     #: Collapse FDDT's four masked diagonal branches into one per-frame affine.
-    #: Algebraically exact; reassociation costs ~1 fp32 ULP (2.29e-07 measured).
+    #: Algebraically exact; reassociation measured 2.29e-07 max relative error.
     #: 4.16x on the FDDT block itself, ~1-4% end to end.
     fuse_fddt_layers: bool = True
 
@@ -166,7 +166,8 @@ class Pipeline:
             from dicon_serve.prequant import load_prequant_artifact
 
             model = load_prequant_artifact(cfg.prequant_artifact, cfg.device,
-                                           quantized_engine=cfg.prequant_engine)
+                                           quantized_engine=cfg.prequant_engine,
+                                           fuse_fddt_layers=cfg.fuse_fddt_layers)
         else:
             from dicon_serve.model.loading import load_dicon_model
 
@@ -225,7 +226,15 @@ class Pipeline:
         assigned to the detected speakers in diarizer slot order. `None` in the
         list, or a short list, leaves those speakers un-enrolled.
         """
+        if sample_rate != self.aligner.sample_rate:
+            raise ValueError(
+                f"audio must be {self.aligner.sample_rate} Hz; got {sample_rate}. Resample first."
+            )
         audio = np.asarray(audio, dtype=np.float32)
+        if audio.ndim != 1 or audio.size == 0:
+            raise ValueError(f"audio must be a non-empty mono waveform, got shape {audio.shape}")
+        if not np.isfinite(audio).all():
+            raise ValueError("audio contains NaN or infinite samples")
         duration = len(audio) / sample_rate
         timing = {}
 
@@ -234,6 +243,9 @@ class Pipeline:
         timing["diarize_s"] = round(time.perf_counter() - t0, 3)
 
         if not slots:
+            # Do not retain a previous request's enrollment tensors indefinitely
+            # just because this request produced no active diarizer slots.
+            self.streamer.set_enrollments([])
             return {"audio_s": round(duration, 2), "speakers": [], "n_speakers": 0,
                     "timing": self._timing(timing, duration), "config": self.describe()}
 
@@ -243,13 +255,12 @@ class Pipeline:
 
         t0 = time.perf_counter()
         if self.cfg.batched:
-            if enrollments is not None:
-                # Enrollment memories carry a batch dim that must match the
-                # encoder batch, so pad short lists with None (= un-enrolled)
-                # rather than handing the cross-attention a narrower tensor.
-                enroll = list(enrollments)[: len(slots)]
-                enroll += [None] * (len(slots) - len(enroll))
-                self.streamer.set_enrollments(enroll)
+            # Always install enrollment state, including the all-None case. The
+            # streamer is reused across requests; skipping this call would leak
+            # the previous request's speaker memories into this transcript.
+            enroll = list(enrollments or ())[: len(slots)]
+            enroll += [None] * (len(slots) - len(enroll))
+            self.streamer.set_enrollments(enroll)
             results = self.streamer.stream_utterance(audio, stno)
         else:
             results = self._run_sequential(audio, stno, enrollments)

@@ -37,7 +37,8 @@ glibc keeps the freed pages in its arenas forever. One call reclaims
 ### FDDT fusion
 The four FDDT branches are diagonal, so the mask distributes and the block folds
 to one per-frame affine. **4.16x on the block**, ~1–4% end to end, max relative
-error 2.29e-07 (one fp32 ULP), transcripts byte-identical.
+max relative error 2.29e-07, transcripts byte-identical. The test checks a
+numeric tolerance; it does not compute ULP distance.
 
 ### Pre-quantized load-fast artifact
 Cold start **32.3 s → 18.7 s**, peak RSS **7.05 GB → 3.80 GB**. Loading

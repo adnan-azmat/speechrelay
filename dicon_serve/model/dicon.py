@@ -60,6 +60,8 @@ def default_fddt_cfg() -> dict:
 class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
     """Streaming RNNT conditioned on a diarizer mask and optional enrollment."""
 
+    _SERVING_LOAD_ALLOWED_UNEXPECTED = frozenset({"dom_head.weight", "dom_head.bias"})
+
     def __init__(self, cfg: DictConfig, trainer=None):
         super().__init__(cfg=cfg, trainer=trainer)
         self._init_conditioning(cfg)
@@ -76,6 +78,13 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
                 "The input_only/both/off variants are training-repo ablations."
             )
         self.fddt_cfg = fddt
+
+        mask_film = dict(cfg.get("mask_film", {}) or {})
+        if mask_film.get("enabled", False):
+            raise ValueError("mask_film is not supported by the SE-DiCoN-en serving build")
+        enrollment_cfg = dict(cfg.get("enrollment", {}) or {})
+        if enrollment_cfg.get("speaker_film", False):
+            raise ValueError("enrollment.speaker_film is not supported by the serving build")
 
         # Mask state. `_stno` is one forward's mask; `_stno_buffer` is the whole
         # utterance with a running offset that layer 0 advances.
@@ -99,6 +108,10 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
         d_model = int(cfg.encoder.d_model)
         n_layers = len(self.encoder.layers)
         n_apply = n_layers if fddt["apply_to_n_layers"] in (-1, None) else int(fddt["apply_to_n_layers"])
+        if not 1 <= n_apply <= n_layers:
+            raise ValueError(
+                f"fddt.apply_to_n_layers={n_apply} is outside the encoder range 1..{n_layers}"
+            )
 
         self.fddts = torch.nn.ModuleList(
             FDDT(d_model, non_target_rate=1.0, fddt_init=fddt["fddt_init"])
@@ -116,6 +129,28 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
         self._init_enrollment(cfg, d_model, n_apply)
         logging.info(f"DiCoN conditioning attached: fddt layers 0..{n_apply - 1}, "
                      f"enrollment layers {self.enroll_layers or 'none'}")
+
+    def load_state_dict(self, state_dict, strict: bool = True, assign: bool = False):
+        """Permit only the checkpoint's known training-only dominance head.
+
+        NeMo restoration needs ``strict=False`` because this serving class does
+        not define ``dom_head``. Plain non-strict loading would also discard any
+        future architecture drift, including missing FDDT or enrollment weights,
+        and could return a model that serves silently wrong transcripts.
+        """
+        if strict:
+            return super().load_state_dict(state_dict, strict=True, assign=assign)
+        incompatible = super().load_state_dict(state_dict, strict=False, assign=assign)
+        bad_unexpected = (
+            set(incompatible.unexpected_keys) - self._SERVING_LOAD_ALLOWED_UNEXPECTED
+        )
+        if incompatible.missing_keys or bad_unexpected:
+            raise RuntimeError(
+                "incompatible SE-DiCoN serving checkpoint: "
+                f"missing={incompatible.missing_keys}, "
+                f"unexpected={sorted(bad_unexpected)}"
+            )
+        return incompatible
 
     def _init_enrollment(self, cfg: DictConfig, d_model: int, n_apply: int):
         enroll = dict(cfg.get("enrollment", {}) or {})
@@ -229,8 +264,8 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
         block an exact identity for that batch element.
 
         Returns `(memories, key_padding_mask, active)` — hold it per stream and
-        re-install it with `set_enrollment_memories` before each forward, since
-        several streams may share one model.
+        re-install it with `set_enrollment_memories` before each forward when
+        streams share one model serially. Concurrent forwards are not safe.
         """
         if self.enroll_blocks is None:
             return None

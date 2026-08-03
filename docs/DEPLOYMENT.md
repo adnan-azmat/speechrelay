@@ -52,7 +52,7 @@ RAM grows about **50 MB per stream**: weights are fixed, working memory is not.
 (An earlier "RAM is flat" claim was measured only to 32 streams at one point and
 was too strong.)
 
-## 3. Capacity — sized on the worst step, not the average
+## 3. Capacity
 
 | streams | ASR worst-step RTF | + diarizer | verdict |
 |---|---|---|---|
@@ -61,15 +61,37 @@ was too strong.)
 | 32 | 0.564 | 0.731 | safe but thin (limit 0.75) |
 | 40 | 0.694 | 0.861 | real-time only, no margin |
 
-**24 streams per 16-thread worker, ceiling 32.**
+**24 ASR streams per 16-thread worker, ceiling 32.**
 
-This is sized on the **worst observed step**, not the median, because a
-streaming session that falls behind never catches up. The tail happens to be
-unusually tight (p50 625 ms against max 632 ms at 32 streams, 1.1% spread),
-which is what makes a firm limit possible at all.
+Sized on the **worst observed step**, not the median, because a streaming
+session that falls behind never catches up. The tail happens to be unusually
+tight (p50 625 ms against max 632 ms at 32 streams, 1.1% spread), which is what
+makes a firm limit possible at all.
 
-> **Streams are not sessions.** One session with 2 speakers = 1 diarizer slot +
-> 2 ASR streams. At 2 speakers per session, 24 streams ≈ **12 sessions**.
+> ### Read this before planning capacity
+>
+> **A "stream" is one row of the ASR encoder batch**, and that is exactly what
+> the probe measures: `scripts/benchmark.py --capacity N` widens one encoder
+> pass to N rows and times its worst step. It is a sound number for the ASR
+> encoder, which is the dominant cost and whose per-step cost depends on batch
+> width rather than on what the rows contain.
+>
+> It is **not** a measured multi-session throughput figure. Two things stand
+> between it and one:
+>
+> 1. **The diarizer.** One session = 1 diarizer stream + one ASR stream per
+>    speaker. The diarizer does not batch across sessions in the shipped
+>    pipeline — `streaming/diarizer_batch.py` has the primitive (8 → 16
+>    sessions/worker, ~1.93x) but nothing wires it in.
+> 2. **There is no multi-session scheduler in this repo.** `Pipeline` handles
+>    one session at a time and batches that session's speakers. Serving many
+>    sessions in one process means writing the scheduler that aligns their
+>    chunk boundaries.
+>
+> So use 24 as **the ASR encoder's ceiling on one worker**, and derive sessions
+> from it only once you have measured your own scheduler. As a planning
+> estimate — not a measurement — 2 speakers per session puts the ASR side at
+> ~12 sessions, with the diarizer needing its own budget on top.
 
 An earlier linear extrapolation from batch ≤ 8 predicted ~45 streams. That was
 wrong: marginal cost per stream is 0.039 RTF at batch 4 but 0.217 at batch 16,
@@ -78,7 +100,7 @@ Measure, do not extrapolate.
 
 ## 4. Sizing a machine
 
-| physical cores | workers @16 threads | streams | RAM needed |
+| physical cores | workers @16 threads | ASR batch rows (ceiling) | RAM needed |
 |---|---|---|---|
 | 16 | 1 | 24 | ~4 GB |
 | 32 | 2 | 48 | ~8 GB |

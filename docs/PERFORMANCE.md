@@ -250,8 +250,8 @@ Measured over a 32x duration range, 2 speakers, fp32:
 FDDT's four branches are *diagonal*, so the mask distributes and the block folds
 to a single per-frame affine. **4.16x on the block in isolation** (5.476 ms →
 1.316 ms over 24 layers), roughly 1–4% end to end since FDDT is ~5% of a step.
-Verified across all 25 modules with max relative error **2.29e-07** — one fp32
-ULP — and **byte-identical transcripts**.
+Verified across all 25 modules with max relative error **2.29e-07** (this was
+not a ULP-distance measurement) and **byte-identical transcripts**.
 
 ## 10. Load time
 
@@ -266,6 +266,16 @@ The remaining 18.7 s is torch re-packing 233 FBGEMM matrices, which cannot be
 serialized in a backend-portable way. Removing 233 *wasted* packs (placeholder
 modules that were being packed and immediately discarded) took the packing stage
 from 15.85 s to 13.20 s for free.
+
+The artifact produces **transcripts and word timings identical to the `.nemo`
+path** — verified directly, not assumed.
+
+> The 32.3 s `.nemo` figure is a warm-cache number. That path reads a 3.0 GB
+> file, so on a contended shared filesystem it is far worse: a cold read on a
+> busy NFS node measured **195 s** against the artifact's **11.6 s** on the same
+> node in the same minute. On any host where model storage is not local NVMe,
+> the artifact is the difference between a worker that starts and one that
+> appears hung.
 
 CRIU process checkpointing was tried and is unusable under Slurm (no
 `CAP_SYS_ADMIN` / `CAP_CHECKPOINT_RESTORE`); the dump failed in 14 ms. Warm-fork

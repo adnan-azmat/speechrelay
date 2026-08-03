@@ -11,19 +11,23 @@ cd dicon_serve
 podman build -t dicon-serve:1.0.0 -f docker/Dockerfile .
 ```
 
-~5 GB, mostly torch and NeMo. Weights are **not** baked in — they are 3.5 GB
-and separately licensed.
+**2.35 GB**, mostly torch and NeMo. Weights are **not** baked in — they are
+3.5 GB and separately licensed. The build takes 15–25 minutes, nearly all of it
+downloading wheels.
 
-Building is CPU- and network-heavy. On a cluster, do it on a compute node, not
-a login node:
+Building is network- and CPU-heavy, so on a cluster prefer a compute node —
+**but check first that rootless podman actually works there.** It needs a
+`/etc/subuid` range for your user and a `/run/user/$UID` runtime directory, and
+compute nodes often have neither even when the login node does:
 
 ```bash
-srun --cpus-per-task=8 --time=01:00:00 \
-     podman build -t dicon-serve:1.0.0 -f docker/Dockerfile .
+srun --cpus-per-task=8 bash -c 'grep $USER /etc/subuid && ls -d /run/user/$(id -u)'
 ```
 
-Rootless podman keeps its store under `~/.local/share/containers`, so an image
-built on one node is visible on any node that shares your home directory.
+If that fails, build on the login node under `nice -n 15`; the build is mostly
+network wait. Rootless podman keeps its store under
+`~/.local/share/containers`, so an image built anywhere is visible on any node
+that shares your home directory.
 
 ## Lay out the model volume
 
@@ -84,7 +88,7 @@ podman run --rm --userns=keep-id \
 ## Verify the image
 
 ```bash
-# the unit tests need nothing mounted
+# the unit tests need nothing mounted (20 pass, 11 slow ones skip)
 podman run --rm --entrypoint python dicon-serve:1.0.0 -m pytest tests/ -q
 
 # the real end-to-end suite needs the checkpoint and an audio file
@@ -114,9 +118,10 @@ sidesteps `dpkg` failing under rootless podman on older kernels.
 `download.pytorch.org/whl/cpu`; the default index would pull ~2.5 GB of CUDA
 libraries the image can never use.
 
-**Everything is pinned.** The quantized artifact format is tied to the torch
-version, and `tests/test_nemo_api_pin.py` is tied to the NeMo version. Changing
-either `ARG` means rebuilding the artifact and re-running the pin test.
+**The correctness-critical versions are pinned.** The quantized artifact format
+is tied to the torch version, and `tests/test_nemo_api_pin.py` is tied to the
+exact NeMo commit. Changing either `ARG` means rebuilding the artifact and
+re-running the pin test; ordinary transitive utilities are still range-resolved.
 
 **Cold start is 18.7 s** from the artifact. Start containers ahead of traffic;
 do not autoscale on demand. See
@@ -138,4 +143,6 @@ def handle(audio):                                 # 0.31 RTF, forever
 ```
 
 `Pipeline` is **not** thread-safe — it holds mask and enrollment state on the
-model. One pipeline per worker process, and admission-control at 24 streams.
+model. One pipeline per worker process. The 24-row figure is an ASR batch-width
+measurement, not an admission-control limit for this one-session API; see the
+capacity caveat in [`../docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md#3-capacity).

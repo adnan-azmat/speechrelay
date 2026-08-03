@@ -16,8 +16,8 @@ the fixed cost N times for nothing.
 Speakers share the audio and differ only in per-batch side channels (the STNO
 mask, the enrollment memory), both of which already have a batch dimension. So
 batching is a *pure* performance change and the transcripts must match exactly —
-`tests/test_batched_equivalence.py` asserts token-level and timestamp-level
-equality, and it uses less memory too (one cache set instead of N).
+`test_serving_real.py::test_batched_matches_per_speaker` asserts token-level and
+timestamp-level equality. Batching also uses less memory: one cache set, not N.
 
 Two classes here:
 
@@ -48,7 +48,7 @@ from dicon_serve.streaming.events import StreamResult, WordAssembler
 def _configure_streaming(model, att_context_size: Optional[List[int]]):
     """Set the encoder's attention context and rebuild greedy decoding.
 
-    Several streamers may share one model. Reconfiguring mutates shared state
+    Several serial streamers may share one model. Reconfiguring mutates shared state
     and switching `att_context_size` on a model mid-session yields garbage, so
     only reconfigure when the requested key actually changes.
 
@@ -228,10 +228,17 @@ class BatchedDiCoNStreamer:
         outputs encoder-equivalent to offline ones at the same att_context_size.
         """
         stno = np.asarray(stno, dtype=np.float32)
-        assert stno.ndim == 3 and stno.shape[1] == 4, f"stno must be (N,4,T), got {stno.shape}"
+        audio = np.asarray(audio, dtype=np.float32)
+        if audio.ndim != 1 or audio.size == 0:
+            raise ValueError(f"audio must be a non-empty mono waveform, got {audio.shape}")
+        if stno.ndim != 3 or stno.shape[0] == 0 or stno.shape[1] != 4:
+            raise ValueError(f"stno must be non-empty (N,4,T), got {stno.shape}")
         n_spk = stno.shape[0]
         expected_t = self.aligner.enc_len(len(audio))
-        assert stno.shape[2] == expected_t, f"stno T {stno.shape[2]} != enc_len {expected_t}"
+        if stno.shape[2] != expected_t:
+            raise ValueError(f"stno T {stno.shape[2]} != enc_len {expected_t}")
+        if not np.isfinite(audio).all() or not np.isfinite(stno).all():
+            raise ValueError("audio and stno must contain only finite values")
 
         self.reset(batch_size=n_spk)
 
@@ -315,7 +322,7 @@ class LiveDiCoNStreamer(BatchedDiCoNStreamer):
       chunk seams (~1 mel frame).
     - Buffers are trimmed after every drain. Without that the raw-audio buffer
       grows ~230 MB per hour per session and never shrinks;
-      `tests/test_live_buffer_bounded.py` asserts it plateaus.
+      `tests/test_serving_real.py::test_live_buffer_stays_bounded` asserts it plateaus.
     """
 
     def reset(self, batch_size: int = 1):
@@ -330,9 +337,9 @@ class LiveDiCoNStreamer(BatchedDiCoNStreamer):
         self._audio_offset = 0
         self._audio_seen = 0
         self._live_mel_idx = 0
-        # The STNO buffer lives on the STREAMER, not the model, so several live
+        # The STNO buffer lives on the STREAMER, not the model, so serial live
         # streamers can share one model; it is installed around each drain and
-        # the consumed offset saved back.
+        # the consumed offset saved back. Concurrent forwards are not safe.
         self._stno_buf = None
         self._stno_off = 0
 
@@ -347,6 +354,13 @@ class LiveDiCoNStreamer(BatchedDiCoNStreamer):
         12.5 Hz, i.e. one frame per 1280 samples.
         """
         audio_chunk = np.asarray(audio_chunk, dtype=np.float32)
+        stno_chunk = np.asarray(stno_chunk, dtype=np.float32)
+        if audio_chunk.ndim != 1:
+            raise ValueError(f"audio_chunk must be one-dimensional, got {audio_chunk.shape}")
+        if stno_chunk.ndim != 2 or stno_chunk.shape[0] != 4:
+            raise ValueError(f"stno_chunk must be (4, T), got {stno_chunk.shape}")
+        if not np.isfinite(audio_chunk).all() or not np.isfinite(stno_chunk).all():
+            raise ValueError("audio_chunk and stno_chunk must contain only finite values")
         self._audio_buf = np.concatenate([self._audio_buf, audio_chunk])
         self._audio_seen += len(audio_chunk)
         chunk = torch.as_tensor(stno_chunk, dtype=torch.float32, device=self.device).unsqueeze(0)
@@ -358,6 +372,7 @@ class LiveDiCoNStreamer(BatchedDiCoNStreamer):
 
     @torch.inference_mode()
     def _drain(self, final: bool) -> StreamResult:
+        self.model.clear_stno()             # never inherit another stream's mask
         if self._stno_buf is not None:      # install this stream's mask state
             self.model.set_stno_buffer(self._stno_buf, self._stno_off)
         self._install_enrollment()
@@ -416,6 +431,7 @@ class LiveDiCoNStreamer(BatchedDiCoNStreamer):
         if self._stno_buf is not None and self._stno_off > 0:
             self._stno_buf = self._stno_buf[..., self._stno_off:].contiguous()
             self._stno_off = 0
+        self.model.clear_stno()
 
         words = (self.assembler.finish(self.consumed_seconds) if final
                  else list(self.assembler.words))

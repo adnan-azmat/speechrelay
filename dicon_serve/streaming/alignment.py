@@ -7,10 +7,10 @@ once and then holds only plain ints (so it is picklable and cheap to copy).
 
 The length formulas replicate NeMo's `FilterbankFeatures.get_seq_len`
 (`features.py`) and `ConvSubsampling.calc_length` (`subsampling.py`) exactly.
-`tests/test_alignment_real.py` asserts `enc_len(n) == encoder_output.shape[time]`
-against real forwards at awkward durations — an earlier reimplementation that
-modelled the subsampler as ceil/ceil/floor instead of three floor-mode stride-2
-convs was off by one frame at 15 s.
+`test_serving_real.py::test_stno_length_matches_the_real_encoder` asserts that
+`enc_len(n)` equals the real encoder's frame count at awkward durations — an
+earlier reimplementation that modelled the subsampler as ceil/ceil/floor instead
+of three floor-mode stride-2 convs was off by one frame at 15 s.
 
 For this checkpoint the numbers work out to: 10 ms mel hop x subsampling 8 =
 **80 ms encoder frames = 12.5 Hz**, which is also the streaming Sortformer's
@@ -88,7 +88,8 @@ class StnoAligner:
         tested — is that the output length matches the encoder exactly and the
         mapping is monotone at `samples_per_frame` resolution.
         """
-        assert activity.ndim == 2, activity.shape
+        if activity.ndim != 2:
+            raise ValueError(f"activity must be two-dimensional, got {activity.shape}")
         n_samples = activity.shape[1] if n_samples is None else n_samples
         t_enc = self.enc_len(n_samples)
         spf = self.samples_per_frame

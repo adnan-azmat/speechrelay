@@ -49,7 +49,15 @@ enough to show identity drift on a multi-hour session.
 
 ## Worth doing next
 
-### 1. Cross-session diarizer batching, wired into a scheduler
+### 1. A multi-session scheduler (with cross-session diarizer batching)
+
+Today `Pipeline` serves one session at a time. The 24-stream capacity figure is
+an **ASR encoder batch-width** measurement, not a measured multi-session
+throughput; turning it into one needs a scheduler that aligns sessions' chunk
+boundaries and gives the diarizer its own budget. That is the single largest
+piece of missing serving infrastructure.
+
+Part of it already exists:
 `streaming/diarizer_batch.py` has the primitive and it is tested to 1e-6 against
 the per-session path: diarizer capacity **8 → 16 sessions per worker**. It is
 not wired into `Pipeline`, because a real scheduler must own its own mel framing

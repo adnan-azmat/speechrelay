@@ -188,8 +188,8 @@ class SortformerStreamingStno:
         m.spkcache_len = int(spkcache_len)
         m.spkcache_update_period = int(spkcache_update_period)
         m._check_streaming_parameters()
-        assert getattr(self.model, "streaming_mode", False), \
-            "checkpoint must have streaming_mode=true"
+        if not getattr(self.model, "streaming_mode", False):
+            raise ValueError("Sortformer checkpoint must have streaming_mode=true")
 
         self.aligner = aligner
         self.device = device
@@ -216,7 +216,9 @@ class SortformerStreamingStno:
                              sample_rate: Optional[int] = None) -> np.ndarray:
         """Causally diarize a whole utterance -> (T_diar, n_slots) probabilities."""
         sr = sample_rate or self.aligner.sample_rate
-        assert sr == int(self.model.preprocessor._cfg.sample_rate), sr
+        expected_sr = int(self.model.preprocessor._cfg.sample_rate)
+        if sr != expected_sr:
+            raise ValueError(f"Sortformer expects {expected_sr} Hz audio, got {sr}")
         t0 = time.perf_counter()
         sig = torch.from_numpy(np.ascontiguousarray(audio, dtype=np.float32))
         sig = sig.unsqueeze(0).to(self.device)
@@ -254,19 +256,26 @@ class SortformerStreamingStno:
         self._audio_buf = np.zeros(0, dtype=np.float32)
         self._state = None
         self._total = None
-        self._stt_feat = 0      # mel-frame pointer: start of the next chunk
+        # Mel-frame indices are ABSOLUTE (counted from the start of the session).
+        # `_mel_offset` is how many mel frames have been dropped off the front of
+        # `_audio_buf`, so a buffer position is `absolute - _mel_offset`.
+        self._stt_feat = 0      # absolute mel frame where the next chunk starts
+        self._mel_offset = 0
+        self._audio_seen = 0    # absolute samples ever pushed
         self._emitted = 0       # diar frames already returned to the caller
 
     @torch.inference_mode()
     def push_audio(self, chunk: np.ndarray) -> np.ndarray:
         """Feed a live audio chunk; return newly committed (k, n_slots) probs.
 
-        Mel features are recomputed over the buffered prefix on each push. That
-        is exact for the frames we consume: interior mel frames of a prefix
-        equal those of the full signal, and the last ~2 frames near the STFT
-        reflection pad are never consumed until `flush()`.
+        Mel features are recomputed over the retained buffer on each push. That
+        is exact for the frames we consume: interior mel frames of a segment
+        equal those of the full signal, and frames near either STFT boundary are
+        never consumed — the tail is held back until `flush()`, and the head is
+        protected by `_mel_keep_margin`.
         """
         self._audio_buf = np.concatenate([self._audio_buf, chunk.astype(np.float32)])
+        self._audio_seen += len(chunk)
         return self._advance(final=False)
 
     @torch.inference_mode()
@@ -274,18 +283,30 @@ class SortformerStreamingStno:
         """End of stream: process the tail with right context truncated."""
         return self._advance(final=True)
 
+    @property
+    def _mel_keep_margin(self) -> int:
+        """Mel frames of history to retain beyond the earliest frame still needed.
+
+        A mel frame's STFT window spans about `n_fft` samples around its centre,
+        so the first few frames after a trim would be computed against the new
+        buffer's zero padding rather than against real audio. Keeping this many
+        extra frames means every frame we actually consume is uncontaminated.
+        """
+        return 2 * self.aligner.n_fft // self.aligner.hop_samples + 4
+
     def _advance(self, final: bool) -> np.ndarray:
         m = self.model.sortformer_modules
         sub = self.subsampling
         chunk_mel = m.chunk_len * sub
         rc_mel = m.chunk_right_context * sub
+        left_ctx_mel = m.chunk_left_context * sub
         edge_margin = 0 if final else 4  # mel frames near the STFT pad: not exact yet
 
         t0 = time.perf_counter()
         sig = torch.from_numpy(self._audio_buf).unsqueeze(0).to(self.device)
         sig_len = torch.tensor([sig.shape[1]], device=self.device)
         feats, feat_lens = self.model.process_signal(audio_signal=sig, audio_signal_length=sig_len)
-        feat_len = int(feat_lens[0])
+        feat_len = self._mel_offset + int(feat_lens[0])      # absolute
 
         if self._state is None:
             self._state = m.init_streaming_state(
@@ -299,9 +320,15 @@ class SortformerStreamingStno:
                 break
             if not final and (stt + chunk_mel + rc_mel > feat_len - edge_margin):
                 break  # wait for enough audio to give the chunk its right context
-            left_offset = min(m.chunk_left_context * sub, stt)
+            left_offset = min(left_ctx_mel, stt)
             right_offset = min(rc_mel, feat_len - end)
-            window = feats[:, :, stt - left_offset: end + right_offset]
+            lo = stt - left_offset - self._mel_offset
+            hi = end + right_offset - self._mel_offset
+            if lo < 0:
+                raise RuntimeError(
+                    f"live diarizer buffer trimmed too aggressively: need mel frame "
+                    f"{stt - left_offset} but the buffer starts at {self._mel_offset}")
+            window = feats[:, :, lo:hi]
             window_len = torch.tensor([window.shape[2]], device=self.device)
             self._state, self._total = self.model.forward_streaming_step(
                 processed_signal=window.transpose(1, 2), processed_signal_length=window_len,
@@ -311,12 +338,23 @@ class SortformerStreamingStno:
             self._stt_feat = end
         self.wall_s += time.perf_counter() - t0
 
+        # Release audio no future step can reach. Without this the buffer grows
+        # at 230 MB/hour AND the STFT is recomputed over the whole session on
+        # every push, which makes a live session quadratic in its own length.
+        # .copy() matters: a bare slice is a view and keeps the original
+        # full-length allocation alive, defeating the trim.
+        keep_mel = max(0, self._stt_feat - left_ctx_mel - self._mel_keep_margin)
+        if keep_mel > self._mel_offset:
+            drop = (keep_mel - self._mel_offset) * self.aligner.hop_samples
+            self._audio_buf = self._audio_buf[drop:].copy()
+            self._mel_offset = keep_mel
+
         n_valid = self._total.shape[1]
         if final:
             n_valid = min(n_valid, math.ceil(feat_len / sub))
         new = self._total[0, self._emitted:n_valid].cpu().numpy().astype(np.float32)
         self._emitted = n_valid
-        self.audio_s = len(self._audio_buf) / self.aligner.sample_rate
+        self.audio_s = self._audio_seen / self.aligner.sample_rate
         return new
 
     # ----------------------------------------------------- probabilities -> mask

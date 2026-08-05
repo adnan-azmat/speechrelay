@@ -3,9 +3,8 @@
     python -m dicon_serve --wav meeting.wav --nemo-path se_dicon.nemo --quantize
 
 Prints one transcript per detected speaker plus a speed and memory report. With
-`--enroll name=clean.wav` the matching speaker stream is conditioned on that
-speaker's enrollment audio (target-speaker mode); enrollments are assigned to
-speakers in diarizer slot order.
+`--enroll name=clean.wav` enables target-speaker mode and returns only that
+enrolled speaker.
 """
 from __future__ import annotations
 
@@ -50,8 +49,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "onednn loads 27.5%% faster but runs 4.5%% slower")
     p.add_argument("--sortformer-nemo", help="override the streaming Sortformer checkpoint")
 
-    p.add_argument("--enroll", action="append", default=[], metavar="NAME=WAV",
-                   help="enrollment audio, repeatable; assigned in diarizer slot order")
+    p.add_argument("--enroll", metavar="NAME=WAV",
+                   help="one enrollment recording; returns only that target")
     p.add_argument("--att", default="70,13",
                    help="encoder att_context_size; shortening it costs accuracy AND speed")
     p.add_argument("--threads", type=int, default=16,
@@ -62,25 +61,28 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--quantize-diar", action="store_true",
                    help="also quantize the diarizer: NO speedup, +0.58 pp cpWER. "
                         "Present only to reproduce the measurement")
+    p.add_argument("--diar-mask-mode", choices=("hard", "soft", "sharp"), default="hard",
+                   help="Sortformer confidence passed to ASR: hard=legacy, soft=posterior, "
+                        "sharp=symmetric gamma transform")
+    p.add_argument("--diar-soft-gamma", type=float, default=1.0,
+                   help="gamma for --diar-mask-mode sharp; 0.7 is a historical experiment")
+    p.add_argument("--blank-bias", type=float, default=0.0,
+                   help="subtract from RNNT blank logit; 0.5 is the measured accuracy profile")
     p.add_argument("--min-active-s", type=float, default=1.0,
                    help="minimum diarized speech before a speaker gets an ASR stream")
     p.add_argument("--max-seconds", type=float, default=0.0, help="truncate the input")
-    p.add_argument("--no-batch", action="store_true",
-                   help="one encoder pass per speaker (slower; for A/B only)")
     p.add_argument("--json", dest="json_out", default="", help="write the full result JSON here")
     p.add_argument("--quiet", action="store_true")
     return p
 
 
-def parse_enrollments(specs: list[str]) -> tuple[list[str], list[np.ndarray]]:
-    names, audio = [], []
-    for spec in specs:
-        if "=" not in spec:
-            raise SystemExit(f"--enroll expects NAME=WAV, got {spec!r}")
-        name, path = spec.split("=", 1)
-        names.append(name)
-        audio.append(read_wav(path))
-    return names, audio
+def parse_enrollment(spec: str | None) -> tuple[str | None, np.ndarray | None]:
+    if spec is None:
+        return None, None
+    if "=" not in spec:
+        raise SystemExit(f"--enroll expects NAME=WAV, got {spec!r}")
+    name, path = spec.split("=", 1)
+    return name, read_wav(path)
 
 
 def main(argv=None) -> int:
@@ -91,7 +93,7 @@ def main(argv=None) -> int:
     audio = read_wav(args.wav)
     if args.max_seconds:
         audio = audio[: int(args.max_seconds * 16000)]
-    enroll_names, enroll_audio = parse_enrollments(args.enroll)
+    enroll_name, enroll_audio = parse_enrollment(args.enroll)
 
     cfg = PipelineConfig(
         nemo_path=args.nemo_path,
@@ -102,8 +104,10 @@ def main(argv=None) -> int:
         threads=args.threads,
         quantize_asr=args.quantize,
         quantize_diar=args.quantize_diar,
+        diar_mask_mode=args.diar_mask_mode,
+        diar_soft_gamma=args.diar_soft_gamma,
+        blank_bias=args.blank_bias,
         min_active_s=args.min_active_s,
-        batched=not args.no_batch,
     )
 
     if not args.quiet:
@@ -111,10 +115,11 @@ def main(argv=None) -> int:
         print(f"loading {os.path.basename(source)} on CPU ({args.threads} threads)...",
               file=sys.stderr, flush=True)
     pipeline = Pipeline(cfg)
-    out = pipeline.transcribe(audio, enrollments=enroll_audio or None)
+    out = pipeline.transcribe(
+        audio, enrollments=[enroll_audio] if enroll_audio is not None else None)
 
     for i, speaker in enumerate(out["speakers"]):
-        label = enroll_names[i] if i < len(enroll_names) else f"speaker_{speaker['slot']}"
+        label = enroll_name if enroll_name is not None else f"speaker_{speaker['slot']}"
         print(f"\n[{label}]  ({speaker['speech_s']:.1f}s speech, {speaker['n_words']} words)")
         print(speaker["text"] or "(no speech recognized)")
 

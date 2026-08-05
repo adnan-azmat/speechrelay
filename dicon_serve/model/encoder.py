@@ -45,7 +45,7 @@ class ExplicitConditionedConformerEncoder(ConformerEncoder):
         cache_last_channel_len=None,
         bypass_pre_encode=False,
         stno: Optional[torch.Tensor] = None,
-        enrollment_memories: Optional[torch.Tensor] = None,
+        enrollment_memories: Optional[dict] = None,
         enrollment_mask: Optional[torch.Tensor] = None,
         enrollment_active: Optional[torch.Tensor] = None,
     ):
@@ -75,6 +75,28 @@ class ExplicitConditionedConformerEncoder(ConformerEncoder):
             enrollment_mask=enrollment_mask,
             enrollment_active=enrollment_active,
         )
+
+    def conditioned_stream_step(
+        self, processed_signal, processed_signal_length, cache_last_channel,
+        cache_last_time, cache_last_channel_len, *, keep_all_outputs: bool,
+        stno: torch.Tensor, enrollment_memories: Optional[dict] = None,
+        enrollment_mask: Optional[torch.Tensor] = None,
+        enrollment_active: Optional[torch.Tensor] = None,
+    ):
+        """NeMo's cache-aware step with conditioning kept as real arguments.
+
+        The upstream helper cannot forward extension arguments. Keeping this
+        five-line wrapper here prevents the cross-session scheduler from
+        installing request-specific masks or enrollment on the shared model.
+        """
+        outputs = self(
+            audio_signal=processed_signal, length=processed_signal_length,
+            cache_last_channel=cache_last_channel, cache_last_time=cache_last_time,
+            cache_last_channel_len=cache_last_channel_len, stno=stno,
+            enrollment_memories=enrollment_memories,
+            enrollment_mask=enrollment_mask, enrollment_active=enrollment_active,
+        )
+        return self.streaming_post_process(outputs, keep_all_outputs=keep_all_outputs)
 
     def forward_internal_explicit(
         self,
@@ -115,6 +137,20 @@ class ExplicitConditionedConformerEncoder(ConformerEncoder):
                     length = (length - self.streaming_cfg.drop_extra_pre_encoded).clamp(min=0)
             if self.reduction_position is not None and cache_last_channel is not None:
                 raise ValueError("Caching with reduction feature is not supported yet!")
+
+        # A streaming acoustic window may contain lookahead frames that
+        # streaming_post_process later drops. Conditioning is applied before
+        # that trim, so the caller supplies the full window and we slice it to
+        # the exact post-subsampling width here.
+        if stno is not None:
+            if stno.ndim != 3 or stno.shape[:2] != (audio_signal.shape[0], 4):
+                raise ValueError(
+                    f"explicit STNO must be (batch,4,T), got {tuple(stno.shape)}")
+            if stno.shape[-1] < audio_signal.shape[1]:
+                raise ValueError(
+                    f"explicit STNO has {stno.shape[-1]} frames but the encoder needs "
+                    f"{audio_signal.shape[1]}")
+            stno = stno[..., :audio_signal.shape[1]]
 
         max_audio_length = audio_signal.size(1)
         if cache_last_channel is not None:

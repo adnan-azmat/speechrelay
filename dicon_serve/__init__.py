@@ -10,7 +10,7 @@ Importing this module is cheap; the heavy NeMo/torch imports happen when a
 `Pipeline` is constructed.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 __all__ = ["Pipeline", "PipelineConfig", "__version__"]
 

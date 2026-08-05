@@ -100,6 +100,48 @@ def stno_from_slot_activity(activity: np.ndarray, slot_idx: int, n_samples: int,
         derive_stno_from_activity(target, other), n_samples, aligner, frame_hz)
 
 
+def slot_conditioning_from_probs(slot_probs: np.ndarray, *, mask_mode: str = "hard",
+                                 threshold: float = 0.5,
+                                 soft_gamma: float = 1.0,
+                                 min_on_s: float = 0.0,
+                                 fill_gap_s: float = 0.0,
+                                 frame_hz: float = SORTFORMER_FRAME_HZ) -> np.ndarray:
+    """Convert Sortformer posteriors into per-slot conditioning values.
+
+    ``hard`` preserves the historical thresholded path. ``soft`` retains the
+    calibrated posterior. ``sharp`` applies a symmetric power transform;
+    gamma 1 is exactly ``soft``, gamma > 1 sharpens toward hard decisions, and
+    gamma < 1 flattens confidence toward 0.5.
+    """
+    probs = np.asarray(slot_probs, dtype=np.float32)
+    raw = (probs >= threshold).astype(np.float32)
+    smoothed = raw
+    if min_on_s > 0 or fill_gap_s > 0:
+        smoothed = raw.copy()
+        for k in range(smoothed.shape[1]):
+            smoothed[:, k] = fill_short_negative_gaps(
+                smoothed[:, k], int(round(fill_gap_s * frame_hz)))
+            smoothed[:, k] = remove_short_positive_runs(
+                smoothed[:, k], int(round(min_on_s * frame_hz)))
+    if mask_mode == "hard":
+        return smoothed
+    if mask_mode not in ("soft", "sharp"):
+        raise ValueError(f"unknown Sortformer mask mode {mask_mode!r}")
+    probs = np.clip(probs, 0.0, 1.0)
+    if mask_mode == "sharp":
+        gamma = float(soft_gamma)
+        if not np.isfinite(gamma) or gamma <= 0:
+            raise ValueError(f"soft_gamma must be finite and positive, got {soft_gamma!r}")
+        powered = probs ** gamma
+        probs = powered / (powered + (1.0 - probs) ** gamma + 1e-8)
+    if smoothed is not raw:
+        # Preserve posterior confidence except exactly where smoothing changed
+        # binary run structure.
+        probs = np.where(raw - smoothed > 0, 0.0, probs)
+        probs = np.where(smoothed - raw > 0, np.maximum(probs, threshold), probs)
+    return probs.astype(np.float32)
+
+
 def remove_short_positive_runs(mask: np.ndarray, min_frames: int) -> np.ndarray:
     """Drop activity runs shorter than `min_frames`.
 
@@ -168,7 +210,8 @@ class SortformerStreamingStno:
                  chunk_right_context: int = 4,
                  fifo_len: int = 188, spkcache_len: int = 188,
                  spkcache_update_period: int = 144,
-                 threshold: float = 0.5, min_on_s: float = 0.0, fill_gap_s: float = 0.0):
+                 threshold: float = 0.5, min_on_s: float = 0.0, fill_gap_s: float = 0.0,
+                 mask_mode: str = "hard", soft_gamma: float = 1.0):
         from nemo.collections.asr.models import SortformerEncLabelModel
 
         path = Path(nemo_path) if nemo_path else resolve_sortformer_nemo()
@@ -198,6 +241,12 @@ class SortformerStreamingStno:
         self.threshold = threshold
         self.min_on_s = min_on_s
         self.fill_gap_s = fill_gap_s
+        if mask_mode not in ("hard", "soft", "sharp"):
+            raise ValueError(f"unknown Sortformer mask mode {mask_mode!r}")
+        if not np.isfinite(soft_gamma) or soft_gamma <= 0:
+            raise ValueError("soft_gamma must be finite and positive")
+        self.mask_mode = mask_mode
+        self.soft_gamma = float(soft_gamma)
         self.wall_s = 0.0
         self.audio_s = 0.0
         self.reset_stream()
@@ -377,5 +426,9 @@ class SortformerStreamingStno:
 
     def stno_for_slot(self, slot_probs: np.ndarray, slot_idx: int, n_samples: int) -> np.ndarray:
         """Per-target STNO (4, T_enc) for one Sortformer slot."""
+        conditioning = slot_conditioning_from_probs(
+            slot_probs, mask_mode=self.mask_mode, threshold=self.threshold,
+            soft_gamma=self.soft_gamma, min_on_s=self.min_on_s,
+            fill_gap_s=self.fill_gap_s)
         return stno_from_slot_activity(
-            self.slot_activity(slot_probs), slot_idx, n_samples, self.aligner)
+            conditioning, slot_idx, n_samples, self.aligner)

@@ -13,6 +13,7 @@ from dicon_serve.streaming.diarizer import (
     fill_short_negative_gaps,
     remove_short_positive_runs,
     resample_stno_to_encoder,
+    slot_conditioning_from_probs,
     stno_from_slot_activity,
 )
 
@@ -95,6 +96,36 @@ def test_slot_mask_treats_every_other_slot_as_other():
     assert stno[3, -3] == pytest.approx(1.0)
 
 
+def test_sortformer_conditioning_modes_preserve_confidence_as_documented():
+    probs = np.array([[0.1, 0.5, 0.9]], dtype=np.float32)
+    np.testing.assert_array_equal(
+        slot_conditioning_from_probs(probs, mask_mode="hard"), [[0, 1, 1]])
+    np.testing.assert_allclose(
+        slot_conditioning_from_probs(probs, mask_mode="soft"), probs)
+    flat = slot_conditioning_from_probs(probs, mask_mode="sharp", soft_gamma=0.7)
+    assert probs[0, 0] < flat[0, 0] < 0.5
+    assert flat[0, 1] == pytest.approx(0.5)
+    assert 0.5 < flat[0, 2] < probs[0, 2]
+    np.testing.assert_allclose(
+        slot_conditioning_from_probs(probs, mask_mode="sharp", soft_gamma=1.0),
+        probs, atol=2e-8)
+
+
+def test_soft_slot_mask_is_still_a_simplex():
+    a = make_aligner()
+    probs = np.array([[0.2, 0.7], [0.8, 0.4], [0.6, 0.9]], dtype=np.float32)
+    conditioning = slot_conditioning_from_probs(probs, mask_mode="soft")
+    stno = stno_from_slot_activity(conditioning, 0, 3 * 1280, a)
+    np.testing.assert_allclose(stno.sum(axis=0), 1.0, atol=1e-6)
+
+
+def test_soft_conditioning_keeps_confidence_except_where_smoothing_changes_a_run():
+    probs = np.array([[0.2], [0.8], [0.2], [0.8], [0.8], [0.2]], dtype=np.float32)
+    got = slot_conditioning_from_probs(
+        probs, mask_mode="soft", min_on_s=2.0, frame_hz=1.0)
+    np.testing.assert_allclose(got[:, 0], [0.2, 0.0, 0.2, 0.8, 0.8, 0.2])
+
+
 # ------------------------------------------------------------------- smoothing
 
 def test_remove_short_runs_is_not_a_no_op():
@@ -167,16 +198,55 @@ def test_config_rejects_double_quantization_and_gpu():
         PipelineConfig(prequant_artifact="b/", quantize_asr=True)
     with pytest.raises(ValueError, match="CPU serving build"):
         PipelineConfig(nemo_path="a.nemo", device="cuda")
+    with pytest.raises(ValueError, match="diar_mask_mode"):
+        PipelineConfig(nemo_path="a.nemo", diar_mask_mode="adaptive")
+    with pytest.raises(ValueError, match="diar_soft_gamma"):
+        PipelineConfig(nemo_path="a.nemo", diar_soft_gamma=0)
+
+
+def test_blank_bias_only_shifts_the_blank_logit():
+    import types
+    import torch
+    from torch import nn
+
+    from dicon_serve.model.decode_bias import apply_blank_bias, remove_blank_bias
+
+    output = nn.Linear(2, 4)
+    with torch.no_grad():
+        output.weight.zero_()
+        output.bias.copy_(torch.tensor([1.0, 2.0, 3.0, 4.0]))
+    joint = types.SimpleNamespace(
+        num_classes_with_blank=4, num_extra_outputs=0,
+        joint_net=nn.Sequential(nn.Tanh(), output))
+    model = types.SimpleNamespace(joint=joint)
+    x = torch.zeros((1, 2))
+    assert apply_blank_bias(model, 0.5) == 3
+    torch.testing.assert_close(model.joint.joint_net(x),
+                               torch.tensor([[1.0, 2.0, 3.0, 3.5]]))
+    apply_blank_bias(model, 0.25)
+    torch.testing.assert_close(model.joint.joint_net(x),
+                               torch.tensor([[1.0, 2.0, 3.0, 3.75]]))
+    remove_blank_bias(model)
+    torch.testing.assert_close(model.joint.joint_net(x),
+                               torch.tensor([[1.0, 2.0, 3.0, 4.0]]))
 
 
 def test_defaults_are_the_measured_deployment_config():
     """The defaults ARE the recommendation. Changing one should be deliberate."""
     from dicon_serve.pipeline import PipelineConfig
+    from dicon_serve.service.config import ServiceConfig
 
     cfg = PipelineConfig(nemo_path="a.nemo")
     assert cfg.att_context == [70, 13]          # 1.12 s ASR lookahead
     assert (cfg.diar_chunk_len, cfg.diar_right_context) == (12, 4)   # 1.28 s
     assert cfg.diar_fifo_len == 188             # NVIDIA's; 40 costs +11.1 pp DER
     assert cfg.quantize_diar is False           # int8 diarizer: no speed, -accuracy
+    assert cfg.diar_mask_mode == "hard"         # best general/meeting 12:4 default
+    assert cfg.diar_soft_gamma == 1.0
+    assert cfg.blank_bias == 0.0
     assert cfg.batched is True
     assert cfg.fuse_fddt_layers is True
+    service = ServiceConfig()
+    assert service.max_sessions == 4
+    assert service.max_enrolled_asr_rows == 1
+    assert service.max_sessions_with_enrollment == 1

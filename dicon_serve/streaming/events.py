@@ -64,3 +64,16 @@ class WordAssembler:
     @property
     def open_pieces(self) -> List[str]:
         return list(self._pieces)
+
+    def fork_pending(self) -> "WordAssembler":
+        """Copy only revisable state for transactional batch decoding."""
+        fork = WordAssembler(self.frame_seconds)
+        fork._pieces = list(self._pieces)
+        fork._frames = list(self._frames)
+        return fork
+
+    def commit_pending(self, fork: "WordAssembler") -> None:
+        """Commit words and open pieces produced by a successful staged decode."""
+        self.words.extend(fork.words)
+        self._pieces = list(fork._pieces)
+        self._frames = list(fork._frames)

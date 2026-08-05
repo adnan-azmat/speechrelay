@@ -1,0 +1,28 @@
+"""Errors safe to expose through the public protocol."""
+
+
+class ServiceError(Exception):
+    code = "internal"
+    retryable = False
+
+
+class NotReady(ServiceError):
+    code = "not_ready"
+    retryable = True
+
+
+class Overloaded(ServiceError):
+    code = "overload"
+    retryable = True
+
+
+class InvalidRequest(ServiceError):
+    code = "validation"
+
+
+class Unauthorized(ServiceError):
+    code = "unauthorized"
+
+
+class SessionNotFound(ServiceError):
+    code = "not_found"

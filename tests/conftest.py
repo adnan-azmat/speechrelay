@@ -57,7 +57,7 @@ def audio():
 
 
 def pytest_collection_modifyitems(config, items):
-    if os.environ.get("DICON_RUN_SLOW"):
+    if os.environ.get("DICON_RUN_SLOW") == "1":
         return
     skip = pytest.mark.skip(reason="needs the real checkpoint: set DICON_RUN_SLOW=1")
     for item in items:

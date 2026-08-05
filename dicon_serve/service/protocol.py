@@ -1,0 +1,193 @@
+"""Versioned public protocol models.
+
+Binary WebSocket messages are little-endian signed 16-bit mono PCM chunks.
+JSON messages use the tagged models below. Server events carry a monotonically
+increasing ``seq`` within a session; reconnecting never resumes mutable model
+state and therefore requires a new session.
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+from typing import Annotated, Literal, Union
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+PROTOCOL_VERSION = "1.0"
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Mode(str, Enum):
+    MT = "mt_asr"
+    TS = "ts_asr"
+
+
+ExpectedSpeakerCount = Literal["auto", 1, 2, 3, 4]
+LifecycleState = Literal[
+    "created", "enrolling", "ready", "streaming", "flushing",
+    "completed", "cancelled", "failed",
+]
+
+
+class AudioFormat(StrictModel):
+    encoding: Literal["pcm_s16le"] = "pcm_s16le"
+    sample_rate: Literal[16000] = 16000
+    channels: Literal[1] = 1
+
+
+class SessionCreate(StrictModel):
+    protocol_version: Literal["1.0"] = PROTOCOL_VERSION
+    mode: Mode
+    audio_format: AudioFormat = Field(default_factory=AudioFormat)
+    expected_num_speakers: ExpectedSpeakerCount = "auto"
+    client_request_id: str | None = Field(
+        default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
+
+
+class WebSocketSessionCreate(SessionCreate):
+    type: Literal["session.create"] = "session.create"
+
+
+class SessionAccepted(StrictModel):
+    session_id: str
+    request_id: str
+    protocol_version: str = PROTOCOL_VERSION
+    state: LifecycleState
+    websocket_url: str
+    enrollment_required: bool
+
+
+class WebSocketSessionAccepted(SessionAccepted):
+    type: Literal["session.accepted"] = "session.accepted"
+
+
+class HandshakeError(StrictModel):
+    type: Literal["error"] = "error"
+    protocol_version: str = PROTOCOL_VERSION
+    code: Literal["validation", "overload", "not_ready", "internal"]
+    message: str
+    retryable: bool = False
+
+
+class EnrollmentSubmit(StrictModel):
+    type: Literal["enrollment.submit"] = "enrollment.submit"
+    audio_b64: str = Field(min_length=1)
+    audio_format: AudioFormat = Field(default_factory=AudioFormat)
+
+
+class StreamStart(StrictModel):
+    type: Literal["stream.start"] = "stream.start"
+
+
+class AudioChunk(StrictModel):
+    type: Literal["audio.chunk"] = "audio.chunk"
+    audio_b64: str = Field(min_length=1)
+
+
+class StreamEnd(StrictModel):
+    type: Literal["stream.end"] = "stream.end"
+
+
+class Cancel(StrictModel):
+    type: Literal["session.cancel"] = "session.cancel"
+    reason: str | None = Field(default=None, max_length=256)
+
+
+class Ping(StrictModel):
+    type: Literal["ping"] = "ping"
+
+
+ClientMessage = Annotated[
+    Union[EnrollmentSubmit, StreamStart, AudioChunk, StreamEnd, Cancel, Ping],
+    Field(discriminator="type"),
+]
+
+
+class EventBase(StrictModel):
+    type: str
+    session_id: str
+    request_id: str
+    seq: int = Field(ge=0)
+
+
+class StateEvent(EventBase):
+    type: Literal["session.state"] = "session.state"
+    state: LifecycleState
+
+
+class PartialTranscript(EventBase):
+    type: Literal["transcript.partial"] = "transcript.partial"
+    speaker: str
+    text: str
+    revision: int = Field(ge=0)
+    stable_prefix_words: int = Field(ge=0)
+    audio_end_s: float = Field(ge=0)
+
+
+class FinalTranscript(EventBase):
+    type: Literal["transcript.final"] = "transcript.final"
+    speaker: str
+    text: str
+    start_s: float = Field(ge=0)
+    end_s: float = Field(ge=0)
+    target_confidence: float | None = Field(default=None, ge=-1, le=1)
+
+
+class SpeakerUpdate(EventBase):
+    type: Literal["speaker.update"] = "speaker.update"
+    slot: int | None = Field(default=None, ge=0, le=3)
+    speaker: str
+    status: Literal["candidate", "admitted", "suppressed", "target_locked",
+                    "target_not_found"]
+    confidence: float | None = Field(default=None, ge=-1, le=1)
+
+
+class Completed(EventBase):
+    type: Literal["session.completed"] = "session.completed"
+    audio_seconds: float = Field(ge=0)
+    reason: Literal["end_of_stream", "cancelled", "timeout", "failed"]
+
+
+class ErrorEvent(EventBase):
+    type: Literal["error"] = "error"
+    code: Literal["validation", "overload", "not_ready", "not_found", "internal"]
+    message: str
+    retryable: bool = False
+
+
+class Pong(EventBase):
+    type: Literal["pong"] = "pong"
+
+
+ServerEvent = Union[
+    StateEvent,
+    PartialTranscript,
+    FinalTranscript,
+    SpeakerUpdate,
+    Completed,
+    ErrorEvent,
+    Pong,
+]
+
+
+class MetadataResponse(StrictModel):
+    service: str
+    service_version: str
+    protocol_version: str
+    ready: bool
+    draining: bool
+    model: dict
+    limits: dict
+
+
+class HealthResponse(StrictModel):
+    status: Literal["ok"] = "ok"
+
+
+class ReadyResponse(StrictModel):
+    ready: bool
+    reason: str | None = None

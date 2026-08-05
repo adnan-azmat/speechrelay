@@ -21,9 +21,10 @@ timestamp-level equality. Batching also uses less memory: one cache set, not N.
 
 Two classes here:
 
-    BatchedDiCoNStreamer   N speakers, whole-utterance protocol. The workhorse.
-    LiveDiCoNStreamer      one speaker, incremental push()/finish(). Use when
-                           audio arrives from a socket rather than a file.
+    BatchedDiCoNStreamer   N speakers, whole-utterance evaluation primitive.
+    LiveDiCoNStreamer      one-speaker reference primitive retained for bounded-
+                           buffer/equivalence tests. The network service uses
+                           service.RealStreamingEngine instead.
 
 Timestamp globalization
 -----------------------
@@ -307,7 +308,7 @@ class BatchedDiCoNStreamer:
 
 
 class LiveDiCoNStreamer(BatchedDiCoNStreamer):
-    """Incremental single-speaker streaming for genuinely live audio.
+    """Reference single-speaker streamer for tests, not the socket service.
 
         st = LiveDiCoNStreamer(model, att_context_size=[70, 13])
         st.set_enrollments([enroll_wav])

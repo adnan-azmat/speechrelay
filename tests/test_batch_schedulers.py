@@ -1,0 +1,248 @@
+"""State pack/split and join/leave tests with tiny model fakes."""
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import torch
+
+from dicon_serve.streaming.asr_batch import AsrBatchScheduler, AsrWork, RowRef
+from dicon_serve.streaming.diarizer_batch import SortformerBatchScheduler
+
+
+class _FakeSortformerModules:
+    chunk_len = 12
+
+    @staticmethod
+    def init_streaming_state(batch_size, async_streaming, device):
+        fields = {
+            name: torch.zeros(batch_size, 1)
+            for name in ("spkcache", "spkcache_lengths", "spkcache_preds", "fifo",
+                         "fifo_lengths", "mean_sil_emb", "n_sil_frames")
+        }
+        return SimpleNamespace(**fields, fifo_preds=None, spk_perm=None)
+
+
+class _FakeSortformerModel:
+    def __init__(self):
+        self.sortformer_modules = _FakeSortformerModules()
+        self.fail = False
+
+    def forward_streaming_step(self, processed_signal, processed_signal_length,
+                               streaming_state, total_preds, left_offset, right_offset):
+        if self.fail:
+            raise RuntimeError("injected")
+        for name in SortformerBatchScheduler._STATE_FIELDS:
+            setattr(streaming_state, name, getattr(streaming_state, name) + 1)
+        streaming_state.fifo_preds = torch.ones(processed_signal.shape[0], 2)
+        frames = max(1, processed_signal.shape[1] // 8)
+        preds = torch.arange(processed_signal.shape[0], dtype=torch.float32).view(-1, 1, 1)
+        return streaming_state, preds.expand(-1, frames, 4).clone()
+
+
+def _fake_diarizer():
+    return SimpleNamespace(model=_FakeSortformerModel(), device="cpu", n_slots=4,
+                           subsampling=8)
+
+
+def test_sortformer_new_session_can_join_after_fifo_scratch_exists():
+    diarizer = _fake_diarizer()
+    scheduler = SortformerBatchScheduler(diarizer)
+    scheduler.add_session("old")
+    scheduler.submit_features("old", torch.zeros(16, 3), 16, 2,
+                              left_offset=0, right_offset=0)
+    assert set(scheduler.tick()) == {"old"}
+    assert scheduler._states["old"].fifo_preds is None
+    scheduler.add_session("new")
+    for sid in ("old", "new"):
+        scheduler.submit_features(sid, torch.zeros(16, 3), 16, 2,
+                                  left_offset=0, right_offset=0)
+    assert set(scheduler.tick()) == {"old", "new"}
+
+
+def test_sortformer_failure_does_not_pop_ready_work_or_commit_state():
+    diarizer = _fake_diarizer()
+    scheduler = SortformerBatchScheduler(diarizer)
+    scheduler.add_session("s")
+    scheduler.submit_features("s", torch.zeros(16, 3), 16, 2,
+                              left_offset=0, right_offset=0)
+    before = scheduler._states["s"].fifo.clone()
+    diarizer.model.fail = True
+    with pytest.raises(RuntimeError, match="injected"):
+        scheduler.tick()
+    assert scheduler.ready_sessions == ("s",)
+    torch.testing.assert_close(scheduler._states["s"].fifo, before)
+
+
+def test_sortformer_over_capacity_drains_each_queued_window_once():
+    scheduler = SortformerBatchScheduler(_fake_diarizer(), max_batch_sessions=2)
+    for sid in ("a", "b", "c"):
+        scheduler.add_session(sid)
+        scheduler.submit_features(sid, torch.zeros(16, 3), 16, 2,
+                                  left_offset=0, right_offset=0)
+    first = scheduler.tick()
+    second = scheduler.tick()
+    assert len(first) == 2 and len(second) == 1
+    assert set(first) | set(second) == {"a", "b", "c"}
+    assert not scheduler.ready_sessions
+    assert scheduler.step_times.maxlen == 4096
+    assert scheduler.wall_s > 0 and scheduler.worst_step_s > 0
+    scheduler.reset_timing()
+    assert not scheduler.step_times and scheduler.wall_s == 0
+
+
+def test_sortformer_fairness_skips_idle_without_starving_ready_sessions():
+    scheduler = SortformerBatchScheduler(_fake_diarizer(), max_batch_sessions=1)
+    for sid in ("idle", "b", "c"):
+        scheduler.add_session(sid)
+    for sid in ("b", "c"):
+        scheduler.submit_features(sid, torch.zeros(16, 3), 16, 2,
+                                  left_offset=0, right_offset=0)
+    assert list(scheduler.tick()) == ["b"]
+    assert list(scheduler.tick()) == ["c"]
+
+
+class _FakeEncoder:
+    streaming_cfg = SimpleNamespace()
+
+    def set_default_att_context_size(self, _value):
+        pass
+
+    def setup_streaming_params(self):
+        pass
+
+    def get_initial_cache_state(self, batch_size=1):
+        return (torch.zeros(2, batch_size, 2, 3),
+                torch.zeros(2, batch_size, 3, 1), torch.zeros(batch_size, dtype=torch.long))
+
+    def conditioned_stream_step(self, mel, mel_lens, cache_ch, cache_t, cache_len,
+                                *, keep_all_outputs, stno, **_kwargs):
+        batch = mel.shape[0]
+        lengths = torch.where(mel_lens >= mel.shape[-1], 2, 1)
+        encoded = torch.zeros(batch, 3, 2)
+        return encoded, lengths, cache_ch + 1, cache_t + 1, cache_len + lengths
+
+
+class _FakeHypothesis:
+    def __init__(self, tokens=None, timestamps=None):
+        self.y_sequence = list(tokens or [])
+        self.timestamp = list(timestamps or [])
+
+
+class _FakeDecoding:
+    def __init__(self):
+        self.calls = 0
+        self.fail_on_call = None
+
+    def rnnt_decoder_predictions_tensor(self, encoder_output, encoded_lengths,
+                                        return_hypotheses, partial_hypotheses):
+        self.calls += 1
+        if self.calls == self.fail_on_call:
+            raise RuntimeError("decoder injected failure")
+        previous = None if partial_hypotheses is None else partial_hypotheses[0]
+        tokens = [] if previous is None else list(previous.y_sequence)
+        timestamps = [] if previous is None else list(previous.timestamp)
+        tokens.append(1)
+        timestamps.append(0)
+        return [_FakeHypothesis(tokens, timestamps)]
+
+
+class _FakeAsrModel:
+    def __init__(self):
+        self.encoder = _FakeEncoder()
+        self.decoding = _FakeDecoding()
+        self.tokenizer = SimpleNamespace(ids_to_tokens=lambda ids: ["▁word" for _ in ids])
+        self.cfg = SimpleNamespace(decoding=SimpleNamespace(strategy="greedy_batch"))
+        self.aligner = SimpleNamespace(frame_seconds=.08)
+        self._stno = self._stno_buffer = self._enroll_memories = None
+        self._dicon_streaming_att = [70, 13]
+
+    def to(self, _device):
+        return self
+
+    def eval(self):
+        return self
+
+
+def _asr_work(row, mel_length=8, final=False):
+    return AsrWork(row=row, mel=torch.zeros(3, 8), mel_length=mel_length,
+                   stno=torch.tensor([[1.0], [0], [0], [0]]).expand(4, 2).clone(),
+                   audio_time=1.0 if not final else 2.0, final=final)
+
+
+def test_asr_rows_from_sessions_batch_with_exact_per_row_timestamps():
+    model = _FakeAsrModel()
+    scheduler = AsrBatchScheduler(model)
+    a, b = RowRef("a", 1, 0), RowRef("b", 1, 2)
+    scheduler.add_row(a)
+    scheduler.add_row(b)
+    scheduler.submit(_asr_work(a, mel_length=8))
+    scheduler.submit(_asr_work(b, mel_length=7))
+    assert {event.row for event in scheduler.tick()} == {a, b}
+    assert scheduler.step_times[-1][0] == 2
+    scheduler.submit(_asr_work(a, mel_length=8, final=True))
+    scheduler.submit(_asr_work(b, mel_length=7, final=True))
+    final = {event.row: event for event in scheduler.tick()}
+    assert final[a].words[-1].start == pytest.approx(.16)
+    assert final[b].words[-1].start == pytest.approx(.08)
+    assert not scheduler.ready_rows
+    assert scheduler.step_times.maxlen == scheduler.decoder_step_times.maxlen == 4096
+    assert scheduler.encoder_wall_s > 0 and scheduler.decoder_wall_s > 0
+    scheduler.reset_timing()
+    assert not scheduler.step_times and scheduler.encoder_wall_s == 0
+
+
+def test_asr_cancelled_row_leaves_neighbor_state_and_queue_intact():
+    scheduler = AsrBatchScheduler(_FakeAsrModel())
+    a, b = RowRef("a", 1, 0), RowRef("b", 1, 0)
+    scheduler.add_row(a)
+    scheduler.add_row(b)
+    scheduler.submit(_asr_work(a))
+    scheduler.submit(_asr_work(b))
+    scheduler.remove_session("a")
+    emitted = scheduler.tick()
+    assert [event.row for event in emitted] == [b]
+
+
+def test_asr_row_can_flush_after_audio_was_consumed_before_end_signal():
+    scheduler = AsrBatchScheduler(_FakeAsrModel())
+    row = RowRef("s", 1, 0)
+    scheduler.add_row(row)
+    scheduler.submit(_asr_work(row))
+    partial = scheduler.tick()[0]
+    assert not partial.final
+
+    final = scheduler.finalize_without_audio(row, 1.0)
+    assert final.final
+    assert [word.word for word in final.words] == ["word"]
+    assert row not in scheduler._rows
+
+
+def test_asr_decoder_failure_commits_no_rows_and_retry_is_clean():
+    model = _FakeAsrModel()
+    scheduler = AsrBatchScheduler(model)
+    a, b = RowRef("a", 1, 0), RowRef("b", 1, 0)
+    for row in (a, b):
+        scheduler.add_row(row)
+        scheduler.submit(_asr_work(row))
+    model.decoding.fail_on_call = 2
+    with pytest.raises(RuntimeError, match="injected"):
+        scheduler.tick()
+    assert scheduler.ready_rows == (a, b)
+    assert all(state.hypothesis is None and not state.assembler.words
+               and state.emitted_frames == 0 for state in scheduler._rows.values())
+    model.decoding.fail_on_call = None
+    model.decoding.calls = 0
+    assert {event.row for event in scheduler.tick()} == {a, b}
+    assert all(state.emitted_frames == 2 for state in scheduler._rows.values())
+
+
+def test_asr_fairness_skips_idle_without_starving_ready_rows():
+    scheduler = AsrBatchScheduler(_FakeAsrModel(), max_batch_rows=1)
+    idle, b, c = (RowRef(name, 1, 0) for name in ("idle", "b", "c"))
+    for row in (idle, b, c):
+        scheduler.add_row(row)
+    scheduler.submit(_asr_work(b))
+    scheduler.submit(_asr_work(c))
+    assert [event.row for event in scheduler.tick()] == [b]
+    assert [event.row for event in scheduler.tick()] == [c]

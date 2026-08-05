@@ -7,11 +7,21 @@ no real-artifact integration test; that remains a deployment verification gap.
 from __future__ import annotations
 
 import copy
+import json
+from pathlib import Path
 
+import pytest
 import torch
 import torch.nn as nn
 
-from dicon_serve.prequant import _load_packed_linears, _replace_meta_linears
+from dicon_serve.prequant import (
+    _artifact_file,
+    _load_packed_linears,
+    _replace_meta_linears,
+    _sha256,
+    build_prequant_artifact,
+    load_prequant_artifact,
+)
 
 
 class _Nested(nn.Module):
@@ -82,3 +92,53 @@ def test_meta_patch_does_not_affect_unrelated_threads():
         thread.start()
         thread.join()
     assert result["is_meta"] is False
+
+
+def test_artifact_integrity_helpers_hash_and_reject_root_escape(tmp_path: Path):
+    state = tmp_path / "state.pt"
+    state.write_bytes(b"packed weights")
+    assert _artifact_file(tmp_path, "state.pt") == state
+    assert _sha256(state) == "cab41d663f29be383944be9f1414be97c639d935044aa154b5fb361fab880e8d"
+    outside = tmp_path.parent / "outside.pt"
+    outside.write_bytes(b"not an artifact")
+    try:
+        with pytest.raises(RuntimeError, match="outside"):
+            _artifact_file(tmp_path, "../outside.pt")
+    finally:
+        outside.unlink()
+
+
+def test_artifact_build_rejects_a_nonempty_destination(tmp_path: Path):
+    (tmp_path / "stale").write_text("old")
+    with pytest.raises(FileExistsError, match="must be empty"):
+        build_prequant_artifact("unused.nemo", str(tmp_path))
+
+
+def test_production_loader_rejects_a_legacy_manifest_without_hashes(tmp_path: Path):
+    state = tmp_path / "model_int8.pt"
+    state.write_bytes(b"state")
+    (tmp_path / "manifest.json").write_text(json.dumps({
+        "format_version": 1,
+        "torch_version": torch.__version__,
+        "state_file": state.name,
+        "state_bytes": state.stat().st_size,
+    }))
+    with pytest.raises(RuntimeError, match="hash-complete"):
+        load_prequant_artifact(str(tmp_path), require_hashes=True)
+
+
+def test_production_loader_rejects_a_partial_hash_manifest(tmp_path: Path):
+    state = tmp_path / "model_int8.pt"
+    state.write_bytes(b"state")
+    (tmp_path / "model_config.yaml").write_text("tokenizer: {}\n")
+    (tmp_path / "manifest.json").write_text(json.dumps({
+        "format_version": 1,
+        "torch_version": torch.__version__,
+        "state_file": state.name,
+        "state_bytes": state.stat().st_size,
+        "files": {
+            state.name: {"bytes": state.stat().st_size, "sha256": _sha256(state)},
+        },
+    }))
+    with pytest.raises(RuntimeError, match="complete file set"):
+        load_prequant_artifact(str(tmp_path), require_hashes=True)

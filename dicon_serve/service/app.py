@@ -1,0 +1,411 @@
+"""FastAPI transport; model and session state remain behind ``Scheduler``."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import logging
+import secrets
+from contextlib import asynccontextmanager
+from typing import Callable
+
+import numpy as np
+from fastapi import FastAPI, Header, Query, Request, Response, WebSocket
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import TypeAdapter, ValidationError
+from starlette.websockets import WebSocketDisconnect
+
+from dicon_serve import __version__
+from dicon_serve.service.config import ServiceConfig
+from dicon_serve.service.engine import InferenceEngine
+from dicon_serve.service.errors import (
+    InvalidRequest,
+    NotReady,
+    Overloaded,
+    ServiceError,
+    Unauthorized,
+)
+from dicon_serve.service.protocol import (
+    AudioChunk,
+    Cancel,
+    ClientMessage,
+    EnrollmentSubmit,
+    HandshakeError,
+    HealthResponse,
+    MetadataResponse,
+    Mode,
+    Ping,
+    ReadyResponse,
+    SessionCreate,
+    StreamEnd,
+    StreamStart,
+    WebSocketSessionAccepted,
+    WebSocketSessionCreate,
+)
+from dicon_serve.service.scheduler import Scheduler, decode_audio_b64
+
+
+_CLIENT_MESSAGE = TypeAdapter(ClientMessage)
+_WS_CREATE = TypeAdapter(WebSocketSessionCreate)
+
+
+def create_app(engine_factory: Callable[[], InferenceEngine],
+               config: ServiceConfig | None = None) -> FastAPI:
+    cfg = config or ServiceConfig()
+    scheduler = Scheduler(engine_factory, cfg)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        await scheduler.start()
+        try:
+            yield
+        finally:
+            await scheduler.begin_drain()
+            await scheduler.shutdown()
+
+    app = FastAPI(title="dicon-serve", version=__version__, lifespan=lifespan)
+    app.state.scheduler = scheduler
+
+    @app.exception_handler(ServiceError)
+    async def service_error(_request: Request, exc: ServiceError) -> JSONResponse:
+        status = (503 if isinstance(exc, (Overloaded, NotReady)) else
+                  401 if isinstance(exc, Unauthorized) else 400)
+        return JSONResponse(status_code=status, content={
+            "error": {"code": exc.code, "message": str(exc), "retryable": exc.retryable}
+        })
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        details = [{key: item[key] for key in ("type", "loc", "msg") if key in item}
+                   for item in exc.errors()]
+        return JSONResponse(status_code=422, content={
+            "error": {"code": "validation", "message": "request validation failed",
+                      "retryable": False, "details": details}
+        })
+
+    @app.get("/health", response_model=HealthResponse)
+    async def health() -> HealthResponse:
+        return HealthResponse()
+
+    @app.get("/ready", response_model=ReadyResponse)
+    async def ready(response: Response) -> ReadyResponse:
+        if scheduler.ready:
+            return ReadyResponse(ready=True)
+        response.status_code = 503
+        return ReadyResponse(ready=False, reason=(scheduler.failed_reason or "draining_or_loading"))
+
+    @app.get("/v1/metadata", response_model=MetadataResponse)
+    async def metadata(authorization: str | None = Header(default=None)) -> MetadataResponse:
+        _authorize(cfg, authorization)
+        return MetadataResponse(
+            service="dicon-serve", service_version=__version__,
+            protocol_version=cfg.protocol_version, ready=scheduler.ready,
+            draining=scheduler.draining, model=scheduler.metadata,
+            limits={
+                "max_sessions": cfg.max_sessions,
+                "max_sortformer_sessions": cfg.max_sortformer_sessions,
+                "max_asr_rows": cfg.max_asr_rows,
+                "max_asr_batch_rows": cfg.max_asr_batch_rows,
+                "max_enrolled_asr_rows": cfg.max_enrolled_asr_rows,
+                "max_sessions_with_enrollment": cfg.max_sessions_with_enrollment,
+                "max_audio_seconds": cfg.max_audio_seconds,
+                "max_enrollment_seconds": cfg.max_enrollment_seconds,
+                "expected_num_speakers": ["auto", 1, 2, 3, 4],
+            },
+        )
+
+    @app.get("/metrics")
+    async def metrics(authorization: str | None = Header(default=None)) -> Response:
+        _authorize(cfg, authorization)
+        return Response(scheduler.metrics.render(), media_type="text/plain; version=0.0.4")
+
+    @app.post("/v1/admin/drain")
+    async def drain(request: Request,
+                    authorization: str | None = Header(default=None)) -> dict:
+        """Stop admission, then wait a bounded time for active streams."""
+        peer = request.client.host if request.client is not None else ""
+        if peer not in {"127.0.0.1", "::1"}:
+            if cfg.auth_header is None:
+                raise Unauthorized("remote drain is disabled")
+            _authorize(cfg, authorization)
+        await scheduler.begin_drain()
+        deadline = asyncio.get_running_loop().time() + cfg.drain_timeout_seconds
+        stats = await scheduler.stats()
+        while stats["active_sessions"] and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(.05)
+            stats = await scheduler.stats()
+        if stats["active_sessions"]:
+            await scheduler.cancel_all("shutdown")
+            stats = await scheduler.stats()
+        return {"draining": True, "active_sessions": stats["active_sessions"]}
+
+    @app.post("/v1/sessions")
+    async def create_session(request: SessionCreate,
+                             authorization: str | None = Header(default=None)):
+        _authorize(cfg, authorization)
+        if not scheduler.ready:
+            raise NotReady("worker is not ready")
+        return await scheduler.create(request)
+
+    @app.websocket("/v1/sessions/{session_id}/stream")
+    async def stream(websocket: WebSocket, session_id: str) -> None:
+        try:
+            _authorize(cfg, websocket.headers.get("authorization"))
+        except ServiceError:
+            await websocket.close(code=4401, reason="unauthorized")
+            return
+        if not scheduler.claim(session_id):
+            await websocket.close(code=4409, reason="unknown or already connected session")
+            return
+        await _serve_claimed_websocket(websocket, scheduler, session_id, cfg)
+
+    @app.websocket("/v1/stream")
+    async def create_and_stream(websocket: WebSocket) -> None:
+        """Create and stream on one connection; horizontal affinity is unnecessary."""
+        try:
+            _authorize(cfg, websocket.headers.get("authorization"))
+        except ServiceError:
+            await websocket.close(code=4401, reason="unauthorized")
+            return
+        await websocket.accept(subprotocol="dicon.v1")
+        session_id = None
+        try:
+            raw = await asyncio.wait_for(
+                websocket.receive_text(), timeout=cfg.idle_timeout_seconds)
+            requested = _WS_CREATE.validate_json(raw)
+            accepted = await scheduler.create(SessionCreate.model_validate(
+                requested.model_dump(exclude={"type"})))
+            session_id = accepted.session_id
+            if not scheduler.claim(session_id):
+                raise RuntimeError("new session transport claim failed")
+            await websocket.send_json(WebSocketSessionAccepted(
+                **accepted.model_dump()).model_dump(mode="json"))
+            await _serve_claimed_websocket(
+                websocket, scheduler, session_id, cfg, already_accepted=True)
+        except (ServiceError, ValidationError, json.JSONDecodeError,
+                asyncio.TimeoutError) as exc:
+            code = exc.code if isinstance(exc, ServiceError) else "validation"
+            retryable = exc.retryable if isinstance(exc, ServiceError) else False
+            try:
+                await websocket.send_json(HandshakeError(
+                    code=code, message="session creation failed",
+                    retryable=retryable).model_dump(mode="json"))
+                await websocket.close(code=1013 if retryable else 4400)
+            except RuntimeError:
+                pass
+        except Exception as exc:
+            logging.getLogger("dicon_serve.transport").exception(
+                "websocket.create_failed", extra={"fields": {
+                    "exception_type": type(exc).__name__}})
+            if session_id is not None:
+                await _cancel_quietly(scheduler, session_id, "websocket disconnect")
+            try:
+                await websocket.close(code=1011, reason="internal service failure")
+            except RuntimeError:
+                pass
+        finally:
+            if session_id is not None:
+                scheduler.release(session_id)
+
+    @app.post("/v1/transcriptions")
+    async def transcribe_file(
+        request: Request,
+        mode: Mode = Query(default=Mode.MT),
+        expected_num_speakers: str = Query(default="auto"),
+        authorization: str | None = Header(default=None),
+    ) -> dict:
+        """Compatibility endpoint; it feeds the same live scheduler in chunks."""
+        _authorize(cfg, authorization)
+        try:
+            expected = "auto" if expected_num_speakers == "auto" else int(expected_num_speakers)
+            create = SessionCreate(mode=mode, expected_num_speakers=expected)
+        except (ValueError, ValidationError) as exc:
+            raise InvalidRequest("expected_num_speakers must be auto or 1..4") from exc
+        upload_limit = int(cfg.max_audio_seconds * cfg.sample_rate * 4) + 1_000_000
+        body = await _read_limited_body(request, upload_limit)
+        audio = _read_wav(body, cfg.sample_rate)
+        if len(audio) > int(cfg.max_audio_seconds * cfg.sample_rate):
+            raise InvalidRequest("audio-duration limit exceeded")
+        if mode is Mode.TS:
+            raise InvalidRequest("whole-file TS-ASR is not supported; use /v1/stream")
+        accepted = await scheduler.create(create)
+        completed = False
+        try:
+            await scheduler.start_stream(accepted.session_id)
+            chunk = int(0.32 * cfg.sample_rate)
+            pcm = np.clip(audio * 32768.0, -32768, 32767).astype("<i2")
+            for offset in range(0, len(pcm), chunk):
+                await scheduler.push_pcm(
+                    accepted.session_id, pcm[offset:offset + chunk].tobytes())
+            await scheduler.finish(accepted.session_id)
+            events = []
+            while True:
+                event = await scheduler.next_event(accepted.session_id)
+                events.append(event)
+                if event["type"] == "session.completed":
+                    completed = True
+                    break
+            return {"session_id": accepted.session_id,
+                    "transcripts": [event for event in events
+                                    if event["type"] == "transcript.final"],
+                    "events": events}
+        finally:
+            if not completed:
+                await _cancel_quietly(scheduler, accepted.session_id, "request aborted")
+                scheduler.release(accepted.session_id)
+
+    return app
+
+
+async def _serve_claimed_websocket(websocket: WebSocket, scheduler: Scheduler,
+                                   session_id: str, cfg: ServiceConfig, *,
+                                   already_accepted: bool = False) -> None:
+    terminal = False
+    receiver = sender = None
+    try:
+        if not already_accepted:
+            await websocket.accept(subprotocol="dicon.v1")
+        receiver = asyncio.create_task(
+            _receive_messages(websocket, scheduler, session_id, cfg))
+        sender = asyncio.create_task(_send_events(websocket, scheduler, session_id))
+        done, _ = await asyncio.wait(
+            (receiver, sender), return_when=asyncio.FIRST_COMPLETED)
+        if sender in done:
+            terminal = sender.result()
+        else:
+            receiver.result()
+    except (WebSocketDisconnect, RuntimeError):
+        if not terminal:
+            await _cancel_quietly(scheduler, session_id, "websocket disconnect")
+    except (ServiceError, ValidationError, json.JSONDecodeError) as exc:
+        code = exc.code if isinstance(exc, ServiceError) else "validation"
+        retryable = exc.retryable if isinstance(exc, ServiceError) else False
+        try:
+            await scheduler.fail_protocol(
+                session_id, code=code, message=str(exc), retryable=retryable)
+            if sender is not None:
+                await asyncio.wait_for(sender, timeout=2.0)
+        except (ServiceError, asyncio.TimeoutError, WebSocketDisconnect, RuntimeError):
+            try:
+                await websocket.send_json({"type": "error", "session_id": session_id,
+                                           "request_id": session_id, "seq": 0, "code": code,
+                                           "message": str(exc), "retryable": retryable})
+            except RuntimeError:
+                pass
+    except Exception as exc:
+        logging.getLogger("dicon_serve.transport").exception(
+            "websocket.failed", extra={"fields": {
+                "session_id": session_id, "exception_type": type(exc).__name__}})
+        if not terminal:
+            await _cancel_quietly(scheduler, session_id, "websocket disconnect")
+        try:
+            await websocket.close(code=1011, reason="internal service failure")
+        except RuntimeError:
+            pass
+    finally:
+        for task in (receiver, sender):
+            if task is not None and not task.done():
+                task.cancel()
+        await asyncio.gather(
+            *(task for task in (receiver, sender) if task is not None),
+            return_exceptions=True)
+        scheduler.release(session_id)
+
+
+async def _read_limited_body(request: Request, limit: int) -> bytes:
+    """Bound upload memory even when Content-Length is absent or dishonest."""
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > limit:
+                raise InvalidRequest("uploaded audio is larger than the configured limit")
+        except ValueError as exc:
+            raise InvalidRequest("invalid Content-Length") from exc
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > limit:
+            raise InvalidRequest("uploaded audio is larger than the configured limit")
+        body.extend(chunk)
+    return bytes(body)
+
+
+async def _receive_messages(websocket: WebSocket, scheduler: Scheduler,
+                            session_id: str, config: ServiceConfig) -> None:
+    """Read client frames serially; a receive is never cancelled to send an event."""
+    while True:
+        message = await websocket.receive()
+        kind = message["type"]
+        if kind == "websocket.disconnect":
+            raise WebSocketDisconnect(message.get("code", 1000))
+        if message.get("bytes") is not None:
+            await scheduler.push_pcm(session_id, message["bytes"])
+        elif message.get("text") is not None:
+            await _handle_client_message(scheduler, session_id, message["text"], config)
+
+
+async def _send_events(websocket: WebSocket, scheduler: Scheduler,
+                       session_id: str) -> bool:
+    while True:
+        payload = await scheduler.next_event(session_id)
+        await websocket.send_json(payload)
+        if payload["type"] == "session.completed":
+            return True
+
+
+async def _handle_client_message(scheduler: Scheduler, session_id: str, raw: str,
+                                 config: ServiceConfig) -> None:
+    message = _CLIENT_MESSAGE.validate_json(raw)
+    if isinstance(message, EnrollmentSubmit):
+        await scheduler.enroll(
+            session_id,
+            decode_audio_b64(
+                message.audio_b64,
+                max_bytes=int(config.max_enrollment_seconds * config.sample_rate * 2)),
+        )
+    elif isinstance(message, StreamStart):
+        await scheduler.start_stream(session_id)
+    elif isinstance(message, AudioChunk):
+        await scheduler.push_pcm(
+            session_id,
+            decode_audio_b64(message.audio_b64, max_bytes=config.max_chunk_samples * 2),
+        )
+    elif isinstance(message, StreamEnd):
+        await scheduler.finish(session_id)
+    elif isinstance(message, Cancel):
+        await scheduler.cancel(session_id, message.reason or "client cancellation")
+    elif isinstance(message, Ping):
+        await scheduler.ping(session_id)
+
+
+async def _cancel_quietly(scheduler: Scheduler, session_id: str, reason: str) -> None:
+    try:
+        await scheduler.cancel(session_id, reason)
+    except ServiceError:
+        pass
+
+
+def _authorize(config: ServiceConfig, authorization: str | None) -> None:
+    if (config.auth_header is not None
+            and (authorization is None
+                 or not secrets.compare_digest(authorization, config.auth_header))):
+        raise Unauthorized("authorization failed")
+
+
+def _read_wav(payload: bytes, sample_rate: int) -> np.ndarray:
+    import soundfile as sf
+
+    try:
+        audio, rate = sf.read(io.BytesIO(payload), dtype="float32")
+    except Exception as exc:
+        raise InvalidRequest("body must be a supported audio file") from exc
+    if rate != sample_rate:
+        raise InvalidRequest(f"audio must be {sample_rate} Hz; got {rate}")
+    if audio.ndim == 2:
+        if audio.shape[1] != 1:
+            raise InvalidRequest("audio must be mono")
+        audio = audio[:, 0]
+    if audio.ndim != 1 or len(audio) == 0 or not np.isfinite(audio).all():
+        raise InvalidRequest("audio must be non-empty, mono, and finite")
+    return np.asarray(audio, dtype=np.float32)

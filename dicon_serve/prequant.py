@@ -30,6 +30,7 @@ after any torch upgrade.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import shutil
 import tarfile
@@ -206,11 +207,15 @@ def _extract_tokenizer_assets(nemo_path: str, cfg, artifact_dir: Path) -> None:
 
 def build_prequant_artifact(nemo_path: str, artifact_dir: str) -> dict:
     """Restore, quantize, fuse and persist a CPU-loadable artifact, once."""
+    out = Path(artifact_dir).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    if any(out.iterdir()):
+        raise FileExistsError(
+            f"artifact destination must be empty so stale files cannot be signed: {out}")
+
     from dicon_serve.model.loading import load_dicon_model, resolve_checkpoint
 
     nemo_path = resolve_checkpoint(nemo_path)
-    out = Path(artifact_dir).resolve()
-    out.mkdir(parents=True, exist_ok=True)
 
     t0 = time.perf_counter()
     model = load_dicon_model(nemo_path, map_location="cpu")
@@ -256,13 +261,22 @@ def build_prequant_artifact(nemo_path: str, artifact_dir: str) -> dict:
         "quantization": quant_report,
         "fusion": fusion_report,
     }
+    manifest["files"] = {
+        str(path.relative_to(out)): {
+            "bytes": path.stat().st_size,
+            "sha256": _sha256(path),
+        }
+        for path in sorted(out.rglob("*"))
+        if path.is_file() and path.name != MANIFEST_NAME
+    }
     (out / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2) + "\n")
     return manifest
 
 
 def load_prequant_artifact(artifact_dir: str, map_location: str = "cpu",
                            quantized_engine: str | None = None,
-                           fuse_fddt_layers: bool = True):
+                           fuse_fddt_layers: bool = True,
+                           require_hashes: bool = False):
     """Load an artifact without ever allocating the trained fp32 Linear weights.
 
     `quantized_engine` is an explicit process-wide Torch backend override. The
@@ -285,6 +299,33 @@ def load_prequant_artifact(artifact_dir: str, map_location: str = "cpu",
             "quantized packed parameters are torch-version-specific: artifact has "
             f"{manifest.get('torch_version')}, runtime has {torch.__version__}. "
             "Rebuild with scripts/build_prequant_artifact.py.")
+
+    state_path = _artifact_file(root, str(manifest["state_file"]))
+    if state_path.stat().st_size != int(manifest.get("state_bytes", -1)):
+        raise RuntimeError("quantized state size does not match its manifest")
+    files = manifest.get("files")
+    if require_hashes and not files:
+        raise RuntimeError(
+            "production loading requires a hash-complete artifact manifest")
+    if require_hashes:
+        on_disk = {
+            str(path.relative_to(root))
+            for path in root.rglob("*")
+            if path.is_file() and path.name not in {MANIFEST_NAME, "SHA256SUMS"}
+        }
+        recorded = set(files)
+        if recorded != on_disk:
+            missing = sorted(on_disk - recorded)
+            stale = sorted(recorded - on_disk)
+            raise RuntimeError(
+                "artifact manifest does not cover the complete file set: "
+                f"unrecorded={missing}, absent={stale}")
+    for relative, expected in (files or {}).items():
+        path = _artifact_file(root, relative)
+        if path.stat().st_size != int(expected["bytes"]):
+            raise RuntimeError(f"artifact size mismatch: {relative}")
+        if _sha256(path) != expected["sha256"]:
+            raise RuntimeError(f"artifact SHA-256 mismatch: {relative}")
 
     artifact_engine = manifest.get("quantized_engine")
     if quantized_engine is not None:
@@ -310,7 +351,7 @@ def load_prequant_artifact(artifact_dir: str, map_location: str = "cpu",
     with _init_empty_weights():
         model = DiCoNRNNTBPEModel(cfg=cfg)
     n_replaced = _replace_meta_linears(model, tuple(manifest["exclude"]))
-    state = torch.load(root / manifest["state_file"], map_location="cpu",
+    state = torch.load(state_path, map_location="cpu",
                        weights_only=True, mmap=True)
     _load_packed_linears(model, state)
     del state
@@ -348,3 +389,18 @@ def load_prequant_artifact(artifact_dir: str, map_location: str = "cpu",
         "manifest": manifest,
     }
     return model
+
+
+def _artifact_file(root: Path, relative: str) -> Path:
+    path = (root / relative).resolve()
+    if root not in path.parents or not path.is_file():
+        raise RuntimeError(f"artifact file is missing or outside its root: {relative}")
+    return path
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()

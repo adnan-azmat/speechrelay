@@ -34,7 +34,6 @@ from dicon_serve.streaming.asr import BatchedDiCoNStreamer
 from dicon_serve.streaming.diarizer import (
     SORTFORMER_FRAME_HZ,
     SortformerStreamingStno,
-    stno_from_slot_activity,
 )
 
 
@@ -50,6 +49,9 @@ class PipelineConfig:
     #: Torch quantized backend for the artifact. oneDNN loads 27.5% faster but
     #: runs 4.5% slower; FBGEMM (the default) is right because load happens once.
     prequant_engine: Optional[str] = None
+    #: Require per-file size and SHA-256 records. The network service enables
+    #: this; false exists only to reproduce legacy artifacts built before v1.1.
+    require_artifact_hashes: bool = False
     sortformer_nemo: Optional[str] = None
 
     # --- ASR --------------------------------------------------------------- #
@@ -92,11 +94,19 @@ class PipelineConfig:
     diar_fifo_len: int = 188
     diar_spkcache_len: int = 188
     diar_threshold: float = 0.5
+    #: How Sortformer posteriors condition FDDT. `hard` is the historical path;
+    #: `soft` retains confidence; `sharp` applies the symmetric gamma transform.
+    diar_mask_mode: str = "hard"
+    diar_soft_gamma: float = 1.0
     #: A slot must be active this long before it gets an ASR stream. Slots below
     #: the gate are pure wasted compute: in the baseline run one such slot burned
     #: 0.136 RTF to emit zero words.
     min_active_s: float = 1.0
     max_speakers: int = 4
+
+    #: Subtracted from the RNNT blank logit. +0.5 reduced deletion-heavy errors
+    #: in the held-out inference campaign; zero preserves checkpoint behaviour.
+    blank_bias: float = 0.0
 
     # --- process ----------------------------------------------------------- #
     #: 16 physical cores saturates this model; 32 threads measured no faster.
@@ -111,6 +121,14 @@ class PipelineConfig:
             raise ValueError("prequant_artifact is already int8; do not set quantize_asr")
         if self.device != "cpu":
             raise ValueError("dicon_serve is a CPU serving build")
+        if not 1 <= self.max_speakers <= 4:
+            raise ValueError("max_speakers must be between one and four")
+        if self.diar_mask_mode not in ("hard", "soft", "sharp"):
+            raise ValueError("diar_mask_mode must be hard, soft, or sharp")
+        if not np.isfinite(self.diar_soft_gamma) or self.diar_soft_gamma <= 0:
+            raise ValueError("diar_soft_gamma must be finite and positive")
+        if not np.isfinite(self.blank_bias):
+            raise ValueError("blank_bias must be finite")
 
 
 class Pipeline:
@@ -143,6 +161,11 @@ class Pipeline:
                 self.fddt_fusion = {**verify_fusion(self.model), **fuse_fddt(self.model)}
         self.fuse_fddt_s = time.perf_counter() - t0
 
+        if cfg.blank_bias:
+            from dicon_serve.model.decode_bias import apply_blank_bias
+
+            apply_blank_bias(self.model, cfg.blank_bias)
+
         self.aligner = StnoAligner.from_model(self.model)
         self.diarizer = self._load_diarizer()
         self.streamer = BatchedDiCoNStreamer(
@@ -167,7 +190,8 @@ class Pipeline:
 
             model = load_prequant_artifact(cfg.prequant_artifact, cfg.device,
                                            quantized_engine=cfg.prequant_engine,
-                                           fuse_fddt_layers=cfg.fuse_fddt_layers)
+                                           fuse_fddt_layers=cfg.fuse_fddt_layers,
+                                           require_hashes=cfg.require_artifact_hashes)
         else:
             from dicon_serve.model.loading import load_dicon_model
 
@@ -181,6 +205,8 @@ class Pipeline:
         diarizer = SortformerStreamingStno(
             self.aligner, device=cfg.device, nemo_path=cfg.sortformer_nemo,
             threshold=cfg.diar_threshold,
+            mask_mode=cfg.diar_mask_mode,
+            soft_gamma=cfg.diar_soft_gamma,
             chunk_len=cfg.diar_chunk_len,
             chunk_left_context=cfg.diar_left_context,
             chunk_right_context=cfg.diar_right_context,
@@ -201,30 +227,41 @@ class Pipeline:
 
     def diarize(self, audio: np.ndarray, sample_rate: int = 16000):
         """Streaming Sortformer over the utterance -> (activity, gated slots)."""
+        _, activity, active = self._diarize_with_probs(audio, sample_rate)
+        return activity, active
+
+    def _diarize_with_probs(self, audio: np.ndarray, sample_rate: int = 16000):
+        """Internal diarization result including posteriors for soft masks."""
         probs = self.diarizer.slot_probs_for_audio(audio, sample_rate=sample_rate)
         activity = self.diarizer.slot_activity(probs)
         min_frames = self.cfg.min_active_s * SORTFORMER_FRAME_HZ
         active = [k for k in range(activity.shape[1])
                   if activity[:, k].sum() >= min_frames]
-        return activity, active[: self.cfg.max_speakers]
+        return probs, activity, active[: self.cfg.max_speakers]
 
     def build_stno(self, activity: np.ndarray, slots: Sequence[int],
-                   n_samples: int) -> np.ndarray:
+                   n_samples: int, *, slot_probs: Optional[np.ndarray] = None) -> np.ndarray:
         """(N, 4, T_enc) STNO stack, one mask per gated slot."""
-        masks = [stno_from_slot_activity(activity, k, n_samples, self.aligner,
-                                         frame_hz=SORTFORMER_FRAME_HZ)
-                 for k in slots]
+        if slot_probs is None:
+            # Keep direct callers of the historical hard-mask API compatible.
+            from dicon_serve.streaming.diarizer import stno_from_slot_activity
+
+            masks = [stno_from_slot_activity(activity, k, n_samples, self.aligner,
+                                             frame_hz=SORTFORMER_FRAME_HZ)
+                     for k in slots]
+        else:
+            masks = [self.diarizer.stno_for_slot(slot_probs, k, n_samples)
+                     for k in slots]
         return np.stack(masks, axis=0).astype(np.float32)
 
     # -------------------------------------------------------------- entry point
 
     def transcribe(self, audio: np.ndarray, enrollments: Optional[Sequence] = None,
                    sample_rate: int = 16000) -> dict:
-        """Diarize and transcribe one session.
+        """Feed a whole file through the same bounded incremental core as the API.
 
-        `enrollments` is an optional list of 16 kHz enrollment waveforms,
-        assigned to the detected speakers in diarizer slot order. `None` in the
-        list, or a short list, leaves those speakers un-enrolled.
+        At most one enrollment is accepted. With enrollment this is TS-ASR and
+        returns only the enrolled target; without it this is MT-ASR.
         """
         if sample_rate != self.aligner.sample_rate:
             raise ValueError(
@@ -235,75 +272,98 @@ class Pipeline:
             raise ValueError(f"audio must be a non-empty mono waveform, got shape {audio.shape}")
         if not np.isfinite(audio).all():
             raise ValueError("audio contains NaN or infinite samples")
-        duration = len(audio) / sample_rate
-        timing = {}
+        enrollment = [value for value in (enrollments or ()) if value is not None]
+        if len(enrollment) > 1:
+            raise ValueError("TS-ASR accepts exactly one enrollment recording")
+        if not self.cfg.batched:
+            raise ValueError("the live core requires batched ASR rows")
+        return self._transcribe_live(audio, enrollment[0] if enrollment else None)
 
-        t0 = time.perf_counter()
-        activity, slots = self.diarize(audio, sample_rate)
-        timing["diarize_s"] = round(time.perf_counter() - t0, 3)
+    def _transcribe_live(self, audio: np.ndarray,
+                         enrollment: np.ndarray | None) -> dict:
+        # Imports are lazy to keep the base package import light and avoid a
+        # module cycle: the live engine owns a loaded Pipeline.
+        from dicon_serve.service.engine import AudioWork
+        from dicon_serve.service.protocol import Mode
+        from dicon_serve.service.real_engine import RealEngineConfig, RealStreamingEngine
+        from dicon_serve.service.session import Session
 
-        if not slots:
-            # Do not retain a previous request's enrollment tensors indefinitely
-            # just because this request produced no active diarizer slots.
-            self.streamer.set_enrollments([])
-            return {"audio_s": round(duration, 2), "speakers": [], "n_speakers": 0,
-                    "timing": self._timing(timing, duration), "config": self.describe()}
+        mode = Mode.TS if enrollment is not None else Mode.MT
+        expected = 1 if mode is Mode.TS else self.cfg.max_speakers
+        session = Session("whole-file", "whole-file", mode, expected)
+        engine = RealStreamingEngine(
+            RealEngineConfig(
+                pipeline=self.cfg,
+                max_sortformer_sessions=1,
+                max_asr_rows=self.cfg.max_speakers,
+                slot_min_evidence_frames=max(
+                    1, round(self.cfg.min_active_s * SORTFORMER_FRAME_HZ)),
+            ),
+            pipeline=self,
+        )
+        events = []
+        started = time.perf_counter()
+        try:
+            engine.open(session)
+            if enrollment is not None:
+                value = np.asarray(enrollment, dtype=np.float32)
+                if value.ndim != 1 or not len(value) or not np.isfinite(value).all():
+                    raise ValueError("enrollment must be a non-empty finite mono waveform")
+                if len(value) < self.aligner.sample_rate // 2:
+                    raise ValueError("enrollment must contain at least 0.5 seconds")
+                if len(value) > 12 * self.aligner.sample_rate:
+                    raise ValueError("enrollment exceeds the 12 second limit")
+                engine.enroll(session, value)
+            chunk = int(.32 * self.aligner.sample_rate)
+            for offset in range(0, len(audio), chunk):
+                end = min(offset + chunk, len(audio))
+                produced = engine.process([AudioWork(
+                    session.session_id, audio[offset:end], final=end == len(audio))])
+                events.extend(produced[session.session_id])
+        finally:
+            engine.close()
+        if not any(event.kind == "completed" for event in events):
+            raise RuntimeError("live whole-file flush did not complete")
 
-        t0 = time.perf_counter()
-        stno = self.build_stno(activity, slots, len(audio))
-        timing["stno_s"] = round(time.perf_counter() - t0, 3)
-
-        t0 = time.perf_counter()
-        if self.cfg.batched:
-            # Always install enrollment state, including the all-None case. The
-            # streamer is reused across requests; skipping this call would leak
-            # the previous request's speaker memories into this transcript.
-            enroll = list(enrollments or ())[: len(slots)]
-            enroll += [None] * (len(slots) - len(enroll))
-            self.streamer.set_enrollments(enroll)
-            results = self.streamer.stream_utterance(audio, stno)
-        else:
-            results = self._run_sequential(audio, stno, enrollments)
-        timing["asr_s"] = round(time.perf_counter() - t0, 3)
-
+        completed = next(event for event in reversed(events) if event.kind == "completed")
+        speech_frames = completed.payload.get("_speech_frames", {})
+        target_slot = completed.payload.get("_target_slot")
         speakers = []
-        for slot, result in zip(slots, results):
-            latencies = [w.latency for w in result.words]
+        for event in (item for item in events if item.kind == "final"):
+            words = event.payload.get("_words", [])
+            latencies = [word.latency for word in words]
+            slot = (target_slot if event.payload["speaker"] == "target"
+                    else int(event.payload["speaker"].rsplit("_", 1)[1]))
             speakers.append({
                 "slot": int(slot),
-                "text": result.text,
-                "n_words": len(result.words),
-                "speech_s": round(float(activity[:, slot].sum()) / SORTFORMER_FRAME_HZ, 2),
+                "text": event.payload["text"],
+                "n_words": len(words),
+                "speech_s": round(float(speech_frames.get(slot, 0)) / SORTFORMER_FRAME_HZ, 2),
                 "latency_mean_s": round(float(np.mean(latencies)), 3) if latencies else None,
-                "latency_p90_s": round(float(np.percentile(latencies, 90)), 3) if latencies else None,
-                "words": [{"w": w.word, "start": round(w.start, 2), "end": round(w.end, 2)}
-                          for w in result.words],
+                "latency_p90_s": round(float(np.percentile(latencies, 90)), 3)
+                if latencies else None,
+                "words": [{"w": word.word, "start": round(word.start, 2),
+                           "end": round(word.end, 2)} for word in words],
             })
-
+        diarize_s = engine.diarizer.wall_s
+        asr_s = engine.asr.encoder_wall_s + engine.asr.decoder_wall_s
+        elapsed = time.perf_counter() - started
+        timing = {
+            "diarize_s": round(diarize_s, 3),
+            "asr_s": round(asr_s, 3),
+            "overhead_s": round(max(0.0, elapsed - diarize_s - asr_s), 3),
+        }
         return {
-            "audio_s": round(duration, 2),
-            "n_speakers": len(slots),
+            "audio_s": round(len(audio) / self.aligner.sample_rate, 2),
+            "n_speakers": len(speakers),
             "speakers": speakers,
-            "timing": self._timing(timing, duration),
-            "asr_breakdown": self.streamer.timing() if self.cfg.batched else None,
+            "timing": self._timing(timing, len(audio) / self.aligner.sample_rate),
+            "asr_breakdown": {
+                "encoder_s": round(engine.asr.encoder_wall_s, 3),
+                "decoder_s": round(engine.asr.decoder_wall_s, 3),
+            },
             "config": self.describe(),
         }
-
-    def _run_sequential(self, audio: np.ndarray, stno: np.ndarray,
-                        enrollments: Optional[Sequence]) -> list:
-        """One independent streamer per speaker — the pre-batching path.
-
-        Kept so A/B comparisons stay apples-to-apples: same gating, same masks,
-        only the encoder batching differs.
-        """
-        results = []
-        for i in range(stno.shape[0]):
-            streamer = BatchedDiCoNStreamer(
-                self.model, att_context_size=self.cfg.att_context, device=self.cfg.device)
-            if enrollments is not None and i < len(enrollments):
-                streamer.set_enrollments([enrollments[i]])
-            results.append(streamer.stream_utterance(audio, stno[i:i + 1])[0])
-        return results
 
     # ----------------------------------------------------------------- reporting
 
@@ -346,6 +406,9 @@ class Pipeline:
             "interop": self.threads["interop"],
             "diar_chunk": [c.diar_chunk_len, c.diar_right_context],
             "diar_fifo_len": c.diar_fifo_len,
+            "diar_mask_mode": c.diar_mask_mode,
+            "diar_soft_gamma": c.diar_soft_gamma,
+            "blank_bias": c.blank_bias,
             "quantize_asr": c.quantize_asr,
             "prequant_artifact": c.prequant_artifact,
             "prequant_engine": c.prequant_engine,

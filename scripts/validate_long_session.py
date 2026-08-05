@@ -28,6 +28,27 @@ def _rss_bytes() -> int:
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
 
 
+def _cpu_seconds() -> float:
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    return usage.ru_utime + usage.ru_stime
+
+
+def _segment_marker(audio_s: float, wall: float) -> dict:
+    return {"audio_s": audio_s, "wall": wall, "cpu_s": _cpu_seconds()}
+
+
+def _close_segment(marker: dict, audio_s: float) -> dict:
+    audio = audio_s - marker["audio_s"]
+    return {
+        "audio_from_s": marker["audio_s"],
+        "audio_to_s": audio_s,
+        "wall_s": time.perf_counter() - marker["wall"],
+        "cpu_s": _cpu_seconds() - marker["cpu_s"],
+        "cpu_s_per_audio_s": (_cpu_seconds() - marker["cpu_s"]) / max(audio, 1e-9),
+        "rss_bytes": _rss_bytes(),
+    }
+
+
 async def run(args) -> dict:
     audio, rate = sf.read(args.wav, dtype="float32")
     if rate != 16_000 or audio.ndim != 1 or not len(audio):
@@ -64,12 +85,25 @@ async def run(args) -> dict:
         consumer = asyncio.create_task(consume())
         chunk = int(.32 * rate)
         infer_started = time.perf_counter()
+        # Bounded buffers are not the only way a long session can degrade. Any
+        # per-step work that scales with transcript length - rebuilding a
+        # cumulative string, deep-copying a growing RNNT hypothesis - is
+        # invisible in an aggregate throughput number but shows up as a rising
+        # cost per audio second across the session. Sample it in segments.
+        segments: list[dict] = []
+        segment_audio_s = max(args.seconds / 10, 1.0)
+        marker = _segment_marker(0.0, infer_started)
         for offset in range(0, len(pcm), chunk):
             await scheduler.push_pcm(accepted.session_id, pcm[offset:offset + chunk].tobytes())
+            position = (offset + chunk) / rate
+            if position - marker["audio_s"] >= segment_audio_s:
+                segments.append(_close_segment(marker, position))
+                marker = _segment_marker(position, time.perf_counter())
         await scheduler.finish(accepted.session_id)
         events = await consumer
         infer_s = time.perf_counter() - infer_started
         metrics = scheduler.metrics.render()
+        first, last = (segments[0], segments[-1]) if len(segments) > 1 else (None, None)
         return {
             "complete": True, "slurm_job_id": os.environ["SLURM_JOB_ID"],
             "audio_s": args.seconds, "load_and_warm_s": ready_s,
@@ -78,6 +112,12 @@ async def run(args) -> dict:
             "partials": sum(x["type"] == "transcript.partial" for x in events),
             "finals": sum(x["type"] == "transcript.final" for x in events),
             "terminal_reason": events[-1].get("reason"),
+            "segments": segments,
+            # >1 means the session got more expensive per audio second as its
+            # transcript grew. Flat is the claim being tested.
+            "late_over_early_cpu_ratio": (
+                last["cpu_s_per_audio_s"] / first["cpu_s_per_audio_s"]
+                if first and first["cpu_s_per_audio_s"] else None),
             "prometheus_text": metrics,
         }
     finally:

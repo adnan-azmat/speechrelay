@@ -74,6 +74,41 @@ small apparent gain is inside the uncertainty and does not justify another
 precision policy. Decision: fp32 Sortformer, full per-channel int8 ASR. The
 packed enrollment attention Q/K/V and decoder/joint remain fp32 automatically.
 
+### Cache the enrollment attention keys and values
+
+The enrollment memory is constant for a session, but `nn.MultiheadAttention`
+re-projects K and V from it on every call and cannot be handed precomputed
+ones. `in_proj_weight` is also a bare `Parameter` rather than an `nn.Linear`,
+so `quantize_dynamic` never saw it and that work ran fp32 inside an int8
+encoder. Per step, eight blocks over a 12 s (~150 frame) memory at `d_model`
+1024 is about **2.5 GMAC of fp32 recomputing a constant** — roughly 60% of all
+enrollment cost and ~21% of the whole ASR step.
+
+That static arithmetic predicts an enrolled row at 1.47x a mask-only row.
+Two independent measurements say 1.50x: 39.4% vs 26.3% of 16 cores per session
+(job `617833`), and 16 vs 24 rows at the 0.75 worst-step margin. Agreement
+between an a-priori operation count and two measurements is why this was worth
+changing rather than guessing at.
+
+`project_memory` now projects once at enrollment and packs K and V as one
+`(batch, frames, 2·d_model)` tensor per layer, so batch packing and time
+padding are unchanged. It is a single `F.linear` over `in_proj_weight[d:]` —
+exactly what `_in_projection_packed` computes — and
+`test_enrollment_kv_cache_matches_multihead_attention` pins the whole attention
+against `nn.MultiheadAttention` itself at `rtol=0, atol=0`. **Bit-identical**:
+this is a speed change with no accuracy question to answer.
+
+Cost: session enrollment state doubles, ~9.8 MB instead of ~4.9 MB.
+
+Predicted effect is ~1.15x rather than 1.50x, so roughly −23% CPU for a TS
+session. **Predicted, not measured** — job `617856` measures it against the
+same commit with only this change reverted. Do not quote a speedup until that
+lands.
+
+Quantizing the attention projections was considered and rejected: once K/V are
+cached, the remaining fp32 work is ~0.27 GMAC/step, so int8 would buy about 1%
+and cost an accuracy gate.
+
 ### Target-speaker inference accuracy profile
 
 The DiCoNe improvement campaign tested Sortformer posterior calibration and

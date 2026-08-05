@@ -151,5 +151,11 @@ session, Sortformer-session and ASR-row limits independently.
 Prometheus output includes command queue delay, real-time partial lag,
 time-to-first-partial, finalization/session lifetime, model RTF/worst steps,
 batch fill, reserved row admission, actual engine rows, cancellations,
-rejections, failures, readiness, CPU time and current/peak RAM. Metrics never
+rejections, failures, readiness, CPU time and current/peak RAM. Enrollment
+setup is reported both whole (`enrollment_setup_seconds`) and as its two
+serialized halves (`enrollment_asr_memory_seconds`,
+`enrollment_sortformer_prefill_seconds`, each also `_worst_`), because only
+the Sortformer half can be sliced across scheduler iterations.
+`asr_batch_fill_ratio` is measured against the per-forward ceiling
+(`max_asr_batch_rows`), not the admission budget. Metrics never
 use session or request IDs as labels.

@@ -113,7 +113,32 @@ one-TS defaults. Remaining coverage gaps are simultaneous four-real-speaker MT
 meetings, mixed MT+TS traffic, deployment-corpus variation, and repeated runs
 for confidence intervals; do not raise admission from the single campaigns.
 
-### 2. Broaden the target profile to additional enrolled domains
+### 2. Land the enrollment key/value cache measurement
+
+`project_memory` stopped the enrollment cross-attention from re-projecting a
+constant memory on every streaming step (see
+[`DECISIONS.md`](DECISIONS.md#cache-the-enrollment-attention-keys-and-values)).
+It is bit-identical to the module it replaced, so there is no accuracy question
+— only a capacity one. Job `617856` runs the paired arms. If the predicted
+~23% CPU reduction per TS session holds, the one-TS-session limit should be
+re-derived from the new worst-step behaviour rather than assumed to scale.
+
+Two further TS costs remain, and both are now instrumented rather than guessed:
+
+* **Enrollment setup blocks the sole model owner.** The 1.43 s p99 is reported
+  as `enrollment_asr_memory_seconds` and
+  `enrollment_sortformer_prefill_seconds`. Only the second is naturally
+  chunkable — the ASR enrollment forward cannot be split without changing its
+  attention context and therefore the memories themselves. Slice the Sortformer
+  half across scheduler iterations **only if** the split says it dominates.
+* **A lone TS session never batches.** With `max_asr_batch_rows=2` and one
+  enrolled row, every forward pays the full fixed per-step cost. The model
+  supports mixing enrolled and unenrolled rows in one pass (`active_mask`
+  zeroes the update for rows with no enrollment), but `_pack_enrollment`
+  currently forbids it, and mixing would make MT rows pay the enrollment FFN.
+  Measure before relaxing.
+
+### 3. Broaden the target profile to additional enrolled domains
 The current `12:4` result is decisive on 150 non-leaky enrolled Libri2Mix
 mixtures. A real far-field corpus with clean external enrollment would establish
 how much of the gain transfers beyond read-speech mixtures. This is validation
@@ -131,23 +156,25 @@ the desired FAR bound (about 299 zero-accept trials for a one-sided 95% upper
 bound near 1%). Only then run an end-to-end live-engine comparison measuring
 target WER, lock latency, worst-step CPU time, and genuine concurrent sessions.
 
-Mixed MT+TS traffic is also a separate next step. The scheduler supports both
-modes, but enrolled and unenrolled rows run in different ASR cohorts and TS
-enrollment setup is serialized by the model owner. Run paced 1-TS + 1/2/3-MT
-network arms before relaxing `max_sessions_with_enrollment=1`.
+Mixed MT+TS traffic is measured by job `617857`
+(`slurm/benchmark_service_mixed.sbatch`), which runs paced 1+1, 1+2, 1+3 and
+2+2 TS+MT arms and reports each mode's latency separately — the question is
+whether MT sessions degrade while a TS session occupies the model owner with
+enrollment, which an aggregate would hide. Do not relax
+`max_sessions_with_enrollment=1` until those arms are read.
 
-### 3. Try a Sapphire Rapids or newer CPU
+### 4. Try a Sapphire Rapids or newer CPU
 AMX-INT8 should accelerate the shipped int8 path with no code change, and would
 make bf16 a real option for the first time. `cpu_features()` reports what a host
 has. Ice Lake was already 1.8x Cascade Lake at identical precision; the
 generation gap has been worth more than any precision choice so far.
 
-### 4. Static (QDQ) quantization
+### 5. Static (QDQ) quantization
 Only *dynamic* int8 was tried. Static quantization with a calibration set could
 plausibly do better, at the cost of curating calibration audio that matches
 deployment audio. Untried.
 
-### 5. NUMA pinning, and a socket-per-worker layout
+### 6. NUMA pinning, and a socket-per-worker layout
 Cheap to test, plausibly several percent on a 2-socket host.
 
 ---

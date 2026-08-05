@@ -118,7 +118,7 @@ Service variables:
 | `DICON_MAX_ASR_ROWS` | 16 | aggregate admitted MT speaker-row budget |
 | `DICON_MAX_ASR_BATCH_ROWS` | 2 | maximum rows in one int8 forward; the largest ceiling passing the full paired accuracy gate |
 | `DICON_MAX_ENROLLED_ASR_ROWS` | 1 | aggregate admitted TS row budget; measured safe 16-core default |
-| `DICON_MAX_SESSIONS_WITH_ENROLLMENT` | 1 | total sessions allowed while any TS session is active; mixed MT+TS capacity is not yet measured |
+| `DICON_MAX_SESSIONS_WITH_ENROLLMENT` | 1 | total sessions allowed while any TS session is active; mixed MT+TS capacity is being measured by job `617857` and this stays at 1 until those arms are read |
 | `DICON_MAX_PENDING_SESSIONS` | 8 | pending command/admission queue sizing |
 | `DICON_MAX_AUDIO_SECONDS` | 3600 | hard per-session duration limit |
 | `DICON_MAX_ENROLLMENT_SECONDS` | 12 | hard enrollment limit |

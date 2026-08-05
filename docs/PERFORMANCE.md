@@ -272,6 +272,17 @@ saturates earlier than MT:
 | 2 | 76.0% | 2.87 s | 3.66 s | 2.50 s | 0.71 s |
 | 4 | 97.7% | 5.55 s | 6.88 s | 5.75 s | 4.91 s |
 
+> **These TS figures predate the enrollment key/value cache.** Enrolled rows
+> cost ~1.50x a mask-only row here because the cross-attention re-projected a
+> constant 12-second memory in fp32 on every step — about 2.5 GMAC/step of pure
+> recomputation, which is itself what the 1.50x ratio is made of. That is fixed
+> and is bit-identical, but the table below is still the *old* cost. Job
+> `617856` measures the new one against the same commit with only that change
+> reverted; until it lands, treat one TS session per worker as the shipped
+> limit. Enrollment setup is now also reported as its two halves —
+> `enrollment_asr_memory_seconds` and `enrollment_sortformer_prefill_seconds` —
+> because only the Sortformer half can be sliced.
+
 All present-target sessions locked and returned one row in this capacity run;
 that is a runtime observation, not the separate matching-accuracy estimate.
 The shipped enrolled-row budget is therefore **one TS session** per worker.

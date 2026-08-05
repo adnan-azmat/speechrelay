@@ -93,9 +93,26 @@ session `seq`. Speaker discovery/update precedes that row's transcript. Events:
 - `session.completed`
 - `error`
 
-Partials use replaceable-tail semantics. `revision` increases per speaker;
-`stable_prefix_words` identifies the append-only committed prefix, while the
-rest of `text` replaces the prior unstable tail. Final text never revises.
+Partials are **append-only deltas**, not the transcript so far, so their size
+does not grow with session length:
+
+```json
+{"type":"transcript.partial","speaker":"speaker_0","revision":7,
+ "stable_prefix_words":42,"appended":["quick","brown"],"open_word":"fo",
+ "audio_end_s":12.4}
+```
+
+`stable_prefix_words` is how many committed words you should already hold.
+Append `appended` to them; RNNT greedy output is monotonic so a committed word
+never revises. `open_word` is the single in-flight word and replaces whatever
+`open_word` you were last given (`""` means there is none). `revision`
+increases per speaker.
+
+If your committed word count does not equal `stable_prefix_words`, you missed a
+partial under backpressure: render a gap and wait for `transcript.final`, which
+always carries that speaker's complete text and is never dropped. The server
+merges rather than discards partials wherever it can, so a gap means the
+connection was already flagged as a slow consumer. Final text never revises.
 There is exactly one terminal event. A disconnected session cannot be resumed;
 create a new session.
 

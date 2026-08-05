@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import time
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Sequence
 
@@ -52,7 +53,33 @@ class _Transcript:
     words: list = field(default_factory=list)
     started: bool = False
     revision: int = 0
-    last_partial: str = ""
+    # Partials are append-only deltas. `published_words` is how many committed
+    # words the client already holds, so a partial carries only what is new
+    # rather than the whole transcript so far; `open_word` is the single
+    # replaceable in-flight word.
+    published_words: int = 0
+    open_word: str = ""
+
+    def commit(self, words: Sequence, open_word: str) -> dict | None:
+        """Append committed words; return the partial delta to publish.
+
+        Returns ``None`` when the visible text did not change, so a step that
+        decoded nothing costs no event. The returned payload is bounded by one
+        step's output regardless of how long the session has been running.
+        """
+        self.words.extend(words)
+        if not words and open_word == self.open_word:
+            return None
+        self.revision += 1
+        delta = {
+            "revision": self.revision,
+            "stable_prefix_words": self.published_words,
+            "appended": [word.word for word in words],
+            "open_word": open_word,
+        }
+        self.published_words = len(self.words)
+        self.open_word = open_word
+        return delta
 
 
 @dataclass
@@ -95,6 +122,10 @@ class RealStreamingEngine:
         self._audio_s = 0.0
         self._max_audio_buffer_samples = 0
         self._max_probability_buffer_frames = 0
+        # Enrollment setup blocks this sole model owner, so it is reported as
+        # its two independently sliceable halves rather than one opaque number.
+        self._enroll_phase_s = {"asr_memory": 0.0, "sortformer_prefill": 0.0}
+        self._enroll_worst_s = {"asr_memory": 0.0, "sortformer_prefill": 0.0}
 
     def metadata(self) -> dict:
         runtime = _public_metadata(self.pipeline.describe())
@@ -158,17 +189,29 @@ class RealStreamingEngine:
     def enroll(self, session: Session, audio: np.ndarray) -> None:
         state = self._state(session.session_id)
         state.enrollment_audio = np.ascontiguousarray(audio, dtype=np.float32)
-        self.pipeline.streamer.set_enrollments([state.enrollment_audio])
-        state.enrollment_state = self.pipeline.streamer._enroll_state
-        self.pipeline.streamer._enroll_state = None
-        self.pipeline.model.clear_enrollment_memory()
+        with self._enroll_phase("asr_memory"):
+            self.pipeline.streamer.set_enrollments([state.enrollment_audio])
+            state.enrollment_state = self.pipeline.streamer._enroll_state
+            self.pipeline.streamer._enroll_state = None
+            self.pipeline.model.clear_enrollment_memory()
         samples = int(self.config.target_prefill_seconds * 16_000)
         enrollment = state.enrollment_audio[:samples]
         gap = np.zeros(int(self.config.target_prefill_gap_seconds * 16_000),
                        dtype=np.float32)
-        state.target_slot = self.diarizer.prime_session_audio(
-            state.session_id, np.concatenate((enrollment, gap)))
+        with self._enroll_phase("sortformer_prefill"):
+            state.target_slot = self.diarizer.prime_session_audio(
+                state.session_id, np.concatenate((enrollment, gap)))
         state.enrollment_audio = None
+
+    @contextmanager
+    def _enroll_phase(self, name: str):
+        started = time.perf_counter()
+        try:
+            yield
+        finally:
+            elapsed = time.perf_counter() - started
+            self._enroll_phase_s[name] = elapsed
+            self._enroll_worst_s[name] = max(self._enroll_worst_s[name], elapsed)
 
     def process(self, work: Sequence[AudioWork]) -> dict[str, list[EngineEvent]]:
         started = time.perf_counter()
@@ -212,8 +255,11 @@ class RealStreamingEngine:
             "asr_last_batch_rows": float(self.asr.last_batch_rows),
             "sortformer_batch_fill_ratio": float(
                 self.diarizer.last_batch_sessions / self.config.max_sortformer_sessions),
+            # Fill is measured against the per-forward ceiling, not the
+            # admission budget: `max_asr_rows` rows may be resident while only
+            # `max_asr_batch_rows` of them can share one encoder pass.
             "asr_batch_fill_ratio": float(
-                self.asr.last_batch_rows / self.config.max_asr_rows),
+                self.asr.last_batch_rows / self.config.max_asr_batch_rows),
             "sortformer_compute_rtf": diar_wall / audio,
             "asr_compute_rtf": (asr_encoder + asr_decoder) / audio,
             "engine_compute_rtf": self._process_wall_s / audio,
@@ -224,6 +270,12 @@ class RealStreamingEngine:
                 self._max_audio_buffer_samples / 16_000),
             "engine_peak_probability_buffer_frames": float(
                 self._max_probability_buffer_frames),
+            "enrollment_asr_memory_seconds": self._enroll_phase_s["asr_memory"],
+            "enrollment_sortformer_prefill_seconds": (
+                self._enroll_phase_s["sortformer_prefill"]),
+            "enrollment_asr_memory_worst_seconds": self._enroll_worst_s["asr_memory"],
+            "enrollment_sortformer_prefill_worst_seconds": (
+                self._enroll_worst_s["sortformer_prefill"]),
         }
 
     def cancel(self, session_id: str) -> None:
@@ -408,25 +460,25 @@ class RealStreamingEngine:
             transcript.mel_index += _cfg_value(self.asr.model.encoder.streaming_cfg.shift_size)
             transcript.frame_cursor += emission.emitted_frames
             transcript.started = True
-            transcript.words.extend(emission.words)
-            text = " ".join(word.word for word in transcript.words)
-            partial_word = "".join(emission.partial_tokens).replace("▁", "").strip()
-            partial = " ".join(value for value in (text, partial_word) if value)
+            # RNNT greedy output is monotonic, so a closed word never changes.
+            # The only revisable text is the word still being spelled.
+            open_word = "".join(emission.partial_tokens).replace("▁", "").strip()
             speaker = "target" if state.mode is Mode.TS else f"speaker_{emission.row.slot}"
             if emission.final:
+                transcript.words.extend(emission.words)
                 events[state.session_id].append(EngineEvent("final", {
-                    "speaker": speaker, "text": partial,
+                    "speaker": speaker,
+                    "text": " ".join(word.word for word in transcript.words),
                     "start_s": 0.0, "end_s": state.audio.end / 16_000,
                     "target_confidence": None,
                     "_words": list(transcript.words),
                 }))
                 state.rows.pop(emission.row.slot, None)
-            elif partial != transcript.last_partial:
-                transcript.revision += 1
-                transcript.last_partial = partial
+                continue
+            delta = transcript.commit(emission.words, open_word)
+            if delta is not None:
                 events[state.session_id].append(EngineEvent("partial", {
-                    "speaker": speaker, "text": partial, "revision": transcript.revision,
-                    "stable_prefix_words": len(transcript.words),
+                    "speaker": speaker, **delta,
                     "audio_end_s": transcript.frame_cursor / SORTFORMER_FRAME_HZ,
                 }))
         return bool(emitted)

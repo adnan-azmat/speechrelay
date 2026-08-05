@@ -101,7 +101,7 @@ def test_fixed_count_replacement_releases_committed_row_before_admission():
     old = _Transcript(
         RowRef("s", 1, 0), 0, 0,
         words=[SimpleNamespace(word="committed")],
-        last_partial="committed unfinished",
+        published_words=1, open_word="unfinished",
     )
     state = SimpleNamespace(
         session_id="s", generation=1, rows={0: old},
@@ -115,6 +115,87 @@ def test_fixed_count_replacement_releases_committed_row_before_admission():
     assert engine.asr.removed == [old.row]
     assert [event.kind for event in events] == ["final", "speaker", "speaker"]
     assert events[0].payload["text"] == "committed"
+
+
+def _partial(speaker: str, stable: int, appended: list[str], open_word: str = "",
+             revision: int = 0) -> dict:
+    return {"type": "transcript.partial", "speaker": speaker, "revision": revision,
+            "stable_prefix_words": stable, "appended": appended,
+            "open_word": open_word, "audio_end_s": 1.0}
+
+
+def _fill_mailbox(mailbox: _OutboundMailbox, count: int) -> None:
+    for index in range(count):
+        mailbox.put({"type": "speaker.update", "speaker": f"filler_{index}"})
+
+
+def test_partial_payload_does_not_grow_with_transcript_length():
+    """A partial carries one step of words, not the whole session so far."""
+    transcript = _Transcript(
+        RowRef("s", 1, 0), 0, 0,
+        words=[SimpleNamespace(word=f"w{index}") for index in range(5_000)],
+        published_words=5_000)
+    delta = transcript.commit([SimpleNamespace(word="hello")], "wor")
+    assert delta["stable_prefix_words"] == 5_000
+    assert delta["appended"] == ["hello"]
+    assert delta["open_word"] == "wor"
+    assert transcript.published_words == 5_001
+    assert len(str(delta)) < 200
+    # A step that decodes nothing new costs no event at all.
+    assert transcript.commit([], "wor") is None
+    # Growing the in-flight word alone is a revision with no committed words.
+    assert transcript.commit([], "word")["appended"] == []
+
+
+def test_coalescing_a_partial_concatenates_committed_words():
+    """Deltas must merge; replacing one would silently delete committed words."""
+    loop = asyncio.new_event_loop()
+    try:
+        mailbox = _OutboundMailbox(loop, limit=4)
+        _fill_mailbox(mailbox, 3)
+        assert mailbox.put(_partial("speaker_0", 0, ["alpha"], "be", revision=1)) == "accepted"
+        assert mailbox.put(_partial("speaker_0", 1, ["beta"], "ga", revision=2)) == "coalesced"
+        assert mailbox.put(_partial("speaker_0", 2, ["gamma"], "", revision=3)) == "coalesced"
+        merged = [item for item in mailbox._items
+                  if item["type"] == "transcript.partial"][0]
+        assert merged["stable_prefix_words"] == 0
+        assert merged["appended"] == ["alpha", "beta", "gamma"]
+        assert merged["open_word"] == ""
+        assert merged["revision"] == 3
+    finally:
+        loop.close()
+
+
+def test_a_gapped_partial_is_reported_rather_than_merged_wrongly():
+    loop = asyncio.new_event_loop()
+    try:
+        mailbox = _OutboundMailbox(loop, limit=2)
+        _fill_mailbox(mailbox, 1)
+        mailbox.put(_partial("speaker_0", 0, ["alpha"]))
+        # stable_prefix_words 7 cannot follow a delta that ended at word 1.
+        assert mailbox.put(_partial("speaker_0", 7, ["theta"])) == "dropped"
+        kept = [item for item in mailbox._items
+                if item["type"] == "transcript.partial"][0]
+        assert kept["stable_prefix_words"] == 7
+    finally:
+        loop.close()
+
+
+def test_reclaiming_a_partial_for_an_essential_event_merges_it_forward():
+    loop = asyncio.new_event_loop()
+    try:
+        mailbox = _OutboundMailbox(loop, limit=3)
+        mailbox.put(_partial("speaker_0", 0, ["alpha"], revision=1))
+        mailbox.put(_partial("speaker_0", 1, ["beta"], revision=2))
+        mailbox.put({"type": "speaker.update", "speaker": "speaker_0"})
+        assert mailbox.put({"type": "transcript.final", "speaker": "speaker_0"}) == "accepted"
+        partials = [item for item in mailbox._items
+                    if item["type"] == "transcript.partial"]
+        assert len(partials) == 1
+        assert partials[0]["stable_prefix_words"] == 0
+        assert partials[0]["appended"] == ["alpha", "beta"]
+    finally:
+        loop.close()
 
 
 def test_target_match_requires_score_margin_and_hysteresis_then_rematches():
@@ -174,7 +255,8 @@ def test_scheduler_delivers_residual_events_for_session_outside_current_cohort()
             for session_id, samples in self.sessions.items():
                 if session_id not in current:
                     result[session_id] = [SimpleNamespace(kind="partial", payload={
-                        "speaker": "speaker_0", "text": "residual", "revision": 1,
+                        "speaker": "speaker_0", "appended": ["residual"],
+                        "open_word": "", "revision": 1,
                         "stable_prefix_words": 0, "audio_end_s": samples / 16_000,
                     })]
             return result
@@ -192,7 +274,7 @@ def test_scheduler_delivers_residual_events_for_session_outside_current_cohort()
             await scheduler.push_pcm(a.session_id, np.zeros(1600, dtype="<i2").tobytes())
             residual = await scheduler.next_event(b.session_id, timeout=.5)
             assert residual["type"] == "transcript.partial"
-            assert residual["text"] == "residual"
+            assert residual["appended"] == ["residual"]
         finally:
             await scheduler.shutdown()
 

@@ -120,11 +120,21 @@ class StateEvent(EventBase):
 
 
 class PartialTranscript(EventBase):
+    """An append-only delta, not the transcript so far.
+
+    `stable_prefix_words` is how many committed words the receiver should
+    already hold; `appended` extends that prefix and `open_word` replaces the
+    previously advertised in-flight word. A receiver whose committed count does
+    not equal `stable_prefix_words` has missed a partial under backpressure and
+    should render a gap until `transcript.final` repairs it.
+    """
+
     type: Literal["transcript.partial"] = "transcript.partial"
     speaker: str
-    text: str
     revision: int = Field(ge=0)
     stable_prefix_words: int = Field(ge=0)
+    appended: list[str] = Field(default_factory=list)
+    open_word: str = ""
     audio_end_s: float = Field(ge=0)
 
 

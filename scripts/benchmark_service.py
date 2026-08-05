@@ -136,18 +136,60 @@ def _summary(values: list[float]) -> dict:
             "p99": float(np.percentile(data, 99)), "max": float(data.max())}
 
 
+def _per_mode(accepted: list[dict]) -> dict:
+    """Split an arm's latencies by session mode.
+
+    In a mixed arm the question is not the aggregate but whether the MT
+    sessions degraded while a TS session was enrolling.
+    """
+    report = {}
+    for name in sorted({row["mode"] for row in accepted}):
+        rows = [row for row in accepted if row["mode"] == name]
+        report[name] = {
+            "sessions": len(rows),
+            "partial_lag": _summary(
+                [value for row in rows for value in row["partial_lag_s"]]),
+            "time_to_first_partial": _summary(
+                [row["time_to_first_partial_s"] for row in rows
+                 if row["time_to_first_partial_s"] is not None]),
+            "enrollment_setup": _summary(
+                [row["enrollment_setup_s"] for row in rows
+                 if row["enrollment_setup_s"] is not None]),
+            "finalization": _summary([row["finalization_s"] for row in rows]),
+        }
+    return report
+
+
 async def _arm(base: str, pcm: bytes, count: int, mode: str,
                enrollment: bytes | None, pacing: str, *, process_pid: int,
                mixed_durations: bool = False,
-               cancel_after_s: float | None = None) -> dict:
+               cancel_after_s: float | None = None,
+               ts_sessions: int | None = None) -> dict:
+    """Run `count` concurrent sessions.
+
+    `ts_sessions` makes the arm heterogeneous: that many enrolled TS sessions
+    start alongside `count - ts_sessions` MT sessions. Mixed traffic is the
+    case the shipped `max_sessions_with_enrollment=1` exists to avoid, because
+    enrollment setup is serialized by the sole model owner and could stall
+    live MT sessions; the arm reports each mode separately so that shows up.
+    """
     before = _process_usage(process_pid)
     started = time.perf_counter()
     inputs = [pcm[:int(len(pcm) * (.55 + .15 * (index % 4)))]
               if mixed_durations else pcm for index in range(count)]
+    if ts_sessions is None:
+        modes = [mode] * count
+        enrollments = [enrollment] * count
+    else:
+        modes = ["ts_asr"] * ts_sessions + ["mt_asr"] * (count - ts_sessions)
+        enrollments = [enrollment] * ts_sessions + [None] * (count - ts_sessions)
     sessions = await asyncio.gather(*(
-        _one_session(base, inputs[index], index, mode=mode, enrollment=enrollment,
+        _one_session(base, inputs[index], index, mode=modes[index],
+                     enrollment=enrollments[index],
                      pacing=pacing, cancel_after_s=cancel_after_s)
         for index in range(count)))
+    for row, session_mode in zip(sessions, modes):
+        row["mode"] = session_mode
     elapsed = time.perf_counter() - started
     after = _process_usage(process_pid)
     accepted = [row for row in sessions if row["accepted"]]
@@ -157,6 +199,8 @@ async def _arm(base: str, pcm: bytes, count: int, mode: str,
         "requested_sessions": count, "accepted_sessions": len(accepted),
         "rejected_sessions": count - len(accepted), "pacing": pacing,
         "wall_s": elapsed,
+        "ts_sessions": ts_sessions,
+        "per_mode": _per_mode(accepted) if ts_sessions is not None else None,
         "mixed_durations": mixed_durations,
         "cancel_after_s": cancel_after_s,
         "aggregate_audio_s": aggregate_audio,
@@ -247,6 +291,10 @@ async def main_async(args) -> dict:
         arms.append(await _arm(base, pcm, min(4, args.max_sessions), args.mode,
                                enrollment, "realtime", process_pid=process.pid,
                                cancel_after_s=2.0))
+        for ts_count, mt_count in args.mixed:
+            arms.append(await _arm(base, pcm, ts_count + mt_count, "mt_asr",
+                                   enrollment, "realtime", process_pid=process.pid,
+                                   ts_sessions=ts_count))
         _, metadata = await asyncio.to_thread(_http_json, base + "/v1/metadata")
         with urllib.request.urlopen(base + "/metrics") as response:
             metrics = response.read().decode()
@@ -279,12 +327,25 @@ def main() -> None:
     parser.add_argument("--max-rows", type=int, default=48)
     parser.add_argument("--max-batch-rows", type=int, default=2)
     parser.add_argument("--port", type=int, default=18765)
+    parser.add_argument("--mixed", default="", help=(
+        "comma-separated TS+MT concurrent arms, e.g. '1+1,1+2,1+3'. Each runs "
+        "that many enrolled and unenrolled sessions together and reports their "
+        "latencies separately."))
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     if not os.environ.get("SLURM_JOB_ID"):
         parser.error("benchmark_service.py must run under Slurm")
     if args.mode == "ts_asr" and not args.enrollment:
         parser.error("TS-ASR requires --enrollment")
+    try:
+        args.mixed = [tuple(int(part) for part in arm.split("+"))
+                      for arm in args.mixed.split(",") if arm]
+    except ValueError:
+        parser.error("--mixed arms must look like '1+2'")
+    if any(len(arm) != 2 or min(arm) < 0 or sum(arm) < 1 for arm in args.mixed):
+        parser.error("--mixed arms must look like '1+2' with at least one session")
+    if args.mixed and not args.enrollment:
+        parser.error("mixed arms need --enrollment for their TS sessions")
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     try:

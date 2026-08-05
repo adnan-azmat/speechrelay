@@ -23,6 +23,42 @@ def read_pcm(path: str, max_seconds: float | None = None) -> bytes:
     return np.clip(audio * 32768, -32768, 32767).astype("<i2").tobytes()
 
 
+class TranscriptView:
+    """Reference consumer for append-only partials.
+
+    A partial carries only the words committed since the last one plus the
+    single in-flight word, so a receiver must accumulate. `stable_prefix_words`
+    is the contract: if it does not match what we hold, a partial was dropped
+    under backpressure and the text is incomplete until the final arrives.
+    """
+
+    def __init__(self) -> None:
+        self.words: dict[str, list[str]] = {}
+        self.open: dict[str, str] = {}
+        self.gaps: set[str] = set()
+
+    def partial(self, event: dict) -> None:
+        speaker = event["speaker"]
+        words = self.words.setdefault(speaker, [])
+        if len(words) != event["stable_prefix_words"]:
+            self.gaps.add(speaker)
+        words.extend(event["appended"])
+        self.open[speaker] = event["open_word"]
+
+    def final(self, event: dict) -> None:
+        speaker = event["speaker"]
+        self.words[speaker] = event["text"].split()
+        self.open[speaker] = ""
+        self.gaps.discard(speaker)          # the final is authoritative
+
+    def render(self, speaker: str) -> str:
+        text = " ".join(self.words.get(speaker, []))
+        pending = self.open.get(speaker, "")
+        if pending:
+            text = f"{text} {pending}".strip()
+        return f"[gap] {text}" if speaker in self.gaps else text
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("wav")
@@ -61,11 +97,18 @@ def main() -> None:
             if args.realtime:
                 time.sleep(len(audio[offset:offset + chunk_bytes]) / 2 / 16_000)
         websocket.send(json.dumps({"type": "stream.end"}))
+        view = TranscriptView()
         while True:
             event = json.loads(websocket.recv())
             print(json.dumps(event, ensure_ascii=False))
-            if event["type"] == "session.completed":
+            if event["type"] == "transcript.partial":
+                view.partial(event)
+            elif event["type"] == "transcript.final":
+                view.final(event)
+            elif event["type"] == "session.completed":
                 break
+        for speaker in sorted(view.words):
+            print(f"{speaker}: {view.render(speaker)}")
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import concurrent.futures
+import itertools
 import logging
 import queue
 import resource
@@ -63,39 +64,69 @@ class _OutboundMailbox:
     def put(self, event: dict) -> str:
         with self._lock:
             if len(self._items) < self._limit:
-                self._items.append(event)
                 outcome = "accepted"
+                self._items.append(event)
             elif event["type"] == "transcript.partial":
-                outcome = "dropped"
-                for index in range(len(self._items) - 1, -1, -1):
-                    old = self._items[index]
-                    if (old["type"] == "transcript.partial"
-                            and old.get("speaker") == event.get("speaker")):
-                        self._items[index] = event
-                        outcome = "coalesced"
-                        break
+                outcome = self._coalesce_partial(event)
             else:
-                outcome = "overflow"
-                for index, old in enumerate(self._items):
-                    if old["type"] == "transcript.partial":
-                        del self._items[index]
-                        self._items.append(event)
-                        outcome = "accepted"
-                        break
-                if outcome == "overflow" and len(self._items) < self._limit + 8:
-                    self._items.append(event)
-                    outcome = "accepted"
-                elif outcome == "overflow" and event["type"] == "session.completed":
-                    # The sender must receive closure even after model state is gone.
-                    for index, old in enumerate(self._items):
-                        if old["type"] != "session.completed":
-                            del self._items[index]
-                            self._items.append(event)
-                            outcome = "accepted"
-                            break
+                outcome = self._make_room_for(event)
             if self._items:
                 self._loop.call_soon_threadsafe(self._available.set)
             return outcome
+
+    def _coalesce_partial(self, event: dict) -> str:
+        """Fold a new partial into the queued one for the same speaker.
+
+        Partials are append-only deltas, so folding must concatenate rather
+        than replace or the receiver silently loses committed words.
+        """
+        for index in range(len(self._items) - 1, -1, -1):
+            old = self._items[index]
+            if (old["type"] != "transcript.partial"
+                    or old.get("speaker") != event.get("speaker")):
+                continue
+            if _partials_adjoin(old, event):
+                _absorb_partial(event, old)
+                self._items[index] = event
+                return "coalesced"
+            # This speaker already has a word gap. The newest text is more
+            # useful than stale text, and the receiver detects the gap from
+            # `stable_prefix_words` either way.
+            self._items[index] = event
+            return "dropped"
+        return "dropped"
+
+    def _make_room_for(self, event: dict) -> str:
+        """Admit an essential event by reclaiming a replaceable one."""
+        if self._reclaim_partial():
+            self._items.append(event)
+            return "accepted"
+        if len(self._items) < self._limit + 8:
+            self._items.append(event)
+            return "accepted"
+        if event["type"] == "session.completed":
+            # The sender must receive closure even after model state is gone.
+            for index, old in enumerate(self._items):
+                if old["type"] != "session.completed":
+                    del self._items[index]
+                    self._items.append(event)
+                    return "accepted"
+        return "overflow"
+
+    def _reclaim_partial(self) -> bool:
+        """Drop one queued partial, merging it forward when that is lossless."""
+        for index, old in enumerate(self._items):
+            if old["type"] != "transcript.partial":
+                continue
+            for later in itertools.islice(self._items, index + 1, None):
+                if (later["type"] == "transcript.partial"
+                        and later["speaker"] == old["speaker"]
+                        and _partials_adjoin(old, later)):
+                    _absorb_partial(later, old)
+                    break
+            del self._items[index]
+            return True
+        return False
 
     async def get(self) -> dict:
         while True:
@@ -769,6 +800,22 @@ class Scheduler:
             return sessions[str(session_id)]
         except KeyError as exc:
             raise SessionNotFound("unknown session") from exc
+
+
+def _partials_adjoin(older: dict, newer: dict) -> bool:
+    """Whether `newer` continues exactly where `older` stopped."""
+    return (newer["stable_prefix_words"]
+            == older["stable_prefix_words"] + len(older["appended"]))
+
+
+def _absorb_partial(newer: dict, older: dict) -> None:
+    """Extend `newer` backwards so it also carries `older`'s committed words.
+
+    Only the committed prefix merges. `open_word` is replaceable by definition,
+    so the newer one wins outright.
+    """
+    newer["stable_prefix_words"] = older["stable_prefix_words"]
+    newer["appended"] = list(older["appended"]) + list(newer["appended"])
 
 
 def _pcm_to_float(pcm: bytes) -> np.ndarray:

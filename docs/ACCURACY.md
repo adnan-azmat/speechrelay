@@ -117,15 +117,102 @@ the three. Cutting latency costs accuracy in both directions.
 change was warranted; the pipeline was already at its accuracy-optimal operating
 point.
 
-## 6. Caveats — read these before quoting a number
+## 6. Enrollment and inference calibration
 
-**Enrollment under int8 was never scored.** Every number above was produced
-mask-only, so the 134M-parameter enrollment cross-attention was quantized but
-never *executed*. Partly reassuring: `nn.MultiheadAttention` packs q/k/v into a
-single `in_proj_weight` Parameter that dynamic quantization cannot reach, so
-25.19M of that path stays fp32 regardless. The enrollment FFN Linears are the
-untested part. If you deploy enrollment + int8 and accuracy matters, score it
-first, or run enrollment at fp32.
+Enrollment was scored separately on a paired 150-mixture Libri2Mix shard with
+oracle VAD and independent enrollment utterances (5,531 reference words, 300
+target decodes):
+
+| ASR precision | cpWER | Δ vs fp32 | RTF | model tensors |
+|---|---:|---:|---:|---:|
+| fp32 | 12.385% | ref | 0.262 | 3,051 MB |
+| **full per-channel int8** | **12.692%** | **+0.307 pp** | **0.183** | **517 MB** |
+| int8 backbone, enrollment FFNs fp32 | 12.566% | +0.181 pp | 0.199 | 920 MB |
+
+The full-int8 delta's paired-bootstrap 95% CI is [−1.177, +1.779], so this shard
+does not establish an accuracy difference. Full int8 is 1.43x faster than fp32;
+the hybrid is only 1.31x faster and is not statistically distinguishable from
+either arm. Use full int8 ASR for enrollment and keep the diarizer fp32.
+`nn.MultiheadAttention`'s packed q/k/v parameter remains fp32 automatically;
+dynamic quantization reaches the enrollment FFN Linears.
+
+The target-speaker inference profile also transfers to the actual serving
+configuration. On a paired 150-mixture run with fp32 `12:4` Sortformer,
+per-channel int8 ASR and non-leaky enrollment:
+
+| mask / decode calibration | cpWER | Δ | ASR decode wall time |
+|---|---:|---:|---:|
+| hard mask, blank bias 0 | 17.953% | ref | 234.4 s |
+| **soft mask, blank bias 0.5** | **14.681%** | **−3.272 pp** | **233.8 s** |
+
+The paired-bootstrap 95% CI is [−5.291, −1.410], with 99.94% of resamples
+favoring the profile. This independently confirms the older `6:7` campaign's
+−3.31 pp result and makes soft + bias `0.5` the recommendation whenever clean
+target-speaker enrollment is supplied.
+
+The current meeting sweep answers the hard-versus-soft question directly. On
+two AMI and four NOTSOFAR sessions with saved fp32 `12:4` posteriors and int8
+ASR, raw soft masks were slightly favorable but inconclusive: tcpWER 28.817% →
+28.665% (−0.152 pp, CI [−0.971, +0.293]). Hard masks plus blank bias `0.5` were
+the best arm: 28.817% → 28.341% tcpWER (−0.476 pp, CI [−1.203, +0.195]) and
+27.104% → 26.748% cpWER (−0.355 pp). The direction was favorable on both AMI
+and NOTSOFAR and decode time was unchanged, but the interval crosses zero.
+
+Soft plus bias `0.5` gained only −0.209 pp tcpWER. Historical meeting gamma
+`0.7` did not transfer, regressing +0.267 pp tcpWER and +0.317 pp cpWER. For the
+meeting accuracy profile use hard masks with bias `0.5`; retain hard/bias-0 as
+the exact broad-traffic baseline. Treat the meeting gain as directional rather
+than statistically established until the current-cadence meeting set is wider.
+
+The exact paired protocols are preserved in
+[`scripts/evaluate_target_profile.py`](../scripts/evaluate_target_profile.py)
+and [`scripts/evaluate_meeting_profile.py`](../scripts/evaluate_meeting_profile.py).
+They require the external evaluation corpora and should be submitted through
+Slurm; neither is part of the serving process.
+
+### Target-conditioned streaming STNO does not replace Sortformer yet
+
+The published `Adnan256/streaming-target-stno-wavlm-base` checkpoint was tested
+as a direct per-target mask source on a deterministic 10-mixture Libri2Mix
+subset (20 independent-enrollment target trials, 362 reference words). Both
+arms used the same enrollment clips, blank bias `0.5`, and the same per-channel
+int8 SE-DiCoN-en decoder. No source track from the evaluated mixture was used as
+enrollment.
+
+| mask source | cpWER | errors / words | delta vs Sortformer |
+|---|---:|---:|---:|
+| fp32 Sortformer, soft | **18.785%** | 68 / 362 | ref |
+| streaming target STNO, published hard states | 31.492% | 114 / 362 | **+12.707 pp** |
+| streaming target STNO, soft posterior states | 33.978% | 123 / 362 | **+15.193 pp** |
+
+For hard STNO the paired-bootstrap 95% interval is [+0.600, +25.537] pp; for
+soft STNO it is [+1.044, +30.267] pp. The small subset is a rejection screen,
+not a publication-grade estimate, but both intervals exclude zero. Softening
+does not rescue this checkpoint.
+
+Target-activity F1 alone points the wrong way: STNO scored 0.877 versus
+Sortformer's 0.870, while its ASR error was much worse. STNO traded precision
+for recall (91.5/84.2 versus 96.6/79.1), and target-only activity F1 does not
+measure non-target/overlap state errors or how FDDT reacts to them. End-to-end
+WER is the decision metric.
+
+Timing for 90.0 s of mixture audio was 8.98 s for one shared CPU Sortformer pass
+(RTF 0.100), 21.83 s for 20 sequential GPU target-STNO inferences (aggregate
+RTF 0.243, about 0.121 per target), and 16.5--17.0 s for each two-row int8 ASR
+arm. STNO checkpoint construction itself took 2.13 s on the allocated GPU.
+Sortformer therefore remains both more accurate and reusable across targets.
+
+One scope caveat matters: this older comparison maps each reference speaker to
+a Sortformer slot using oracle activity. The production non-oracle result is
+reported separately in section 9; do not combine the oracle mask-quality result
+with its matching errors.
+
+The reproducible two-phase Slurm protocol is
+[`scripts/evaluate_streaming_stno.py`](../scripts/evaluate_streaming_stno.py):
+`generate` uses a GPU for the WavLM STNO masks, then `evaluate` uses the current
+CPU int8 serving artifact for both paired ASR arms.
+
+## 7. Caveats — read these before quoting a number
 
 **Divergence from fp32 transcripts is not an accuracy metric.** int8 differs
 from the fp32 transcripts by ~12% WER, and that was initially reported as
@@ -176,7 +263,133 @@ for 53 sessions, so 4 of 12 datasets would have replayed masks from the *wrong
 audio*. Caught by a file count before the factorial ran. If you build any
 mask cache, key it per dataset.
 
-## 7. What the model is, in accuracy terms
+## 8. Cross-session batching equivalence
+
+Measured 2026-08-05 on `node01`, Xeon Gold 6238R, 16 pinned physical cores,
+PyTorch 2.6.0, greedy RNNT, attention `[70,13]`, using the first 12 seconds of
+`sess_01_LOTR_JANE_mixed_input.wav`. One row ran independently, then two copies
+ran with the second joining three ASR ticks late.
+
+| precision | result |
+|---|---|
+| fp32 checkpoint | both staggered transcripts exactly matched independent |
+| prequantized per-channel dynamic int8 | all three transcripts differed |
+
+The control isolates ASR: it uses identical precomputed mel frames and an
+all-target STNO, with no diarizer. A separate Sortformer join test on the same
+host produced all 150 frames and differed from independent execution by at most
+`7.75e-7`. The remaining cause is PyTorch dynamic activation quantization: its
+input scale depends on the current batched tensor. Caches, hypotheses and time
+offsets are still per row, but int8 output is not bit-independent of co-tenants.
+
+The diagnostic was followed by a full paired reference-scored gate (job
+`617802`) on all 2,620 LibriSpeechMix test-clean 1-mix cuts: 5.403 hours of
+audio and 53,116 reference words. It ran on 16 physical Xeon Gold 6336Y cores
+with PyTorch 2.6.0, the per-channel dynamic-int8 artifact, blank bias `0.5`,
+greedy RNNT, attention `[70,13]`, and identical shuffled cohorts for every arm.
+The independent baseline scored 2.6621% cpWER.
+
+| 16-row schedule | cpWER | paired delta | session-bootstrap 95% CI | +0.10 pp gate |
+|---|---:|---:|---:|---|
+| aligned | 2.7035% | +0.041 pp | [−0.027, +0.111] | fail |
+| stagger-4 | 2.7110% | +0.049 pp | [−0.027, +0.127] | fail |
+| stagger-8 | 2.7431% | +0.081 pp | [−0.023, +0.225] | fail |
+
+All observed deltas were smaller than the margin, but all upper confidence
+bounds crossed it. Therefore 16-row cross-session int8 batching did **not**
+establish non-inferiority under the predeclared rule. It cut wall RTF from
+0.1093 independently to 0.0544 aligned, but speed does not override the accuracy
+gate. Jobs `617821`, `617822`, and `617823` are testing ceilings four, eight,
+and two on the same complete protocol. Only batch 2 passed:
+
+| row ceiling | aligned wall RTF | largest observed delta | worst 95% upper bound | gate |
+|---:|---:|---:|---:|---|
+| 2 | 0.0970 | −0.002 pp | +0.059 pp | pass |
+| 4 | 0.0842 | +0.096 pp | +0.245 pp | fail |
+| 8 | 0.0651 | +0.040 pp | +0.110 pp | fail |
+| 16 | 0.0544 | +0.081 pp | +0.225 pp | fail |
+
+For the adopted two-row ceiling, aligned scored 2.6602% cpWER (−0.0019 pp,
+95% CI [−0.0621, +0.0587]); stagger-4 and stagger-8 both scored 2.6527%
+(−0.0094 pp, upper bounds +0.0459 and +0.0466). The production worker therefore
+admits up to 16 aggregate MT rows but executes at most two per int8 forward.
+This preserves genuine cross-session batching without adopting an unproven
+wider activation-scale cohort. Capacity must be taken from the post-change
+network benchmark, not the old 16-row-forward result.
+
+Raw JSON and logs are under
+`/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/{asr_diagnostic,asr_diagnostic_fp32,diar_diagnostic,asr_batch_accuracy_full8h_v6,asr_batch_accuracy_rows2,asr_batch_accuracy_rows4,asr_batch_accuracy_rows8}`.
+
+### Expected-speaker-count behavior
+
+The setting is downstream admission, not a constraint inside Sortformer. Two
+Slurm evaluations measured its effect with fp32 `12:4` Sortformer, hard masks,
+blank bias `0.5`, dynamic-int8 ASR and greedy RNNT.
+
+On ten two-speaker Libri2Mix-max sessions (job `617767`), `auto` selected 2.1
+rows on average; the correct count `2` selected exactly two. Both scored 38.40%
+micro cpWER, while count `2` reduced DER slightly (21.04% to 20.93%), stabilized
+at 1.66 seconds, avoided two of four possible ASR rows, and deleted no real
+speakers. Counts `3` and `4` did not manufacture unsupported rows because the
+evidence gate remained active. Wrong count `1` deleted one real speaker in all
+ten sessions and regressed micro cpWER to 66.57% and DER to 61.29%.
+
+On six meeting sessions (two AMI, four NOTSOFAR, jobs `617740`--`617742`),
+`auto`/count `4` scored 26.75% cpWER and 24.17% DER. Restricting to 3, 2 and 1
+rows avoided 1, 2 and 3 ASR rows but raised cpWER by 10.00, 22.57 and 43.77 pp;
+their paired-bootstrap 95% intervals were [5.79,13.63], [14.18,29.92] and
+[31.05,49.97] pp. The source meetings contained four to seven reference
+speakers, so some deletion is unavoidable under the checkpoint's four-slot
+ceiling. These are small paired screens, not deployment-domain confidence
+intervals for absolute WER.
+
+## 9. Production non-oracle TS-ASR
+
+Slurm job `617791` re-evaluated 40 Libri2Mix-max sessions using independent,
+non-leaky LibriSpeech enrollment: 32 target-present and eight target-absent.
+Hardware was `node02`, Xeon Gold 6238R, 16 physical cores. Sortformer remained
+fp32; ASR and its enrollment path used the shipped per-channel dynamic-int8
+artifact, soft masks, blank bias `0.5`, attention `[70,13]`, and greedy RNNT.
+No oracle activity influenced the production arm. This rerun uses the bounded
+rolling evidence gate, so sparse slot leakage cannot accumulate indefinitely;
+its result exactly matched the earlier cumulative-gate screen.
+
+| result | measured value |
+|---|---:|
+| correct target locks | 29/32 (90.63%) |
+| false rejection | 3/32 (9.38%) |
+| wrong-speaker lock | 0/32 |
+| target-absent false accept | 0/8 |
+| mean audio time to correct lock | 1.58 s |
+| production target cpWER / tcpWER | 16.85% / 20.83% |
+| oracle-slot upper bound cpWER / tcpWER | 10.33% / 14.63% |
+| runtime / peak RSS | 196.1 s / 3.96 GB |
+
+The 6.52 pp cpWER gap is primarily the explicit no-match cost: the service
+suppresses output rather than risk returning another speaker. Zero errors in
+32 or eight trials is not a population guarantee—the absent set in particular
+is small. Far-field enrollment, longer target absence, and more speakers remain
+deployment-domain validation. Raw machine-readable output is
+`ts_prefill_e2e/results.json` in the dated evaluation directory.
+The rolling-gate output is `ts_prefill_rolling_gate/results.json`. A separate
+actual-service absent run (job `617792`) returned `target_not_found` and zero
+transcript rows for every completed absent session.
+
+Rejected matchers were substantially worse on the same screen. TitaNet
+candidates derived from mixture masks achieved 23--50% identification; weighted
+WeSpeaker peaked at 59.4% with 15.6% misidentification. Direct causal
+Sortformer-cache cosine matching reached 62.5% identification at zero observed
+FAR, with 31.3% rejection and 6.3% misidentification.
+
+ReDimNet2-B0/B1 did not change that conclusion. Jobs `617848`--`617852` used
+the same independent enrollment and causal mixture-derived evidence. At a
+zero-observed-FAR threshold, both identified 7/30 present targets (23.3%),
+rejected 23/30, and made no wrong present lock. Lower thresholds introduced
+wrong and absent locks without adding a correct lock. This is evidence that
+mixture-to-slot candidate quality, rather than TitaNet size, limits a separate
+embedding matcher. See `RESEARCH.md` for runtime and provenance details.
+
+## 10. What the model is, in accuracy terms
 
 For context on why the enrollment path exists at all — from the training
 project's own results:

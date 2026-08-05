@@ -201,12 +201,20 @@ One `malloc_trim(0)` call is the largest memory win in the project.
 | int8 serialized artifact | 1117 MB |
 | diarizer | 471 MB |
 | steady state, int8, 2 speakers | **2.93 GB** |
-| per additional stream | ~50 MB working memory |
+| per additional ASR row in the widened-row probe | ~50 MB working memory |
 
 A lean fp32 path measured **4.53 GB** with enrollment and **3.99 GB** mask-only
 (dropping the 134M enrollment blocks entirely).
 
 ## 7. Concurrency
+
+The current pre-quantized serving artifact was re-probed separately for
+mask-only and 12-second enrolled rows. At the 0.75 worst-step pipeline margin,
+mask-only supports 24 rows (0.619) while enrollment supports 16 (0.693).
+Mask-only 32 is at the edge (0.748); enrolled 24 is over budget (0.845). These
+are encoder batch rows, not multi-session throughput: the compatibility
+`Pipeline` serves one session at a time, while the network scheduler's measured
+session limit is reported separately below.
 
 fp32, 16 threads, all streams batched into one encoder pass:
 
@@ -221,7 +229,58 @@ linear extrapolation from batch ≤ 8 predicted ~45 streams; measured, it is ~24
 See [`DEPLOYMENT.md`](DEPLOYMENT.md#3-capacity--sized-on-the-worst-step-not-the-average)
 for the worst-step sizing that the recommendation actually uses.
 
-## 8. Does a longer session cost more?
+## 8. Genuine network-session capacity
+
+Measured 2026-08-05 by Slurm job `617832` on `node01` (Xeon Gold 6238R), one
+worker pinned to 16 physical cores with SMT excluded. Sortformer was fp32;
+SE-DiCoN-en used the CPU-runtime per-channel dynamic-int8 artifact, with the
+full-corpus-qualified maximum of two rows per forward.
+Independent clients sent 12 seconds of a two-speaker mixture through the actual
+single-connection WebSocket service at real-time pace. Counts cycled `1,2,3,4`;
+the audio itself produced at most two ASR rows per session.
+
+| sessions | throughput audio-s/s | CPU of 16 cores | RSS | first partial p99 | partial lag p99 | final p99 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.96 | 26.3% | 3.07 GB | 2.48 s | 1.51 s | 0.47 s |
+| 2 | 1.85 | 44.2% | 3.12 GB | 2.54 s | 1.72 s | 0.97 s |
+| **4** | **3.32** | **77.3%** | **3.37 GB** | **2.82 s** | **2.32 s** | **2.42 s** |
+| 8 | 4.56 | 88.7% | 3.50 GB | 3.20 s | 10.05 s | 9.01 s |
+| 12 | 4.43 | 92.9% | 3.56 GB | 3.89 s | 20.71 s | 20.49 s |
+| 16 | 5.10 | 93.1% | 3.84 GB | 4.10 s | 27.52 s | 25.60 s |
+
+With the two-row accuracy ceiling, sustained throughput approaches 5 audio-s/s.
+Four sessions retain operating margin; eight fall behind immediately, and tail
+latency grows further at 12 and 16. The shipped admission limit is four
+sessions. Across the full campaign, cumulative model gauges ended at
+Sortformer RTF 0.041 and ASR RTF 0.143; worst model steps were 728 ms and 290 ms
+respectively. The burst arm is
+throughput-only because client/audiotime lag is undefined when audio is sent
+faster than real time. Four cancelled sessions released state in at most 96 ms.
+At a requested 20 sessions, bounded admission rejected one and the accepted
+sessions reached 33.96-second p99 partial lag.
+This is one workload, not a confidence interval or a four-speaker capacity
+claim; benchmark the deployment corpus and exact CPU before raising admission.
+
+The target-enrolled campaign (job `617833`, `node02`, the same CPU and thread
+allocation) used 10.435-second Libri2Mix mixtures and independent enrollment.
+Enrollment prefill is serialized by the sole model owner, so this workload
+saturates earlier than MT:
+
+| TS sessions | CPU of 16 cores | enrollment setup p99 | first partial p99 | partial lag p99 | final p99 |
+|---:|---:|---:|---:|---:|---:|
+| **1** | **39.4%** | **1.43 s** | **2.50 s** | **1.55 s** | **0.43 s** |
+| 2 | 76.0% | 2.87 s | 3.66 s | 2.50 s | 0.71 s |
+| 4 | 97.7% | 5.55 s | 6.88 s | 5.75 s | 4.91 s |
+
+All present-target sessions locked and returned one row in this capacity run;
+that is a runtime observation, not the separate matching-accuracy estimate.
+The shipped enrolled-row budget is therefore **one TS session** per worker.
+Two has too little operating margin, and four cannot sustain real time. The run
+also covered burst input, eight mixed-duration sessions, and cancellation; it
+is saved under `network_ts_batch2_cpu/results.json` in the dated evaluation
+tree. Those operational arms also saturated, so they do not raise the limit.
+
+## 9. Does a longer session cost more?
 
 Measured over a 32x duration range, 2 speakers, fp32:
 
@@ -245,7 +304,7 @@ Measured over a 32x duration range, 2 speakers, fp32:
 * **Latency does not change with duration at all** — it is set by the chunk
   sizes, not by how much audio came before.
 
-## 9. FDDT fusion
+## 10. FDDT fusion
 
 FDDT's four branches are *diagonal*, so the mask distributes and the block folds
 to a single per-frame affine. **4.16x on the block in isolation** (5.476 ms →
@@ -253,12 +312,13 @@ to a single per-frame affine. **4.16x on the block in isolation** (5.476 ms →
 Verified across all 25 modules with max relative error **2.29e-07** (this was
 not a ULP-distance measurement) and **byte-identical transcripts**.
 
-## 10. Load time
+## 11. Load time
 
 | path | cold start | peak RSS |
 |---|---|---|
 | `.nemo` restore + boot-time quantization | 32.3 s | 7.05 GB |
-| **pre-quantized artifact** | **18.7 s** | **3.80 GB** |
+| **pre-quantized artifact (historical warm-cache restore)** | **18.7 s** | **3.80 GB** |
+| **CPU artifact, actual service readiness** | **21.1--63.3 s** | **2.63 GB after warm-up** |
 | artifact, oneDNN engine | ~13.6 s | — (but +4.5% RTF) |
 | `fork()` from a warm parent | **17.8–19.3 ms** | shared |
 
@@ -267,8 +327,26 @@ serialized in a backend-portable way. Removing 233 *wasted* packs (placeholder
 modules that were being packed and immediately discarded) took the packing stage
 from 15.85 s to 13.20 s for free.
 
+The service-readiness range is measured by jobs `617815`, `617832`, and
+`617833`; the slow endpoints were the final capacity campaigns. It includes
+model load and production warm-up and varies with shared-storage cache and
+contention. Readiness is an observed state, not a timer.
+
 The artifact produces **transcripts and word timings identical to the `.nemo`
 path** — verified directly, not assumed.
+
+Artifact serialization is PyTorch-build-specific. Job `617810` rebuilt it with
+the production image's `2.6.0+cpu` wheels on 16 physical Xeon Gold 6336Y cores
+and compared it with the historical `2.6.0+cu124` artifact on the same 32.8 s
+two-speaker overlapped recording. Both speaker texts and all word timestamps
+were exactly equal. The replacement is
+`cpu_artifact/run-617810/prequant_cpu`; its manifest contains per-file size and
+SHA-256 records. Final job `617815` then loaded that artifact through the actual
+HTTP/WebSocket service on 16 physical cores: load plus production warm-up took
+19.34 s, and one 12 s session completed under real-time pacing (12.32 s wall),
+burst pacing (2.92 s wall), mixed duration, and explicit cancellation. Both
+scheduler and engine active-session gauges returned to zero. This is a runtime
+compatibility smoke, not a new capacity or corpus accuracy estimate.
 
 > The 32.3 s `.nemo` figure is a warm-cache number. That path reads a 3.0 GB
 > file, so on a contended shared filesystem it is far worse: a cold read on a
@@ -281,7 +359,7 @@ CRIU process checkpointing was tried and is unusable under Slurm (no
 `CAP_SYS_ADMIN` / `CAP_CHECKPOINT_RESTORE`); the dump failed in 14 ms. Warm-fork
 is the working answer for density.
 
-## 11. Reproducing these numbers
+## 12. Reproducing these numbers
 
 ```bash
 python scripts/benchmark.py --wav sample.wav \
@@ -291,3 +369,22 @@ python scripts/benchmark.py --wav sample.wav \
 
 The report includes the host's CPU feature flags, so a number that does not
 match can be attributed to hardware before anything else is suspected.
+
+For the full paired ASR batching gate, use
+`slurm/asr_batch_accuracy.sbatch`. On this cluster, nested `srun
+--cpu-bind=cores` pins the main task to one core despite a 16-CPU step; the
+script deliberately uses `--cpu-bind=none` and the report unions all native
+OpenMP thread affinities. Jobs `617795`, `617798`, `617799`, `617800`, and
+`617801` were canceled while diagnosing that binding/metadata issue and are not
+accuracy evidence. Job `617802` was the first valid 16-physical-core full-corpus
+run. It processed 2,620 cuts (5.403 audio hours) but failed the predeclared
+accuracy non-inferiority gate: see `ACCURACY.md` before using its 0.0544 aligned
+wall RTF. Set `DICON_ASR_BATCH_ROWS` to reproduce the follow-up batch-ceiling
+arms.
+
+After adopting the two-row ceiling, Slurm job `617834` ran the definitive
+real-checkpoint test suite on 16 physical cores: **97 passed** in 264.81 s.
+The login-node-safe fake-model suite separately passed **85 tests** with 12
+checkpoint tests deselected. These are correctness results, not capacity
+measurements; the network figures above come only from jobs `617832` and
+`617833`.

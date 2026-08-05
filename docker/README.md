@@ -1,22 +1,25 @@
 # Running dicon_serve in a container
 
-The image is plain OCI — `podman` and `docker` both work. **Rootless podman is
-the tested path**, because it needs no admin rights and nothing here wants
-privileges.
+The image is plain OCI and is intended for either `podman` or `docker`. The
+Dockerfile and deployment manifests pass static validation, but this HPC site's
+rootless runtime cannot execute even the first build layer because subordinate
+UID/GID mappings and `setgroups` are disabled. Build and smoke-test the image
+on CI or a compute/build host with a working OCI runtime before deployment.
 
 ## Build
 
 ```bash
 cd dicon_serve
-podman build -t dicon-serve:1.0.0 -f docker/Dockerfile .
+podman build -t dicon-serve:1.1.0 -f docker/Dockerfile .
 ```
 
-**2.35 GB**, mostly torch and NeMo. Weights are **not** baked in — they are
-3.5 GB and separately licensed. The build takes 15–25 minutes, nearly all of it
-downloading wheels.
+Weights are **not** baked in; they are separately licensed and mounted at
+runtime. Image size and build duration must be recorded by the external image
+build, because the current image could not be built on this cluster.
 
-Building is network- and CPU-heavy, so on a cluster prefer a compute node —
-**but check first that rootless podman actually works there.** It needs a
+Building is network- and CPU-heavy, so never run it on the shared login node.
+Use an approved compute/build node or external CI, and first check that rootless
+podman actually works there. It needs a
 `/etc/subuid` range for your user and a `/run/user/$UID` runtime directory, and
 compute nodes often have neither even when the login node does:
 
@@ -24,10 +27,10 @@ compute nodes often have neither even when the login node does:
 srun --cpus-per-task=8 bash -c 'grep $USER /etc/subuid && ls -d /run/user/$(id -u)'
 ```
 
-If that fails, build on the login node under `nice -n 15`; the build is mostly
-network wait. Rootless podman keeps its store under
-`~/.local/share/containers`, so an image built anywhere is visible on any node
-that shares your home directory.
+If that check fails, stop and use a correctly provisioned build host. Do not
+work around missing user namespaces with privileged containers. Rootless podman
+normally keeps its store under `~/.local/share/containers`, so an image built on
+a suitable node may be visible elsewhere when the home directory is shared.
 
 ## Lay out the model volume
 
@@ -38,32 +41,38 @@ that shares your home directory.
 │   ├── model_config.yaml
 │   ├── model_int8.pt
 │   └── tokenizer/
-└── hf/                       # HF_HOME; holds the diarizer checkpoint
-    └── hub/models--nvidia--diar_streaming_sortformer_4spk-v2.1/...
+├── sortformer.nemo           # fp32 diar_streaming_sortformer_4spk-v2.1
+└── hf/                       # optional HF cache for non-explicit lookup
 ```
 
-Build the artifact once on the host (or in the container with the `.nemo`
-mounted):
+Build the artifact once from the source checkout in a PyTorch `2.6.0+cpu`
+environment matching the image. Do not build it with the similarly named local
+conda environment without checking `torch.__version__`: the historical
+artifact there used `2.6.0+cu124` and is intentionally rejected by the CPU
+image. The production image omits build/evaluation scripts:
 
 ```bash
-podman run --rm -v /srv/models:/models \
-    --entrypoint python dicon-serve:1.0.0 \
-    scripts/build_prequant_artifact.py \
-        --nemo /models/se_dicon.nemo --out /models/se_dicon_int8
+python scripts/build_prequant_artifact.py \
+    --nemo /srv/models/se_dicon.nemo --out /srv/models/se_dicon_int8
 ```
 
-## Run
+On this cluster, `sbatch slurm/build_cpu_artifact.sbatch` creates an isolated
+CPU-wheel environment and performs a paired transcript/timestamp equivalence
+gate. Job `617810` passed that gate; its versioned, hash-verified result is under
+`/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/cpu_artifact/run-617810`.
+
+## Run the network service
 
 ```bash
 podman run --rm \
     --userns=keep-id \
     -v /srv/models:/models:ro \
-    -v "$PWD/audio":/audio:ro \
     --cpuset-cpus 0-15 \
-    dicon-serve:1.0.0 \
-        --wav /audio/meeting.wav \
-        --prequant-artifact /models/se_dicon_int8 \
-        --threads 16
+    -p 8000:8000 \
+    -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
+    -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo \
+    -e DICON_THREADS=16 \
+    dicon-serve:1.1.0
 ```
 
 `--userns=keep-id` maps your host UID straight through, so bind-mounted files
@@ -75,21 +84,18 @@ your own files can come back permission-denied.
 workers on the same host will fight over them and both miss real time. Pin each
 worker to its own core range and keep `--threads` equal to the range size.
 
-Writing JSON out needs a writable mount:
+Or use Compose after arranging the two model paths shown above:
 
 ```bash
-podman run --rm --userns=keep-id \
-    -v /srv/models:/models:ro -v "$PWD/audio":/audio:ro -v "$PWD/out":/out \
-    --cpuset-cpus 0-15 dicon-serve:1.0.0 \
-        --wav /audio/meeting.wav --prequant-artifact /models/se_dicon_int8 \
-        --json /out/meeting.json
+DICON_MODEL_ROOT=/srv/models DICON_CPUSET=0-15 docker compose up --build
 ```
 
 ## Verify the image
 
 ```bash
-# the unit tests need nothing mounted (20 pass, 11 slow ones skip)
-podman run --rm --entrypoint python dicon-serve:1.0.0 -m pytest tests/ -q
+# Tests live only in the explicit development target.
+podman build --target development -t dicon-serve-dev:1.1.0 -f docker/Dockerfile .
+podman run --rm --entrypoint python dicon-serve-dev:1.1.0 -m pytest tests/ -q
 
 # the real end-to-end suite needs the checkpoint and an audio file
 podman run --rm --userns=keep-id \
@@ -97,7 +103,7 @@ podman run --rm --userns=keep-id \
     -e DICON_RUN_SLOW=1 \
     -e DICON_NEMO_PATH=/models/se_dicon.nemo \
     -e DICON_TEST_WAV=/audio/meeting.wav \
-    --entrypoint python dicon-serve:1.0.0 -m pytest tests/ -q
+    --entrypoint python dicon-serve-dev:1.1.0 -m pytest tests/ -q
 ```
 
 ## Notes and gotchas
@@ -118,31 +124,30 @@ sidesteps `dpkg` failing under rootless podman on older kernels.
 `download.pytorch.org/whl/cpu`; the default index would pull ~2.5 GB of CUDA
 libraries the image can never use.
 
-**The correctness-critical versions are pinned.** The quantized artifact format
-is tied to the torch version, and `tests/test_nemo_api_pin.py` is tied to the
-exact NeMo commit. Changing either `ARG` means rebuilding the artifact and
-re-running the pin test; ordinary transitive utilities are still range-resolved.
+**The correctness-critical versions are pinned.** CPU-only torch and torchaudio
+are pinned together; the quantized artifact format is tied to that torch
+version, and `tests/test_nemo_api_pin.py` is tied to the exact NeMo commit.
+Changing either `ARG` means rebuilding the artifact and re-running the pin test.
+The Python 3.10/Linux transitive resolution is captured in the repository lock
+generated from Slurm job `617787`; job `617788` successfully re-resolved all
+188 packages under those constraints. Deploy the externally validated image by
+immutable digest rather than rebuilding a tag during rollout.
 
-**Cold start is 18.7 s** from the artifact. Start containers ahead of traffic;
-do not autoscale on demand. See
+Before stopping a worker, call `POST /v1/admin/drain`. The bundled Azure
+systemd unit does this over loopback, waits for the bounded drain, and then gives
+the container a short final stop grace. Remote drain callers must authenticate.
+
+Artifact restoration is **18.7 s**. The measured service reached readiness in
+**30.4 s** after exercising ordinary MT, target enrollment, and prefilled
+Sortformer paths. Start containers ahead of traffic; do not autoscale on demand. See
 [`../docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md#5-operational-rules).
 
-## Long-running service
+## Service ownership
 
-The image's entrypoint is the one-shot CLI. For a service, keep the process
-alive and reuse the loaded `Pipeline` — loading is the expensive part:
-
-```python
-from dicon_serve import Pipeline, PipelineConfig
-
-PIPE = Pipeline(PipelineConfig(prequant_artifact="/models/se_dicon_int8",
-                               threads=16))       # 18.7 s, once
-
-def handle(audio):                                 # 0.31 RTF, forever
-    return PIPE.transcribe(audio)
-```
-
-`Pipeline` is **not** thread-safe — it holds mask and enrollment state on the
-model. One pipeline per worker process. The 24-row figure is an ASR batch-width
-measurement, not an admission-control limit for this one-session API; see the
-capacity caveat in [`../docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md#3-capacity).
+The image entrypoint is `dicon-serve-api`. Uvicorn runs one process and the
+service creates one dedicated model-owner thread; HTTP/WebSocket handlers never
+touch mutable model state. Scale with separately pinned containers, not
+Uvicorn's `--workers`, so each model copy has an explicit core and memory
+budget. The shipped ceilings are four MT sessions or one TS session per 16
+physical cores; eight MT sessions was the measured saturation edge. Historical
+24/16 figures are ASR batch-row measurements only.

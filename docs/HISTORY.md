@@ -135,7 +135,7 @@ In those manifests every speaker's supervision spans 100% of the cut, so a
 span-derived oracle mask says "both speakers active everywhere" — a pure overlap
 STNO carrying no information about *which* speaker to transcribe. ~61% cpWER is
 the expected score for that. Detail in
-[`ACCURACY.md §6`](ACCURACY.md#6-caveats--read-these-before-quoting-a-number).
+[`ACCURACY.md §7`](ACCURACY.md#7-caveats--read-these-before-quoting-a-number).
 
 **`/tmp` is not shared with compute nodes.** Cost two failed jobs. (It cost one
 more while extracting this repo.)

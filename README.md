@@ -41,10 +41,11 @@ are the model's, on heavily overlapped audio.)
 |---|---|
 | **Real-time factor** | **0.31** for 2 speakers on 16 physical cores |
 | **Algorithmic latency** | **2.40 s** (1.28 s diarizer + 1.12 s ASR) |
-| **Memory** | **2.2 GB** idle, ~2.9 GB serving, +50 MB per stream |
-| **Capacity** | **24 concurrent ASR streams** per 16-core worker (see the caveat in [`DEPLOYMENT.md`](docs/DEPLOYMENT.md#3-capacity)) |
+| **Memory** | **2.63 GB** after production load/warm-up; 3.07 GB after one MT session and 3.98 GB at the end of the TS capacity campaign |
+| **Measured service capacity** | **4 MT sessions / 1 enrolled TS session** per 16-physical-core worker; historical 24/16 values are component batch rows, not sessions (see [`DEPLOYMENT.md`](docs/DEPLOYMENT.md#3-capacity)) |
+| **Measured live admission** | **4 MT or 1 TS session** per 16-physical-core worker; see workload-specific limits below |
 | **Accuracy cost of int8** | **+0.04 pp** cpWER against full fp32 |
-| **Cold start** | 32 s, or **18.7 s** from a pre-quantized artifact |
+| **Startup** | **21.1 s** warm-cache service readiness; **63.2 s** in the final capacity campaigns, showing shared-storage sensitivity |
 | **Speakers** | up to 4 per session (the diarizer's slot limit) |
 | **Language** | English |
 
@@ -52,12 +53,19 @@ Measured on a 2019 Xeon Gold 6238R. A 2021 Ice Lake part is ~1.8x faster at
 identical precision and accuracy. Full numbers and how they were obtained:
 [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 
-The models and chunk protocol are streaming-causal, but the shipped `Pipeline`
-and CLI are **whole-utterance APIs**: they collect diarization for the file and
-then run ASR, returning only when the file is complete. The 2.40 s figure is the
-models' algorithmic lookahead, not the response latency of this API. Live ASR
-and diarizer primitives exist, but an integrated live/multi-session scheduler
-does not; see [`docs/OPEN_ITEMS.md`](docs/OPEN_ITEMS.md).
+The versioned service accepts live PCM over WebSocket and incrementally runs
+independent diarizer and ASR clocks. A dedicated model-owner thread batches
+Sortformer sessions and ASR speaker rows while the asyncio transport handles
+connections. `Pipeline` and the CLI remain compatibility APIs. The service's
+whole-file endpoint feeds the same live scheduler, so there is only one live
+inference implementation. See [`docs/API.md`](docs/API.md).
+
+MT-ASR emits one stream per admitted Sortformer slot. TS-ASR accepts one clean
+enrollment before streaming and uses it to prefill Sortformer's arrival-order
+speaker cache. The reserved target slot must then accumulate one second of live
+speech before its only ASR row is created. A 40-mixture non-leaky screen measured
+90.6% correct locks, 9.4% explicit no-match, and no wrong-speaker/absent accepts;
+see [`docs/ACCURACY.md`](docs/ACCURACY.md).
 
 ---
 
@@ -79,31 +87,37 @@ injected into **every** encoder layer by an FDDT block, so the ASR transcribes
 one target speaker at a time from the *mixed* audio. No source separation, no
 per-speaker audio.
 
-Optionally, up to 12 s of clean **enrollment** audio per speaker is
-cross-attended inside the first eight encoder layers. That is what makes this
-target-speaker ASR rather than mask-gated ASR: on fully overlapped speech a
-*perfect* activity mask still leaves 37.3% cpWER, because a mask cannot say
-*who*. Enrollment nearly halves the error on Libri2Mix (23.47 → 13.13 cpWER).
+TS-ASR accepts one clean **enrollment** recording of at most 12 seconds. Its
+features are cross-attended inside the first eight encoder layers of the sole
+target row. That is what makes this target-speaker ASR rather than mask-gated
+ASR: on fully overlapped speech a *perfect* activity mask still leaves 37.3%
+cpWER, because a mask cannot say *who*. Enrollment nearly halves the error on
+Libri2Mix (23.47 → 13.13 cpWER in the isolated oracle-mask experiment).
 
-All the speakers of one session go through the encoder in **one batched pass**,
-which is bit-identical to running them separately and 1.45x faster.
+All ready speaker rows go through the encoder in one batched pass. The fp32
+path is transcript-identical to separate execution and batching is faster.
+Dynamic-int8 activation scales are batch-dependent, however, so the production
+int8 path requires paired corpus-level accuracy validation rather than a
+bit-identity assertion; see [`docs/ACCURACY.md`](docs/ACCURACY.md).
 
-**This repo does inference only.** No training, no datasets, no evaluation
-harness. See [`docs/DESIGN.md`](docs/DESIGN.md) for what was deliberately left
-out and why.
+**This repo does inference only.** No training or datasets are included. Two
+targeted profile evaluators record the paired CPU regression protocol; the
+general research evaluation harness remains outside this serving package. See
+[`docs/DESIGN.md`](docs/DESIGN.md) for what was deliberately left out and why.
 
 ## Install
 
 ```bash
 git clone <this repo> && cd dicon_serve
 # Install torch from its CPU index first; PyPI's Linux build pulls CUDA libraries.
-pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
-pip install -r requirements.txt        # NeMo at the verified commit + pinned runtime deps
+pip install --index-url https://download.pytorch.org/whl/cpu \
+  torch==2.6.0 torchaudio==2.6.0
+pip install -c constraints-linux-py310.txt -r requirements.txt
 pip install -e .
 ```
 
-Or use the container, which needs no conda and pins torch plus the exact NeMo
-commit (ordinary transitive utilities remain range-resolved):
+Or use the container, which needs no conda and applies the same exact
+CPython-3.10/Linux transitive constraints plus the pinned NeMo commit:
 
 ```bash
 podman build -t dicon-serve -f docker/Dockerfile .        # or docker build
@@ -127,14 +141,61 @@ huggingface-cli download nvidia/diar_streaming_sortformer_4spk-v2.1
 ```
 
 Then either point at the `.nemo` directly, or build the fast-loading artifact
-once (recommended for anything long-running):
+once (recommended for anything long-running). Dynamic-int8 artifacts are tied
+to the exact PyTorch build: build the container artifact with PyTorch
+`2.6.0+cpu`, matching the production image, rather than a CUDA-enabled conda
+environment:
 
 ```bash
 python scripts/build_prequant_artifact.py \
     --nemo /srv/models/se_dicon.nemo --out /srv/models/se_dicon_int8
 ```
 
-## Use it
+Current builders record the PyTorch build and SHA-256 for every artifact file;
+the network service requires those records and rejects a mismatch or changed
+file. The library's compatibility path alone can load a legacy size-only
+manifest for measurement reproduction. The cluster reproduction is
+`sbatch slurm/build_cpu_artifact.sbatch`.
+
+## Run the service
+
+Mount the prequantized ASR artifact and fp32 Sortformer, then pin the worker to
+16 physical cores:
+
+```bash
+export DICON_PREQUANT_ARTIFACT=/srv/models/se_dicon_int8
+export DICON_SORTFORMER_NEMO=/srv/models/sortformer.nemo
+export DICON_THREADS=16
+taskset -c 0-15 dicon-serve-api
+```
+
+`GET /health` checks the process; `GET /ready` becomes successful only after
+the worker is loaded and warmed. `GET /metrics` is Prometheus text format and
+`GET /v1/metadata` reports protocol, model profile, and limits. Connect to
+`/v1/stream` and create the session as the first WebSocket message:
+
+```json
+{"type":"session.create","protocol_version":"1.0","mode":"mt_asr","expected_num_speakers":2}
+```
+
+Binary WebSocket messages are little-endian signed 16-bit, mono, 16 kHz PCM.
+The one-connection handshake is safe behind a multi-worker load balancer; the
+legacy POST-then-WebSocket route requires worker affinity.
+For TS-ASR use `"mode":"ts_asr"`, send `enrollment.submit`, then
+`stream.start`. The runnable client covers both modes:
+
+```bash
+python scripts/client.py --url ws://127.0.0.1:8000 --wav meeting.wav \
+  --mode mt_asr --expected-num-speakers 2
+python scripts/client.py --url ws://127.0.0.1:8000 --wav meeting.wav \
+  --mode ts_asr --enrollment alice.wav
+```
+
+See [`docs/API.md`](docs/API.md) for schemas, ordering, partial revisions,
+errors, overload, cancellation, and completion semantics. `compose.yaml`
+provides the local container workflow.
+
+## Use the compatibility CLI
 
 ```bash
 # mask-only multi-talker transcription
@@ -144,16 +205,18 @@ python -m dicon_serve --wav meeting.wav --nemo-path /srv/models/se_dicon.nemo \
 # fast start from the pre-quantized artifact
 python -m dicon_serve --wav meeting.wav --prequant-artifact /srv/models/se_dicon_int8
 
-# target-speaker mode: condition each stream on that speaker's enrollment audio
+# single-target compatibility mode; the enrollment pre-fills the target slot
 python -m dicon_serve --wav meeting.wav --nemo-path /srv/models/se_dicon.nemo \
-    --quantize --enroll alice=alice.wav --enroll bob=bob.wav
+    --quantize --diar-mask-mode soft --blank-bias 0.5 \
+    --enroll alice=alice.wav
 
 # full JSON: per-word timings, per-stage RTF, memory, the exact config that ran
 python -m dicon_serve --wav meeting.wav --prequant-artifact /srv/models/se_dicon_int8 \
     --json out.json
 ```
 
-From Python:
+The Python whole-file wrapper is retained. It feeds the same bounded live core
+in 320 ms chunks and accepts zero or one enrollment recording:
 
 ```python
 from dicon_serve import Pipeline, PipelineConfig
@@ -168,26 +231,37 @@ for s in out["speakers"]:
 Audio must be **16 kHz mono float32**. Resample first:
 `ffmpeg -i in.wav -ar 16000 -ac 1 out.wav`.
 
-## Verify it on your machine
+The broad-traffic default remains hard masks with blank bias 0. For meetings,
+keep hard masks and use `--blank-bias 0.5`; this was the best current-pipeline
+candidate, although its six-session confidence interval still crosses zero.
+For enrolled target-speaker ASR, the soft-mask + bias profile above is confirmed
+on the current `12:4` CPU int8 pipeline: **17.95% → 14.68% cpWER** (−3.27 pp,
+95% CI [−5.29, −1.41]) at unchanged decode time. Enrollment itself should use
+the ordinary int8 ASR: it was within +0.307 pp of fp32 (wide CI), 1.43x faster,
+and about one sixth the model tensor memory. See
+[`docs/CONFIGURATION.md §6`](docs/CONFIGURATION.md#6-choosing-a-configuration)
+for the decision table and [`docs/ACCURACY.md`](docs/ACCURACY.md) for metrics.
+
+## Verify it
 
 ```bash
-pytest tests/                              # fast unit tests, seconds
-DICON_RUN_SLOW=1 pytest tests/             # the real checkpoint, ~10 min, CPU only
-python scripts/benchmark.py --wav meeting.wav --prequant-artifact /srv/models/se_dicon_int8 \
-    --capacity 8 16 24 32
+pytest tests/                              # lightweight unit/integration tests
+# On an HPC system, submit real-model tests and benchmarks through Slurm:
+DICON_VALIDATION_ROOT=/persistent/results sbatch slurm/validate_live_scheduler.sbatch
 ```
 
-The slow suite asserts every property the optimizations claim: mask alignment
-against real encoder forwards, FDDT fusion within its measured fp32 tolerance, batching
-bit-identical to per-speaker decoding, live buffers bounded, int8 leaving the
-decode loop in fp32. **Run it once on any host that will serve traffic.**
+Do not run checkpoint tests or benchmarks on a shared login node. The Slurm
+scripts write logs and machine-readable JSON to persistent result directories.
 
 ## Documentation
 
 | | |
 |---|---|
 | [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) | every knob, what it costs, and how to set it |
+| [`docs/API.md`](docs/API.md) | versioned HTTP/WebSocket protocol and event ordering |
+| [`docs/RESEARCH.md`](docs/RESEARCH.md) | current serving-stack and open-source component review |
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | the production config, capacity, VM sizing, operational rules |
+| [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | overload, WebSocket, readiness, performance, and privacy diagnostics |
 | [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) | the full measurement record — RTF, memory, latency, scaling |
 | [`docs/ACCURACY.md`](docs/ACCURACY.md) | cpWER and DER numbers, the evaluation protocol, and its caveats |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | how the code is arranged and why |

@@ -1,0 +1,83 @@
+#cloud-config
+package_update: true
+packages: [ca-certificates, curl, docker.io]
+write_files:
+  - path: /usr/local/sbin/start-dicon
+    permissions: '0750'
+    content: |
+      #!/bin/bash
+      set -euo pipefail
+      install -d -m 0755 /srv/dicon/models
+      if ! command -v azcopy >/dev/null; then
+        archive=$(mktemp)
+        curl -fsSL https://github.com/Azure/azure-storage-azcopy/releases/download/v10.31.0/azcopy_linux_amd64_10.31.0.tar.gz -o "$archive"
+        printf '%s  %s\n' '1864e3876370186bf81f425b0cc4b67e60341b12035192a37d8b633e19c41fa3' "$archive" | sha256sum -c -
+        tar -xzf "$archive" --strip-components=1 -C /usr/local/bin --wildcards '*/azcopy'
+        rm -f "$archive"
+      fi
+      login_registry() {
+        identity_json=$(curl -fsS -H Metadata:true 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2019-08-01&resource=https%3A%2F%2Fmanagement.azure.com%2F')
+        access_token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])' <<<"$identity_json")
+        refresh_json=$(curl -fsS -X POST 'https://__REGISTRY_SERVER__/oauth2/exchange' \
+          -d grant_type=access_token -d service=__REGISTRY_SERVER__ -d tenant=__TENANT_ID__ \
+          --data-urlencode "access_token=$access_token")
+        refresh_token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["refresh_token"])' <<<"$refresh_json")
+        printf '%s' "$refresh_token" | docker login __REGISTRY_SERVER__ \
+          --username 00000000-0000-0000-0000-000000000000 --password-stdin
+      }
+      provisioned=0
+      for attempt in $(seq 1 60); do
+        if login_registry && azcopy login --identity \
+            && azcopy copy '__MODEL_URL__/*' /srv/dicon/models --recursive=true; then
+          provisioned=1
+          break
+        fi
+        echo "identity/RBAC or artifact provisioning not ready (attempt $attempt/60)" >&2
+        sleep 10
+      done
+      test "$provisioned" -eq 1
+      test -f /srv/dicon/models/prequant_current/manifest.json
+      test -f /srv/dicon/models/sortformer.nemo
+      test -f /srv/dicon/models/SHA256SUMS
+      (cd /srv/dicon/models && sha256sum -c SHA256SUMS)
+      chmod -R a+rX /srv/dicon/models
+      container_image='__CONTAINER_IMAGE__'
+      [[ "$container_image" == *@sha256:* ]]
+      docker pull "$container_image"
+      cpuset=$(lscpu -p=CPU,CORE,SOCKET | awk -F, '!/^#/ { k=$2 ":" $3; if (!seen[k]++ && n++ < 16) out=out (out?",":"") $1 } END { print out }')
+      test "$(awk -F, '{print NF}' <<<"$cpuset")" -eq 16
+      exec docker run --rm --name dicon-serve --network host \
+        --cpuset-cpus "$cpuset" --memory 6g --read-only \
+        --tmpfs /tmp:rw,noexec,nosuid,size=256m \
+        -v /srv/dicon/models:/models:ro \
+        -e DICON_PREQUANT_ARTIFACT=/models/prequant_current \
+        -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo \
+        -e DICON_THREADS=16 -e DICON_MAX_SESSIONS=4 \
+        -e DICON_MAX_SORTFORMER_SESSIONS=4 -e DICON_MAX_ASR_ROWS=16 \
+        -e DICON_MAX_ASR_BATCH_ROWS=2 \
+        -e DICON_MAX_ENROLLED_ASR_ROWS=1 -e DICON_MAX_PENDING_SESSIONS=8 \
+        -e DICON_MAX_SESSIONS_WITH_ENROLLMENT=1 \
+        -e DICON_DRAIN_TIMEOUT_SECONDS=45 "$container_image"
+  - path: /etc/systemd/system/dicon-serve.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=DiCoN streaming service container
+      After=network-online.target docker.service
+      Wants=network-online.target
+      Requires=docker.service
+
+      [Service]
+      Type=simple
+      ExecStartPre=-/usr/bin/docker rm -f dicon-serve
+      ExecStart=/usr/local/sbin/start-dicon
+      ExecStop=/bin/bash -c '/usr/bin/curl -fsS --max-time 47 -X POST http://127.0.0.1:8000/v1/admin/drain || true; /usr/bin/docker stop --time 50 dicon-serve'
+      Restart=always
+      RestartSec=5
+      TimeoutStopSec=100
+
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, dicon-serve.service]

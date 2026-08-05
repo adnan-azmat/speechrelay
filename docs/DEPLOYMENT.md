@@ -1,7 +1,9 @@
 # Deployment
 
-The measured production configuration, what one worker costs, how many streams
-it holds, and what machine to buy.
+The deployment candidate, its measured component costs, service ownership, and
+cloud layout. The default admission ceiling is the conservative operating point
+from the genuine WebSocket benchmark; historical row-capacity measurements are
+retained only as component bounds.
 
 ---
 
@@ -37,31 +39,48 @@ inherited default. The evidence is in [`DECISIONS.md`](DECISIONS.md).
 
 | | value |
 |---|---|
-| **RAM, idle** | **2.22 GB** |
+| **RAM, after production load/warm-up** | **2.63 GB** |
 | RAM, 8 streams | 2.73 GB |
 | RAM, 24 streams | 3.42 GB |
 | RAM, 32 streams | 3.85 GB |
 | peak during load | 7.05 GB from `.nemo`, **3.80 GB** from the artifact |
 | model on disk | 1117 MB ASR (int8) + 471 MB diarizer |
 | **threads** | **16 physical cores** |
-| cold start | 32.3 s from `.nemo`, **18.7 s** from the artifact |
+| service readiness | **21.1 s warm-cache; 63.2 s in the final capacity runs** |
 | pipeline RTF, 2 speakers | **0.31** |
 | **algorithmic latency** | **2.40 s** (diarizer 1.28 + ASR 1.12) |
 
-RAM grows about **50 MB per stream**: weights are fixed, working memory is not.
-(An earlier "RAM is flat" claim was measured only to 32 streams at one point and
-was too strong.)
+The production CPU artifact figures above are from jobs `617815`, `617832`, and
+`617833` on 16 physical cores. Shared-filesystem state materially affects load
+time, so readiness—not a fixed sleep—must gate traffic. The historical
+widened-row probe grew about **50 MB per ASR row**: weights are
+fixed, working memory is not. This is not a per-network-session slope because a
+session may own one to four rows. (An earlier "RAM is flat" claim was measured
+only to 32 rows at one point and was too strong.)
 
 ## 3. Capacity
 
-| streams | ASR worst-step RTF | + diarizer | verdict |
-|---|---|---|---|
-| 16 | 0.334 | 0.501 | safe |
-| **24** | 0.456 | **0.623** | **recommended** |
-| 32 | 0.564 | 0.731 | safe but thin (limit 0.75) |
-| 40 | 0.694 | 0.861 | real-time only, no margin |
+Current pre-quantized artifact, 16 physical cores, sized on the worst observed
+step plus the measured diarizer RTF:
 
-**24 ASR streams per 16-thread worker, ceiling 32.**
+| ASR batch rows | mask-only MT-ASR | enrolled TS-ASR | verdict |
+|---:|---:|---:|---|
+| 4 | 0.313 | 0.437 | safe |
+| 8 | 0.355 | 0.496 | safe |
+| **16** | 0.484 | **0.693** | safe for both |
+| **24** | **0.619** | 0.845 | MT recommended; TS too tight |
+| 32 | 0.748 | 0.993 | MT edge; no operating margin |
+
+Values in this first table are historical worst-step pipeline RTF (ASR plus
+diarizer), not session capacity or an accuracy-safe forward width. The component
+timing ceilings are **24 mask-only rows or 16 enrolled rows per 16 physical
+cores**. A later full-corpus accuracy gate found that dynamic-int8 forward
+batches wider than two rows are not non-inferior at the predeclared +0.10 pp
+margin. Production therefore admits up to 16 aggregate MT rows but schedules
+them as forward batches of at most two; genuine network benchmarks govern the
+smaller 4/1 MT/TS session limits.
+Enrollment used a 12 s clip and added a one-time setup cost of 0.25 s
+for one row, 2.16 s for 16, and 3.28 s for 24.
 
 Sized on the **worst observed step**, not the median, because a streaming
 session that falls behind never catches up. The tail happens to be unusually
@@ -76,22 +95,48 @@ makes a firm limit possible at all.
 > encoder, which is the dominant cost and whose per-step cost depends on batch
 > width rather than on what the rows contain.
 >
-> It is **not** a measured multi-session throughput figure. Two things stand
-> between it and one:
->
-> 1. **The diarizer.** One session = 1 diarizer stream + one ASR stream per
->    speaker. The diarizer does not batch across sessions in the shipped
->    pipeline — `streaming/diarizer_batch.py` has the primitive (8 → 16
->    sessions/worker, ~1.93x) but nothing wires it in.
-> 2. **There is no multi-session scheduler in this repo.** `Pipeline` handles
->    one session at a time and batches that session's speakers. Serving many
->    sessions in one process means writing the scheduler that aligns their
->    chunk boundaries.
->
-> So use 24 as **the ASR encoder's ceiling on one worker**, and derive sessions
-> from it only once you have measured your own scheduler. As a planning
-> estimate — not a measurement — 2 speakers per session puts the ASR side at
-> ~12 sessions, with the diarizer needing its own budget on top.
+> The service scheduler batches both models across independent sessions, with
+> separate 0.96 s and 1.12 s clocks. This does not retroactively turn the table
+> into session capacity. The measured service limit is four sessions below.
+
+### Actual WebSocket service capacity
+
+Slurm job `617832` drove independent, real-time-paced WebSocket clients through
+the real server and scheduler on `node01`, a Xeon Gold 6238R with 16 pinned physical
+cores. Each client streamed 12 seconds from the same two-speaker recording;
+expected counts cycled through 1--4. Sortformer was fp32 and ASR used
+the CPU-runtime prequantized per-channel dynamic-int8 artifact. Each ASR
+forward was capped at the accuracy-qualified two rows. Clients used the
+production single-connection `/v1/stream` handshake.
+
+| sessions | throughput (audio-s/s) | CPU capacity | partial lag p99 | final p99 |
+|---:|---:|---:|---:|---:|
+| 1 | 0.96 | 26.3% | 1.51 s | 0.47 s |
+| 2 | 1.85 | 44.2% | 1.72 s | 0.97 s |
+| **4** | **3.32** | **77.3%** | **2.32 s** | **2.42 s** |
+| 8 | 4.56 | 88.7% | 10.05 s | 9.01 s |
+| 12 | 4.43 | 92.9% | 20.71 s | 20.49 s |
+| 16 | 5.10 | 93.1% | 27.52 s | 25.60 s |
+
+Four sessions retain model-step and CPU margin; at eight, partial lag already
+reaches ten seconds and grows further at 12 and 16. The safe default is
+therefore **four concurrent MT sessions per 16 physical cores**. This
+workload discovered two speaker rows per session; four simultaneous four-row
+meetings were not measured and remain protected by the aggregate 16-row limit.
+The same campaign covered burst input, mixed durations, and cancellation;
+four cancellations cleaned up in at most 96 ms. Raw results are under
+`network_mt_batch2_cpu/results.json` in the dated evaluation output tree. At a
+requested 20 sessions the bounded command/admission path rejected one session;
+the 19 accepted sessions accumulated 33.96-second p99 partial lag, confirming
+overload.
+
+TS-ASR has a separate safe limit. Job `617833` used independent enrollment and
+10.435-second mixtures through the same single-connection network stack. One TS
+session used 39.4% of 16-core capacity with 1.55-second partial-lag p99. Two
+used 76.0%, and four fell behind with 5.75-second partial-lag p99 and 4.91-second
+finalization p99. The default enrolled-row budget is therefore **one**, even though the
+component-only encoder probe can fit a wider enrolled batch. Enrollment prefill
+is part of the measured cost and is serialized by the model owner.
 
 An earlier linear extrapolation from batch ≤ 8 predicted ~45 streams. That was
 wrong: marginal cost per stream is 0.039 RTF at batch 4 but 0.217 at batch 16,
@@ -100,18 +145,18 @@ Measure, do not extrapolate.
 
 ## 4. Sizing a machine
 
-| physical cores | workers @16 threads | ASR batch rows (ceiling) | RAM needed |
-|---|---|---|---|
-| 16 | 1 | 24 | ~4 GB |
-| 32 | 2 | 48 | ~8 GB |
-| 56 | 3 | **72** | ~12 GB |
+| physical cores | workers @16 threads | default sessions | MT / TS row budgets | RAM needed |
+|---|---|---|---|---|
+| 16 | 1 | 4 MT / 1 TS | 16 / 1 | ~6 GB |
+| 32 | 2 | 8 MT / 2 TS | 32 / 2 | ~12 GB |
+| 56 | 3 | 12 MT / 3 TS | 48 / 3 | ~18 GB |
 
 **Cores bind; RAM never does.** Buy compute-optimized instances, not
 memory-optimized. A 503 GB node is nowhere near memory-limited.
 
 **Cloud caveat: these are *physical* cores.** A cloud "16 vCPU" instance with
-SMT is 8 physical cores and delivers roughly **12 streams**, not 24. AWS
-Graviton (`c7g`, `c8g`) has no SMT, so 16 vCPU really is 16 cores.
+SMT is 8 physical cores and is not covered by this capacity result. Re-benchmark
+the exact Azure SKU; do not divide or multiply this limit mechanically.
 
 **CPU generation matters more than precision.** Same code, same 16 threads:
 
@@ -128,14 +173,18 @@ re-measure on idle hardware before quoting the ratio as a hardware figure.)
 
 ## 5. Operational rules
 
-**Pre-warm workers; do not autoscale on demand.** Cold start is 18.7 s even
-from the artifact. If you need many workers on one host, `fork()` from a warm
-parent: each extra child is ready in **17.8–19.3 ms** and all 12 tested
-transcript pairs matched exactly. The parent still pays the 18.7 s.
+**Pre-warm workers; do not autoscale on demand.** Readiness stays false while
+the artifact and fp32 Sortformer load and synthetic forwards exercise ordinary
+and enrolled ASR plus enrollment-prefilled diarization. Keep at least two ready
+instances. `/health` is liveness;
+`/ready` is the traffic gate.
 
-**Admission-control at the limit.** Reject or queue past 24 streams rather than
-degrading everyone. Streaming ASR that falls behind cannot catch up, so
-overload converts one rejected session into N broken ones.
+**Admission-control at the limit.** Bound sessions, Sortformer sessions, ASR
+rows, enrolled rows, command depth, queued audio and outbound events. Return a
+retryable overload response rather than degrading every active stream.
+The default also makes a TS session exclusive on its worker: one TS plus MT
+traffic has not been measured, so `max_sessions_with_enrollment=1` prevents an
+unsupported mixed-mode extrapolation.
 
 **One thread budget, one process.** `threads`, `OMP_NUM_THREADS` and
 `MKL_NUM_THREADS` must agree, and the process should be pinned
@@ -145,12 +194,19 @@ same host do not fight over cores.
 **NUMA is not controlled.** On a 2-socket box, pinning a worker to one socket
 would likely help. Untested — measure before assuming.
 
-**Verify each host before it takes traffic:**
+**Drain before replacement.** `POST /v1/admin/drain` removes readiness first,
+stops new admission, waits up to `DICON_DRAIN_TIMEOUT_SECONDS`, then cancels
+remaining sessions. It accepts loopback calls from the local service manager;
+remote calls require `DICON_AUTH_HEADER`. A load balancer must stop routing new
+WebSocket handshakes when readiness fails; existing connections remain pinned
+to their worker. The service manager's total stop timeout must exceed the drain
+timeout plus its final container-stop grace.
+
+**Verify each host on a compute node before it takes traffic:**
 
 ```bash
-DICON_RUN_SLOW=1 pytest tests/
-python scripts/benchmark.py --wav sample.wav \
-    --prequant-artifact /srv/models/se_dicon_int8 --capacity 8 16 24 32
+sbatch slurm/real_tests.sbatch
+sbatch slurm/benchmark_service_mt.sbatch
 ```
 
 The capacity probe prints the worst-step RTF per stream count and flags
@@ -179,13 +235,62 @@ Steady state is **~0.17 diarizer + ~0.14–0.22 ASR, indefinitely.**
 
 ## 7. Multi-session serving
 
-The diarizer is the part that does *not* batch for free: one session's ASR
-already puts all its speakers in one encoder pass, but each session runs its own
-diarizer step. `dicon_serve/streaming/diarizer_batch.py` provides the primitive
-that fixes that — diarizer capacity **8 → 16 sessions per worker**, with
-probabilities matching the per-session path to 1e-6.
+The service uses a dedicated model-owner thread. Async handlers submit bounded
+immutable commands; they never touch mutable model state. The owner aligns one
+ready chunk per Sortformer session and one ready speaker row per ASR session,
+then splits caches immediately after each forward. Join/leave/cancel therefore
+change batch membership without changing state ownership.
 
-It is not free scaling: 16 sessions cost 8.27x a batch-1 step, i.e. ~1.93x
-throughput. Treat it as a 2x. The single-session `Pipeline` does not use it; a
-scheduler that does must own its own mel framing and must keep the diarizer's
-0.96 s tick separate from the ASR's 1.12 s tick.
+The real staggered join diagnostic matched independent Sortformer output to
+`7.75e-7`. fp32 ASR was transcript-identical, while dynamic-int8 ASR showed
+cohort-dependent token changes because activation scales are selected over the
+batched tensor. That is an explicit paired-accuracy gate, not hidden as
+"numerical noise".
+
+## 8. Azure recommendation
+
+For a small or medium fleet, use one container per Azure VM Scale Set instance,
+pin its worker to 16 measured physical cores, and place Application Gateway in
+front for TLS, WebSocket routing and gateway health probes. Keep
+two warm instances in separate availability zones. Copy the immutable model
+artifact from versioned Blob Storage to instance-local SSD during provisioning;
+do not make every model page a remote-filesystem read.
+
+The compiled Bicep template and cloud-init implementation are in
+[`deploy/azure`](../deploy/azure/README.md). They create two zonal warm instances,
+a static private load balancer VIP with `/ready` probing, managed-identity Blob
+and private-ACR access, bounded RBAC-propagation retries, local artifact copying,
+physical-core selection, and rolling health replacement. Because Application
+Gateway sees the shared LB VIP, service-level drain plus the LB probe—not
+gateway connection draining—is the per-worker replacement mechanism.
+
+Choose AKS only when an existing Kubernetes platform, multi-service scheduling,
+or larger regional scale repays its operational cost. Use one worker pod per
+pinned CPU allocation, readiness gates, a PodDisruptionBudget, `preStop` drain,
+and a termination grace period longer than the service drain timeout. Azure
+Container Apps supports WebSockets and minimum replicas but offers weaker
+physical-core/NUMA control; pilot it only after a long-connection soak.
+Azure ML online endpoints optimize request/response inference rather than
+stateful bidirectional sessions and are rejected for this workload.
+
+Never translate the 16-core measurement mechanically to "16 vCPU": on most
+x86 Azure SKUs a vCPU is an SMT hardware thread. Confirm topology inside the
+chosen SKU, pin only physical siblings once, and re-run the benchmark. Resource
+requests/limits will be filled from measured network-session results, not the
+historical row table.
+
+## 9. Terms for operators
+
+- A **process** is one OS program and one model copy. A **worker** here is that
+  process plus its scheduler/model-owner thread.
+- A **thread** is an execution lane inside the process. PyTorch uses 16 compute
+  threads; the API event loop and model-owner coordination are separate, light
+  threads.
+- A **physical core** is actual CPU hardware. A cloud **vCPU** is usually one
+  SMT thread, so two vCPUs may share one core's execution resources.
+- A **session** is one client stream. A **speaker/ASR row** is one target mask
+  decoded for that session; one session may consume multiple rows.
+- A **batch** is ready work packed into one model forward. Batch rows share
+  weights and compute, never caches or transcript state.
+- **RAM** stores CPU weights, caches and queues. **VRAM** is GPU memory; this
+  service normally uses no GPU and therefore no VRAM.

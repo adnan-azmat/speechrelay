@@ -1,7 +1,6 @@
 # Open items, known limits, and what to do next
 
-Nothing here is a blocker for the shipped configuration. These are the honest
-edges of what has been measured, ordered roughly by value.
+These are the honest edges of what has been measured, ordered roughly by value.
 
 ---
 
@@ -12,16 +11,25 @@ that is the difference between 48.0% tcpWER overall and 31.4% on ≤4-speaker
 sessions — most of the gap is speakers the diarizer simply cannot represent.
 There is no larger checkpoint.
 
+**Target matching is conservative, not perfect.** Enrollment now pre-fills the
+Sortformer arrival-order cache, and only that reserved slot can earn a target
+ASR row through a bounded rolling activity gate. On 32 present and eight absent
+non-leaky Libri2Mix sessions (job `617791`) it produced
+29 correct locks, three explicit false rejections, no misidentifications, and no
+absent false accepts. The absent sample is small (zero of eight is not proof of
+zero population FAR), and far-field external-enrollment validation remains.
+
 **English only.** A multilingual backbone (`nemotron-3.5-asr-streaming-0.6b`)
 and a matching model line exist in the research repo. `load_dicon_model` rejects
 a prompt-conditioned checkpoint rather than silently loading it into the English
 class.
 
-**Enrollment under int8 is not scored.** Every accuracy number was produced
-mask-only, so the enrollment cross-attention was quantized but never executed
-during scoring. Score it before deploying enrollment + int8 where accuracy
-matters, or run enrollment at fp32. Details in
-[`ACCURACY.md §6`](ACCURACY.md#6-caveats--read-these-before-quoting-a-number).
+**Inference profiles are resolved at `12:4`.** Soft masks plus blank bias `0.5`
+improved enrolled target-speaker cpWER by 3.272 pp and are recommended there.
+For meetings, raw soft was neutral-to-slightly favorable, hard + blank bias
+`0.5` was the best arm (−0.476 pp tcpWER), and gamma `0.7` was wrong-signed.
+The meeting sweep has only six sessions and its intervals cross zero. Details in
+[`CONFIGURATION.md §6`](CONFIGURATION.md#6-choosing-a-configuration).
 
 **On the hardest meeting condition, the ceiling is diarization.** At 44.5%
 baseline tcpWER on NOTSOFAR-online the error budget is dominated by missed
@@ -36,40 +44,97 @@ model. One pipeline per process.
 **NUMA is not controlled.** On a 2-socket box, pinning a worker to one socket
 would plausibly help. Untested.
 
+**The production image could not be built on this cluster account.** Slurm jobs
+`617766`, `617768`, `617770`, `617771`, `617774`, and `617784` tried the normal
+rootless store, job-local VFS, host user namespace, chroot, and crun
+keep-original-groups paths. The compute nodes provide neither `/etc/subuid` nor
+`/etc/subgid` mappings and deny `setgroups`; Podman exits before the first
+Dockerfile `RUN`. This is an infrastructure validation gap, not a successful
+image test. Build the pinned Dockerfile in CI or on a host with a supported
+rootless/rootful container runtime before deployment.
+
+**Redistribution is blocked until the repository licence is settled.** This
+serving extract does not assert a code licence, and the NeMo/SE-DiCoN and
+Sortformer checkpoints have separate model terms. Internal evaluation can
+continue, but do not publish an image, source package, or bundled weights until
+the DiCoNe-derived code licence and every checkpoint licence have been reviewed
+and recorded.
+
+**Promote the verified CPU artifact to deployment storage.** The historical
+`prequant_current` artifact was built with PyTorch `2.6.0+cu124` and remains
+only for reproducing earlier measurements. Slurm job `617810` built the
+hash-complete `2.6.0+cpu` replacement and matched every speaker transcript and
+word timestamp on the paired 32.8-second overlapped sample. Its state file is
+1,116,878,104 bytes with SHA-256
+`60b2ea76330598212b5f534674e1a866b56f5470eba4e1bdfb269ab8d0bafdc6`.
+Copy the verified `run-617810/prequant_cpu` directory into an immutable,
+versioned Blob
+prefix and generate the deployment-level `SHA256SUMS` that also covers the
+Sortformer checkpoint; do not overwrite the historical artifact in place. Job
+`617815` also loaded this exact artifact through the actual network service and
+completed paced, burst, mixed-duration, and cancellation sessions.
+
 **`torch.compile` was never attempted.** FDDT and enrollment are applied through
 the encoder's explicit conditioning callback, which `torch.compile` would have
 to trace through. Now that they are real forward arguments rather than hooks
 this is more tractable than it was, but nobody has tried it.
 
-**Long-session drift is unverified beyond 16 minutes.** RTF and memory are flat
-to 16 min. Sortformer carries a speaker cache and FIFO; nothing here runs long
-enough to show identity drift on a multi-hour session.
+**Multi-hour identity drift remains unverified.** Historical RTF and memory are
+flat to 16 minutes; the incremental service also has a dedicated bounded-memory
+run. Sortformer still carries identity state, so multi-hour speaker stability
+needs a suitable annotated corpus.
 
 ---
 
 ## Worth doing next
 
-### 1. A multi-session scheduler (with cross-session diarizer batching)
+### 1. Broaden multi-session capacity coverage
 
-Today `Pipeline` serves one session at a time. The 24-stream capacity figure is
-an **ASR encoder batch-width** measurement, not a measured multi-session
-throughput; turning it into one needs a scheduler that aligns sessions' chunk
-boundaries and gives the diarizer its own budget. That is the single largest
-piece of missing serving infrastructure.
+The scheduler and versioned service are implemented, and the Sortformer join
+test matches independent execution within `7.75e-7`. With the final two-row ASR
+forward ceiling, jobs `617832` and `617833` measured paced loads plus burst,
+mixed-duration, and cancellation arms through the real WebSocket service. Four
+MT sessions and one TS session are the shipped safe points on 16 physical cores;
+eight MT sessions and four TS sessions fell behind.
 
-Part of it already exists:
-`streaming/diarizer_batch.py` has the primitive and it is tested to 1e-6 against
-the per-session path: diarizer capacity **8 → 16 sessions per worker**. It is
-not wired into `Pipeline`, because a real scheduler must own its own mel framing
-and must keep the diarizer's 0.96 s tick separate from the ASR's 1.12 s tick.
-Expect ~1.93x, not N-x: 16 sessions cost 8.27x a batch-1 step.
+The paired ASR diagnostic found an important precision boundary: fp32 staggered
+rows were transcript-identical, while dynamic-int8 rows changed with the batch
+cohort because PyTorch chooses an activation scale over the current tensor.
+Caches remain isolated, but int8 output is not bit-independent of co-tenants.
+Job `617802` completed the 2,620-cut, 53,116-word paired gate at a 16-row
+ceiling. Observed cpWER deltas were only +0.041 to +0.081 pp, but every 95%
+upper bound exceeded the predeclared +0.10 pp non-inferiority margin (worst
+upper bound +0.225 pp). Sixteen-row cross-session int8 batching therefore
+failed the gate. Full batch-2/4/8 reruns were jobs `617823`, `617821`, and
+`617822`. Batch 2 passed every schedule (worst 95% upper bound +0.059 pp);
+ceilings 4 and 8 failed. The two-row forward ceiling is adopted separately from
+the 16-row admission budget. The final capacity reruns retained the four-MT and
+one-TS defaults. Remaining coverage gaps are simultaneous four-real-speaker MT
+meetings, mixed MT+TS traffic, deployment-corpus variation, and repeated runs
+for confidence intervals; do not raise admission from the single campaigns.
 
-### 2. Score enrollment + int8
-The one measurement gap in an otherwise complete accuracy picture. Run the
-existing evaluation with `--enroll` at fp32 and int8 and compare. `nn.Multi
-headAttention`'s packed `in_proj_weight` is unreachable by dynamic quantization,
-so 25.19M of that path is fp32 regardless — only the enrollment FFN Linears are
-at risk.
+### 2. Broaden the target profile to additional enrolled domains
+The current `12:4` result is decisive on 150 non-leaky enrolled Libri2Mix
+mixtures. A real far-field corpus with clean external enrollment would establish
+how much of the gain transfers beyond read-speech mixtures. This is validation
+of scope, not a blocker: both the older 750-mixture campaign and the current int8
+CPU run agree strongly.
+
+Do not replace enrollment-prefilled Sortformer with ReDimNet2-B0/B1 based on
+clean-speaker verification EER. The paired causal screen in jobs
+`617848`--`617852` found no accuracy gain over TitaNet: both models identified
+only 7/30 present targets at zero observed absent accepts. If speaker embeddings
+are revisited, the next experiment is a new candidate-extraction mechanism—not
+another encoder swap. Use fixed-duration causal buffers, separate calibration
+and held-out speakers, far-field/noisy enrollment, and enough absent trials for
+the desired FAR bound (about 299 zero-accept trials for a one-sided 95% upper
+bound near 1%). Only then run an end-to-end live-engine comparison measuring
+target WER, lock latency, worst-step CPU time, and genuine concurrent sessions.
+
+Mixed MT+TS traffic is also a separate next step. The scheduler supports both
+modes, but enrolled and unenrolled rows run in different ASR cohorts and TS
+enrollment setup is serialized by the model owner. Run paced 1-TS + 1/2/3-MT
+network arms before relaxing `max_sessions_with_enrollment=1`.
 
 ### 3. Try a Sapphire Rapids or newer CPU
 AMX-INT8 should accelerate the shipped int8 path with no code change, and would

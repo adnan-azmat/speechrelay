@@ -1,12 +1,15 @@
 # Configuration
 
-Every setting lives in one place: `PipelineConfig` in
-[`dicon_serve/pipeline.py`](../dicon_serve/pipeline.py). The CLI is a thin
-wrapper over it, and the container passes CLI flags through.
+Model settings live in `PipelineConfig`; operational limits live in the typed
+`ServiceConfig`. The CLI is a compatibility wrapper. The production entrypoint
+maps validated environment values into both configurations.
 
-**The defaults are the recommendation.** Each one was measured against an
-alternative and won. Before changing one, check
-[`DECISIONS.md`](DECISIONS.md) — several look free and are not.
+The defaults are the conservative, backward-compatible production baseline.
+They reproduce the configuration already scored at the current `12:4`
+Sortformer cadence. An evidence-backed target-speaker accuracy profile is also
+available; use the table in §6 rather than mixing its knobs blindly. Before
+changing anything else, check
+[`DECISIONS.md`](DECISIONS.md).
 
 ```python
 from dicon_serve import Pipeline, PipelineConfig
@@ -40,7 +43,12 @@ python scripts/build_prequant_artifact.py \
 > **The artifact is torch-version-locked.** The manifest also records its build
 > backend. Loading under another backend requires an explicit
 > `prequant_engine` override, which repacks the backend-neutral quantized tensors;
-> an implicit mismatch is refused. Rebuild after any torch upgrade.
+> an implicit mismatch is refused. Newly built manifests contain per-file
+> SHA-256 and size records that are verified before loading. The network
+> service requires a hash-complete manifest. The library compatibility API can
+> still reproduce the historical size-only `prequant_current` artifact, but it
+> must not be mounted by the production service. Rebuild after any torch
+> upgrade.
 
 The ASR checkpoint is also found via `$DICON_NEMO_PATH` if no path is given.
 
@@ -51,8 +59,9 @@ The ASR checkpoint is also found via `$DICON_NEMO_PATH` if no path is given.
 | `att_context` | `[70, 13]` | left/right attention context in encoder frames. Right context is lookahead: 13 frames × 80 ms = **1.12 s**. **Do not shorten it** — `70,6` costs +0.58 pp cpWER *and* `70,1` costs +1.76 pp **and** raises RTF 4.7x |
 | `quantize_asr` | `False` | dynamic per-channel int8. **Turn this on** (`--quantize`): 1.37x faster, measured accuracy-neutral (+0.04 pp cpWER end to end). Implied by `prequant_artifact` |
 | `quant_keep_fp32` | `()` | dotted-name substrings to hold at fp32. Nothing needs it on this checkpoint |
-| `batched` | `True` | all speakers in one encoder pass. Bit-exact against per-speaker, and uses less memory. Only turn off to A/B |
+| `batched` | `True` | all ready rows in one encoder pass. fp32 is bit-equivalent to separate rows; dynamic-int8 activation scaling is cohort-dependent and needs corpus WER equivalence |
 | `fuse_fddt_layers` | `True` | collapse FDDT's four branches into one affine. Algebraically exact; measured max relative fp32 error 2.29e-07 after reassociation |
+| `blank_bias` | `0.0` | subtract this value from the RNNT blank logit. `0.5` reduces deletion-heavy errors and is part of the target-speaker accuracy profile; zero exactly preserves checkpoint decoding |
 
 ## 3. Diarizer
 
@@ -64,6 +73,8 @@ The ASR checkpoint is also found via `$DICON_NEMO_PATH` if no path is given.
 | `diar_fifo_len` | `188` | **do not shrink.** `40` cut RTF 20% at 99.45% frame agreement and cost **+11.1 pp DER**, almost all speaker confusion |
 | `diar_spkcache_len` | `188` | NVIDIA's default |
 | `diar_threshold` | `0.5` | slot activity threshold |
+| `diar_mask_mode` | `hard` | values sent to FDDT: thresholded `hard`, raw posterior `soft`, or symmetric power transform `sharp`. This does **not** change slot selection, which remains hard at `diar_threshold` |
+| `diar_soft_gamma` | `1.0` | exponent for `sharp`: `<1` flattens confidence toward 0.5, `>1` sharpens it. Historical gamma `0.7` gains at cadence `6:7` did not transfer to the current `12:4` pipeline; ignored by `hard` and `soft` |
 | `quantize_diar` | `False` | **leave off.** int8 gives *no* speedup and costs +0.58 pp cpWER / +1.39 pp DER |
 | `min_active_s` | `1.0` | a slot must speak this long to earn an ASR stream. A spurious slot burned 0.136 RTF to emit zero words |
 | `max_speakers` | `4` | the diarizer's hard slot limit |
@@ -96,39 +107,125 @@ process yourself, set them — they are worth several percent of RTF.
 | `DICON_NEMO_PATH` | path to `se_dicon.nemo` | fallback when no `--nemo-path` is given |
 | `DICON_THREADS` | thread count | read by `scripts/env.sh` |
 
+Service variables:
+
+| variable | default | meaning |
+|---|---:|---|
+| `DICON_PREQUANT_ARTIFACT` | required | mounted production ASR artifact |
+| `DICON_SORTFORMER_NEMO` | cached lookup | explicit local fp32 Sortformer checkpoint |
+| `DICON_MAX_SESSIONS` | 4 | conservative active-session ceiling measured on 16 physical cores |
+| `DICON_MAX_SORTFORMER_SESSIONS` | 4 | maximum sessions in a Sortformer tick |
+| `DICON_MAX_ASR_ROWS` | 16 | aggregate admitted MT speaker-row budget |
+| `DICON_MAX_ASR_BATCH_ROWS` | 2 | maximum rows in one int8 forward; the largest ceiling passing the full paired accuracy gate |
+| `DICON_MAX_ENROLLED_ASR_ROWS` | 1 | aggregate admitted TS row budget; measured safe 16-core default |
+| `DICON_MAX_SESSIONS_WITH_ENROLLMENT` | 1 | total sessions allowed while any TS session is active; mixed MT+TS capacity is not yet measured |
+| `DICON_MAX_PENDING_SESSIONS` | 8 | pending command/admission queue sizing |
+| `DICON_MAX_AUDIO_SECONDS` | 3600 | hard per-session duration limit |
+| `DICON_MAX_ENROLLMENT_SECONDS` | 12 | hard enrollment limit |
+| `DICON_MAX_CHUNK_SECONDS` | 2 | maximum single audio message |
+| `DICON_MAX_QUEUED_AUDIO_SECONDS` | 8 | per-session inbound backpressure bound |
+| `DICON_IDLE_TIMEOUT_SECONDS` | 30 | cancellation timeout without activity |
+| `DICON_DRAIN_TIMEOUT_SECONDS` | 45 | graceful shutdown allowance |
+| `DICON_AUTH_HEADER` | unset | exact header integration hook; prefer gateway identity/authentication |
+
+`expected_num_speakers=auto|1|2|3|4` is per session. Sortformer always emits
+four neural slots; the setting limits downstream stable slot admission and ASR
+rows. Evidence and hysteresis prevent immediate deletion/replacement when the
+supplied count is wrong.
+
 ## 6. Choosing a configuration
 
-**Serving production traffic** — the measured optimum, nothing left on the table:
+### General / compatibility default
+
+Use this when the traffic mix is broad or when reproducibility against the
+current `12:4` serving evaluation matters:
 
 ```bash
 python -m dicon_serve --wav in.wav \
     --prequant-artifact /srv/models/se_dicon_int8 --threads 16
 ```
 
-**Reproducing published fp32 numbers exactly** — bit-exact, slower, more memory:
+This means fp32 diarizer, per-channel int8 ASR, hard FDDT masks and no blank
+bias. The fp32 diarizer + int8 ASR precision choice is the default recommendation
+for every profile. Do not enable `--quantize-diar`.
+
+### Reproduce the fp32 baseline
 
 ```bash
 python -m dicon_serve --wav in.wav --nemo-path se_dicon.nemo --threads 16
 ```
 
-**Target-speaker mode** — one enrollment wav per speaker, ≤12 s of clean speech,
-assigned in diarizer slot order:
+### Target-speaker / overlap-heavy accuracy profile
+
+Use one enrollment wav for the target, containing 0.5--12 s of clean speech.
+It pre-fills a reserved Sortformer slot before the mixture begins. Retaining
+Sortformer confidence for that target row and lowering the RNNT emission
+threshold were complementary in the held-out profile campaign:
 
 ```bash
-python -m dicon_serve --wav in.wav --nemo-path se_dicon.nemo --quantize \
-    --enroll alice=alice.wav --enroll bob=bob.wav
+python -m dicon_serve --wav in.wav \
+    --prequant-artifact /srv/models/se_dicon_int8 \
+    --diar-mask-mode soft --blank-bias 0.5 \
+    --enroll alice=alice.wav
 ```
 
-Enrollment is optional and per speaker — a `None` in the list leaves that
-speaker mask-only, in the same batched pass.
+The isolated mask/profile choice was confirmed on 150 enrolled Libri2Mix
+mixtures using the current fp32 `12:4` Sortformer and per-channel int8 ASR:
+**17.953% → 14.681% cpWER**, −3.272 pp with paired 95% CI
+[−5.291, −1.410]. Baseline/profile decode time was 234.4/233.8 s, so the change
+has no measurable compute cost. Production arrival-order target locking is a
+separate non-oracle measurement reported in `ACCURACY.md`; the profile result
+must not be read as target-slot identification accuracy.
 
-> **Enrollment under int8 is not separately validated.** Every accuracy number
-> in [`ACCURACY.md`](ACCURACY.md) was produced mask-only, so the 134M-parameter
-> enrollment path was quantized but never *executed* during scoring. Partly
-> reassuring: `nn.MultiheadAttention` packs q/k/v into one Parameter that
-> dynamic quantization cannot reach, so 25.19M of that path stays fp32 anyway.
-> The enrollment FFN Linears are the untested part. If you deploy enrollment +
-> int8 and accuracy matters, score it first — or run enrollment at fp32.
+### Meetings
+
+Keep hard masks. For the accuracy-oriented meeting profile, use blank bias
+`0.5`:
+
+```bash
+python -m dicon_serve --wav meeting.wav \
+    --prequant-artifact /srv/models/se_dicon_int8 \
+    --diar-mask-mode hard --blank-bias 0.5
+```
+
+The paired current-pipeline sweep used two AMI and four NOTSOFAR sessions at
+`12:4` with int8 ASR. Relative to hard masks and bias 0:
+
+| candidate | tcpWER | delta | 95% CI | cpWER delta |
+|---|---:|---:|---:|---:|
+| raw `soft`, bias 0 | 28.665% | −0.152 pp | [−0.971, +0.293] | −0.121 pp |
+| `hard`, bias 0.5 | **28.341%** | **−0.476 pp** | [−1.203, +0.195] | **−0.355 pp** |
+| raw `soft`, bias 0.5 | 28.608% | −0.209 pp | [−0.618, +0.262] | −0.127 pp |
+| `sharp`, gamma 0.7, bias 0 | 29.084% | +0.267 pp | [−0.937, +1.218] | +0.317 pp |
+
+Hard + bias 0.5 was best and improved both metrics on both corpora, with
+unchanged decode time. Its aggregate interval still crosses zero because this
+current-cadence subset has only six sessions. It is therefore the recommended
+meeting accuracy profile, not a claim of a statistically established meeting
+gain. Raw soft masks were neutral-to-slightly favorable, not harmful. The
+historical gamma `0.7` profile was wrong-signed and is retained only for
+reproducibility.
+
+| workload | mask mode | gamma | blank bias | precision |
+|---|---:|---:|---:|---|
+| unknown domain / exact checkpoint baseline | `hard` | — | `0.0` | fp32 diarizer + int8 ASR |
+| enrolled target speaker / heavy overlap | `soft` | — | `0.5` | fp32 diarizer + int8 ASR |
+| meetings, no enrollment | `hard` | — | `0.5` | fp32 diarizer + int8 ASR |
+
+These modes change only the values passed into FDDT. Speaker-slot eligibility
+and `min_active_s` gating always use the hard `0.5` activity mask, preventing a
+small posterior on every slot from creating extra ASR streams.
+
+### Enrollment precision result
+
+Enrollment does not require fp32 ASR. On a paired 150-mixture Libri2Mix shard
+(5,531 reference words, oracle VAD and independent enrollment utterances), full
+per-channel int8 measured **12.692% cpWER** versus **12.385% fp32**, a +0.307 pp
+difference with a wide paired-bootstrap 95% CI [−1.177, +1.779]. It was 1.43x
+faster and reduced model tensors from 3,051 MB to 517 MB. Keeping only the
+enrollment FFNs in fp32 measured 12.566%, but the uncertainty overlaps both and
+the hybrid costs complexity and speed. Therefore the default remains full int8
+ASR, including enrollment; keep only the diarizer fp32.
 
 **A machine with AMX or AVX512-BF16** (Sapphire Rapids or newer) — the int8 path
 gets *faster* for free, since VNNI/AMX-INT8 both accelerate it. bf16 becomes

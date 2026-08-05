@@ -3,8 +3,8 @@
 This repo is a **serving extract**. The research project it comes from (DiCoNe)
 carries training, data pipelines, an evaluation harness and ~500 files of
 experiment history. Almost none of that belongs on a serving host, so this repo
-contains the inference dependency closure and nothing else: **~3,300 lines
-across 15 substantive modules.**
+contains the inference dependency closure and a compact service layer, without
+the training project or its experiment framework.
 
 ---
 
@@ -45,17 +45,58 @@ Two facts shape everything:
    lookaheads add: 1.28 + 1.12 = 2.40 s. There is no way to overlap them without
    changing the architecture.
 
-The diagram describes the causal model protocol. The shipped `Pipeline` is a
-whole-utterance wrapper: it completes diarization first, then simulated-streaming
-ASR, and returns at the end of the file. `LiveDiCoNStreamer` and the live
-Sortformer methods are lower-level primitives, not an integrated live service.
+The diagram describes the causal model protocol. `Pipeline.transcribe` and the
+whole-file HTTP endpoint both feed `service.RealStreamingEngine` in 320 ms
+chunks; there is no second whole-utterance inference implementation. The live
+core retains only bounded audio/probability rings, runs Sortformer at
+0.96-second cadence and ASR at 1.12-second cadence, and emits revisable partials
+before end-of-stream.
+
+### Service ownership and concurrency
+
+```text
+WebSocket/HTTP tasks
+        │ immutable bounded commands
+        ▼
+Scheduler async facade ── bounded per-session outbound mailboxes
+        │
+        ▼ one dedicated model-owner thread
+session lifecycle + fairness + admission
+        ├── SortformerBatchScheduler  (session rows, its own clock)
+        └── AsrBatchScheduler         (session/generation/slot rows, own clock)
+```
+
+Transport tasks never call a model or mutate a `Session`. The owner thread is
+the only writer of session, scheduler and model state. A `RowRef` contains
+session id, generation and slot, preventing a late result from an old session
+generation being attached to a reused identity. Model caches are packed for one
+forward and immediately split back to their owners. Cancellation travels on a
+separate bounded high-priority control queue; audio and outbound events are bounded.
+Partials may be coalesced for a slow client, but final/error/completion events
+are retained and persistent slowness cancels the session.
+
+A bounded catch-up round may progress model work for a session that supplied no
+new transport chunk in the current cohort. The engine therefore returns event
+buckets for every live session and the scheduler delivers all of them, not only
+the cohort inputs. Timing telemetry keeps cumulative O(1) totals/maxima plus a
+4,096-step diagnostic tail; worker lifetime does not grow its metric cost or
+memory. A batched model exception is not assumed row-local: queued state is
+transactional, every affected session receives a terminal failure, readiness
+drops, and the supervisor replaces the worker rather than reusing uncertain
+mutable state.
 
 ## 2. Module map
 
 ```
 dicon_serve/
 ├── cli.py                   argument parsing, wav I/O, human-readable report
-├── pipeline.py              PipelineConfig + Pipeline: the whole thing, wired
+├── pipeline.py              model loading + whole-file feeder over the live core
+├── service/
+│   ├── app.py               versioned HTTP/WebSocket transport
+│   ├── scheduler.py         lifecycle, fairness, queues, model-owner thread
+│   ├── real_engine.py       incremental clocks and enrollment-prefilled TS slot
+│   ├── protocol.py          strict public request/event schemas
+│   └── metrics.py           fixed-cardinality Prometheus exporter
 ├── runtime.py               threads, int8 quantization, RSS/malloc_trim
 ├── prequant.py              build-once / load-fast int8 artifact
 │
@@ -71,13 +112,16 @@ dicon_serve/
     ├── alignment.py         StnoAligner: samples ↔ mel ↔ encoder frames
     ├── events.py            WordEvent, StreamResult, BPE → word assembly
     ├── diarizer.py          Sortformer + activity → STNO
-    ├── diarizer_batch.py    multi-session diarizer batching (serving primitive)
-    └── asr.py               BatchedDiCoNStreamer, LiveDiCoNStreamer
+    ├── diarizer_batch.py    cross-session Sortformer state packing
+    ├── asr_batch.py         cross-session ASR row/cache scheduler
+    ├── speaker_embedding.py evaluation-only TitaNet adapter
+    ├── timeline.py          bounded absolute-offset audio/probability rings
+    └── asr.py               compatibility streamers
 ```
 
-Import direction is strictly downward: `cli → pipeline → {model, streaming,
-runtime}`. Nothing in `model/` imports `streaming/` except one lazy import of
-`StnoAligner` behind a property.
+The service depends on the pipeline/model/streaming layers; those layers never
+depend on FastAPI. Model ownership therefore stays testable without a network
+stack.
 
 ## 3. The three ideas worth understanding
 
@@ -175,10 +219,11 @@ of concurrency is a **process**:
 
 * one `Pipeline` per worker process, pinned to its own core range;
 * several speakers per session are already batched inside one encoder pass;
-* multi-session scheduling is not implemented here; the measured 24-row ASR
-  batch ceiling and the diarizer batching primitive are inputs to such a
-  scheduler, not proof of end-to-end multi-session capacity;
-* several *workers* per host, `fork()`ed from one warm parent for a 19 ms start.
+* the service scheduler multiplexes sessions inside that owner and batches both
+  Sortformer sessions and `(session,generation,slot)` ASR rows on independent
+  clocks;
+* several *workers* per host are separately pinned processes/containers. Each
+  loads its own model copy and exposes independent admission/readiness state.
 
 `prequant.py` patches a global `nn.Module.register_parameter` while constructing
 an empty model. That patch is serialized under a process-wide lock and restored

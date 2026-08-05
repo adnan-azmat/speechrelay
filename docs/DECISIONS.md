@@ -8,12 +8,26 @@ tried, what it measured, and the verdict.
 
 ## Adopted
 
-### Batch all speakers into one encoder pass
+### Batch ready speaker rows into one encoder pass
 `batched=True`. A streaming step is dominated by fixed per-step cost, so the
 first speaker costs ~152 ms and each additional one 10–20 ms. Sequential
 per-speaker streamers pay the fixed cost N times.
-**1.45x faster, bit-exact (WER 0.0000, identical word timings), and less
-memory** — one cache set instead of N. Pure win.
+The original fp32 within-session test was **1.45x faster, bit-exact (WER 0.0000,
+identical word timings), and lower memory**. The cross-session scheduler keeps
+caches, hypotheses, timestamps and enrollment state per row and packs them only
+for the encoder call.
+
+One qualification was found during service validation on 2026-08-05. The fp32
+staggered-session control remained transcript-identical, but the prequantized
+dynamic-int8 path did not: PyTorch selects dynamic activation quantization
+parameters over the current batched tensor, so another row can alter rounding.
+This is cohort-dependent numerics, not cache leakage. Full 2,620-cut paired
+gates then tested forward ceilings 2, 4, 8, and 16 with aligned and staggered
+arrival. Only ceiling 2 passed the predeclared +0.10 pp non-inferiority rule
+(worst 95% upper bound +0.059 pp); ceilings 4/8/16 failed with worst upper
+bounds +0.245/+0.110/+0.225 pp. Decision: keep cross-session batching, but cap
+each dynamic-int8 forward at two rows independently of the 16-row admission
+budget. Do not widen it from a throughput benchmark alone.
 
 ### int8 dynamic quantization, per channel, on the ASR only
 `quantize_asr=True`. 1.37x faster; **+0.04 pp cpWER** end to end over 25,736
@@ -49,9 +63,104 @@ process.
 ### Gate short diarizer slots (`min_active_s = 1.0`)
 In the baseline run, one spurious slot burned **0.136 RTF to emit zero words**.
 
+### Enrollment precision: full per-channel int8 ASR
+
+A paired 150-mixture Libri2Mix shard with oracle VAD and independent enrollment
+utterances measured 12.692% cpWER for full int8 versus 12.385% for fp32
+(+0.307 pp; paired-bootstrap 95% CI [−1.177, +1.779]). Int8 was 1.43x faster
+and used 517 MB of model tensors versus 3,051 MB. Keeping enrollment FFNs fp32
+measured 12.566%, used 920 MB, and was only 1.31x faster than fp32. The hybrid's
+small apparent gain is inside the uncertainty and does not justify another
+precision policy. Decision: fp32 Sortformer, full per-channel int8 ASR. The
+packed enrollment attention Q/K/V and decoder/joint remain fp32 automatically.
+
+### Target-speaker inference accuracy profile
+
+The DiCoNe improvement campaign tested Sortformer posterior calibration and
+RNNT blank calibration using paired held-out inference:
+
+| condition | baseline | profile | result |
+|---|---:|---:|---:|
+| enrolled Libri2Mix, soft masks | 17.081 | 15.887 cpWER | −1.19 pp |
+| enrolled Libri2Mix, blank bias 0.5 | 17.081 | 15.121 cpWER | −1.96 pp |
+| enrolled Libri2Mix, both | 17.081 | **13.768 cpWER** | **−3.31 pp** |
+
+The combined Libri2Mix gain has a 95% CI [−4.12, −2.53]. Soft passes clipped
+posteriors to FDDT while slot selection remains a hard 0.5 threshold.
+
+The target profile was then confirmed on the actual serving configuration:
+fp32 `12:4` Sortformer + per-channel int8 ASR/enrollment, 150 paired Libri2Mix
+mixtures. Hard/bias-0 scored 17.953%; soft/bias-0.5 scored 14.681%: **−3.272 pp**,
+95% CI [−5.291, −1.410], with unchanged decode time. Decision: recommend
+`soft + blank_bias=0.5` whenever target-speaker enrollment is supplied. Keep
+hard/bias-0 as the broad-traffic baseline.
+
+### Target slot: prefill Sortformer's arrival-order cache
+
+The enrollment is processed before live audio to reserve its arrival-order slot;
+only that slot may pass a 13-active-frame rolling 26-frame evidence gate and create an enrolled ASR
+row. Job `617791` measured 32 present / eight absent non-leaky Libri2Mix
+sessions: 29
+correct locks, three explicit no-matches, zero wrong locks, and zero absent
+accepts. Production target cpWER was 16.85% versus a 10.33% oracle-slot upper
+bound. This conservative failure mode is adopted over returning another speaker.
+
+Rejected matching alternatives were masked-audio TitaNet (23--50%
+identification), weighted WeSpeaker (best 59.4% with 15.6%
+misidentification), and native post-hoc cache cosine matching (62.5%
+identification at zero observed FAR). They tried to recover identity from
+already-overlapped mixture audio and added no production value.
+
+### Meeting inference profile: hard masks plus blank bias 0.5
+
+A paired `12:4` fp32-diarizer + int8-ASR sweep compared raw soft masks, blank
+bias, their combination, and the historical gamma `0.7` setting on two AMI and
+four NOTSOFAR sessions. Hard + bias `0.5` was best: tcpWER 28.817% → 28.341%
+(−0.476 pp, 95% CI [−1.203, +0.195]) and cpWER 27.104% → 26.748% (−0.355 pp).
+It improved both metrics on both corpora and had unchanged decode time. Raw
+soft alone was a smaller −0.152 pp tcpWER; soft+bias was −0.209 pp.
+
+Decision: use hard + bias `0.5` as the accuracy-oriented meeting profile. The
+six-session interval crosses zero, so this is the best measured operating point
+supported by consistent direction and prior blank-bias evidence, not a claim of
+a confirmed meeting gain. The exact broad-traffic/reproduction default remains
+hard + bias 0.
+
 ---
 
 ## Rejected
+
+### ❌ Replacing Sortformer with the streaming target-STNO checkpoint
+
+On 10 deterministic Libri2Mix mixtures / 20 independently enrolled targets,
+the published WavLM streaming STNO checkpoint raised cpWER from **18.785% to
+31.492%** against the same int8 SE-DiCoN-en decoder: +12.707 pp, paired 95% CI
+[+0.600, +25.537]. Passing its posterior states softly was worse at 33.978%
+(+15.193 pp). This was not caused by a channel-order mistake: both projects use
+`[silence, target, non_target, overlap]`.
+
+Its target-activity F1 was actually slightly higher (0.877 vs 0.870), which is
+why diarization proxy metrics are not an adoption gate. End-to-end target WER
+rejects the substitution. It was also not a CPU simplification: mask generation
+used a WavLM model on GPU and averaged RTF 0.121 per target, versus RTF 0.100 for
+one CPU Sortformer pass reusable by all targets. Keep Sortformer. Revisit only
+after retraining/calibrating STNO against SE-DiCoN's conditioning distribution
+and validating on a larger paired set.
+
+The comparison gives Sortformer a correct reference-to-slot mapping using
+oracle activity; it is therefore a mask-quality comparison, not the production
+matching result. The target-conditioned STNO arm obtains identity directly from
+enrollment.
+
+### ❌ Meeting gamma `0.7` at the shipped cadence
+
+The historical `6:7` campaign found −0.875 pp tcpWER on 112 held-out NOTSOFAR
+sessions and −0.494 pp on 16 AMI meetings from flattening Sortformer posteriors.
+The current `12:4` + int8 CPU evaluation did not reproduce those gains. Across
+two AMI and four NOTSOFAR sessions, tcpWER changed 28.817% → 29.084% (+0.267 pp,
+95% CI [−0.937, +1.218]) and cpWER changed 27.104% → 27.421% (+0.317 pp).
+AMI alone regressed +0.548 pp tcpWER; NOTSOFAR moved only −0.103 pp. Decision:
+do not recommend gamma `0.7`; retain the knob solely for reproducibility.
 
 ### ❌ Quantizing the diarizer
 **No speedup at all** (0.243 → 0.247 RTF) and **+0.58 pp cpWER / +1.39 pp DER**.

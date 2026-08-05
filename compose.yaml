@@ -1,0 +1,30 @@
+services:
+  dicon:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: dicon-serve:1.1.0
+    ports:
+      - "8000:8000"
+    volumes:
+      - ${DICON_MODEL_ROOT:?set DICON_MODEL_ROOT}:/models:ro
+    environment:
+      DICON_PREQUANT_ARTIFACT: /models/se_dicon_int8
+      DICON_SORTFORMER_NEMO: /models/sortformer.nemo
+      DICON_THREADS: "16"
+      DICON_MAX_SESSIONS: "4"
+      DICON_MAX_SORTFORMER_SESSIONS: "4"
+      DICON_MAX_ASR_ROWS: "16"
+      DICON_MAX_ASR_BATCH_ROWS: "2"
+      DICON_MAX_ENROLLED_ASR_ROWS: "1"
+      DICON_MAX_SESSIONS_WITH_ENROLLMENT: "1"
+      OMP_NUM_THREADS: "16"
+      MKL_NUM_THREADS: "16"
+    cpuset: ${DICON_CPUSET:-0-15}
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      start_period: 120s
+      retries: 3

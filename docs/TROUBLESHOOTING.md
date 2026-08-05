@@ -8,6 +8,27 @@ cannot repair a missing site policy. Build in CI or ask the cluster operator to
 configure `/etc/subuid` and `/etc/subgid`. Do not weaken the runtime container
 or run a model build on the login node as a workaround.
 
+## The worker dies at startup on an artifact
+
+Two independent checks reject an artifact, and on this cluster they used to
+rule out *every* available one. The worker logs a traceback naming which:
+
+**"quantized packed parameters are torch-version-specific."** The artifact
+records the exact `torch.__version__` that packed it, because quantized packed
+parameters are not portable across builds. `+cpu` and `+cu124` are different
+builds even at the same version number. The cluster's `conda-envs/dicon-cpu`
+is a **CUDA** build, so it cannot load an artifact built by the production
+`+cpu` wheels the Dockerfile pins — and therefore cannot run the production
+service at all. Use the `+cpu` virtualenv that
+`slurm/build_cpu_artifact.sbatch` creates, which is what the service sbatch
+files now default to.
+
+**"production loading requires a hash-complete artifact manifest."**
+`server.py` sets `require_artifact_hashes=True`. The historical
+`prequant_current` manifest predates per-file hashing and has no `files`
+block, so production loading refuses it. It remains only for reproducing
+earlier measurements; use the hash-complete artifact.
+
 ## The process is healthy but not ready
 
 `/health` proves only that the ASGI process is alive. `/ready` stays at HTTP 503

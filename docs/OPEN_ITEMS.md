@@ -74,6 +74,17 @@ Sortformer checkpoint; do not overwrite the historical artifact in place. Job
 `617815` also loaded this exact artifact through the actual network service and
 completed paced, burst, mixed-duration, and cancellation sessions.
 
+**The production service cannot run in this cluster's `dicon-cpu` env.** That
+environment has torch `2.6.0+cu124`; the artifact records the build that packed
+it, and quantized packed parameters are not portable across builds. So the
+hash-complete `2.6.0+cpu` artifact will not load there, while the only artifact
+that will load there (`prequant_current`) has no per-file hashes and is
+refused by `require_artifact_hashes=True`. Every service job therefore runs in
+the `+cpu` virtualenv from `slurm/build_cpu_artifact.sbatch`. Jobs `617857` and
+`617860` failed on exactly this before the sbatch defaults were corrected — the
+committed defaults had never been the configuration that was measured. A
+long-lived `+cpu` environment, or a CI-built image, would remove the trap.
+
 **`torch.compile` was never attempted.** FDDT and enrollment are applied through
 the encoder's explicit conditioning callback, which `torch.compile` would have
 to trace through. Now that they are real forward arguments rather than hooks

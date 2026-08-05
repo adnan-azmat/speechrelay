@@ -17,7 +17,7 @@
 
 set -euo pipefail
 OUTPUT_ROOT=${DICON_BENCH_ROOT:-/home3/adnan/data/TS_ASR/dicon_serve_prod_20260806/mixed/run-${SLURM_JOB_ID}}
-PYTHON=${DICON_BENCH_PYTHON:-/home3/adnan/conda-envs/dicon-cpu/bin/python}
+PYTHON=${DICON_BENCH_PYTHON:-/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/cpu_artifact/run-617810/venv/bin/python}
 ARTIFACT=${DICON_BENCH_ARTIFACT:-/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/cpu_artifact/run-617810/prequant_cpu}
 SORTFORMER=${DICON_BENCH_SORTFORMER:-/home3/adnan/.cache/huggingface/hub/models--nvidia--diar_streaming_sortformer_4spk-v2.1/snapshots/fafaab5faa1617a0ca52d38dd3dc4bd636800d3d/diar_streaming_sortformer_4spk-v2.1.nemo}
 WAV=${DICON_BENCH_WAV:-/home3/adnan/DICOW/evaluation_ts_asr_methods/datasets/l2m/wav16k/max/test/mix_clean/1089-134686-0000_61-70968-0047.wav}

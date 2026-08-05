@@ -20,6 +20,11 @@ class JsonFormatter(logging.Formatter):
             payload.update(fields)
         if record.exc_info:
             payload["exception"] = record.exc_info[0].__name__
+            # The operator's log gets the traceback; clients never do - they
+            # see only `_safe_error`'s generic message. Without this a worker
+            # that dies on a bad artifact path reports nothing but
+            # "RuntimeError", which is not enough to fix anything.
+            payload["traceback"] = self.formatException(record.exc_info)
         return json.dumps(payload, separators=(",", ":"), ensure_ascii=True)
 
 

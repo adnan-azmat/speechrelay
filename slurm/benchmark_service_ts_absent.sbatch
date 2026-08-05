@@ -16,7 +16,7 @@ export OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 OMP_PROC_BIND=close OMP_PLACES=core
 export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
 cd /home3/adnan/repos/dicon_serve
 /home3/adnan/conda-envs/dicon-cpu/bin/python scripts/benchmark_service.py \
-  --artifact /home3/adnan/data/TS_ASR/cpu_eval_20260802/outputs/repo_readiness/prequant_current \
+  --artifact /home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/cpu_artifact/run-617810/prequant_cpu \
   --sortformer /home3/adnan/.cache/huggingface/hub/models--nvidia--diar_streaming_sortformer_4spk-v2.1/snapshots/fafaab5faa1617a0ca52d38dd3dc4bd636800d3d/diar_streaming_sortformer_4spk-v2.1.nemo \
   --wav /home3/adnan/repos/TS-ASR-Whisper/sess_01_LOTR_JANE_mixed_input.wav \
   --enrollment /home3/adnan/repos/TS-ASR-Whisper/adnan_jabra_tse.wav \

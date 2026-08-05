@@ -23,7 +23,7 @@ set -euo pipefail
 REPO=/home3/adnan/repos/dicon_serve
 OUTPUT_ROOT=${DICON_BENCH_ROOT:-/home3/adnan/data/TS_ASR/dicon_serve_prod_20260806/ts_kv_cache/run-${SLURM_JOB_ID}}
 PYTHON=${DICON_BENCH_PYTHON:-/home3/adnan/conda-envs/dicon-cpu/bin/python}
-ARTIFACT=${DICON_BENCH_ARTIFACT:-/home3/adnan/data/TS_ASR/cpu_eval_20260802/outputs/repo_readiness/prequant_current}
+ARTIFACT=${DICON_BENCH_ARTIFACT:-/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/cpu_artifact/run-617810/prequant_cpu}
 SORTFORMER=${DICON_BENCH_SORTFORMER:-/home3/adnan/.cache/huggingface/hub/models--nvidia--diar_streaming_sortformer_4spk-v2.1/snapshots/fafaab5faa1617a0ca52d38dd3dc4bd636800d3d/diar_streaming_sortformer_4spk-v2.1.nemo}
 WAV=${DICON_BENCH_WAV:-/home3/adnan/DICOW/evaluation_ts_asr_methods/datasets/l2m/wav16k/max/test/mix_clean/1089-134686-0000_61-70968-0047.wav}
 ENROLLMENT=${DICON_BENCH_ENROLLMENT:-/home3/adnan/data/TS_ASR/librimix_dicow/data/librispeech/LibriSpeech/test-clean/1089/134691/1089-134691-0009.flac}
@@ -81,8 +81,11 @@ run_arm() {
   local sha
   sha=$(git -C "$tree" rev-parse --short HEAD)
   # An editable install or a stale PYTHONPATH would silently make both arms
-  # run the same library and report a null result as a real one.
-  PYTHONPATH="$tree" "$PYTHON" - "$tree" <<'PY'
+  # run the same library and report a null result as a real one. This must run
+  # from the same cwd as the benchmark: an interpreter puts cwd ahead of
+  # PYTHONPATH, so checking from $REPO would resolve $REPO and prove nothing
+  # about the run.
+  (cd "$tree" && PYTHONPATH="$tree" "$PYTHON" - "$tree" <<'PY'
 import os
 import sys
 import dicon_serve
@@ -91,6 +94,7 @@ expected = os.path.realpath(os.path.join(sys.argv[1], "dicon_serve"))
 assert resolved == expected, f"dicon_serve resolved to {resolved}, not {expected}"
 print("import check ok:", resolved)
 PY
+  )
   # cwd is the worktree so the spawned `python -m dicon_serve.service.server`
   # also loads that library; the harness itself comes from $REPO either way.
   (cd "$tree" && PYTHONPATH="$tree" "$PYTHON" "$REPO/scripts/benchmark_service.py" \

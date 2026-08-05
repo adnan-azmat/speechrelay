@@ -4,6 +4,8 @@ These cover the pure-numpy layer between the diarizer and the encoder, plus
 config validation. They are the tests that catch an off-by-one in mask
 alignment before it becomes a mysterious accuracy regression.
 """
+import sys
+
 import numpy as np
 import pytest
 
@@ -314,3 +316,32 @@ def test_projected_enrollment_memory_is_packed_key_then_value():
     weight, bias = block.attn.in_proj_weight, block.attn.in_proj_bias
     torch.testing.assert_close(key, memory @ weight[32:64].T + bias[32:64])
     torch.testing.assert_close(value, memory @ weight[64:].T + bias[64:])
+
+
+def test_error_logs_carry_a_traceback_but_client_errors_do_not():
+    """Operators need the cause; clients must not learn the filesystem.
+
+    A worker that died on a bad artifact path used to log only
+    `"exception":"RuntimeError"`, which is not enough to fix anything.
+    """
+    import json
+    import logging
+
+    from dicon_serve.service.errors import InvalidRequest
+    from dicon_serve.service.logging import JsonFormatter
+    from dicon_serve.service.scheduler import _safe_error
+
+    try:
+        raise FileNotFoundError("/srv/models/se_dicon_int8/manifest.json")
+    except FileNotFoundError:
+        record = logging.LogRecord("dicon_serve", logging.ERROR, __file__, 0,
+                                   "worker.failed", None, sys.exc_info())
+        payload = json.loads(JsonFormatter().format(record))
+        assert payload["exception"] == "FileNotFoundError"
+        assert "manifest.json" in payload["traceback"]
+        # The same exception reaching a client is stripped to a generic one.
+        safe = _safe_error(sys.exc_info()[1])
+        assert type(safe) is RuntimeError
+        assert "manifest.json" not in str(safe)
+    # A validation error is deliberately passed through so callers can fix it.
+    assert isinstance(_safe_error(InvalidRequest("chunk too large")), InvalidRequest)

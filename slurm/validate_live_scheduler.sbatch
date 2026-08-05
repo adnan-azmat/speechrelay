@@ -23,6 +23,6 @@ export TOKENIZERS_PARALLELISM=false
 
 cd /home3/adnan/repos/dicon_serve
 /home3/adnan/conda-envs/dicon-cpu/bin/python scripts/validate_live_scheduler.py \
-  --artifact /home3/adnan/data/TS_ASR/cpu_eval_20260802/outputs/repo_readiness/prequant_current \
+  --artifact /home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/cpu_artifact/run-617810/prequant_cpu \
   --wav /home3/adnan/repos/TS-ASR-Whisper/sess_01_LOTR_JANE_mixed_input.wav \
   --output "$OUTPUT_ROOT/live_scheduler.json" --threads 16 --seconds 20

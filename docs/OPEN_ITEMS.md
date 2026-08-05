@@ -124,32 +124,58 @@ one-TS defaults. Remaining coverage gaps are simultaneous four-real-speaker MT
 meetings, mixed MT+TS traffic, deployment-corpus variation, and repeated runs
 for confidence intervals; do not raise admission from the single campaigns.
 
-### 2. Land the enrollment key/value cache measurement
+### 2. Slice the Sortformer enrollment prefill
 
-`project_memory` stopped the enrollment cross-attention from re-projecting a
-constant memory on every streaming step (see
-[`DECISIONS.md`](DECISIONS.md#cache-the-enrollment-attention-keys-and-values)).
-It is bit-identical to the module it replaced, so there is no accuracy question
-— only a capacity one. Job `617856` runs the paired arms. If the predicted
-~23% CPU reduction per TS session holds, the one-TS-session limit should be
-re-derived from the new worst-step behaviour rather than assumed to scale.
+Job `617862` measured the enrollment key/value cache (−6.8% session CPU, −27.4%
+ASR worst step, bit-identical) and, more usefully, split enrollment setup into
+its two serialized halves for the first time:
 
-Two further TS costs remain, and both are now instrumented rather than guessed:
+| phase | worst | sliceable? |
+|---|---:|---|
+| ASR enrollment memory | 0.440 s | no — chunking changes the attention context |
+| **Sortformer prefill** | **1.458 s** | **yes — already a chunked streaming loop** |
 
-* **Enrollment setup blocks the sole model owner.** The 1.43 s p99 is reported
-  as `enrollment_asr_memory_seconds` and
-  `enrollment_sortformer_prefill_seconds`. Only the second is naturally
-  chunkable — the ASR enrollment forward cannot be split without changing its
-  attention context and therefore the memories themselves. Slice the Sortformer
-  half across scheduler iterations **only if** the split says it dominates.
+**~85% of the model owner's longest enrollment stall is the half that can be
+spread across scheduler iterations.** Doing so would reduce it to roughly one
+diarizer step and leave only the ~0.44 s ASR forward indivisible. This is now
+the highest-value remaining TS change, and it is the one the mixed-traffic
+limit below would most benefit from.
+
+Two further TS costs remain:
+
 * **A lone TS session never batches.** With `max_asr_batch_rows=2` and one
   enrolled row, every forward pays the full fixed per-step cost. The model
   supports mixing enrolled and unenrolled rows in one pass (`active_mask`
   zeroes the update for rows with no enrollment), but `_pack_enrollment`
-  currently forbids it, and mixing would make MT rows pay the enrollment FFN.
-  Measure before relaxing.
+  forbids it, and mixing would make MT rows pay the enrollment FFN. Measure
+  before relaxing.
+* **A single paired run cannot resolve a 5% effect here.** In job `617862` the
+  untouched Sortformer gauges moved −3.5% RTF and −21.4% worst step between
+  arms. Any future change of this size needs repeated runs, not one campaign.
 
-### 3. Broaden the target profile to additional enrolled domains
+### 3. Decide the mixed MT+TS limit on a second campaign
+
+Job `617864` ran the mixed arms and the specific fear behind
+`max_sessions_with_enrollment=1` did not materialise: MT and TS partial lags
+tracked each other within 0.3 s at every load, and enrollment setup stayed at
+its solo ~1.5 s until a second TS session contended for the model owner.
+**1 TS + 2 MT** measured 81.2% CPU at 2.35 s partial-lag p99 — comparable to
+the shipped four-MT operating point. 1 TS + 3 MT (92.3%) has too little margin;
+two enrolled sessions saturate.
+
+The default is deliberately **not** raised on this evidence. It is one
+campaign, one node, one corpus, 12-second sessions producing at most two real
+speaker rows — and this project's own rule is not to raise admission from a
+single campaign. To justify `max_sessions_with_enrollment=3`:
+
+1. repeat `slurm/benchmark_service_mixed.sbatch` on at least two nodes for a
+   confidence interval;
+2. include sessions with three and four genuine speakers, which is the
+   coverage gap that also blocks item 1;
+3. re-run after the prefill slicing above, since it changes the very
+   interaction being measured.
+
+### 4. Broaden the target profile to additional enrolled domains
 The current `12:4` result is decisive on 150 non-leaky enrolled Libri2Mix
 mixtures. A real far-field corpus with clean external enrollment would establish
 how much of the gain transfers beyond read-speech mixtures. This is validation
@@ -174,18 +200,18 @@ whether MT sessions degrade while a TS session occupies the model owner with
 enrollment, which an aggregate would hide. Do not relax
 `max_sessions_with_enrollment=1` until those arms are read.
 
-### 4. Try a Sapphire Rapids or newer CPU
+### 5. Try a Sapphire Rapids or newer CPU
 AMX-INT8 should accelerate the shipped int8 path with no code change, and would
 make bf16 a real option for the first time. `cpu_features()` reports what a host
 has. Ice Lake was already 1.8x Cascade Lake at identical precision; the
 generation gap has been worth more than any precision choice so far.
 
-### 5. Static (QDQ) quantization
+### 6. Static (QDQ) quantization
 Only *dynamic* int8 was tried. Static quantization with a calibration set could
 plausibly do better, at the cost of curating calibration audio that matches
 deployment audio. Untried.
 
-### 6. NUMA pinning, and a socket-per-worker layout
+### 7. NUMA pinning, and a socket-per-worker layout
 Cheap to test, plausibly several percent on a 2-socket host.
 
 ---

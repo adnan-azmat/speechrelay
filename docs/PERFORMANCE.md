@@ -272,16 +272,9 @@ saturates earlier than MT:
 | 2 | 76.0% | 2.87 s | 3.66 s | 2.50 s | 0.71 s |
 | 4 | 97.7% | 5.55 s | 6.88 s | 5.75 s | 4.91 s |
 
-> **These TS figures predate the enrollment key/value cache.** Enrolled rows
-> cost ~1.50x a mask-only row here because the cross-attention re-projected a
-> constant 12-second memory in fp32 on every step — about 2.5 GMAC/step of pure
-> recomputation, which is itself what the 1.50x ratio is made of. That is fixed
-> and is bit-identical, but the table below is still the *old* cost. Job
-> `617856` measures the new one against the same commit with only that change
-> reverted; until it lands, treat one TS session per worker as the shipped
-> limit. Enrollment setup is now also reported as its two halves —
-> `enrollment_asr_memory_seconds` and `enrollment_sortformer_prefill_seconds` —
-> because only the Sortformer half can be sliced.
+> **These TS figures predate the enrollment key/value cache** (measured
+> separately in §8a). They remain the shipped basis: the cache did not move the
+> one-TS-session limit.
 
 All present-target sessions locked and returned one row in this capacity run;
 that is a runtime observation, not the separate matching-accuracy estimate.
@@ -290,6 +283,102 @@ Two has too little operating margin, and four cannot sustain real time. The run
 also covered burst input, eight mixed-duration sessions, and cancellation; it
 is saved under `network_ts_batch2_cpu/results.json` in the dated evaluation
 tree. Those operational arms also saturated, so they do not raise the limit.
+
+## 8a. The enrollment key/value cache — and a prediction that was 3x too big
+
+Job `617862`, `node01`, 16 physical cores, the hash-complete `run-617810`
+artifact under the `+cpu` virtualenv, 12-second Libri2Mix mixtures with
+independent enrollment. Both arms ran in one allocation on one node; the
+baseline is the treatment commit with only the key/value change inverse-patched,
+asserted by a source marker and an import-path check in both directions.
+
+| 1 TS session | baseline | treatment | delta |
+|---|---:|---:|---:|
+| CPU of 16 cores | 47.7% | 44.5% | **−6.8%** |
+| ASR worst step | 0.452 s | 0.328 s | **−27.4%** |
+| ASR compute RTF | 0.1165 | 0.1071 | −8.1% |
+| partial lag p99 | 1.620 s | 1.580 s | −2.5% |
+| finalization p99 | 0.454 s | 0.440 s | −3.2% |
+| *Sortformer compute RTF (untouched)* | *0.1155* | *0.1114* | *−3.5%* |
+
+At two sessions CPU fell 89.5% → 85.2%. At four and above the worker is pinned
+near 98% and CPU cannot move, so the gain appears as throughput (+1.7%) and
+tail latency (partial lag −4.3%; −7.3% on the eight-session mixed-duration arm).
+
+> ### The prediction was wrong by 3.4x, and the error is instructive
+>
+> [`DECISIONS.md`](DECISIONS.md#cache-the-enrollment-attention-keys-and-values)
+> predicted **−23% session CPU** from an operation count: ~2.5 GMAC/step of
+> fp32 recomputation, ~60% of enrollment cost, against a measured 1.50x
+> enrolled-vs-mask-only row ratio. Measured: **−6.8%**.
+>
+> The operation count was not wrong; what it was compared *against* was. The
+> 1.50x ratio is an **encoder batch-row** ratio, and it was used as if it were
+> a **session** ratio. A TS session is not one ASR row and nothing else:
+> Sortformer costs about as much as the ASR in this workload (compute RTF
+> 0.1155 vs 0.1165), and there is preprocessing, masking and service work
+> besides. An 8.1% cut to ASR compute can only ever be a few percent of a
+> session. The ASR-level numbers actually agree well with the arithmetic; the
+> session-level extrapolation was the mistake.
+>
+> **Also note the control.** Sortformer is untouched by this change, yet its
+> gauges moved −3.5% RTF and −21.4% worst step between arms. That is the noise
+> floor of a single paired run on a shared cluster, and it is the same order as
+> the effect being measured. The honest statement is that the change is
+> bit-identical, directionally positive at every load, and clearly worth its
+> ~5 MB of extra session state — **not** that it is worth precisely 6.8%.
+> Repeat the job for a confidence interval before quoting a number.
+
+The change did **not** raise the admission limit. One TS session per worker
+stands; two sessions still reach 85% CPU with no useful margin.
+
+### Where enrollment setup actually goes
+
+The same job split the 1.4–1.7 s enrollment setup into its two serialized
+halves for the first time:
+
+| phase | last | worst | sliceable? |
+|---|---:|---:|---|
+| ASR enrollment memory | 0.234 s | 0.440 s | no — chunking changes the attention context, and therefore the memories |
+| **Sortformer prefill** | **1.278 s** | **1.458 s** | **yes** — it is already a chunked streaming loop |
+
+**~85% of the blocking call is the half that can be sliced.** Spreading the
+prefill across scheduler iterations would cut the model owner's longest
+enrollment stall to roughly one diarizer step, leaving only the ~0.23–0.44 s
+ASR forward indivisible. That is the concrete next change for mixed traffic;
+before this measurement it was a guess with even odds of targeting the wrong
+half.
+
+## 8b. Mixed MT + TS traffic
+
+Job `617864`, `node02`, 16 physical cores, same artifact and pacing, current
+code (which includes the key/value cache). `max_sessions_with_enrollment` was
+raised for the experiment only.
+
+| arm | CPU of 16 cores | MT partial-lag p99 | TS partial-lag p99 | enrollment setup p99 |
+|---|---:|---:|---:|---:|
+| 1 MT (reference) | 21.0% | 1.49 s | — | — |
+| 4 MT (reference) | 66.0% | 2.40 s | — | — |
+| **1 TS + 1 MT** | **65.1%** | **1.78 s** | **1.78 s** | 1.52 s |
+| **1 TS + 2 MT** | **81.2%** | **2.35 s** | **2.10 s** | 1.47 s |
+| 1 TS + 3 MT | 92.3% | 3.24 s | 2.95 s | 1.47 s |
+| 2 TS + 2 MT | 97.8% | 4.35 s | 4.51 s | 2.93 s |
+
+**The specific fear behind the restriction did not materialise.** Enrollment
+setup is serialized by the model owner, so a TS session arriving alongside live
+MT sessions could have stalled them. It does not: the two modes' partial lags
+track each other within 0.3 s in every arm, and enrollment setup stays at its
+solo cost (~1.5 s) until a *second* TS session contends for the owner, where it
+doubles to 2.93 s exactly as serialization predicts.
+
+1 TS + 2 MT sits at 81.2% CPU with 2.35 s partial lag — comparable to the
+shipped four-MT operating point (77.3% / 2.32 s in job `617832`). 1 TS + 3 MT
+has too little margin at 92.3%, and two enrolled sessions saturate.
+
+This is **one campaign, one node, one corpus, 12-second sessions producing at
+most two real speaker rows.** By this project's own standing rule, that is not
+grounds to raise a shipped admission limit; see
+[`OPEN_ITEMS.md`](OPEN_ITEMS.md) for what would be.
 
 ## 9. Does a longer session cost more?
 

@@ -100,10 +100,21 @@ this is a speed change with no accuracy question to answer.
 
 Cost: session enrollment state doubles, ~9.8 MB instead of ~4.9 MB.
 
-Predicted effect is ~1.15x rather than 1.50x, so roughly −23% CPU for a TS
-session. **Predicted, not measured** — job `617856` measures it against the
-same commit with only this change reverted. Do not quote a speedup until that
-lands.
+**Measured (job `617862`), and the prediction was 3.4x too big.** This entry
+originally predicted −23% session CPU. The paired run measured **−6.8%** at one
+TS session, with ASR worst step −27.4% and ASR compute RTF −8.1%.
+
+The operation count was sound; the thing it was compared against was not. The
+1.50x figure is an **encoder batch-row** ratio and was used as if it were a
+**session** ratio. Sortformer costs about as much as the ASR in this workload,
+so an 8% cut to ASR compute cannot be 23% of a session. Full numbers, and the
+noise floor that a single paired run leaves, are in
+[`PERFORMANCE.md §8a`](PERFORMANCE.md#8a-the-enrollment-keyvalue-cache--and-a-prediction-that-was-3x-too-big).
+
+Adopted anyway: it is bit-identical, directionally positive at every load, cuts
+the worst ASR step by more than a quarter — which is what a streaming worker is
+sized on — and costs ~5 MB of session state. It did **not** move the one-TS-
+session admission limit.
 
 Quantizing the attention projections was considered and rejected: once K/V are
 cached, the remaining fp32 work is ~0.27 GMAC/step, so int8 would buy about 1%

@@ -294,6 +294,13 @@ def _pack_enrollment(states: Sequence[tuple | None], device: str):
         return None
     if any(state is None for state in states):
         raise RuntimeError("enrolled and non-enrolled ASR rows must be separate groups")
+    if len(states) == 1:
+        # One enrolled row is the shipped configuration. Pad-and-concatenate
+        # would copy the whole key/value memory on every step to produce a
+        # tensor equal to the one the row already owns.
+        memories, mask, active = states[0]
+        return ({layer: value.to(device) for layer, value in memories.items()},
+                mask.to(device), active.to(device))
     memories = [state[0] for state in states]
     masks = [state[1] for state in states]
     active = [state[2] for state in states]

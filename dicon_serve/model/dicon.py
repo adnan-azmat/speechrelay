@@ -254,6 +254,11 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
                                     enroll_lens: torch.Tensor):
         """Encode enrollment audio once and capture each enrollment layer's input.
 
+        The returned per-layer tensors are **projected attention keys/values**
+        (`CrossAttentionEnrollBlock.project_memory`), not raw encoder states.
+        They are twice as wide as the captured memory and are the only form the
+        blocks accept at streaming time.
+
         This is SE-DiCoW's co-encoding, made static: layer-k queries later attend
         layer-k enrollment states. The enrollment pass runs with enrollment
         itself disabled (`_enroll_disabled`) and an all-target mask, so it is a
@@ -311,6 +316,12 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
                     v[inactive] = 0.0
                 mask[inactive, :] = True
                 mask[inactive, 0] = False        # keep one key unmasked: MHA NaN-guards
+            # Project each layer's memory into attention keys/values now. They
+            # are constant for the session, so every streaming step would
+            # otherwise repeat this over the full enrollment length.
+            memories = {layer: self.enroll_blocks[self._enroll_block_pos[layer]]
+                        .project_memory(value)
+                        for layer, value in memories.items()}
             state = (memories, mask, active[:, None, None])
             self.set_enrollment_memories(*state)
             return state

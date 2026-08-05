@@ -250,3 +250,67 @@ def test_defaults_are_the_measured_deployment_config():
     assert service.max_sessions == 4
     assert service.max_enrolled_asr_rows == 1
     assert service.max_sessions_with_enrollment == 1
+
+
+def test_enrollment_kv_cache_matches_multihead_attention():
+    """Caching K/V must be a pure speed change, not a numerical one.
+
+    The block no longer calls `nn.MultiheadAttention.forward`; it projects the
+    memory once and runs attention itself. This pins the new path against the
+    module it replaced, including the key-padding mask and the inactive-row
+    convention (all keys masked but position 0, which is what keeps softmax
+    from producing NaN for a speaker with no enrollment).
+    """
+    import torch
+
+    from dicon_serve.model.enrollment import CrossAttentionEnrollBlock
+
+    torch.manual_seed(0)
+    d_model, heads, batch, queries, memory_frames = 64, 8, 3, 5, 17
+    block = CrossAttentionEnrollBlock(d_model, num_heads=heads, dropout=0.0).eval()
+    # A zero-output block is an exact identity, which would hide any error in
+    # the attention it wraps. Give ffn2 and the gate real values first.
+    with torch.no_grad():
+        block.ffn2.weight.normal_(0, .02)
+        block.ffn2.bias.normal_(0, .02)
+        block.gate.fill_(.7)
+
+    query = torch.randn(batch, queries, d_model)
+    memory = torch.randn(batch, memory_frames, d_model)
+    mask = torch.zeros(batch, memory_frames, dtype=torch.bool)
+    mask[0, 12:] = True                      # a short enrollment, zero-padded
+    mask[2, :] = True                        # no enrollment at all ...
+    mask[2, 0] = False                       # ... except the NaN guard key
+    active = torch.tensor([True, True, False]).view(batch, 1, 1)
+
+    with torch.inference_mode():
+        reference, _ = block.attn(query, memory, memory, key_padding_mask=mask,
+                                  need_weights=False)
+        cached = block._attend(query, block.project_memory(memory), mask)
+    torch.testing.assert_close(cached, reference, rtol=0, atol=0)
+    assert not torch.isnan(cached).any()
+
+    # And through the full block, including the active-row gating.
+    with torch.inference_mode():
+        out = block(query, block.project_memory(memory), key_padding_mask=mask,
+                    active_mask=active)
+    assert not torch.allclose(out[0], query[0])      # enrolled rows are changed
+    torch.testing.assert_close(out[2], query[2])     # inactive row is untouched
+
+
+def test_projected_enrollment_memory_is_packed_key_then_value():
+    """Layout matters: batch packing pads time and concatenates on batch."""
+    import torch
+
+    from dicon_serve.model.enrollment import CrossAttentionEnrollBlock
+
+    torch.manual_seed(1)
+    block = CrossAttentionEnrollBlock(32, num_heads=4, dropout=0.0).eval()
+    memory = torch.randn(2, 7, 32)
+    with torch.inference_mode():
+        packed = block.project_memory(memory)
+    assert packed.shape == (2, 7, 64)
+    key, value = packed.chunk(2, dim=-1)
+    weight, bias = block.attn.in_proj_weight, block.attn.in_proj_bias
+    torch.testing.assert_close(key, memory @ weight[32:64].T + bias[32:64])
+    torch.testing.assert_close(value, memory @ weight[64:].T + bias[64:])

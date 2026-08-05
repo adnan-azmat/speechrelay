@@ -362,7 +362,12 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
             ):
                 pos = self._enroll_block_pos[layer_idx]
                 explicit = enrollment_memories is not None
-                mem = enrollment_memories[pos] if explicit else self._enroll_memories[layer_idx]
+                # Both dicts are keyed by LAYER index, not block position. They
+                # only coincide because this checkpoint enrolls layers 0-7;
+                # indexing the explicit one by position would break the moment
+                # `enrollment.layers` was not `range(n)`.
+                memories = enrollment_memories if explicit else self._enroll_memories
+                mem = memories[layer_idx]
                 mask = enrollment_mask if explicit else self._enrollment_mask
                 active = enrollment_active if explicit else self._enrollment_active
                 x = self.enroll_blocks[pos](

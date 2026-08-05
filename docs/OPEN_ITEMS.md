@@ -90,10 +90,13 @@ the encoder's explicit conditioning callback, which `torch.compile` would have
 to trace through. Now that they are real forward arguments rather than hooks
 this is more tractable than it was, but nobody has tried it.
 
-**Multi-hour identity drift remains unverified.** Historical RTF and memory are
-flat to 16 minutes; the incremental service also has a dedicated bounded-memory
-run. Sortformer still carries identity state, so multi-hour speaker stability
-needs a suitable annotated corpus.
+**Multi-hour identity drift remains unverified.** Job `617858` ran one full
+3600-second session through the real scheduler: RSS flat at 4.12 GB and CPU per
+audio second flat at 7.816 +/- 0.075 across a 10x growth in transcript length,
+so neither memory nor per-step cost grows with session length. That is a
+*resource* result. Sortformer still carries identity state, and whether the
+same speaker keeps the same slot over hours needs a suitable annotated corpus;
+this run had no reference to score against.
 
 ---
 

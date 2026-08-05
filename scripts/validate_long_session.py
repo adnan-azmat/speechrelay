@@ -103,7 +103,12 @@ async def run(args) -> dict:
         events = await consumer
         infer_s = time.perf_counter() - infer_started
         metrics = scheduler.metrics.render()
-        first, last = (segments[0], segments[-1]) if len(segments) > 1 else (None, None)
+        # The FIRST segment is always cheap: Sortformer's 188-frame speaker
+        # cache and FIFO take ~30 s of audio to fill, so a short clip never
+        # pays for them. Comparing against it reports that documented warm-up
+        # as if it were growth. Compare steady state to steady state.
+        steady = segments[1:]
+        first, last = (steady[0], steady[-1]) if len(steady) > 1 else (None, None)
         return {
             "complete": True, "slurm_job_id": os.environ["SLURM_JOB_ID"],
             "audio_s": args.seconds, "load_and_warm_s": ready_s,
@@ -114,10 +119,14 @@ async def run(args) -> dict:
             "terminal_reason": events[-1].get("reason"),
             "segments": segments,
             # >1 means the session got more expensive per audio second as its
-            # transcript grew. Flat is the claim being tested.
+            # transcript grew. Flat is the claim being tested. Measured across
+            # steady state only; `warmup_cpu_s_per_audio_s` is reported beside
+            # it so excluding that segment stays visible rather than tacit.
             "late_over_early_cpu_ratio": (
                 last["cpu_s_per_audio_s"] / first["cpu_s_per_audio_s"]
                 if first and first["cpu_s_per_audio_s"] else None),
+            "warmup_cpu_s_per_audio_s": (
+                segments[0]["cpu_s_per_audio_s"] if segments else None),
             "prometheus_text": metrics,
         }
     finally:

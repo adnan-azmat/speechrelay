@@ -404,6 +404,43 @@ Measured over a 32x duration range, 2 speakers, fp32:
 * **Latency does not change with duration at all** — it is set by the chunk
   sizes, not by how much audio came before.
 
+### The incremental service, over a full hour
+
+Job `617858`, 16 physical cores, one 3600-second session (the configured
+`max_audio_seconds`) driven through the real scheduler, sampled in ten
+segments. This tests something the older table could not: the ASR batch
+scheduler deep-copies a growing RNNT hypothesis for every row on every tick to
+keep the batch decode transactional, which is per-step work that scales with
+transcript length.
+
+| audio segment | CPU s per audio s |
+|---|---:|
+| 0–360 s | 6.47 *(warm-up)* |
+| 360–720 s | 7.71 |
+| 720–1080 s | 7.82 |
+| 1080–1440 s | 7.93 |
+| 1440–1800 s | 7.93 |
+| 1800–2160 s | 7.79 |
+| 2160–2520 s | 7.77 |
+| 2520–2880 s | 7.76 |
+| 2880–3240 s | 7.80 |
+| 3240–3600 s | 7.85 |
+
+Steady state is **flat: mean 7.816, standard deviation 0.075, last-over-second
+ratio 1.018** across a 10x growth in transcript length. RSS held at 4.12 GB for
+the whole hour and throughput was 2.04x real time.
+
+The first segment is cheap for the reason §9 already gives — Sortformer's
+188-frame speaker cache and FIFO take ~30 s of audio to fill. Comparing against
+it produces a spurious 1.213 "growth" ratio, so the validator now measures
+steady state to steady state and reports the warm-up segment separately.
+
+**The per-step deepcopy is therefore not worth removing.** It is real O(n)
+work, but it is invisible beside ~7.8 CPU-seconds of model compute per audio
+second, and it is what keeps a failed row from committing its cohort's
+hypotheses. Removing a transactional safeguard to reclaim an unmeasurable cost
+would be the exact trade this document's method notes warn against.
+
 ## 10. FDDT fusion
 
 FDDT's four branches are *diagonal*, so the mask distributes and the block folds

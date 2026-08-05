@@ -299,6 +299,7 @@ async def main_async(args) -> dict:
         with urllib.request.urlopen(base + "/metrics") as response:
             metrics = response.read().decode()
         return {"schema_version": 1, "complete": True, "mode": args.mode,
+                "label": args.label,
                 "audio_seconds_per_session": len(pcm) / 2 / 16_000,
                 "physical_cores": 16, "load_and_warm_s": load_s,
                 "hostname": socket.gethostname(), "arms": arms,
@@ -327,6 +328,8 @@ def main() -> None:
     parser.add_argument("--max-rows", type=int, default=48)
     parser.add_argument("--max-batch-rows", type=int, default=2)
     parser.add_argument("--port", type=int, default=18765)
+    parser.add_argument("--label", default="", help=(
+        "identifies this run in a paired comparison, e.g. a commit subject"))
     parser.add_argument("--mixed", default="", help=(
         "comma-separated TS+MT concurrent arms, e.g. '1+1,1+2,1+3'. Each runs "
         "that many enrolled and unenrolled sessions together and reports their "

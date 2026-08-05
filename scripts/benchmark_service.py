@@ -179,7 +179,10 @@ async def _arm(base: str, pcm: bytes, count: int, mode: str,
               if mixed_durations else pcm for index in range(count)]
     if ts_sessions is None:
         modes = [mode] * count
-        enrollments = [enrollment] * count
+        # Enrollment follows the session's mode, not the presence of the CLI
+        # flag: a mixed run supplies enrollment audio, and submitting it on an
+        # MT session is a protocol error the service correctly rejects.
+        enrollments = [enrollment if mode == "ts_asr" else None] * count
     else:
         modes = ["ts_asr"] * ts_sessions + ["mt_asr"] * (count - ts_sessions)
         enrollments = [enrollment] * ts_sessions + [None] * (count - ts_sessions)

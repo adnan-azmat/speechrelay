@@ -73,7 +73,19 @@ run_arm() {
   local tree="$WORKTREES/$name"
   git -C "$REPO" worktree add --detach "$tree" "$TREATMENT_REF"
   if [ -n "$revert" ]; then
-    git -C "$tree" revert --no-edit "$revert"
+    # Apply the inverse patch, which leaves later unrelated commits to the same
+    # files intact - the baseline must differ from the treatment in exactly one
+    # thing. Tests do not run here and accumulate around the reverted commit,
+    # so a conflict there is resolved by simply keeping the checked-out ones.
+    git -C "$tree" revert -n "$revert" || true
+    git -C "$tree" checkout HEAD -- tests/
+    if ! git -C "$tree" diff --cached --name-only --diff-filter=U | head -1 | grep -q .; then
+      echo "baseline reverted: $(git -C "$tree" diff --cached --name-only | tr '\n' ' ')"
+    else
+      echo "FATAL: unresolved conflict reverting $revert" >&2
+      git -C "$tree" status --short >&2
+      exit 1
+    fi
     assert_marker "$tree" absent
   else
     assert_marker "$tree" present

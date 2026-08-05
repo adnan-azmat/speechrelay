@@ -33,7 +33,8 @@ def read_wav(path: str) -> np.ndarray:
     return audio
 
 
-def capacity_probe(pipeline: Pipeline, audio: np.ndarray, n_streams: int) -> dict:
+def capacity_probe(pipeline: Pipeline, audio: np.ndarray, n_streams: int,
+                   enrollment: np.ndarray | None = None) -> dict:
     """Push `n_streams` identical masks through one encoder pass.
 
     Uses an all-target mask so the measurement is about batch width only, not
@@ -42,11 +43,17 @@ def capacity_probe(pipeline: Pipeline, audio: np.ndarray, n_streams: int) -> dic
     t_enc = pipeline.aligner.enc_len(len(audio))
     stno = np.zeros((n_streams, 4, t_enc), dtype=np.float32)
     stno[:, 1] = 1.0
+    t0 = time.perf_counter()
+    pipeline.streamer.set_enrollments(
+        [enrollment] * n_streams if enrollment is not None else [])
+    enrollment_s = time.perf_counter() - t0
     pipeline.streamer.stream_utterance(audio, stno)
     steps = [enc + dec for enc, dec in pipeline.streamer.step_times]
     audio_s = len(audio) / 16000
     return {
         "streams": n_streams,
+        "enrolled": enrollment is not None,
+        "enrollment_setup_s": round(enrollment_s, 4),
         "asr_rtf_mean": round(sum(steps) / audio_s, 4),
         "step_ms_p50": round(1000 * float(np.percentile(steps, 50)), 1),
         "step_ms_max": round(1000 * max(steps), 1),
@@ -66,20 +73,22 @@ def main() -> int:
     p.add_argument("--sortformer-nemo")
     p.add_argument("--threads", type=int, default=16)
     p.add_argument("--quantize", action="store_true")
-    p.add_argument("--no-batch", action="store_true")
     p.add_argument("--capacity", type=int, nargs="*", default=[],
                    help="also probe these concurrent-stream counts, e.g. --capacity 8 16 24 32")
+    p.add_argument("--enroll-wav",
+                   help="also install this enrollment (up to 12 s) on every capacity row")
     p.add_argument("--json", dest="json_out", default="")
     args = p.parse_args()
 
     audio = read_wav(args.wav)
+    enrollment = (read_wav(args.enroll_wav)[:12 * 16000]
+                  if args.enroll_wav else None)
     cfg = PipelineConfig(
         nemo_path=args.nemo_path,
         prequant_artifact=args.prequant_artifact,
         sortformer_nemo=args.sortformer_nemo,
         threads=args.threads,
         quantize_asr=args.quantize,
-        batched=not args.no_batch,
     )
 
     t0 = time.perf_counter()
@@ -92,8 +101,10 @@ def main() -> int:
         "cold_start_s": round(cold_start_s, 2),
         "peak_rss_gb": round(peak_rss_gb(), 2),
         "transcribe": {k: out[k] for k in ("audio_s", "n_speakers", "timing")},
+        "speakers": out["speakers"],
         "config": out["config"],
-        "capacity": [capacity_probe(pipeline, audio, n) for n in args.capacity],
+        "capacity": [capacity_probe(pipeline, audio, n, enrollment)
+                     for n in args.capacity],
     }
     print(json.dumps(report, indent=2))
 

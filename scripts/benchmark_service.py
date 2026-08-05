@@ -1,0 +1,300 @@
+#!/usr/bin/env python
+"""Drive genuine concurrent sessions through the HTTP/WebSocket service."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+from websockets.asyncio.client import connect
+
+
+def _http_json(url: str, body: dict | None = None):
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(
+        url, data=data, method="GET" if data is None else "POST",
+        headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=180) as response:
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.load(exc)
+
+
+def _load_pcm(path: str, seconds: float) -> bytes:
+    audio, rate = sf.read(path, dtype="float32")
+    if rate != 16_000 or audio.ndim != 1:
+        raise ValueError(f"{path}: expected 16 kHz mono audio")
+    audio = audio[:int(seconds * rate)]
+    return np.clip(audio * 32768, -32768, 32767).astype("<i2").tobytes()
+
+
+async def _one_session(base: str, pcm: bytes, index: int, *, mode: str,
+                       enrollment: bytes | None, pacing: str,
+                       cancel_after_s: float | None = None) -> dict:
+    expected = (index % 4) + 1
+    requested = time.perf_counter()
+    ws_base = base.replace("http://", "ws://")
+    events: list[dict] = []
+    receipts: list[float] = []
+    start = end_sent = enrollment_started = None
+    async with connect(ws_base + "/v1/stream",
+                       subprotocols=["dicon.v1"], max_size=2**20,
+                       ping_interval=None) as websocket:
+        await websocket.send(json.dumps({
+            "type": "session.create", "mode": mode,
+            "expected_num_speakers": expected,
+            "client_request_id": f"bench-{index}",
+        }))
+        accepted = json.loads(await websocket.recv())
+        created = time.perf_counter()
+        if accepted.get("type") != "session.accepted":
+            return {"index": index, "accepted": False,
+                    "status": 503 if accepted.get("retryable") else 400,
+                    "response": accepted, "admission_s": created - requested}
+        if enrollment is not None:
+            enrollment_started = time.perf_counter()
+            await websocket.send(json.dumps({
+                "type": "enrollment.submit",
+                "audio_b64": base64.b64encode(enrollment).decode(),
+            }))
+        await websocket.send(json.dumps({"type": "stream.start"}))
+        start = time.perf_counter()
+
+        async def receive() -> None:
+            while True:
+                event = json.loads(await websocket.recv())
+                events.append(event)
+                receipts.append(time.perf_counter())
+                if event["type"] == "session.completed":
+                    return
+
+        receiver = asyncio.create_task(receive())
+        if pacing == "realtime":
+            await asyncio.sleep((index % 4) * .12)
+        chunk_bytes = int(.32 * 16_000) * 2
+        sent_bytes = 0
+        for offset in range(0, len(pcm), chunk_bytes):
+            chunk = pcm[offset:offset + chunk_bytes]
+            await websocket.send(chunk)
+            sent_bytes += len(chunk)
+            if pacing == "realtime":
+                target = start + sent_bytes / 2 / 16_000
+                await asyncio.sleep(max(0.0, target - time.perf_counter()))
+            if cancel_after_s is not None and sent_bytes / 2 / 16_000 >= cancel_after_s:
+                break
+        message = ({"type": "session.cancel", "reason": "benchmark cancellation"}
+                   if cancel_after_s is not None else {"type": "stream.end"})
+        await websocket.send(json.dumps(message))
+        end_sent = time.perf_counter()
+        await asyncio.wait_for(receiver, timeout=180)
+
+    partial_receipts = [(event, received) for event, received in zip(events, receipts)
+                        if event["type"] == "transcript.partial"]
+    ready_receipts = [received for event, received in zip(events, receipts)
+                      if event["type"] == "session.state" and event.get("state") == "ready"]
+    partial_lag = [received - (start + float(event["audio_end_s"]))
+                   for event, received in partial_receipts]
+    completed_at = receipts[-1]
+    return {
+        "index": index, "accepted": True, "expected_num_speakers": expected,
+        "audio_s": sent_bytes / 2 / 16_000,
+        "admission_s": created - requested,
+        "enrollment_setup_s": (ready_receipts[0] - enrollment_started
+                                 if enrollment_started is not None and ready_receipts else None),
+        "time_to_first_partial_s": (partial_receipts[0][1] - start
+                                     if partial_receipts else None),
+        "partial_lag_s": partial_lag,
+        "finalization_s": completed_at - end_sent,
+        "wall_s": completed_at - start,
+        "final_rows": sum(event["type"] == "transcript.final" for event in events),
+        "target_not_found": any(event.get("status") == "target_not_found"
+                                for event in events),
+        "terminal_reason": events[-1].get("reason"),
+    }
+
+
+def _summary(values: list[float]) -> dict:
+    if not values:
+        return {"n": 0, "p50": None, "p95": None, "p99": None, "max": None}
+    data = np.asarray(values)
+    return {"n": len(values), "p50": float(np.percentile(data, 50)),
+            "p95": float(np.percentile(data, 95)),
+            "p99": float(np.percentile(data, 99)), "max": float(data.max())}
+
+
+async def _arm(base: str, pcm: bytes, count: int, mode: str,
+               enrollment: bytes | None, pacing: str, *, process_pid: int,
+               mixed_durations: bool = False,
+               cancel_after_s: float | None = None) -> dict:
+    before = _process_usage(process_pid)
+    started = time.perf_counter()
+    inputs = [pcm[:int(len(pcm) * (.55 + .15 * (index % 4)))]
+              if mixed_durations else pcm for index in range(count)]
+    sessions = await asyncio.gather(*(
+        _one_session(base, inputs[index], index, mode=mode, enrollment=enrollment,
+                     pacing=pacing, cancel_after_s=cancel_after_s)
+        for index in range(count)))
+    elapsed = time.perf_counter() - started
+    after = _process_usage(process_pid)
+    accepted = [row for row in sessions if row["accepted"]]
+    partials = [value for row in accepted for value in row["partial_lag_s"]]
+    aggregate_audio = sum(row["audio_s"] for row in accepted)
+    return {
+        "requested_sessions": count, "accepted_sessions": len(accepted),
+        "rejected_sessions": count - len(accepted), "pacing": pacing,
+        "wall_s": elapsed,
+        "mixed_durations": mixed_durations,
+        "cancel_after_s": cancel_after_s,
+        "aggregate_audio_s": aggregate_audio,
+        "throughput_audio_seconds_per_wall_second": (
+            aggregate_audio / max(elapsed, 1e-9)),
+        "cpu": {
+            "process_cpu_seconds": after[0] - before[0],
+            "average_physical_capacity_percent": (
+                (after[0] - before[0]) / max(elapsed, 1e-9) / 16 * 100),
+            "rss_bytes_after": after[1],
+        },
+        "admission": _summary([row["admission_s"] for row in sessions]),
+        "enrollment_setup": _summary([
+            row["enrollment_setup_s"] for row in accepted
+            if row["enrollment_setup_s"] is not None]),
+        "time_to_first_partial": _summary([
+            row["time_to_first_partial_s"] for row in accepted
+            if row["time_to_first_partial_s"] is not None]),
+        "partial_lag": _summary(partials),
+        "finalization": _summary([row["finalization_s"] for row in accepted]),
+        "sessions": sessions,
+    }
+
+
+def _process_usage(pid: int) -> tuple[float, int]:
+    stat = Path(f"/proc/{pid}/stat").read_text()
+    fields = stat[stat.rfind(")") + 2:].split()
+    ticks = int(fields[11]) + int(fields[12])
+    rss_kib = 0
+    for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+        if line.startswith("VmRSS:"):
+            rss_kib = int(line.split()[1])
+            break
+    return ticks / os.sysconf("SC_CLK_TCK"), rss_kib * 1024
+
+
+async def _wait_ready(base: str, process: subprocess.Popen) -> float:
+    started = time.perf_counter()
+    while time.perf_counter() - started < 240:
+        if process.poll() is not None:
+            raise RuntimeError(f"service exited during startup with {process.returncode}")
+        try:
+            status, body = await asyncio.to_thread(_http_json, base + "/ready")
+            if status == 200 and body.get("ready"):
+                return time.perf_counter() - started
+        except (OSError, ValueError):
+            pass
+        await asyncio.sleep(.25)
+    raise TimeoutError("service did not become ready")
+
+
+async def main_async(args) -> dict:
+    pcm = _load_pcm(args.wav, args.seconds)
+    enrollment = (_load_pcm(args.enrollment, 12) if args.enrollment else None)
+    port = args.port
+    base = f"http://127.0.0.1:{port}"
+    environment = dict(os.environ)
+    environment.update({
+        "DICON_PREQUANT_ARTIFACT": args.artifact,
+        "DICON_SORTFORMER_NEMO": args.sortformer,
+        "DICON_THREADS": "16", "DICON_PORT": str(port),
+        "DICON_MAX_SESSIONS": str(args.max_sessions),
+        "DICON_MAX_SORTFORMER_SESSIONS": str(args.max_sessions),
+        "DICON_MAX_ASR_ROWS": str(args.max_rows),
+        "DICON_MAX_ASR_BATCH_ROWS": str(args.max_batch_rows),
+        "DICON_MAX_ENROLLED_ASR_ROWS": str(args.max_rows),
+        # Capacity experiments deliberately exceed the conservative production
+        # mixed/enrolled-session limit so overload can be observed.
+        "DICON_MAX_SESSIONS_WITH_ENROLLMENT": str(args.max_sessions),
+        "DICON_IDLE_TIMEOUT_SECONDS": "120",
+        "DICON_WS_PING_SECONDS": "120",
+    })
+    log = Path(args.output).with_suffix(".server.log").open("w")
+    process = subprocess.Popen(
+        [sys.executable, "-m", "dicon_serve.service.server"], env=environment,
+        stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        load_s = await _wait_ready(base, process)
+        arms = []
+        for count in args.loads:
+            arms.append(await _arm(base, pcm, count, args.mode, enrollment, "realtime",
+                                   process_pid=process.pid))
+        arms.append(await _arm(base, pcm, min(4, args.max_sessions), args.mode,
+                               enrollment, "burst", process_pid=process.pid))
+        arms.append(await _arm(base, pcm, min(8, args.max_sessions), args.mode,
+                               enrollment, "realtime", process_pid=process.pid,
+                               mixed_durations=True))
+        arms.append(await _arm(base, pcm, min(4, args.max_sessions), args.mode,
+                               enrollment, "realtime", process_pid=process.pid,
+                               cancel_after_s=2.0))
+        _, metadata = await asyncio.to_thread(_http_json, base + "/v1/metadata")
+        with urllib.request.urlopen(base + "/metrics") as response:
+            metrics = response.read().decode()
+        return {"schema_version": 1, "complete": True, "mode": args.mode,
+                "audio_seconds_per_session": len(pcm) / 2 / 16_000,
+                "physical_cores": 16, "load_and_warm_s": load_s,
+                "hostname": socket.gethostname(), "arms": arms,
+                "metadata": metadata, "prometheus_text": metrics}
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(timeout=70)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        log.close()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--artifact", required=True)
+    parser.add_argument("--sortformer", required=True)
+    parser.add_argument("--wav", required=True)
+    parser.add_argument("--enrollment")
+    parser.add_argument("--mode", choices=("mt_asr", "ts_asr"), default="mt_asr")
+    parser.add_argument("--loads", type=int, nargs="+", default=[1, 2, 4, 8, 12, 16, 20])
+    parser.add_argument("--seconds", type=float, default=12)
+    parser.add_argument("--max-sessions", type=int, default=20)
+    parser.add_argument("--max-rows", type=int, default=48)
+    parser.add_argument("--max-batch-rows", type=int, default=2)
+    parser.add_argument("--port", type=int, default=18765)
+    parser.add_argument("--output", required=True)
+    args = parser.parse_args()
+    if not os.environ.get("SLURM_JOB_ID"):
+        parser.error("benchmark_service.py must run under Slurm")
+    if args.mode == "ts_asr" and not args.enrollment:
+        parser.error("TS-ASR requires --enrollment")
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        report = asyncio.run(main_async(args))
+    except Exception as exc:
+        report = {"complete": False, "error": type(exc).__name__, "message": str(exc)}
+        raise
+    finally:
+        output.write_text(json.dumps(report, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

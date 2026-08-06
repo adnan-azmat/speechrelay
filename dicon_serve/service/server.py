@@ -50,6 +50,10 @@ def build_app_from_env():
         max_sortformer_sessions=service.max_sortformer_sessions,
         max_asr_rows=service.max_asr_rows,
         max_asr_batch_rows=service.max_asr_batch_rows,
+        target_prefill_seconds=_float("DICON_TARGET_PREFILL_SECONDS", 12),
+        target_prefill_gap_seconds=_float("DICON_TARGET_PREFILL_GAP_SECONDS", 1),
+        target_prefill_chunk_frames=_int("DICON_TARGET_PREFILL_CHUNK_FRAMES", 192),
+        enrollment_cache_entries=_int("DICON_ENROLLMENT_CACHE_ENTRIES", 0),
     )
     return create_app(lambda: RealStreamingEngine(engine), service)
 

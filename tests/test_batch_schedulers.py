@@ -7,11 +7,18 @@ import pytest
 import torch
 
 from dicon_serve.streaming.asr_batch import AsrBatchScheduler, AsrWork, RowRef
-from dicon_serve.streaming.diarizer_batch import SortformerBatchScheduler
+from dicon_serve.streaming.diarizer_batch import (
+    BatchedSortformerStreamingStno,
+    SortformerBatchScheduler,
+)
 
 
 class _FakeSortformerModules:
     chunk_len = 12
+
+    def _check_streaming_parameters(self):
+        if self.chunk_len < 1 or self.chunk_len == 13:
+            raise ValueError("invalid chunk")
 
     @staticmethod
     def init_streaming_state(batch_size, async_streaming, device):
@@ -45,6 +52,29 @@ def _fake_diarizer():
                            subsampling=8)
 
 
+def test_prefill_chunk_override_is_scoped_and_restored_on_failure():
+    diarizer = BatchedSortformerStreamingStno.__new__(BatchedSortformerStreamingStno)
+    diarizer.model = _FakeSortformerModel()
+    with diarizer._temporary_chunk_len(48):
+        assert diarizer.model.sortformer_modules.chunk_len == 48
+    assert diarizer.model.sortformer_modules.chunk_len == 12
+
+    with pytest.raises(RuntimeError, match="injected"):
+        with diarizer._temporary_chunk_len(24):
+            assert diarizer.model.sortformer_modules.chunk_len == 24
+            raise RuntimeError("injected")
+    assert diarizer.model.sortformer_modules.chunk_len == 12
+
+    with pytest.raises(ValueError, match="positive"):
+        with diarizer._temporary_chunk_len(0):
+            pass
+
+    with pytest.raises(ValueError, match="invalid chunk"):
+        with diarizer._temporary_chunk_len(13):
+            pass
+    assert diarizer.model.sortformer_modules.chunk_len == 12
+
+
 def test_sortformer_new_session_can_join_after_fifo_scratch_exists():
     diarizer = _fake_diarizer()
     scheduler = SortformerBatchScheduler(diarizer)
@@ -72,6 +102,25 @@ def test_sortformer_failure_does_not_pop_ready_work_or_commit_state():
         scheduler.tick()
     assert scheduler.ready_sessions == ("s",)
     torch.testing.assert_close(scheduler._states["s"].fifo, before)
+
+
+def test_sortformer_prefill_snapshot_restores_private_tensor_copies():
+    scheduler = SortformerBatchScheduler(_fake_diarizer())
+    scheduler.add_session("source")
+    scheduler.add_session("target")
+    scheduler._states["source"].fifo.fill_(7)
+    snapshot = scheduler.snapshot_session_state("source")
+    scheduler.restore_session_state("target", snapshot)
+    torch.testing.assert_close(scheduler._states["target"].fifo,
+                               scheduler._states["source"].fifo)
+    assert scheduler._states["target"].fifo.data_ptr() != snapshot["fifo"].data_ptr()
+    scheduler._states["target"].fifo.add_(1)
+    assert float(snapshot["fifo"].item()) == 7
+
+    broken = dict(snapshot)
+    broken.pop("fifo")
+    with pytest.raises(ValueError, match="missing"):
+        scheduler.restore_session_state("target", broken)
 
 
 def test_sortformer_over_capacity_drains_each_queued_window_once():

@@ -82,6 +82,80 @@ def test_target_activity_does_not_accumulate_sparse_leakage_forever():
     assert _update_activity_window(activity, np.ones(5, dtype=bool), required=5)
 
 
+def test_exact_enrollment_cache_skips_repeat_model_setup():
+    class Streamer:
+        def __init__(self):
+            self.calls = 0
+            self._enroll_state = None
+
+        def set_enrollments(self, _audio):
+            self.calls += 1
+            self._enroll_state = ({0: np.array([self.calls])}, None, None)
+
+    class Diarizer:
+        def __init__(self):
+            self.prime_calls = 0
+            self.restore_calls = 0
+
+        def prime_session_audio(self, _session_id, _audio, *, chunk_len=None):
+            self.prime_calls += 1
+            assert chunk_len == 12
+            return 2
+
+        def snapshot_session_state(self, _session_id):
+            return {"snapshot": np.array([self.prime_calls])}
+
+        def restore_session_state(self, _session_id, snapshot):
+            self.restore_calls += 1
+            assert snapshot["snapshot"][0] == 1
+
+    streamer = Streamer()
+    diarizer = Diarizer()
+    engine = object.__new__(RealStreamingEngine)
+    engine.config = SimpleNamespace(
+        enrollment_cache_entries=2, target_prefill_seconds=1,
+        target_prefill_gap_seconds=1, target_prefill_chunk_frames=12)
+    engine.pipeline = SimpleNamespace(
+        streamer=streamer,
+        model=SimpleNamespace(clear_enrollment_memory=lambda: None))
+    engine.diarizer = diarizer
+    engine._enroll_phase_s = {"asr_memory": 0.0, "sortformer_prefill": 0.0}
+    engine._enroll_worst_s = {"asr_memory": 0.0, "sortformer_prefill": 0.0}
+    engine._enrollment_cache = OrderedDict()
+    engine._enrollment_cache_hits = 0
+    engine._enrollment_cache_misses = 0
+    audio = np.arange(16_000, dtype=np.float32)
+
+    first = SimpleNamespace(session_id="first", enrollment_audio=None,
+                            enrollment_state=None, target_slot=None)
+    engine.sessions = {"first": first}
+    engine.enroll(SimpleNamespace(session_id="first"), audio)
+    assert streamer.calls == diarizer.prime_calls == 1
+    assert engine._enrollment_cache_misses == 1
+
+    second = SimpleNamespace(session_id="second", enrollment_audio=None,
+                             enrollment_state=None, target_slot=None)
+    engine.sessions = {"second": second}
+    engine.enroll(SimpleNamespace(session_id="second"), audio.copy())
+    assert streamer.calls == diarizer.prime_calls == 1
+    assert diarizer.restore_calls == engine._enrollment_cache_hits == 1
+    assert second.target_slot == 2
+    assert engine._enroll_phase_s == {"asr_memory": 0.0, "sortformer_prefill": 0.0}
+
+    # The wide cadence is accuracy-qualified only for a full target-prefill
+    # window. A shorter, different enrollment must miss the exact cache and
+    # retain Sortformer's ordinary live cadence (chunk_len=None).
+    diarizer.prime_session_audio = lambda _sid, _audio, *, chunk_len=None: (
+        setattr(diarizer, "short_chunk_len", chunk_len) or 3)
+    short = SimpleNamespace(session_id="short", enrollment_audio=None,
+                            enrollment_state=None, target_slot=None)
+    engine.sessions = {"short": short}
+    engine.enroll(SimpleNamespace(session_id="short"),
+                  np.arange(8_000, dtype=np.float32))
+    assert diarizer.short_chunk_len is None
+    assert engine._enrollment_cache_misses == 2
+
+
 def test_fixed_count_replacement_releases_committed_row_before_admission():
     class Rows:
         def __init__(self):

@@ -342,12 +342,9 @@ halves for the first time:
 | ASR enrollment memory | 0.234 s | 0.440 s | no — chunking changes the attention context, and therefore the memories |
 | **Sortformer prefill** | **1.278 s** | **1.458 s** | **yes** — it is already a chunked streaming loop |
 
-**~85% of the blocking call is the half that can be sliced.** Spreading the
-prefill across scheduler iterations would cut the model owner's longest
-enrollment stall to roughly one diarizer step, leaving only the ~0.23–0.44 s
-ASR forward indivisible. That is the concrete next change for mixed traffic;
-before this measurement it was a guess with even odds of targeting the wrong
-half.
+**~85% of the blocking call was in the Sortformer loop.** Section 8d records
+the subsequent fix: a full 12-second clean enrollment can be folded into one
+wide prefill step without changing the live mixture cadence.
 
 ## 8b. Mixed MT + TS traffic
 
@@ -379,6 +376,83 @@ This is **one campaign, one node, one corpus, 12-second sessions producing at
 most two real speaker rows.** By this project's own standing rule, that is not
 grounds to raise a shipped admission limit; see
 [`OPEN_ITEMS.md`](OPEN_ITEMS.md) for what would be.
+
+## 8c. Worker width is a density control
+
+Jobs `617876`, `617878`, and `617879` measured thread width and then ran the
+promising layouts concurrently on one 16-physical-core Xeon Gold 6238R. The
+co-located arm pinned every worker to a disjoint core set, so model-copy memory,
+LLC and memory-bandwidth contention were present rather than extrapolated from
+an isolated process.
+
+| 16-core host layout | sessions | aggregate audio-s/s | worst partial lag p99 | worst final p99 | total RSS |
+|---|---:|---:|---:|---:|---:|
+| 1 x 16-thread MT | 4 MT | 3.45 | 2.06 s | 1.90 s | ~3.5 GB |
+| **2 x 8-thread MT** | **8 MT** | **6.59** | **2.61 s** | **2.84 s** | **6.96 GB** |
+| 1 x 16-thread TS | 1 TS | 0.96 | 1.59 s | 0.43 s | ~3.4 GB |
+| 2 x 8-thread TS | 2 TS | 1.91 | 1.65 s | 0.49 s | 6.77 GB |
+| **4 x 4-thread TS** | **4 TS** | **3.75** | **1.83 s** | **0.66 s** | **13.64 GB** |
+
+The reason is parallel efficiency, not a cheaper model. On the same node, four
+MT sessions took 166.2 process CPU-seconds with 16 intra-op threads but 87.8
+with eight, for only a 2.8% throughput loss in the isolated paired arm. One TS
+session took 80.1 CPU-seconds with 16 threads, 45.1 with eight, and 27.7 with
+four; p99 partial lag moved from 1.59 to 1.64 to 2.01 seconds. Extra native
+threads mostly added fork/join and spin CPU after wall throughput had saturated.
+
+This makes worker width a practical capacity knob:
+
+* For MT, two eight-core workers nearly double throughput, at roughly double
+  RAM and a 0.55-second increase in the worst p99 lag in this run. Use three
+  sessions per worker when that tail increase is outside the deployment SLO.
+* For TS, one session per four-core worker is markedly better than admitting
+  multiple TS sessions to one large owner: enrollment setup is no longer
+  serialized across the host, and four workers retained substantial CPU
+  margin. Never put two TS sessions on one four-core worker; the paired probe
+  reached 97.5% CPU and 4.52-second p99 lag.
+
+These are host-layout results, not new per-worker defaults. They come from one
+short two-speaker MT recording and one Libri2Mix TS recording on one node. Pin
+physical cores explicitly, exclude SMT siblings, and repeat on deployment
+traffic before making them automatic defaults. The RAM trade is real because
+each independently started worker owns a model copy.
+
+## 8d. Sortformer enrollment prefill: remove repeated tiny steps
+
+The old setup fed 12 seconds of clean enrollment plus one second of silence
+through Sortformer with the live 12-frame cadence. That repeatedly entered the
+model loop even though enrollment is already complete, offline audio. The new
+path uses one 192-frame step for a full 12-second enrollment, then restores the
+12-frame cadence before any live mixture audio is accepted. Short enrollments
+retain the old cadence because they have not passed the same accuracy screen.
+
+On job `617906`, one four-core worker and the same TS request measured:
+
+| setup profile | Sortformer prefill | ASR enrollment | total setup | first partial | partial-lag p99 |
+|---|---:|---:|---:|---:|---:|
+| old, chunk 12 | 1.874 s | 0.406 s | 2.327 s | 2.909 s | 1.785 s |
+| **wide, chunk 192** | **0.181 s** | 0.415 s | **0.636 s** | **2.619 s** | **1.703 s** |
+
+The Sortformer part fell **90.3%** and total enrollment setup fell **72.7%**.
+The remaining irreducible setup is now primarily the ~0.41-second ASR
+enrollment-memory forward. CPU percentages from this one short run are not a
+steady-state capacity claim; the phase timers are the useful comparison.
+
+The end-to-end target gate covered 40 sessions (32 target-present, 8 absent).
+The old and wide 12-second profiles both produced 29 correct admissions, three
+false rejections, no wrong-speaker admissions, and no absent-target accepts.
+Production cpWER was 16.852% for chunk 12 and 16.057% for chunk 192; treat the
+small WER movement as noise/rounding benefit, not an accuracy claim. An
+additional six-second control produced identical identification/error rates
+between chunk 12 and 192, but production uses the conservative chunk-12 path
+for all enrollments shorter than 12 seconds.
+
+An optional exact-PCM LRU cache removes repeat setup for deployments that reuse
+the same enrollment recording. In the same job, the second identical request
+set up in 0.043 s; one cached entry occupied 10,671,216 bytes (~10.2 MiB).
+It is disabled by default because it deliberately retains derived voice state
+in memory. Enable only with an explicit retention/privacy policy via
+`DICON_ENROLLMENT_CACHE_ENTRIES`.
 
 ## 9. Does a longer session cost more?
 

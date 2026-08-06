@@ -111,6 +111,15 @@ mixed-duration, and cancellation arms through the real WebSocket service. Four
 MT sessions and one TS session are the shipped safe points on 16 physical cores;
 eight MT sessions and four TS sessions fell behind.
 
+A same-node density follow-up (jobs `617876`, `617878`, `617879`) found that
+the single 16-thread process is not the best host layout: two pinned eight-core
+MT workers served eight total sessions at 6.59 audio-s/s and 2.61-second worst
+p99 partial lag, while four pinned four-core TS workers served four total TS
+sessions at 1.83-second worst p99 lag. The cost was 6.96 GB and 13.64 GB total
+RSS respectively. Treat these as opt-in deployment profiles until they are
+repeated across nodes and real three/four-speaker traffic; the conservative
+per-worker defaults remain unchanged.
+
 The paired ASR diagnostic found an important precision boundary: fp32 staggered
 rows were transcript-identical, while dynamic-int8 rows changed with the batch
 cohort because PyTorch chooses an activation scale over the current tensor.
@@ -127,7 +136,7 @@ one-TS defaults. Remaining coverage gaps are simultaneous four-real-speaker MT
 meetings, mixed MT+TS traffic, deployment-corpus variation, and repeated runs
 for confidence intervals; do not raise admission from the single campaigns.
 
-### 2. Slice the Sortformer enrollment prefill
+### 2. Sortformer enrollment prefill — resolved for full enrollments
 
 Job `617862` measured the enrollment key/value cache (−6.8% session CPU, −27.4%
 ASR worst step, bit-identical) and, more usefully, split enrollment setup into
@@ -138,11 +147,17 @@ its two serialized halves for the first time:
 | ASR enrollment memory | 0.440 s | no — chunking changes the attention context |
 | **Sortformer prefill** | **1.458 s** | **yes — already a chunked streaming loop** |
 
-**~85% of the model owner's longest enrollment stall is the half that can be
-spread across scheduler iterations.** Doing so would reduce it to roughly one
-diarizer step and leave only the ~0.44 s ASR forward indivisible. This is now
-the highest-value remaining TS change, and it is the one the mixed-traffic
-limit below would most benefit from.
+Job `617906` resolved this without scheduler slicing. A full 12-second clean
+enrollment now uses one 192-frame prefill step, while live audio restores the
+accuracy-qualified 12-frame cadence. Sortformer prefill fell from 1.874 s to
+0.181 s and total setup from 2.327 s to 0.636 s on four cores. A 40-session
+end-to-end gate preserved 29 correct admissions, three false rejections, zero
+wrong-speaker admissions, and zero absent-target accepts. Short enrollments
+keep the original cadence.
+
+An optional exact-PCM cache reduced a repeated enrollment setup to 0.043 s at
+~10.2 MiB per cached entry. It remains opt-in because derived voice state is
+retained in process memory.
 
 Two further TS costs remain:
 
@@ -175,7 +190,7 @@ single campaign. To justify `max_sessions_with_enrollment=3`:
    confidence interval;
 2. include sessions with three and four genuine speakers, which is the
    coverage gap that also blocks item 1;
-3. re-run after the prefill slicing above, since it changes the very
+3. re-run with the wide-prefill implementation above, since it changes the
    interaction being measured.
 
 ### 4. Broaden the target profile to additional enrolled domains

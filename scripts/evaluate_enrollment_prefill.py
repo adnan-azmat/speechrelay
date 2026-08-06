@@ -33,6 +33,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--enrollment-seconds", type=float, default=6.0)
     parser.add_argument("--gap-seconds", type=float, default=1.0)
+    parser.add_argument("--prefill-chunk-len", type=int, default=12)
     parser.add_argument("--max-items", type=int, default=40)
     parser.add_argument("--absent-every", type=int, default=5)
     args = parser.parse_args()
@@ -67,11 +68,12 @@ def main() -> None:
             speaker_index = None
         enrollment = load_wav(enrollment_path, args.enrollment_seconds)
         prefix = np.concatenate((enrollment, gap))
-        prefix_probs = diarizer.slot_probs_for_audios([prefix])[0]
+        _, prefix_probs = diarizer.streaming_state_and_probabilities_for_audio(
+            prefix, chunk_len=args.prefill_chunk_len)
         primed_slot = int(np.argmax(prefix_probs[:max(1, len(prefix_probs) - len(gap) // 1280)]
                                     .sum(axis=0)))
         mixture_probs, live_history = diarizer.slot_probabilities_after_prefill(
-            prefix, audio)
+            prefix, audio, prefill_chunk_len=args.prefill_chunk_len)
         mapping = greedy_map(activities, mixture_probs >= .5, aligner, len(audio))
         target_slot = None if speaker_index is None else mapping.get(speaker_index)
         prefill_profile_history = diarizer.slot_probabilities_and_profile_history(prefix)[1]
@@ -111,6 +113,7 @@ def main() -> None:
         "elapsed_s": time.perf_counter() - started,
         "enrollment_seconds": args.enrollment_seconds,
         "gap_seconds": args.gap_seconds,
+        "prefill_chunk_len": args.prefill_chunk_len,
         "sessions": results,
         "summary": {
             "sessions": len(results),

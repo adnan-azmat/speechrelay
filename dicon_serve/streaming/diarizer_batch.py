@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import time
 from collections import OrderedDict, deque
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Hashable, Optional, Sequence
@@ -190,9 +191,11 @@ class BatchedSortformerStreamingStno:
     def slot_probabilities_after_prefill(
         self, prefill: np.ndarray, audio: np.ndarray,
         sample_rate: Optional[int] = None,
+        prefill_chunk_len: int | None = None,
     ) -> tuple[np.ndarray, list[tuple[int, dict[int, np.ndarray]]]]:
         """Diarize ``audio`` from cache state built only from ``prefill``."""
-        state = self.streaming_state_for_audio(prefill, sample_rate=sample_rate)
+        state = self.streaming_state_for_audio(
+            prefill, sample_rate=sample_rate, chunk_len=prefill_chunk_len)
         # Match scheduler pack/split semantics: these are per-step scratch,
         # whereas cache/FIFO tensors are persistent session state.
         state.spk_perm = None
@@ -210,15 +213,17 @@ class BatchedSortformerStreamingStno:
 
     @torch.inference_mode()
     def streaming_state_for_audio(self, audio: np.ndarray,
-                                  sample_rate: Optional[int] = None):
+                                  sample_rate: Optional[int] = None,
+                                  chunk_len: int | None = None):
         """Build a fresh streaming state from enrollment/prefill audio."""
         state, _ = self.streaming_state_and_probabilities_for_audio(
-            audio, sample_rate=sample_rate)
+            audio, sample_rate=sample_rate, chunk_len=chunk_len)
         return state
 
     @torch.inference_mode()
     def streaming_state_and_probabilities_for_audio(
         self, audio: np.ndarray, sample_rate: Optional[int] = None,
+        chunk_len: int | None = None,
     ):
         """Build state once and return its emitted slot probabilities."""
         sr = sample_rate or self.aligner.sample_rate
@@ -232,11 +237,39 @@ class BatchedSortformerStreamingStno:
         length = torch.tensor([len(array)], dtype=torch.long, device=self.device)
         features, feature_lengths = self.model.process_signal(
             audio_signal=signal, audio_signal_length=length)
-        total, state, _ = self._stream_over_features_with_state(
-            features[:, :, :int(feature_lengths.max())], feature_lengths)
+        with self._temporary_chunk_len(chunk_len):
+            total, state, _ = self._stream_over_features_with_state(
+                features[:, :, :int(feature_lengths.max())], feature_lengths)
         frames = (int(feature_lengths[0]) + self.subsampling - 1) // self.subsampling
         probabilities = total[0, :frames].cpu().numpy().astype(np.float32)
         return state, probabilities
+
+    @contextmanager
+    def _temporary_chunk_len(self, chunk_len: int | None):
+        """Use a different cadence while building prefill state, then restore it.
+
+        Enrollment is clean offline audio, so it may use the accuracy-gated
+        wide cadence independently of the live 12-frame cadence. Live mixture
+        inference always sees the restored configuration.
+        """
+        if chunk_len is None:
+            yield
+            return
+        value = int(chunk_len)
+        if value < 1:
+            raise ValueError("prefill chunk length must be positive")
+        modules = self.model.sortformer_modules
+        previous = int(modules.chunk_len)
+        if value == previous:
+            yield
+            return
+        modules.chunk_len = value
+        try:
+            modules._check_streaming_parameters()
+            yield
+        finally:
+            modules.chunk_len = previous
+            modules._check_streaming_parameters()
 
     def _stream_over_features(self, feats: torch.Tensor, feat_lens: torch.Tensor) -> torch.Tensor:
         total, _, _ = self._stream_over_features_with_state(feats, feat_lens)
@@ -454,14 +487,48 @@ class SortformerBatchScheduler:
             state.spk_perm = None
             state.fifo_preds = None
 
-    def prime_session_audio(self, session_id: Hashable, audio: np.ndarray) -> int:
+    def snapshot_session_state(self, session_id: Hashable) -> dict[str, torch.Tensor | None]:
+        """Copy persistent prefill state for safe reuse by a future session."""
+        if session_id not in self._states:
+            raise KeyError(f"unknown Sortformer session {session_id!r}")
+        if self._ready[session_id]:
+            raise RuntimeError("cannot snapshot a session with queued diarizer work")
+        state = self._states[session_id]
+        return {
+            field: (None if getattr(state, field, None) is None
+                    else getattr(state, field).clone())
+            for field in self._STATE_FIELDS
+        }
+
+    def restore_session_state(self, session_id: Hashable,
+                              snapshot: dict[str, torch.Tensor | None]) -> None:
+        """Install a private copy of a previously snapshotted prefill state."""
+        if session_id not in self._states:
+            raise KeyError(f"unknown Sortformer session {session_id!r}")
+        if self._ready[session_id]:
+            raise RuntimeError("cannot restore a session with queued diarizer work")
+        missing = set(self._STATE_FIELDS) - set(snapshot)
+        extra = set(snapshot) - set(self._STATE_FIELDS)
+        if missing or extra:
+            raise ValueError(f"invalid Sortformer snapshot fields; missing={sorted(missing)}, "
+                             f"extra={sorted(extra)}")
+        state = self._states[session_id]
+        for field in self._STATE_FIELDS:
+            value = snapshot[field]
+            setattr(state, field, None if value is None else value.clone())
+        state.spk_perm = None
+        state.fifo_preds = None
+
+    def prime_session_audio(self, session_id: Hashable, audio: np.ndarray,
+                            *, chunk_len: int | None = None) -> int:
         """Prefill an unused session and return its dominant arrival-order slot."""
         if session_id not in self._states:
             raise KeyError(f"unknown Sortformer session {session_id!r}")
         if self._ready[session_id]:
             raise RuntimeError("cannot prefill a session with queued diarizer work")
         packed, probabilities = (
-            self.diarizer.streaming_state_and_probabilities_for_audio(audio))
+            self.diarizer.streaming_state_and_probabilities_for_audio(
+                audio, chunk_len=chunk_len))
         self._split_states([session_id], packed)
         return int(np.argmax(probabilities.sum(axis=0)))
 

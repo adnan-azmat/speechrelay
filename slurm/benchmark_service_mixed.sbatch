@@ -24,10 +24,12 @@ WAV=${DICON_BENCH_WAV:-/home3/adnan/DICOW/evaluation_ts_asr_methods/datasets/l2m
 ENROLLMENT=${DICON_BENCH_ENROLLMENT:-/home3/adnan/data/TS_ASR/librimix_dicow/data/librispeech/LibriSpeech/test-clean/1089/134691/1089-134691-0009.flac}
 MIXED=${DICON_BENCH_MIXED:-"1+1,1+2,1+3,2+2"}
 LOADS=${DICON_BENCH_LOADS:-"1 4"}
+THREADS=${DICON_BENCH_THREADS:-16}
 
 mkdir -p "$OUTPUT_ROOT"
 exec >"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.out" 2>"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.err"
-export OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 OMP_PROC_BIND=close OMP_PLACES=cores
+export OMP_NUM_THREADS=${DICON_BENCH_THREADS:-16} MKL_NUM_THREADS=${DICON_BENCH_THREADS:-16}
+export OMP_PROC_BIND=close OMP_PLACES=cores
 export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
 cd /home3/adnan/repos/dicon_serve
 echo "host=$(hostname) commit=$(git rev-parse --short HEAD) mixed=${MIXED}"
@@ -36,7 +38,7 @@ echo "host=$(hostname) commit=$(git rev-parse --short HEAD) mixed=${MIXED}"
 "$PYTHON" scripts/benchmark_service.py \
   --artifact "$ARTIFACT" --sortformer "$SORTFORMER" \
   --wav "$WAV" --enrollment "$ENROLLMENT" \
-  --mode mt_asr --seconds 12 --loads $LOADS --mixed "$MIXED" \
+  --mode mt_asr --seconds 12 --threads "$THREADS" --loads $LOADS --mixed "$MIXED" \
   --max-sessions 8 --max-rows 16 \
   --label "mixed $(git rev-parse --short HEAD)" \
   --port 18773 --output "$OUTPUT_ROOT/results.json"

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Sequence
@@ -42,7 +43,23 @@ class RealEngineConfig:
     target_min_evidence_seconds: float = 1.0
     target_prefill_seconds: float = 12.0
     target_prefill_gap_seconds: float = 1.0
+    # Clean, full-length enrollment is processed in one wide step. Live
+    # mixture cadence remains 12; short enrollments retain that conservative
+    # cadence because only the 12-second wide-state profile is accuracy gated.
+    target_prefill_chunk_frames: int = 192
     target_replay_seconds: float = 10.0
+    # Exact-PCM cache for deployments that repeatedly enroll the same known
+    # speakers. Disabled by default because cached voice state is a deliberate
+    # memory/privacy trade rather than a universally safe serving assumption.
+    enrollment_cache_entries: int = 0
+
+    def __post_init__(self) -> None:
+        if self.enrollment_cache_entries < 0:
+            raise ValueError("enrollment_cache_entries cannot be negative")
+        if self.target_prefill_seconds <= 0 or self.target_prefill_gap_seconds < 0:
+            raise ValueError("target prefill seconds must be positive and gap non-negative")
+        if self.target_prefill_chunk_frames < 1:
+            raise ValueError("target_prefill_chunk_frames must be positive")
 
 
 @dataclass
@@ -103,6 +120,14 @@ class _LiveState:
     target_confirmed: bool = False
 
 
+@dataclass(frozen=True)
+class _CachedEnrollment:
+    asr_state: tuple
+    sortformer_state: dict[str, torch.Tensor | None]
+    target_slot: int
+    bytes: int
+
+
 class RealStreamingEngine:
     """Sole mutable model owner, called only by ``service.Scheduler``."""
 
@@ -126,6 +151,9 @@ class RealStreamingEngine:
         # its two independently sliceable halves rather than one opaque number.
         self._enroll_phase_s = {"asr_memory": 0.0, "sortformer_prefill": 0.0}
         self._enroll_worst_s = {"asr_memory": 0.0, "sortformer_prefill": 0.0}
+        self._enrollment_cache: OrderedDict[bytes, _CachedEnrollment] = OrderedDict()
+        self._enrollment_cache_hits = 0
+        self._enrollment_cache_misses = 0
 
     def metadata(self) -> dict:
         runtime = _public_metadata(self.pipeline.describe())
@@ -137,6 +165,10 @@ class RealStreamingEngine:
             "precision": "fp32 Sortformer; per-channel dynamic int8 ASR/enrollment",
             "algorithmic_latency_seconds": self.pipeline.algorithmic_latency_s,
             "max_asr_batch_rows": self.config.max_asr_batch_rows,
+            "enrollment_cache_entries": self.config.enrollment_cache_entries,
+            "target_prefill_seconds": self.config.target_prefill_seconds,
+            "target_prefill_gap_seconds": self.config.target_prefill_gap_seconds,
+            "target_prefill_chunk_frames": self.config.target_prefill_chunk_frames,
             "config": runtime,
         }
 
@@ -150,7 +182,8 @@ class RealStreamingEngine:
         self.diarizer.diarizer.slot_probs_for_audios([probe])
         self.diarizer.add_session("__warmup_prefill__")
         self.diarizer.prime_session_audio(
-            "__warmup_prefill__", np.concatenate((probe, np.zeros(16_000, np.float32))))
+            "__warmup_prefill__", np.concatenate((probe, np.zeros(16_000, np.float32))),
+            chunk_len=self.config.target_prefill_chunk_frames)
         self.diarizer.remove_session("__warmup_prefill__")
 
         self.pipeline.streamer.set_enrollments([probe])
@@ -189,6 +222,22 @@ class RealStreamingEngine:
     def enroll(self, session: Session, audio: np.ndarray) -> None:
         state = self._state(session.session_id)
         state.enrollment_audio = np.ascontiguousarray(audio, dtype=np.float32)
+        cache_key = None
+        if self.config.enrollment_cache_entries:
+            cache_key = hashlib.sha256(state.enrollment_audio.view(np.uint8)).digest()
+            cached = self._enrollment_cache.get(cache_key)
+            if cached is not None:
+                self._enrollment_cache.move_to_end(cache_key)
+                self._enrollment_cache_hits += 1
+                self._enroll_phase_s["asr_memory"] = 0.0
+                self._enroll_phase_s["sortformer_prefill"] = 0.0
+                state.enrollment_state = cached.asr_state
+                self.diarizer.restore_session_state(
+                    state.session_id, cached.sortformer_state)
+                state.target_slot = cached.target_slot
+                state.enrollment_audio = None
+                return
+            self._enrollment_cache_misses += 1
         with self._enroll_phase("asr_memory"):
             self.pipeline.streamer.set_enrollments([state.enrollment_audio])
             state.enrollment_state = self.pipeline.streamer._enroll_state
@@ -196,11 +245,25 @@ class RealStreamingEngine:
             self.pipeline.model.clear_enrollment_memory()
         samples = int(self.config.target_prefill_seconds * 16_000)
         enrollment = state.enrollment_audio[:samples]
+        prefill_chunk_len = (self.config.target_prefill_chunk_frames
+                             if len(enrollment) >= samples else None)
         gap = np.zeros(int(self.config.target_prefill_gap_seconds * 16_000),
                        dtype=np.float32)
         with self._enroll_phase("sortformer_prefill"):
             state.target_slot = self.diarizer.prime_session_audio(
-                state.session_id, np.concatenate((enrollment, gap)))
+                state.session_id, np.concatenate((enrollment, gap)),
+                chunk_len=prefill_chunk_len)
+        if cache_key is not None:
+            snapshot = self.diarizer.snapshot_session_state(state.session_id)
+            self._enrollment_cache[cache_key] = _CachedEnrollment(
+                state.enrollment_state,
+                snapshot,
+                state.target_slot,
+                _state_nbytes(state.enrollment_state) + _state_nbytes(snapshot),
+            )
+            self._enrollment_cache.move_to_end(cache_key)
+            while len(self._enrollment_cache) > self.config.enrollment_cache_entries:
+                self._enrollment_cache.popitem(last=False)
         state.enrollment_audio = None
 
     @contextmanager
@@ -247,6 +310,7 @@ class RealStreamingEngine:
         diar_wall = self.diarizer.wall_s
         asr_encoder = self.asr.encoder_wall_s
         asr_decoder = self.asr.decoder_wall_s
+        model_wall = diar_wall + asr_encoder + asr_decoder
         audio = max(self._audio_s, 1e-9)
         return {
             "engine_sessions": float(len(self.sessions)),
@@ -261,8 +325,15 @@ class RealStreamingEngine:
             "asr_batch_fill_ratio": float(
                 self.asr.last_batch_rows / self.config.max_asr_batch_rows),
             "sortformer_compute_rtf": diar_wall / audio,
+            "asr_encoder_compute_rtf": asr_encoder / audio,
+            "asr_decoder_compute_rtf": asr_decoder / audio,
             "asr_compute_rtf": (asr_encoder + asr_decoder) / audio,
             "engine_compute_rtf": self._process_wall_s / audio,
+            # Preprocessors, feature/mask construction, cache packing and
+            # scheduler bookkeeping execute serially around the timed model
+            # calls. Exposing the residual prevents that work from being
+            # incorrectly attributed to either network during profiling.
+            "engine_non_model_rtf": max(0.0, self._process_wall_s - model_wall) / audio,
             "sortformer_worst_step_seconds": self.diarizer.worst_step_s,
             "asr_worst_step_seconds": (
                 self.asr.encoder_worst_step_s + self.asr.decoder_worst_step_s),
@@ -276,6 +347,11 @@ class RealStreamingEngine:
             "enrollment_asr_memory_worst_seconds": self._enroll_worst_s["asr_memory"],
             "enrollment_sortformer_prefill_worst_seconds": (
                 self._enroll_worst_s["sortformer_prefill"]),
+            "enrollment_cache_entries": float(len(self._enrollment_cache)),
+            "enrollment_cache_bytes": float(sum(
+                entry.bytes for entry in self._enrollment_cache.values())),
+            "enrollment_cache_hits": float(self._enrollment_cache_hits),
+            "enrollment_cache_misses": float(self._enrollment_cache_misses),
         }
 
     def cancel(self, session_id: str) -> None:
@@ -292,6 +368,7 @@ class RealStreamingEngine:
             self.cancel(session_id)
         self.pipeline.model.clear_stno()
         self.pipeline.model.clear_enrollment_memory()
+        self._enrollment_cache.clear()
 
     # --------------------------------------------------------------- diarizer
 
@@ -596,6 +673,19 @@ def _public_metadata(value):
     if isinstance(value, list):
         return [_public_metadata(item) for item in value]
     return value
+
+
+def _state_nbytes(value) -> int:
+    """Count tensor/array storage in a nested immutable cache entry."""
+    if isinstance(value, torch.Tensor):
+        return value.numel() * value.element_size()
+    if isinstance(value, np.ndarray):
+        return value.nbytes
+    if isinstance(value, dict):
+        return sum(_state_nbytes(item) for item in value.values())
+    if isinstance(value, (tuple, list)):
+        return sum(_state_nbytes(item) for item in value)
+    return 0
 
 
 def _update_activity_window(activity: deque[bool], values: np.ndarray,

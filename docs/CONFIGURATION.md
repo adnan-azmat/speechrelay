@@ -122,6 +122,10 @@ Service variables:
 | `DICON_MAX_PENDING_SESSIONS` | 8 | pending command/admission queue sizing |
 | `DICON_MAX_AUDIO_SECONDS` | 3600 | hard per-session duration limit |
 | `DICON_MAX_ENROLLMENT_SECONDS` | 12 | hard enrollment limit |
+| `DICON_TARGET_PREFILL_SECONDS` | 12 | clean enrollment prefix used to seed the target's Sortformer arrival-order slot |
+| `DICON_TARGET_PREFILL_GAP_SECONDS` | 1 | silence appended while finalizing the prefill state; the accuracy-qualified profile uses one second |
+| `DICON_TARGET_PREFILL_CHUNK_FRAMES` | 192 | one-step cadence for a full 12-second enrollment; short enrollments automatically retain the live 12-frame cadence |
+| `DICON_ENROLLMENT_CACHE_ENTRIES` | 0 | exact-PCM LRU entries; opt in only when retaining derived voice state is acceptable (~10.2 MiB/entry in the measured profile) |
 | `DICON_MAX_CHUNK_SECONDS` | 2 | maximum single audio message |
 | `DICON_MAX_QUEUED_AUDIO_SECONDS` | 8 | per-session inbound backpressure bound |
 | `DICON_IDLE_TIMEOUT_SECONDS` | 30 | cancellation timeout without activity |

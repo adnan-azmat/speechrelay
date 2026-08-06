@@ -151,6 +151,39 @@ Measure, do not extrapolate.
 | 32 | 2 | 8 MT / 2 TS | 32 / 2 | ~12 GB |
 | 56 | 3 | 12 MT / 3 TS | 48 / 3 | ~18 GB |
 
+The table above is the conservative 16-thread worker profile. A same-node,
+co-located follow-up found substantially better workload-specific layouts on a
+16-physical-core Xeon 6238R:
+
+| traffic profile | pinned workers | measured host sessions | worst partial lag p99 | total RSS |
+|---|---:|---:|---:|---:|
+| MT | 2 x 8 cores | 8 MT | 2.61 s | 6.96 GB |
+| TS only | 2 x 8 cores | 2 TS | 1.65 s | 6.77 GB |
+| **TS density** | **4 x 4 cores** | **4 TS** | **1.83 s** | **13.64 GB** |
+
+Each small worker kept the existing per-worker scheduler and accuracy-qualified
+two-row forward ceiling; only its thread budget, CPU set and admission were
+changed. For the four-core TS profile set `DICON_THREADS=4`,
+`DICON_MAX_SESSIONS=1`, `DICON_MAX_SORTFORMER_SESSIONS=1`,
+`DICON_MAX_ASR_ROWS=1`, and keep the enrolled limits at one. Expose each
+single-process worker behind the load balancer and pin it to a disjoint set of
+physical cores. For MT, use `DICON_THREADS=8`; four sessions per worker was the
+measured density point, while three gives more tail margin.
+
+These profiles are opt-in rather than new defaults: jobs `617876`, `617878`,
+and `617879` used one short two-speaker MT clip and one Libri2Mix TS clip on one
+node. Repeat on the deployment corpus and CPU generation before promotion.
+
+Full 12-second TS enrollments use the validated wide Sortformer prefill by
+default (`DICON_TARGET_PREFILL_SECONDS=12`,
+`DICON_TARGET_PREFILL_GAP_SECONDS=1`,
+`DICON_TARGET_PREFILL_CHUNK_FRAMES=192`). Do not lower the duration or force
+the wide chunk onto short enrollments without a new target-identification gate.
+Repeated byte-identical enrollment PCM can be cached with
+`DICON_ENROLLMENT_CACHE_ENTRIES=N`; the default is zero. Budget approximately
+10.2 MiB per entry and treat it as retained derived voice data under the
+deployment's privacy and deletion policy.
+
 **Cores bind; RAM never does.** Buy compute-optimized instances, not
 memory-optimized. A 503 GB node is nowhere near memory-limited.
 
@@ -186,7 +219,7 @@ The default also makes a TS session exclusive on its worker: one TS plus MT
 traffic has not been measured, so `max_sessions_with_enrollment=1` prevents an
 unsupported mixed-mode extrapolation.
 
-**One thread budget, one process.** `threads`, `OMP_NUM_THREADS` and
+**One thread budget per process.** `threads`, `OMP_NUM_THREADS` and
 `MKL_NUM_THREADS` must agree, and the process should be pinned
 (`--cpuset-cpus`, `taskset`, or the container's CPU set) so two workers on the
 same host do not fight over cores.

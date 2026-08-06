@@ -40,6 +40,9 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--max-items", type=int, default=40)
     parser.add_argument("--absent-every", type=int, default=5)
+    parser.add_argument("--prefill-seconds", type=float, default=12.0)
+    parser.add_argument("--prefill-gap-seconds", type=float, default=1.0)
+    parser.add_argument("--prefill-chunk-len", type=int, default=12)
     args = parser.parse_args()
     if not os.environ.get("SLURM_JOB_ID"):
         parser.error("real-model evaluation must run under Slurm")
@@ -73,10 +76,14 @@ def main() -> None:
             _, _, enrollment_path = _absent_enrollment(enroll_index, set(speakers))
             speaker_index = None
         enrollment = load_wav(enrollment_path, 12.0)
-        prefix = np.concatenate((enrollment, np.zeros(16_000, dtype=np.float32)))
-        _, prefix_probs = diarizer.streaming_state_and_probabilities_for_audio(prefix)
+        prefill_samples = round(args.prefill_seconds * 16_000)
+        gap = np.zeros(round(args.prefill_gap_seconds * 16_000), dtype=np.float32)
+        prefix = np.concatenate((enrollment[:prefill_samples], gap))
+        _, prefix_probs = diarizer.streaming_state_and_probabilities_for_audio(
+            prefix, chunk_len=args.prefill_chunk_len)
         primed_slot = int(np.argmax(prefix_probs.sum(axis=0)))
-        probabilities, _ = diarizer.slot_probabilities_after_prefill(prefix, audio)
+        probabilities, _ = diarizer.slot_probabilities_after_prefill(
+            prefix, audio, prefill_chunk_len=args.prefill_chunk_len)
         mapping = greedy_map(activities, probabilities >= .5,
                              pipeline.aligner, len(audio))
         reference_slot = None if speaker_index is None else mapping.get(speaker_index)
@@ -147,7 +154,9 @@ def main() -> None:
         "hardware": {"hostname": os.uname().nodename, "physical_cores": 16,
                      "peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024},
         "precision": "fp32 Sortformer + per-channel dynamic-int8 ASR/enrollment",
-        "profile": {"prefill_enrollment_s": 12, "prefill_gap_s": 1,
+        "profile": {"prefill_enrollment_s": args.prefill_seconds,
+                    "prefill_gap_s": args.prefill_gap_seconds,
+                    "prefill_chunk_len": args.prefill_chunk_len,
                     "minimum_target_evidence_frames": 13,
                     "mask_mode": "soft", "blank_bias": .5,
                     "asr_context": [70, 13], "decoding": "RNNT greedy"},

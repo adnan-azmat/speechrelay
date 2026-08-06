@@ -162,6 +162,7 @@ def _per_mode(accepted: list[dict]) -> dict:
 
 async def _arm(base: str, pcm: bytes, count: int, mode: str,
                enrollment: bytes | None, pacing: str, *, process_pid: int,
+               physical_cores: int,
                mixed_durations: bool = False,
                cancel_after_s: float | None = None,
                ts_sessions: int | None = None) -> dict:
@@ -212,7 +213,8 @@ async def _arm(base: str, pcm: bytes, count: int, mode: str,
         "cpu": {
             "process_cpu_seconds": after[0] - before[0],
             "average_physical_capacity_percent": (
-                (after[0] - before[0]) / max(elapsed, 1e-9) / 16 * 100),
+                (after[0] - before[0]) / max(elapsed, 1e-9)
+                / physical_cores * 100),
             "rss_bytes_after": after[1],
         },
         "admission": _summary([row["admission_s"] for row in sessions]),
@@ -264,7 +266,7 @@ async def main_async(args) -> dict:
     environment.update({
         "DICON_PREQUANT_ARTIFACT": args.artifact,
         "DICON_SORTFORMER_NEMO": args.sortformer,
-        "DICON_THREADS": "16", "DICON_PORT": str(port),
+        "DICON_THREADS": str(args.threads), "DICON_PORT": str(port),
         "DICON_MAX_SESSIONS": str(args.max_sessions),
         "DICON_MAX_SORTFORMER_SESSIONS": str(args.max_sessions),
         "DICON_MAX_ASR_ROWS": str(args.max_rows),
@@ -285,18 +287,24 @@ async def main_async(args) -> dict:
         arms = []
         for count in args.loads:
             arms.append(await _arm(base, pcm, count, args.mode, enrollment, "realtime",
-                                   process_pid=process.pid))
-        arms.append(await _arm(base, pcm, min(4, args.max_sessions), args.mode,
-                               enrollment, "burst", process_pid=process.pid))
-        arms.append(await _arm(base, pcm, min(8, args.max_sessions), args.mode,
-                               enrollment, "realtime", process_pid=process.pid,
-                               mixed_durations=True))
-        arms.append(await _arm(base, pcm, min(4, args.max_sessions), args.mode,
-                               enrollment, "realtime", process_pid=process.pid,
-                               cancel_after_s=2.0))
+                                   process_pid=process.pid,
+                                   physical_cores=args.threads))
+        if not args.core_arms_only:
+            arms.append(await _arm(base, pcm, min(4, args.max_sessions), args.mode,
+                                   enrollment, "burst", process_pid=process.pid,
+                                   physical_cores=args.threads))
+            arms.append(await _arm(base, pcm, min(8, args.max_sessions), args.mode,
+                                   enrollment, "realtime", process_pid=process.pid,
+                                   physical_cores=args.threads,
+                                   mixed_durations=True))
+            arms.append(await _arm(base, pcm, min(4, args.max_sessions), args.mode,
+                                   enrollment, "realtime", process_pid=process.pid,
+                                   physical_cores=args.threads,
+                                   cancel_after_s=2.0))
         for ts_count, mt_count in args.mixed:
             arms.append(await _arm(base, pcm, ts_count + mt_count, "mt_asr",
                                    enrollment, "realtime", process_pid=process.pid,
+                                   physical_cores=args.threads,
                                    ts_sessions=ts_count))
         _, metadata = await asyncio.to_thread(_http_json, base + "/v1/metadata")
         with urllib.request.urlopen(base + "/metrics") as response:
@@ -304,7 +312,7 @@ async def main_async(args) -> dict:
         return {"schema_version": 1, "complete": True, "mode": args.mode,
                 "label": args.label,
                 "audio_seconds_per_session": len(pcm) / 2 / 16_000,
-                "physical_cores": 16, "load_and_warm_s": load_s,
+                "physical_cores": args.threads, "load_and_warm_s": load_s,
                 "hostname": socket.gethostname(), "arms": arms,
                 "metadata": metadata, "prometheus_text": metrics}
     finally:
@@ -327,6 +335,10 @@ def main() -> None:
     parser.add_argument("--mode", choices=("mt_asr", "ts_asr"), default="mt_asr")
     parser.add_argument("--loads", type=int, nargs="+", default=[1, 2, 4, 8, 12, 16, 20])
     parser.add_argument("--seconds", type=float, default=12)
+    parser.add_argument("--threads", type=int, default=16,
+                        help="physical CPU cores available to the worker")
+    parser.add_argument("--core-arms-only", action="store_true",
+                        help="skip burst, mixed-duration, and cancellation arms")
     parser.add_argument("--max-sessions", type=int, default=20)
     parser.add_argument("--max-rows", type=int, default=48)
     parser.add_argument("--max-batch-rows", type=int, default=2)
@@ -343,6 +355,8 @@ def main() -> None:
         parser.error("benchmark_service.py must run under Slurm")
     if args.mode == "ts_asr" and not args.enrollment:
         parser.error("TS-ASR requires --enrollment")
+    if args.threads < 1:
+        parser.error("--threads must be positive")
     try:
         args.mixed = [tuple(int(part) for part in arm.split("+"))
                       for arm in args.mixed.split(",") if arm]

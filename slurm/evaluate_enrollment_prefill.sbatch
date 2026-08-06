@@ -10,6 +10,8 @@
 set -euo pipefail
 OUTPUT_ROOT=${DICON_PREFILL_ROOT:?set DICON_PREFILL_ROOT}
 ENROLL_SECONDS=${DICON_PREFILL_SECONDS:-6}
+GAP_SECONDS=${DICON_PREFILL_GAP_SECONDS:-1}
+PREFILL_CHUNK_LEN=${DICON_PREFILL_CHUNK_LEN:-12}
 mkdir -p "$OUTPUT_ROOT"
 exec >"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.out" 2>"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.err"
 export OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 OMP_PROC_BIND=close OMP_PLACES=cores
@@ -21,4 +23,6 @@ cd /home3/adnan/repos/dicon_serve
   --enroll-index /home3/adnan/data/TS_ASR/dicon_manifests/enroll_librispeech_index.json \
   --sortformer /home3/adnan/.cache/huggingface/hub/models--nvidia--diar_streaming_sortformer_4spk-v2.1/snapshots/fafaab5faa1617a0ca52d38dd3dc4bd636800d3d/diar_streaming_sortformer_4spk-v2.1.nemo \
   --output "$OUTPUT_ROOT/results.json" --enrollment-seconds "$ENROLL_SECONDS" \
+  --gap-seconds "$GAP_SECONDS" \
+  --prefill-chunk-len "$PREFILL_CHUNK_LEN" \
   --max-items 40 --absent-every 5

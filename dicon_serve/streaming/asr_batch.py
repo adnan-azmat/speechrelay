@@ -81,6 +81,8 @@ class AsrBatchScheduler:
         self.encoder_worst_step_s = 0.0
         self.decoder_worst_step_s = 0.0
         self.last_batch_rows = 0
+        self.batch_rows_total = 0
+        self.forward_steps = 0
 
     def reset_timing(self) -> None:
         self.step_times.clear()
@@ -90,6 +92,13 @@ class AsrBatchScheduler:
         self.encoder_worst_step_s = 0.0
         self.decoder_worst_step_s = 0.0
         self.last_batch_rows = 0
+        self.batch_rows_total = 0
+        self.forward_steps = 0
+
+    @property
+    def batch_fill_ratio(self) -> float:
+        capacity = self.forward_steps * self.max_batch_rows
+        return self.batch_rows_total / capacity if capacity else 0.0
 
     def add_row(self, row: RowRef, enrollment: tuple | None = None) -> None:
         if row in self._rows:
@@ -241,6 +250,8 @@ class AsrBatchScheduler:
         self.encoder_wall_s += encoder_s
         self.encoder_worst_step_s = max(self.encoder_worst_step_s, encoder_s)
         self.last_batch_rows = len(items)
+        self.batch_rows_total += len(items)
+        self.forward_steps += 1
 
         results: list[AsrEmission] = []
         staged: list[_RowState] = []

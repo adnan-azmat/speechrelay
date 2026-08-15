@@ -180,10 +180,12 @@ def test_sortformer_over_capacity_drains_each_queued_window_once():
     assert len(first) == 2 and len(second) == 1
     assert set(first) | set(second) == {"a", "b", "c"}
     assert not scheduler.ready_sessions
+    assert scheduler.batch_fill_ratio == pytest.approx(.75)
     assert scheduler.step_times.maxlen == 4096
     assert scheduler.wall_s > 0 and scheduler.worst_step_s > 0
     scheduler.reset_timing()
     assert not scheduler.step_times and scheduler.wall_s == 0
+    assert scheduler.batch_fill_ratio == 0
 
 
 def test_sortformer_fairness_skips_idle_without_starving_ready_sessions():
@@ -195,6 +197,19 @@ def test_sortformer_fairness_skips_idle_without_starving_ready_sessions():
                                   left_offset=0, right_offset=0)
     assert list(scheduler.tick()) == ["b"]
     assert list(scheduler.tick()) == ["c"]
+
+
+def test_sortformer_fill_ratio_includes_every_shape_group_in_a_tick():
+    scheduler = SortformerBatchScheduler(_fake_diarizer(), max_batch_sessions=3)
+    for sid, width in (("a", 16), ("b", 16), ("narrow", 8)):
+        scheduler.add_session(sid)
+        scheduler.submit_features(
+            sid, torch.zeros(width, 3), width, 1,
+            left_offset=0, right_offset=0)
+    scheduler.tick()
+
+    assert scheduler.last_batch_sessions == 1
+    assert scheduler.batch_fill_ratio == pytest.approx(.5)
 
 
 class _FakeEncoder:
@@ -283,8 +298,10 @@ def test_asr_rows_from_sessions_batch_with_exact_per_row_timestamps():
     assert not scheduler.ready_rows
     assert scheduler.step_times.maxlen == scheduler.decoder_step_times.maxlen == 4096
     assert scheduler.encoder_wall_s > 0 and scheduler.decoder_wall_s > 0
+    assert scheduler.batch_fill_ratio == pytest.approx(2 / scheduler.max_batch_rows)
     scheduler.reset_timing()
     assert not scheduler.step_times and scheduler.encoder_wall_s == 0
+    assert scheduler.batch_fill_ratio == 0
 
 
 def test_asr_cancelled_row_leaves_neighbor_state_and_queue_intact():

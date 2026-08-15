@@ -160,6 +160,9 @@ serialized halves (`enrollment_asr_memory_seconds`,
 `enrollment_sortformer_prefill_seconds`, each also `_worst_`), because only
 the Sortformer half has an independent fast prefill cadence. Cache deployments
 also expose `enrollment_cache_entries`, `_bytes`, `_hits`, and `_misses`.
-`asr_batch_fill_ratio` is measured against the per-forward ceiling
-(`max_asr_batch_rows`), not the admission budget. Metrics never
-use session or request IDs as labels.
+The Sortformer and ASR batch-fill ratios are lifetime averages across model
+forwards since warmup, including separate shape groups within one scheduler
+tick. `asr_batch_fill_ratio` is measured against the per-forward ceiling
+(`max_asr_batch_rows`), not the admission budget; explicit `*_last_batch`
+gauges retain the most recent forward width. Metrics never use session or
+request IDs as labels.

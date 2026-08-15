@@ -343,12 +343,21 @@ class SortformerBatchScheduler:
         self.wall_s = 0.0
         self.worst_step_s = 0.0
         self.last_batch_sessions = 0
+        self.batch_sessions_total = 0
+        self.forward_steps = 0
 
     def reset_timing(self) -> None:
         self.step_times.clear()
         self.wall_s = 0.0
         self.worst_step_s = 0.0
         self.last_batch_sessions = 0
+        self.batch_sessions_total = 0
+        self.forward_steps = 0
+
+    @property
+    def batch_fill_ratio(self) -> float:
+        capacity = self.forward_steps * self.max_batch_sessions
+        return self.batch_sessions_total / capacity if capacity else 0.0
 
     @property
     def tick_seconds(self) -> float:
@@ -464,6 +473,8 @@ class SortformerBatchScheduler:
             self.wall_s += step_s
             self.worst_step_s = max(self.worst_step_s, step_s)
             self.last_batch_sessions = len(chunks)
+            self.batch_sessions_total += len(chunks)
+            self.forward_steps += 1
             self._split_states(session_ids, state)
             for i, (sid, chunk) in enumerate(items):
                 emitted[sid] = preds[i, : chunk.output_frames].cpu().numpy().astype(

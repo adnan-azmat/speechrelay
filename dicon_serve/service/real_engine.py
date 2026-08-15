@@ -329,13 +329,11 @@ class RealStreamingEngine:
             "engine_asr_rows": float(len(self.asr._rows)),
             "sortformer_last_batch": float(self.diarizer.last_batch_sessions),
             "asr_last_batch_rows": float(self.asr.last_batch_rows),
-            "sortformer_batch_fill_ratio": float(
-                self.diarizer.last_batch_sessions / self.config.max_sortformer_sessions),
+            "sortformer_batch_fill_ratio": float(self.diarizer.batch_fill_ratio),
             # Fill is measured against the per-forward ceiling, not the
             # admission budget: `max_asr_rows` rows may be resident while only
             # `max_asr_batch_rows` of them can share one encoder pass.
-            "asr_batch_fill_ratio": float(
-                self.asr.last_batch_rows / self.config.max_asr_batch_rows),
+            "asr_batch_fill_ratio": float(self.asr.batch_fill_ratio),
             "sortformer_compute_rtf": diar_wall / audio,
             "asr_encoder_compute_rtf": asr_encoder / audio,
             "asr_decoder_compute_rtf": asr_decoder / audio,

@@ -369,15 +369,28 @@ class SortformerBatchScheduler:
     def submit_features(self, session_id: Hashable, features: torch.Tensor,
                         feature_length: int, output_frames: int, *,
                         left_offset: int, right_offset: int) -> None:
-        """Queue one already-framed streaming window for a session."""
+        """Queue a defensive copy of one already-framed streaming window."""
+        features = torch.as_tensor(
+            features, dtype=torch.float32, device=self.device).clone()
+        self.submit_owned_features(
+            session_id, features, feature_length, output_frames,
+            left_offset=left_offset, right_offset=right_offset)
+
+    def submit_owned_features(self, session_id: Hashable, features: torch.Tensor,
+                              feature_length: int, output_frames: int, *,
+                              left_offset: int, right_offset: int) -> None:
+        """Queue a tensor whose ownership is transferred by the caller.
+
+        The caller must neither mutate nor reuse ``features`` after this call.
+        This is intended for the sole model owner, which creates a fresh
+        streaming window and consumes it in the immediately following tick.
+        """
         if session_id not in self._states:
             raise KeyError(f"unknown Sortformer session {session_id!r}")
-        # .clone(): the chunk is consumed on a LATER tick(), so it must not alias
-        # caller storage. torch.as_tensor returns the original object when dtype
-        # and device already match, and a producer reusing its feature buffer
-        # between submit and tick would silently mutate queued audio. Ownership
-        # transfers to the scheduler here.
-        features = torch.as_tensor(features, dtype=torch.float32, device=self.device).clone()
+        if not (isinstance(features, torch.Tensor)
+                and features.dtype == torch.float32
+                and features.device == torch.device(self.device)):
+            raise ValueError("owned features must already be float32 on the scheduler device")
         if features.ndim != 2:
             raise ValueError(f"features must be (mel_frames, mel_bins), got {features.shape}")
         if not 0 <= feature_length <= features.shape[0]:
@@ -453,7 +466,8 @@ class SortformerBatchScheduler:
             self.last_batch_sessions = len(chunks)
             self._split_states(session_ids, state)
             for i, (sid, chunk) in enumerate(items):
-                emitted[sid] = preds[i, : chunk.output_frames].cpu().numpy().astype(np.float32)
+                emitted[sid] = preds[i, : chunk.output_frames].cpu().numpy().astype(
+                    np.float32, copy=False)
                 popped = self._ready[sid].popleft()
                 if popped is not chunk:
                     raise RuntimeError("Sortformer ready queue changed during a model forward")
@@ -483,7 +497,7 @@ class SortformerBatchScheduler:
             state = self._states[sid]
             for field in self._STATE_FIELDS:
                 value = getattr(packed, field, None)
-                setattr(state, field, None if value is None else value[i:i + 1].clone())
+                setattr(state, field, None if value is None else value[i:i + 1])
             state.spk_perm = None
             state.fifo_preds = None
 

@@ -104,6 +104,36 @@ def test_sortformer_failure_does_not_pop_ready_work_or_commit_state():
     torch.testing.assert_close(scheduler._states["s"].fifo, before)
 
 
+def test_sortformer_owned_submit_skips_copy_but_public_submit_is_private():
+    scheduler = SortformerBatchScheduler(_fake_diarizer())
+    scheduler.add_session("copied")
+    scheduler.add_session("owned")
+    copied = torch.ones(16, 3)
+    owned = torch.ones(16, 3)
+    scheduler.submit_features(
+        "copied", copied, 16, 2, left_offset=0, right_offset=0)
+    scheduler.submit_owned_features(
+        "owned", owned, 16, 2, left_offset=0, right_offset=0)
+
+    copied.fill_(2)
+    assert scheduler._ready["copied"][0].features.data_ptr() != copied.data_ptr()
+    assert torch.all(scheduler._ready["copied"][0].features == 1)
+    assert scheduler._ready["owned"][0].features.data_ptr() == owned.data_ptr()
+
+    scheduler.tick()
+
+    public_scheduler = SortformerBatchScheduler(_fake_diarizer())
+    owned_scheduler = SortformerBatchScheduler(_fake_diarizer())
+    public_scheduler.add_session("s")
+    owned_scheduler.add_session("s")
+    public_scheduler.submit_features(
+        "s", torch.ones(16, 3), 16, 2, left_offset=0, right_offset=0)
+    owned_scheduler.submit_owned_features(
+        "s", torch.ones(16, 3), 16, 2, left_offset=0, right_offset=0)
+    np.testing.assert_array_equal(
+        public_scheduler.tick()["s"], owned_scheduler.tick()["s"])
+
+
 def test_sortformer_prefill_snapshot_restores_private_tensor_copies():
     scheduler = SortformerBatchScheduler(_fake_diarizer())
     scheduler.add_session("source")
@@ -251,6 +281,32 @@ def test_asr_cancelled_row_leaves_neighbor_state_and_queue_intact():
     scheduler.remove_session("a")
     emitted = scheduler.tick()
     assert [event.row for event in emitted] == [b]
+
+
+def test_asr_owned_submit_skips_copy_and_outputs_match_public_submit():
+    scheduler = AsrBatchScheduler(_FakeAsrModel())
+    copied_row, owned_row = RowRef("copied", 1, 0), RowRef("owned", 1, 0)
+    scheduler.add_row(copied_row)
+    scheduler.add_row(owned_row)
+    copied = _asr_work(copied_row)
+    owned = _asr_work(owned_row)
+    scheduler.submit(copied)
+    scheduler.submit_owned(owned)
+
+    copied.mel.fill_(3)
+    assert scheduler._ready[copied_row][0].mel.data_ptr() != copied.mel.data_ptr()
+    assert torch.all(scheduler._ready[copied_row][0].mel == 0)
+    assert scheduler._ready[owned_row][0].mel.data_ptr() == owned.mel.data_ptr()
+
+    emissions = {item.row: item for item in scheduler.tick()}
+    assert emissions[copied_row].words == emissions[owned_row].words
+    assert emissions[copied_row].partial_tokens == emissions[owned_row].partial_tokens
+    # Returned cache rows are immutable views of one model result rather than
+    # private clones; packing on the next tick is the isolation boundary.
+    copied_state = scheduler._rows[copied_row]
+    owned_state = scheduler._rows[owned_row]
+    assert (copied_state.cache_channel.untyped_storage().data_ptr()
+            == owned_state.cache_channel.untyped_storage().data_ptr())
 
 
 def test_asr_row_can_flush_after_audio_was_consumed_before_end_signal():

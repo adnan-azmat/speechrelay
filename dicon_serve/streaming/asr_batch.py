@@ -130,10 +130,26 @@ class AsrBatchScheduler:
             row=row, words=words, partial_tokens=(), emitted_frames=0, final=True)
 
     def submit(self, work: AsrWork) -> None:
+        """Queue defensive copies of caller-owned work tensors."""
+        self.submit_owned(AsrWork(
+            work.row,
+            torch.as_tensor(work.mel, dtype=torch.float32, device=self.device).clone(),
+            work.mel_length,
+            torch.as_tensor(work.stno, dtype=torch.float32, device=self.device).clone(),
+            work.audio_time,
+            work.final,
+        ))
+
+    def submit_owned(self, work: AsrWork) -> None:
+        """Queue work tensors whose ownership is transferred by the caller."""
         if work.row not in self._rows:
             raise KeyError(f"unknown ASR row {work.row!r}")
-        mel = torch.as_tensor(work.mel, dtype=torch.float32, device=self.device).clone()
-        stno = torch.as_tensor(work.stno, dtype=torch.float32, device=self.device).clone()
+        mel, stno = work.mel, work.stno
+        expected_device = torch.device(self.device)
+        if not (isinstance(mel, torch.Tensor) and isinstance(stno, torch.Tensor)
+                and mel.dtype == stno.dtype == torch.float32
+                and mel.device == stno.device == expected_device):
+            raise ValueError("owned ASR tensors must already be float32 on the scheduler device")
         if mel.ndim != 2 or not 0 < work.mel_length <= mel.shape[-1]:
             raise ValueError(f"invalid ASR mel geometry {tuple(mel.shape)}, len={work.mel_length}")
         if stno.ndim != 2 or stno.shape[0] != 4 or stno.shape[1] == 0:
@@ -239,9 +255,9 @@ class AsrBatchScheduler:
             )
             result = self._decode_row(encoded[index:index + 1], encoded_lens[index:index + 1],
                                       work, trial)
-            trial.cache_channel = next_ch[:, index:index + 1].clone()
-            trial.cache_time = next_t[:, index:index + 1].clone()
-            trial.cache_length = next_len[index:index + 1].clone()
+            trial.cache_channel = next_ch[:, index:index + 1]
+            trial.cache_time = next_t[:, index:index + 1]
+            trial.cache_length = next_len[index:index + 1]
             trial.consumed_seconds = work.audio_time
             trial.emitted_frames += int(encoded_lens[index])
             staged.append(trial)

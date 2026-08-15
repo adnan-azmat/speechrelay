@@ -201,7 +201,7 @@ class RealStreamingEngine:
         stno[0] = 1.0
         row = RowRef("__warmup__", 0, 0)
         self.asr.add_row(row, enrollment=enrollment)
-        self.asr.submit(AsrWork(row, value, valid, stno, 2.0, final=True))
+        self.asr.submit_owned(AsrWork(row, value, valid, stno, 2.0, final=True))
         self.asr.tick()
         self.diarizer.reset_timing()
         self.diarizer.diarizer.step_times.clear()
@@ -414,7 +414,7 @@ class RealStreamingEngine:
                 raise RuntimeError("diarizer audio ring was trimmed before a required frame")
             window = feat[:, lo:hi].transpose(0, 1).contiguous()
             output_frames = math.ceil((end - start) / sub)
-            self.diarizer.submit_features(
+            self.diarizer.submit_owned_features(
                 state.session_id, window, window.shape[0], output_frames,
                 left_offset=left, right_offset=right)
             state.diar_pending_end = end
@@ -543,7 +543,7 @@ class RealStreamingEngine:
                 continue
             prepared = self._prepare_asr_work(state, transcript, feature_cache)
             if prepared is not None:
-                self.asr.submit(prepared)
+                self.asr.submit_owned(prepared)
             elif (state.diar_final and state.diar_done
                   and transcript.mel_index * hop >= state.audio.end):
                 forced.append((transcript, state.audio.end / 16_000))

@@ -316,11 +316,33 @@ class RealStreamingEngine:
             session_id for session_id in final_sessions
             if not self._state(session_id).diar_done or self._state(session_id).rows
         ]
-        if incomplete:
-            cause = "exceeded the safety limit" if exhausted else "stalled without progress"
-            raise RuntimeError(
-                f"final flush {cause} for sessions {sorted(incomplete)!r}")
+        cause = "exceeded the safety limit" if exhausted else "stalled without progress"
+        for session_id in incomplete:
+            # No progress while incomplete violates the final-state machine:
+            # diarization must consume a window or mark done, then each ASR row
+            # must consume audio or take the exact-boundary finalizer. The
+            # shared safety limit is different: valid backlog and row fairness
+            # can exhaust it, so neither condition proves the owner is corrupt.
+            state = self._state(session_id)
+            events[session_id].extend((
+                EngineEvent("error", {
+                    "code": "internal",
+                    "message": f"final flush {cause}",
+                    "retryable": False,
+                }),
+                EngineEvent("completed", {
+                    "audio_seconds": state.audio.end / 16_000,
+                    "reason": "failed",
+                }),
+            ))
+            self.diarizer.remove_session(session_id)
+            self.asr.remove_session(session_id, state.generation)
+            state.enrollment_audio = None
+            state.enrollment_state = None
         for state in list(self.sessions.values()):
+            if any(event.kind == "completed" for event in events[state.session_id]):
+                self.sessions.pop(state.session_id, None)
+                continue
             self._finish_if_ready(state, events[state.session_id])
             self._trim(state)
             if any(event.kind == "completed" for event in events[state.session_id]):

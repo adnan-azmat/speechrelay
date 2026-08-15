@@ -215,26 +215,54 @@ def test_process_reuses_diar_features_but_releases_old_asr_windows():
     assert len({id(cache) for cache in asr_caches}) == 3
 
 
-def test_final_flush_stall_fails_instead_of_leaving_an_incomplete_session():
+def test_final_flush_stall_fails_only_the_incomplete_session():
     engine = object.__new__(RealStreamingEngine)
     audio = FloatAudioRing()
     state = SimpleNamespace(
-        session_id="s", audio=audio, diar_final=False, diar_done=False, rows={})
-    engine.sessions = {"s": state}
+        session_id="stalled", generation=1, audio=audio,
+        diar_final=False, diar_done=False, rows={},
+        enrollment_audio=None, enrollment_state=None)
+    healthy = SimpleNamespace(
+        session_id="healthy", generation=2, audio=FloatAudioRing(),
+        diar_final=False, diar_done=True, rows={},
+        enrollment_audio=None, enrollment_state=None)
+    engine.sessions = {"stalled": state, "healthy": healthy}
     engine._process_wall_s = engine._audio_s = 0.0
     engine._max_audio_buffer_samples = 0
     engine._diarizer_round = lambda *_args: False
     engine._asr_round = lambda *_args: False
+    removed_diar = []
+    removed_asr = []
+    engine.diarizer = SimpleNamespace(remove_session=removed_diar.append)
+    engine.asr = SimpleNamespace(
+        remove_session=lambda session_id, generation: removed_asr.append(
+            (session_id, generation)))
+    engine._finish_if_ready = lambda *_args: None
+    trimmed = []
+    engine._trim = lambda item: trimmed.append(item.session_id)
 
-    with pytest.raises(RuntimeError, match="stalled without progress"):
-        engine.process([AudioWork("s", np.zeros(160, dtype=np.float32), final=True)])
+    events = engine.process([
+        AudioWork("stalled", np.zeros(160, dtype=np.float32), final=True),
+        AudioWork("healthy", np.zeros(160, dtype=np.float32), final=True),
+    ])
+
+    assert [(event.kind, event.payload.get("reason"))
+            for event in events["stalled"]] == [("error", None), ("completed", "failed")]
+    assert "stalled without progress" in events["stalled"][0].payload["message"]
+    assert events["healthy"] == []
+    assert engine.sessions == {"healthy": healthy}
+    assert removed_diar == ["stalled"]
+    assert removed_asr == [("stalled", 1)]
+    assert trimmed == ["healthy"]
 
 
 def test_final_flush_accepts_exact_boundary_completion_without_a_forward():
     engine = object.__new__(RealStreamingEngine)
     audio = FloatAudioRing()
     state = SimpleNamespace(
-        session_id="s", audio=audio, diar_final=False, diar_done=False, rows={})
+        session_id="s", generation=1, audio=audio,
+        diar_final=False, diar_done=False, rows={},
+        enrollment_audio=None, enrollment_state=None)
     engine.sessions = {"s": state}
     engine._process_wall_s = engine._audio_s = 0.0
     engine._max_audio_buffer_samples = 0
@@ -253,11 +281,13 @@ def test_final_flush_accepts_exact_boundary_completion_without_a_forward():
     ]) == {"s": []}
 
 
-def test_final_flush_safety_limit_fails_instead_of_returning_partial_state():
+def test_final_flush_safety_limit_fails_the_session_without_raising():
     engine = object.__new__(RealStreamingEngine)
     audio = FloatAudioRing()
     state = SimpleNamespace(
-        session_id="s", audio=audio, diar_final=False, diar_done=False, rows={})
+        session_id="s", generation=1, audio=audio,
+        diar_final=False, diar_done=False, rows={},
+        enrollment_audio=None, enrollment_state=None)
     engine.sessions = {"s": state}
     engine._process_wall_s = engine._audio_s = 0.0
     engine._max_audio_buffer_samples = 0
@@ -270,9 +300,17 @@ def test_final_flush_safety_limit_fails_instead_of_returning_partial_state():
 
     engine._diarizer_round = progress
     engine._asr_round = lambda *_args: False
+    engine.diarizer = SimpleNamespace(remove_session=lambda *_args: None)
+    engine.asr = SimpleNamespace(remove_session=lambda *_args: None)
+    engine._finish_if_ready = lambda *_args: None
+    engine._trim = lambda *_args: None
 
-    with pytest.raises(RuntimeError, match="exceeded the safety limit"):
-        engine.process([AudioWork("s", np.zeros(160, dtype=np.float32), final=True)])
+    events = engine.process([
+        AudioWork("s", np.zeros(160, dtype=np.float32), final=True)
+    ])
+    assert [event.kind for event in events["s"]] == ["error", "completed"]
+    assert "exceeded the safety limit" in events["s"][0].payload["message"]
+    assert events["s"][1].payload["reason"] == "failed"
     assert rounds == 10_000
 
 

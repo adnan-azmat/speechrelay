@@ -268,7 +268,9 @@ class AsrBatchScheduler:
             )
             result = self._decode_row(encoded[index:index + 1], encoded_lens[index:index + 1],
                                       work, trial)
-            # A row view pins one result bounded by max_batch_rows; paired RSS was flat.
+            # A row view pins one result bounded by max_batch_rows. Two paired
+            # runs observed no RSS regression, but cannot resolve an effect
+            # smaller than the between-run high-water variation.
             trial.cache_channel = next_ch[:, index:index + 1]
             trial.cache_time = next_t[:, index:index + 1]
             trial.cache_length = next_len[index:index + 1]

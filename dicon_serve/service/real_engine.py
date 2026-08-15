@@ -278,6 +278,12 @@ class RealStreamingEngine:
 
     def process(self, work: Sequence[AudioWork]) -> dict[str, list[EngineEvent]]:
         started = time.perf_counter()
+        # Audio and trim offsets stay fixed until the catch-up loop finishes.
+        # Reuse each model's preprocessing within this owner call; the two
+        # models intentionally retain separate caches because their feature
+        # configurations are unrelated.
+        diar_features: dict[str, tuple[torch.Tensor, int]] = {}
+        asr_features: dict[tuple[str, int, int], tuple[torch.Tensor, int]] = {}
         # A prior bounded catch-up may leave ready work for a session that has
         # no new transport chunk in this cohort. Model clocks may advance that
         # session too, so every live owner needs an event bucket.
@@ -293,8 +299,8 @@ class RealStreamingEngine:
         # from monopolizing the owner. Final flushes are allowed to complete.
         limit = 10_000 if any(item.final for item in work) else 4
         for _ in range(limit):
-            diar_progress = self._diarizer_round(events)
-            asr_progress = self._asr_round(events)
+            diar_progress = self._diarizer_round(events, diar_features)
+            asr_progress = self._asr_round(events, asr_features)
             if not diar_progress and not asr_progress:
                 break
         for state in list(self.sessions.values()):
@@ -372,7 +378,10 @@ class RealStreamingEngine:
 
     # --------------------------------------------------------------- diarizer
 
-    def _diarizer_round(self, events: dict[str, list[EngineEvent]]) -> bool:
+    def _diarizer_round(
+        self, events: dict[str, list[EngineEvent]],
+        feature_cache: dict[str, tuple[torch.Tensor, int]] | None = None,
+    ) -> bool:
         for state in self.sessions.values():
             if state.diar_final and state.audio.end == 0:
                 state.diar_done = True
@@ -380,7 +389,7 @@ class RealStreamingEngine:
                       if not state.diar_done and state.diar_pending_end is None]
         if not candidates and not self.diarizer.ready_sessions:
             return False
-        features = self._diar_features(candidates) if candidates else []
+        features = self._diar_features(candidates, feature_cache) if candidates else []
         modules = self.diarizer.model.sortformer_modules
         sub = self.diarizer.diarizer.subsampling
         chunk_mel = modules.chunk_len * sub
@@ -423,9 +432,16 @@ class RealStreamingEngine:
             self._on_probabilities(state, begin, probabilities, events[session_id])
         return bool(emitted)
 
-    def _diar_features(self, states: list[_LiveState]) -> list[tuple[torch.Tensor, int]]:
+    def _diar_features(
+        self, states: list[_LiveState],
+        cache: dict[str, tuple[torch.Tensor, int]] | None = None,
+    ) -> list[tuple[torch.Tensor, int]]:
+        missing = states if cache is None else [
+            state for state in states if state.session_id not in cache]
+        if not missing:
+            return [cache[state.session_id] for state in states]
         arrays = [state.audio.slice(state.diar_mel_offset * self.pipeline.aligner.hop_samples,
-                                    state.audio.end) for state in states]
+                                    state.audio.end) for state in missing]
         lengths = torch.tensor([len(audio) for audio in arrays], dtype=torch.long,
                                device=self.pipeline.cfg.device)
         width = int(lengths.max())
@@ -435,8 +451,12 @@ class RealStreamingEngine:
             signal[index, :len(audio)] = torch.from_numpy(audio).to(self.pipeline.cfg.device)
         feats, feat_lens = self.diarizer.model.process_signal(
             audio_signal=signal, audio_signal_length=lengths)
-        return [(feats[index, :, :int(feat_lens[index])], int(feat_lens[index]))
-                for index in range(len(states))]
+        prepared = [(feats[index, :, :int(feat_lens[index])], int(feat_lens[index]))
+                    for index in range(len(missing))]
+        if cache is None:
+            return prepared
+        cache.update((state.session_id, value) for state, value in zip(missing, prepared))
+        return [cache[state.session_id] for state in states]
 
     def _on_probabilities(self, state: _LiveState, begin: int, probabilities: np.ndarray,
                           events: list[EngineEvent]) -> None:
@@ -506,7 +526,10 @@ class RealStreamingEngine:
 
     # -------------------------------------------------------------------- ASR
 
-    def _asr_round(self, events: dict[str, list[EngineEvent]]) -> bool:
+    def _asr_round(
+        self, events: dict[str, list[EngineEvent]],
+        feature_cache: dict[tuple[str, int, int], tuple[torch.Tensor, int]] | None = None,
+    ) -> bool:
         ownership = {
             transcript.row: (state, transcript)
             for state in self.sessions.values()
@@ -518,7 +541,7 @@ class RealStreamingEngine:
         for row, (state, transcript) in ownership.items():
             if row in queued:
                 continue
-            prepared = self._prepare_asr_work(state, transcript)
+            prepared = self._prepare_asr_work(state, transcript, feature_cache)
             if prepared is not None:
                 self.asr.submit(prepared)
             elif (state.diar_final and state.diar_done
@@ -560,8 +583,10 @@ class RealStreamingEngine:
                 }))
         return bool(emitted)
 
-    def _prepare_asr_work(self, state: _LiveState,
-                          transcript: _Transcript) -> AsrWork | None:
+    def _prepare_asr_work(
+        self, state: _LiveState, transcript: _Transcript,
+        feature_cache: dict[tuple[str, int, int], tuple[torch.Tensor, int]] | None = None,
+    ) -> AsrWork | None:
         cfg = self.asr.model.encoder.streaming_cfg
         hop = self.pipeline.aligner.hop_samples
         chunk_size = _cfg_value(cfg.chunk_size)
@@ -578,12 +603,20 @@ class RealStreamingEngine:
         lo, hi = start_mel * hop, min(end_mel * hop, state.audio.end)
         if lo < state.audio.start:
             raise RuntimeError("ASR preroll exceeded the retained audio lookback")
-        segment = state.audio.slice(lo, hi)
-        signal = torch.from_numpy(segment).to(self.pipeline.cfg.device).unsqueeze(0)
-        length = torch.tensor([len(segment)], device=self.pipeline.cfg.device)
-        mel, mel_len = self.pipeline.model.preprocessor(input_signal=signal, length=length)
-        mel = mel[0, :, :int(mel_len[0])]
-        valid = int(mel_len[0])
+        cache_key = (state.session_id, lo, hi)
+        cached = None if feature_cache is None else feature_cache.get(cache_key)
+        if cached is None:
+            segment = state.audio.slice(lo, hi)
+            signal = torch.from_numpy(segment).to(self.pipeline.cfg.device).unsqueeze(0)
+            length = torch.tensor([len(segment)], device=self.pipeline.cfg.device)
+            batched_mel, mel_len = self.pipeline.model.preprocessor(
+                input_signal=signal, length=length)
+            valid = int(mel_len[0])
+            mel = batched_mel[0, :, :valid]
+            if feature_cache is not None:
+                feature_cache[cache_key] = (mel, valid)
+        else:
+            mel, valid = cached
         if not transcript.started:
             mel = torch.cat([mel.new_zeros(mel.shape[0], pre_cache), mel], dim=-1)
             valid += pre_cache

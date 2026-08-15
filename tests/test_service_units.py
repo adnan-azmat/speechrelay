@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import soundfile as sf
+import torch
 from fastapi.testclient import TestClient
 
 from dicon_serve.service.app import create_app
@@ -35,6 +36,7 @@ from dicon_serve.service.scheduler import (
 from dicon_serve.service.session import Session, SessionState
 from dicon_serve.service.speaker import SpeakerCountSelector, TargetSlotMatcher
 from dicon_serve.streaming.asr_batch import RowRef
+from dicon_serve.streaming.timeline import FloatAudioRing, ProbabilityRing
 
 
 def test_session_lifecycle_rejects_skips_and_terminal_reuse():
@@ -154,6 +156,84 @@ def test_exact_enrollment_cache_skips_repeat_model_setup():
                   np.arange(8_000, dtype=np.float32))
     assert diarizer.short_chunk_len is None
     assert engine._enrollment_cache_misses == 2
+
+
+def test_process_local_diar_features_are_bit_exact_and_preprocessed_once():
+    class DiarModel:
+        def __init__(self):
+            self.calls = 0
+
+        def process_signal(self, *, audio_signal, audio_signal_length):
+            self.calls += 1
+            return audio_signal.unsqueeze(1), audio_signal_length
+
+    model = DiarModel()
+    engine = object.__new__(RealStreamingEngine)
+    engine.pipeline = SimpleNamespace(
+        aligner=SimpleNamespace(hop_samples=1), cfg=SimpleNamespace(device="cpu"))
+    engine.diarizer = SimpleNamespace(model=model)
+    states = []
+    for sid, width in (("a", 7), ("b", 5)):
+        audio = FloatAudioRing()
+        audio.append(np.arange(width, dtype=np.float32))
+        states.append(SimpleNamespace(
+            session_id=sid, audio=audio, diar_mel_offset=0))
+
+    reference = engine._diar_features(states)
+    cache = {}
+    first = engine._diar_features(states, cache)
+    second = engine._diar_features(states, cache)
+
+    assert model.calls == 2  # reference once, then only the first cached call
+    for expected, cached, reused in zip(reference, first, second):
+        torch.testing.assert_close(cached[0], expected[0], rtol=0, atol=0)
+        torch.testing.assert_close(reused[0], expected[0], rtol=0, atol=0)
+        assert cached[1] == reused[1] == expected[1]
+
+
+def test_aligned_speaker_rows_share_bit_exact_asr_preprocessing():
+    class Preprocessor:
+        def __init__(self):
+            self.calls = 0
+
+        def __call__(self, *, input_signal, length):
+            self.calls += 1
+            # Deterministic two-bin mel with no padding-sensitive operation.
+            return torch.stack((input_signal, input_signal + 1), dim=1), length
+
+    preprocessor = Preprocessor()
+    engine = object.__new__(RealStreamingEngine)
+    streaming_cfg = SimpleNamespace(chunk_size=8, pre_encode_cache_size=2)
+    engine.asr = SimpleNamespace(
+        model=SimpleNamespace(encoder=SimpleNamespace(streaming_cfg=streaming_cfg)))
+    engine.pipeline = SimpleNamespace(
+        cfg=SimpleNamespace(device="cpu", diar_mask_mode="hard"),
+        aligner=SimpleNamespace(hop_samples=1, n_fft=0, subsampling_factor=8),
+        model=SimpleNamespace(preprocessor=preprocessor))
+    audio = FloatAudioRing()
+    audio.append(np.arange(8, dtype=np.float32))
+    probabilities = ProbabilityRing()
+    values = np.zeros((8, 4), dtype=np.float32)
+    values[:, :2] = .75
+    probabilities.append(values)
+    state = SimpleNamespace(
+        session_id="s", audio=audio, probabilities=probabilities,
+        diar_done=False, diar_final=False, mode=Mode.MT)
+    rows = [
+        _Transcript(RowRef("s", 1, slot), mel_index=0, frame_cursor=0)
+        for slot in (0, 1)
+    ]
+
+    reference = [engine._prepare_asr_work(state, row) for row in rows]
+    cache = {}
+    shared = [engine._prepare_asr_work(state, row, cache) for row in rows]
+
+    assert preprocessor.calls == 3  # two old-path calls, one shared call
+    for expected, actual in zip(reference, shared):
+        assert expected is not None and actual is not None
+        torch.testing.assert_close(actual.mel, expected.mel, rtol=0, atol=0)
+        torch.testing.assert_close(actual.stno, expected.stno, rtol=0, atol=0)
+        assert actual.mel_length == expected.mel_length
 
 
 def test_fixed_count_replacement_releases_committed_row_before_admission():

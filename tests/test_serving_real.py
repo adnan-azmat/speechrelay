@@ -160,6 +160,34 @@ def test_mask_length_mismatch_fails_loudly(model, audio):
 
 # ------------------------------------------------------------------ enrollment
 
+def test_enrollment_prefix_capture_matches_the_full_encoder(model, audio):
+    """Discarded encoder suffix layers must not affect enrollment state."""
+    if model.enroll_blocks is None:
+        pytest.skip("checkpoint has no enrollment blocks")
+
+    long = np.ascontiguousarray(audio[:4 * 16000])
+    short = np.ascontiguousarray(audio[:int(2.73 * 16000)])
+    batch = torch.zeros(2, len(long), dtype=torch.float32)
+    batch[0, :len(long)] = torch.from_numpy(long)
+    batch[1, :len(short)] = torch.from_numpy(short)
+    lengths = torch.tensor([len(long), len(short)], dtype=torch.long)
+
+    full = model.compute_enrollment_memories(
+        batch, lengths, stop_after_capture=False)
+    prefix = model.compute_enrollment_memories(batch, lengths)
+
+    assert full is not None and prefix is not None
+    full_memories, full_mask, full_active = full
+    prefix_memories, prefix_mask, prefix_active = prefix
+    assert full_memories.keys() == prefix_memories.keys()
+    for layer in full_memories:
+        torch.testing.assert_close(
+            prefix_memories[layer], full_memories[layer], rtol=0, atol=0)
+    torch.testing.assert_close(prefix_mask, full_mask, rtol=0, atol=0)
+    torch.testing.assert_close(prefix_active, full_active, rtol=0, atol=0)
+    model.clear_enrollment_memory()
+
+
 def test_enrollment_is_optional_per_speaker(model, audio):
     """One batched pass must be able to mix enrolled and un-enrolled speakers,
     and an un-enrolled row must decode as if enrollment were off entirely."""

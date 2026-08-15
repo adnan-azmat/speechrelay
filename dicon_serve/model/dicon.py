@@ -45,6 +45,10 @@ from dicon_serve.model.fddt import FDDT, require_supported
 STNO_ORDER = ("silence", "target", "non_target", "overlap")
 
 
+class _EnrollmentCaptureComplete(Exception):
+    """Internal control flow: every enrollment tensor the model uses exists."""
+
+
 def default_fddt_cfg() -> dict:
     """The FDDT settings SE-DiCoN-en was trained with."""
     return dict(
@@ -99,6 +103,7 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
         self._enrollment_active: Optional[torch.Tensor] = None
         self._enroll_disabled = False       # set while encoding enrollment itself
         self._enroll_capture: Optional[dict] = None
+        self._stop_enroll_capture_early = False
         self._enroll_layer_set = frozenset()
         self._enroll_block_pos: dict = {}
         self.enroll_cfg: dict = {}
@@ -251,7 +256,8 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
 
     @torch.inference_mode()
     def compute_enrollment_memories(self, enroll_audio: torch.Tensor,
-                                    enroll_lens: torch.Tensor):
+                                    enroll_lens: torch.Tensor, *,
+                                    stop_after_capture: bool = True):
         """Encode enrollment audio once and capture each enrollment layer's input.
 
         The returned per-layer tensors are **projected attention keys/values**
@@ -261,8 +267,9 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
 
         This is SE-DiCoW's co-encoding, made static: layer-k queries later attend
         layer-k enrollment states. The enrollment pass runs with enrollment
-        itself disabled (`_enroll_disabled`) and an all-target mask, so it is a
-        plain conditioned encoder forward.
+        itself disabled (`_enroll_disabled`) and an all-target mask. Once the
+        input to the last enrollment layer has been captured, later encoder
+        layers cannot affect any stored memory and are skipped.
 
         `enroll_lens[i] == 0` means "speaker i has no enrollment": its memory is
         zeroed and its `active` flag is False, which makes every cross-attention
@@ -288,9 +295,11 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
 
         saved = (self._stno, self._stno_buffer, self._stno_offset)
         was_disabled = self._enroll_disabled
+        was_stopping_early = self._stop_enroll_capture_early
         try:
             self._enroll_disabled = True
             self._enroll_capture = {}
+            self._stop_enroll_capture_early = bool(stop_after_capture)
             t_enc = self.aligner.enc_len(int(enroll_audio.shape[1]))
             stno = enroll_audio.new_zeros(enroll_audio.shape[0], 4, t_enc)
             stno[:, 1] = 1.0                     # all-target: FDDT is identity
@@ -298,7 +307,16 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
 
             processed, processed_len = self.preprocessor(
                 input_signal=enroll_audio, length=encode_lens)
-            _, encoded_len = self.encoder(audio_signal=processed, length=processed_len)
+            try:
+                _, encoded_len = self.encoder(audio_signal=processed, length=processed_len)
+            except _EnrollmentCaptureComplete:
+                # StnoAligner is the serving contract for exact sample-to-
+                # encoder geometry. It gives the same valid lengths the full
+                # encoder would have returned, without running discarded
+                # layers merely to obtain them.
+                encoded_len = torch.tensor(
+                    [self.aligner.enc_len(int(value)) for value in encode_lens],
+                    dtype=torch.long, device=device)
 
             memories = self._enroll_capture
             missing = self._enroll_layer_set - set(memories)
@@ -328,6 +346,7 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
         finally:
             self._enroll_capture = None
             self._enroll_disabled = was_disabled
+            self._stop_enroll_capture_early = was_stopping_early
             self._stno, self._stno_buffer, self._stno_offset = saved
 
     # ------------------------------------------------- the conditioning callback
@@ -357,6 +376,9 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
                 # We ARE the enrollment pass: record this layer's input as the
                 # memory later queries will attend to.
                 self._enroll_capture[layer_idx] = x
+                if (self._stop_enroll_capture_early
+                        and layer_idx == max(self._enroll_layer_set)):
+                    raise _EnrollmentCaptureComplete
             elif not self._enroll_disabled and (
                 enrollment_memories is not None or self._enroll_memories is not None
             ):

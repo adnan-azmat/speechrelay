@@ -316,30 +316,39 @@ def test_asr_cancelled_row_leaves_neighbor_state_and_queue_intact():
     assert [event.row for event in emitted] == [b]
 
 
-def test_asr_owned_submit_skips_copy_and_outputs_match_public_submit():
+def test_asr_owned_submit_preserves_shared_inputs_and_outputs_match_public_submit():
     scheduler = AsrBatchScheduler(_FakeAsrModel())
-    copied_row, owned_row = RowRef("copied", 1, 0), RowRef("owned", 1, 0)
-    scheduler.add_row(copied_row)
-    scheduler.add_row(owned_row)
-    copied = _asr_work(copied_row)
-    owned = _asr_work(owned_row)
-    scheduler.submit(copied)
-    scheduler.submit_owned(owned)
+    public_row = RowRef("public", 1, 0)
+    owned_a, owned_b = RowRef("owned-a", 1, 0), RowRef("owned-b", 1, 0)
+    for row in (public_row, owned_a, owned_b):
+        scheduler.add_row(row)
+    public = _asr_work(public_row)
+    shared_mel = torch.arange(24, dtype=torch.float32).reshape(3, 8)
+    shared_stno = torch.tensor([[1.0], [0], [0], [0]]).expand(4, 2).clone()
+    mel_before = shared_mel.clone()
+    stno_before = shared_stno.clone()
+    scheduler.submit(public)
+    for row in (owned_a, owned_b):
+        scheduler.submit_owned(AsrWork(
+            row=row, mel=shared_mel, mel_length=8, stno=shared_stno,
+            audio_time=1.0))
 
-    copied.mel.fill_(3)
-    assert scheduler._ready[copied_row][0].mel.data_ptr() != copied.mel.data_ptr()
-    assert torch.all(scheduler._ready[copied_row][0].mel == 0)
-    assert scheduler._ready[owned_row][0].mel.data_ptr() == owned.mel.data_ptr()
+    assert scheduler._ready[public_row][0].mel.data_ptr() != public.mel.data_ptr()
+    assert scheduler._ready[owned_a][0].mel is shared_mel
+    assert scheduler._ready[owned_b][0].mel is shared_mel
 
     emissions = {item.row: item for item in scheduler.tick()}
-    assert emissions[copied_row].words == emissions[owned_row].words
-    assert emissions[copied_row].partial_tokens == emissions[owned_row].partial_tokens
+    torch.testing.assert_close(shared_mel, mel_before)
+    torch.testing.assert_close(shared_stno, stno_before)
+    assert emissions[owned_a].words == emissions[owned_b].words
+    assert emissions[owned_a].partial_tokens == emissions[owned_b].partial_tokens
+    assert emissions[owned_a].row != emissions[owned_b].row
     # Returned cache rows are immutable views of one model result rather than
     # private clones; packing on the next tick is the isolation boundary.
-    copied_state = scheduler._rows[copied_row]
-    owned_state = scheduler._rows[owned_row]
-    assert (copied_state.cache_channel.untyped_storage().data_ptr()
-            == owned_state.cache_channel.untyped_storage().data_ptr())
+    owned_a_state = scheduler._rows[owned_a]
+    owned_b_state = scheduler._rows[owned_b]
+    assert (owned_a_state.cache_channel.untyped_storage().data_ptr()
+            == owned_b_state.cache_channel.untyped_storage().data_ptr())
 
 
 def test_asr_only_defensive_submit_scans_for_nonfinite(monkeypatch):

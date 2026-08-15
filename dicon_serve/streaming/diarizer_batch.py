@@ -372,6 +372,8 @@ class SortformerBatchScheduler:
         """Queue a defensive copy of one already-framed streaming window."""
         features = torch.as_tensor(
             features, dtype=torch.float32, device=self.device).clone()
+        if not bool(torch.isfinite(features).all()):
+            raise ValueError("features must contain only finite values")
         self.submit_owned_features(
             session_id, features, feature_length, output_frames,
             left_offset=left_offset, right_offset=right_offset)
@@ -401,8 +403,6 @@ class SortformerBatchScheduler:
         if output_frames > max_output:
             raise ValueError(
                 f"output_frames {output_frames} exceeds the window maximum {max_output}")
-        if not bool(torch.isfinite(features).all()):
-            raise ValueError("features must contain only finite values")
         self._ready[session_id].append(
             _ReadyChunk(features, int(feature_length), int(output_frames),
                         int(left_offset), int(right_offset)))

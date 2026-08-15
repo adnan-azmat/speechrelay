@@ -134,6 +134,22 @@ def test_sortformer_owned_submit_skips_copy_but_public_submit_is_private():
         public_scheduler.tick()["s"], owned_scheduler.tick()["s"])
 
 
+def test_sortformer_only_defensive_submit_scans_for_nonfinite(monkeypatch):
+    scheduler = SortformerBatchScheduler(_fake_diarizer())
+    scheduler.add_session("public")
+    scheduler.add_session("owned")
+    invalid = torch.zeros(16, 3)
+    invalid[0, 0] = torch.nan
+    with pytest.raises(ValueError, match="finite"):
+        scheduler.submit_features(
+            "public", invalid, 16, 2, left_offset=0, right_offset=0)
+
+    monkeypatch.setattr(torch, "isfinite", lambda _value: pytest.fail(
+        "owned engine work must not be rescanned"))
+    scheduler.submit_owned_features(
+        "owned", torch.zeros(16, 3), 16, 2, left_offset=0, right_offset=0)
+
+
 def test_sortformer_prefill_snapshot_restores_private_tensor_copies():
     scheduler = SortformerBatchScheduler(_fake_diarizer())
     scheduler.add_session("source")
@@ -307,6 +323,21 @@ def test_asr_owned_submit_skips_copy_and_outputs_match_public_submit():
     owned_state = scheduler._rows[owned_row]
     assert (copied_state.cache_channel.untyped_storage().data_ptr()
             == owned_state.cache_channel.untyped_storage().data_ptr())
+
+
+def test_asr_only_defensive_submit_scans_for_nonfinite(monkeypatch):
+    scheduler = AsrBatchScheduler(_FakeAsrModel())
+    public_row, owned_row = RowRef("public", 1, 0), RowRef("owned", 1, 0)
+    scheduler.add_row(public_row)
+    scheduler.add_row(owned_row)
+    invalid = _asr_work(public_row)
+    invalid.mel[0, 0] = torch.inf
+    with pytest.raises(ValueError, match="finite"):
+        scheduler.submit(invalid)
+
+    monkeypatch.setattr(torch, "isfinite", lambda _value: pytest.fail(
+        "owned engine work must not be rescanned"))
+    scheduler.submit_owned(_asr_work(owned_row))
 
 
 def test_asr_row_can_flush_after_audio_was_consumed_before_end_signal():

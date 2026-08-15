@@ -131,14 +131,18 @@ class AsrBatchScheduler:
 
     def submit(self, work: AsrWork) -> None:
         """Queue defensive copies of caller-owned work tensors."""
-        self.submit_owned(AsrWork(
+        copied = AsrWork(
             work.row,
             torch.as_tensor(work.mel, dtype=torch.float32, device=self.device).clone(),
             work.mel_length,
             torch.as_tensor(work.stno, dtype=torch.float32, device=self.device).clone(),
             work.audio_time,
             work.final,
-        ))
+        )
+        if (not bool(torch.isfinite(copied.mel).all())
+                or not bool(torch.isfinite(copied.stno).all())):
+            raise ValueError("ASR work must contain only finite values")
+        self.submit_owned(copied)
 
     def submit_owned(self, work: AsrWork) -> None:
         """Queue work tensors whose ownership is transferred by the caller."""
@@ -154,8 +158,6 @@ class AsrBatchScheduler:
             raise ValueError(f"invalid ASR mel geometry {tuple(mel.shape)}, len={work.mel_length}")
         if stno.ndim != 2 or stno.shape[0] != 4 or stno.shape[1] == 0:
             raise ValueError(f"ASR STNO must be (4,T), got {tuple(stno.shape)}")
-        if not bool(torch.isfinite(mel).all()) or not bool(torch.isfinite(stno).all()):
-            raise ValueError("ASR work must contain only finite values")
         if work.audio_time < self._rows[work.row].consumed_seconds:
             raise ValueError("ASR audio time cannot move backwards")
         self._ready[work.row].append(AsrWork(

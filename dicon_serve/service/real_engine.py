@@ -287,7 +287,6 @@ class RealStreamingEngine:
         # models intentionally retain separate caches because their feature
         # configurations are unrelated.
         diar_features: dict[str, tuple[torch.Tensor, int]] = {}
-        asr_features: dict[tuple[str, int, int], tuple[torch.Tensor, int]] = {}
         # A prior bounded catch-up may leave ready work for a session that has
         # no new transport chunk in this cohort. Model clocks may advance that
         # session too, so every live owner needs an event bucket.
@@ -304,7 +303,10 @@ class RealStreamingEngine:
         limit = 10_000 if any(item.final for item in work) else 4
         for _ in range(limit):
             diar_progress = self._diarizer_round(events, diar_features)
-            asr_progress = self._asr_round(events, asr_features)
+            # Aligned speaker rows reuse a window within this ASR round. Rows
+            # advance after tick(), so retaining old windows across a long
+            # final flush would only grow memory without producing cache hits.
+            asr_progress = self._asr_round(events, {})
             if not diar_progress and not asr_progress:
                 break
         for state in list(self.sessions.values()):

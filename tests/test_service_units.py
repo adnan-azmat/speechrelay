@@ -188,6 +188,33 @@ def test_model_owner_entry_points_run_in_inference_mode():
     assert engine.process([]) == {"s": []}
 
 
+def test_process_reuses_diar_features_but_releases_old_asr_windows():
+    engine = object.__new__(RealStreamingEngine)
+    engine.sessions = {}
+    engine._process_wall_s = 0.0
+    engine._audio_s = 0.0
+    engine._max_audio_buffer_samples = 0
+    diar_caches, asr_caches = [], []
+
+    def diar_round(_events, cache):
+        diar_caches.append(cache)
+        return False
+
+    def asr_round(_events, cache):
+        asr_caches.append(cache)
+        return len(asr_caches) < 3
+
+    engine._diarizer_round = diar_round
+    engine._asr_round = asr_round
+    engine._finish_if_ready = lambda *_args: None
+    engine._trim = lambda *_args: None
+    engine.process([])
+
+    assert len(diar_caches) == len(asr_caches) == 3
+    assert all(cache is diar_caches[0] for cache in diar_caches)
+    assert len({id(cache) for cache in asr_caches}) == 3
+
+
 def test_process_local_diar_features_are_bit_exact_and_preprocessed_once():
     class DiarModel:
         def __init__(self):

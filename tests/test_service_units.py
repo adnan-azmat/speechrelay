@@ -519,6 +519,52 @@ def test_scheduler_batches_staggered_sessions_and_cleans_up_cancellation():
     asyncio.run(scenario())
 
 
+def test_cancel_waits_for_the_model_owner_call_to_finish():
+    class BlockingEngine(EchoEngine):
+        def __init__(self):
+            super().__init__()
+            self.entered = threading.Event()
+            self.release = threading.Event()
+            self.order = []
+
+        def process(self, work):
+            self.order.append("process-entered")
+            self.entered.set()
+            assert self.release.wait(1)
+            result = super().process(work)
+            self.order.append("process-finished")
+            return result
+
+        def cancel(self, session_id):
+            self.order.append("cancelled")
+            super().cancel(session_id)
+
+    async def scenario():
+        engine = BlockingEngine()
+        scheduler = Scheduler(lambda: engine, ServiceConfig(batch_wait_ms=1))
+        await scheduler.start()
+        try:
+            accepted = await scheduler.create(SessionCreate(
+                mode=Mode.MT, expected_num_speakers=1))
+            await scheduler.start_stream(accepted.session_id)
+            await scheduler.next_event(accepted.session_id)
+            push = asyncio.create_task(scheduler.push_pcm(
+                accepted.session_id, np.zeros(1600, dtype="<i2").tobytes()))
+            assert await asyncio.to_thread(engine.entered.wait, 1)
+            cancel = asyncio.create_task(scheduler.cancel(accepted.session_id))
+            await asyncio.sleep(.02)
+            assert not cancel.done()
+            engine.release.set()
+            await push
+            await cancel
+            assert engine.order == ["process-entered", "process-finished", "cancelled"]
+        finally:
+            engine.release.set()
+            await scheduler.shutdown()
+
+    asyncio.run(scenario())
+
+
 def test_scheduler_delivers_residual_events_for_session_outside_current_cohort():
     class ResidualEngine(EchoEngine):
         def process(self, work):
@@ -618,6 +664,36 @@ def test_scheduler_admission_and_backpressure_are_explicit():
                                          np.zeros(1000, dtype="<i2").tobytes())
         finally:
             await scheduler.shutdown()
+    asyncio.run(scenario())
+
+
+def test_session_and_row_budgets_recover_after_cancellation():
+    async def scenario():
+        scheduler = Scheduler(EchoEngine, ServiceConfig(
+            max_sessions=2, max_sortformer_sessions=2, max_asr_rows=2,
+            max_asr_batch_rows=2, batch_wait_ms=1))
+        await scheduler.start()
+        try:
+            first = await scheduler.create(SessionCreate(
+                mode=Mode.MT, expected_num_speakers=1))
+            second = await scheduler.create(SessionCreate(
+                mode=Mode.MT, expected_num_speakers=1))
+            with pytest.raises(Overloaded, match="active-session"):
+                await scheduler.create(SessionCreate(
+                    mode=Mode.MT, expected_num_speakers=1))
+
+            await scheduler.cancel(first.session_id)
+            with pytest.raises(Overloaded, match="ASR-row"):
+                await scheduler.create(SessionCreate(
+                    mode=Mode.MT, expected_num_speakers=2))
+
+            await scheduler.cancel(second.session_id)
+            replacement = await scheduler.create(SessionCreate(
+                mode=Mode.MT, expected_num_speakers=2))
+            assert replacement.state == "ready"
+        finally:
+            await scheduler.shutdown()
+
     asyncio.run(scenario())
 
 

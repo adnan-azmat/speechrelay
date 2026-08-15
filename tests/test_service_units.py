@@ -91,6 +91,7 @@ def test_exact_enrollment_cache_skips_repeat_model_setup():
             self._enroll_state = None
 
         def set_enrollments(self, _audio):
+            assert torch.is_inference_mode_enabled()
             self.calls += 1
             self._enroll_state = ({0: np.array([self.calls])}, None, None)
 
@@ -100,6 +101,7 @@ def test_exact_enrollment_cache_skips_repeat_model_setup():
             self.restore_calls = 0
 
         def prime_session_audio(self, _session_id, _audio, *, chunk_len=None):
+            assert torch.is_inference_mode_enabled()
             self.prime_calls += 1
             assert chunk_len == 12
             return 2
@@ -156,6 +158,34 @@ def test_exact_enrollment_cache_skips_repeat_model_setup():
                   np.arange(8_000, dtype=np.float32))
     assert diarizer.short_chunk_len is None
     assert engine._enrollment_cache_misses == 2
+
+
+def test_model_owner_entry_points_run_in_inference_mode():
+    for name in ("warmup", "open", "enroll", "process"):
+        assert hasattr(getattr(RealStreamingEngine, name), "__wrapped__"), name
+
+    engine = object.__new__(RealStreamingEngine)
+    engine.config = SimpleNamespace(slot_min_evidence_frames=2)
+    engine.sessions = {}
+    engine._generation = 0
+    engine.diarizer = SimpleNamespace(add_session=lambda _sid: (
+        pytest.fail("open ran outside inference mode")
+        if not torch.is_inference_mode_enabled() else None))
+    session = Session("s", "r", Mode.MT, 1)
+    engine.open(session)
+
+    def no_progress(*_args):
+        assert torch.is_inference_mode_enabled()
+        return False
+
+    engine._diarizer_round = no_progress
+    engine._asr_round = no_progress
+    engine._finish_if_ready = lambda *_args: None
+    engine._trim = lambda *_args: None
+    engine._process_wall_s = 0.0
+    engine._audio_s = 0.0
+    engine._max_audio_buffer_samples = 0
+    assert engine.process([]) == {"s": []}
 
 
 def test_process_local_diar_features_are_bit_exact_and_preprocessed_once():

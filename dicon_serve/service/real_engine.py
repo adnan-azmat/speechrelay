@@ -172,6 +172,7 @@ class RealStreamingEngine:
             "config": runtime,
         }
 
+    @torch.inference_mode()
     def warmup(self) -> None:
         # Exercise both model families before readiness. The deterministic
         # probe is never attached to a user session and timings are cleared so
@@ -207,6 +208,7 @@ class RealStreamingEngine:
         self.diarizer.diarizer.step_times.clear()
         self.asr.reset_timing()
 
+    @torch.inference_mode()
     def open(self, session: Session) -> None:
         self._generation += 1
         state = _LiveState(
@@ -219,6 +221,7 @@ class RealStreamingEngine:
         session.backend_state = state.generation
         self.diarizer.add_session(session.session_id)
 
+    @torch.inference_mode()
     def enroll(self, session: Session, audio: np.ndarray) -> None:
         state = self._state(session.session_id)
         state.enrollment_audio = np.ascontiguousarray(audio, dtype=np.float32)
@@ -276,6 +279,7 @@ class RealStreamingEngine:
             self._enroll_phase_s[name] = elapsed
             self._enroll_worst_s[name] = max(self._enroll_worst_s[name], elapsed)
 
+    @torch.inference_mode()
     def process(self, work: Sequence[AudioWork]) -> dict[str, list[EngineEvent]]:
         started = time.perf_counter()
         # Audio and trim offsets stay fixed until the catch-up loop finishes.

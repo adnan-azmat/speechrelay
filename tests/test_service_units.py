@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from dicon_serve.service.app import create_app
 from dicon_serve.service.config import ServiceConfig
-from dicon_serve.service.engine import EchoEngine
+from dicon_serve.service.engine import AudioWork, EchoEngine
 from dicon_serve.service.errors import InvalidRequest, NotReady, Overloaded
 from dicon_serve.service.metrics import Metrics
 from dicon_serve.service.protocol import Mode, SessionCreate
@@ -213,6 +213,67 @@ def test_process_reuses_diar_features_but_releases_old_asr_windows():
     assert len(diar_caches) == len(asr_caches) == 3
     assert all(cache is diar_caches[0] for cache in diar_caches)
     assert len({id(cache) for cache in asr_caches}) == 3
+
+
+def test_final_flush_stall_fails_instead_of_leaving_an_incomplete_session():
+    engine = object.__new__(RealStreamingEngine)
+    audio = FloatAudioRing()
+    state = SimpleNamespace(
+        session_id="s", audio=audio, diar_final=False, diar_done=False, rows={})
+    engine.sessions = {"s": state}
+    engine._process_wall_s = engine._audio_s = 0.0
+    engine._max_audio_buffer_samples = 0
+    engine._diarizer_round = lambda *_args: False
+    engine._asr_round = lambda *_args: False
+
+    with pytest.raises(RuntimeError, match="stalled without progress"):
+        engine.process([AudioWork("s", np.zeros(160, dtype=np.float32), final=True)])
+
+
+def test_final_flush_accepts_exact_boundary_completion_without_a_forward():
+    engine = object.__new__(RealStreamingEngine)
+    audio = FloatAudioRing()
+    state = SimpleNamespace(
+        session_id="s", audio=audio, diar_final=False, diar_done=False, rows={})
+    engine.sessions = {"s": state}
+    engine._process_wall_s = engine._audio_s = 0.0
+    engine._max_audio_buffer_samples = 0
+
+    def finish_boundary(*_args):
+        state.diar_done = True
+        return False
+
+    engine._diarizer_round = finish_boundary
+    engine._asr_round = lambda *_args: False
+    engine._finish_if_ready = lambda *_args: None
+    engine._trim = lambda *_args: None
+
+    assert engine.process([
+        AudioWork("s", np.zeros(160, dtype=np.float32), final=True)
+    ]) == {"s": []}
+
+
+def test_final_flush_safety_limit_fails_instead_of_returning_partial_state():
+    engine = object.__new__(RealStreamingEngine)
+    audio = FloatAudioRing()
+    state = SimpleNamespace(
+        session_id="s", audio=audio, diar_final=False, diar_done=False, rows={})
+    engine.sessions = {"s": state}
+    engine._process_wall_s = engine._audio_s = 0.0
+    engine._max_audio_buffer_samples = 0
+    rounds = 0
+
+    def progress(*_args):
+        nonlocal rounds
+        rounds += 1
+        return True
+
+    engine._diarizer_round = progress
+    engine._asr_round = lambda *_args: False
+
+    with pytest.raises(RuntimeError, match="exceeded the safety limit"):
+        engine.process([AudioWork("s", np.zeros(160, dtype=np.float32), final=True)])
+    assert rounds == 10_000
 
 
 def test_process_local_diar_features_are_bit_exact_and_preprocessed_once():

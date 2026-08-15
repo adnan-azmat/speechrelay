@@ -300,7 +300,9 @@ class RealStreamingEngine:
 
         # A bounded number of catch-up rounds prevents a burst/file session
         # from monopolizing the owner. Final flushes are allowed to complete.
-        limit = 10_000 if any(item.final for item in work) else 4
+        final_sessions = {item.session_id for item in work if item.final}
+        limit = 10_000 if final_sessions else 4
+        exhausted = True
         for _ in range(limit):
             diar_progress = self._diarizer_round(events, diar_features)
             # Aligned speaker rows reuse a window within this ASR round. Rows
@@ -308,7 +310,16 @@ class RealStreamingEngine:
             # final flush would only grow memory without producing cache hits.
             asr_progress = self._asr_round(events, {})
             if not diar_progress and not asr_progress:
+                exhausted = False
                 break
+        incomplete = [
+            session_id for session_id in final_sessions
+            if not self._state(session_id).diar_done or self._state(session_id).rows
+        ]
+        if incomplete:
+            cause = "exceeded the safety limit" if exhausted else "stalled without progress"
+            raise RuntimeError(
+                f"final flush {cause} for sessions {sorted(incomplete)!r}")
         for state in list(self.sessions.values()):
             self._finish_if_ready(state, events[state.session_id])
             self._trim(state)

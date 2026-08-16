@@ -174,6 +174,46 @@ hard + bias 0.
 
 ---
 
+### Engine efficiency: reuse preprocessing, transfer ownership, contain flushes
+
+Thirteen commits (`1f61188`..`0f5ee8d`). Mel preprocessing is now reused across
+one `process()` catch-up instead of recomputed every round and once per speaker
+row; the model owner transfers its freshly allocated tensors to the schedulers
+instead of having them cloned; redundant finite scans are gone from the trusted
+path; `inference_mode` covers the owner entry points; and enrollment stops
+encoding after the last captured layer (it needs 0–7 of 24).
+
+**CPU fell in 8 of 8 paired arm-measurements across two runs — roughly 1–6%.**
+The magnitude varies about 4x between runs, so it is directional, not a point
+estimate. Enrollment setup fell **0.9217 s → 0.7851 s (−14.8%)** in a paired TS
+run. RSS could not be resolved: `rss_bytes_after` is a process high-water
+reading, and baseline against itself moved −3.4% between runs.
+
+Every commit is bit-exact. Four deterministic engine replays against the real
+checkpoint were byte-identical to baseline (63 events, one digest), and the slow
+tier passed on both worktrees (107 → 123). Tests 95 → 124.
+
+Two correctness bugs matter more than the CPU. A final flush that exited with
+work outstanding left `_finish_if_ready` returning early forever, so the session
+never emitted `completed`. Fixing that by raising turned out to be too blunt:
+`scheduler.py` treats any `process()` exception as owner-fatal and fails the
+whole cohort. **Safety-limit exhaustion is reachable with valid input** — the
+10,000 rounds are shared across resident work while ASR advances at most
+`max_asr_batch_rows` per round — so `7b229b7` fails only the stuck session.
+
+### The bottleneck is small-GEMM occupancy, not dispatch
+
+An op-level profile of one streaming step (10,078 op calls, 113 distinct ops):
+**62%** of self CPU is `addmm`/`mkldnn_convolution`/`bmm`/`mm` at 32–66% parallel
+efficiency, `copy_` is 8.6%, and the pure-dispatch bucket
+(`as_strided`/`empty`/`reshape`/`expand`, 207k calls) is **3%** and does not
+scale at all. Whole step: **3.94x for 16x the cores.**
+
+This is why quantization never helped in any runtime, why narrow workers win,
+and why micro-op reduction has a 3% ceiling. The 32,900 `copy_` calls are
+kernel plumbing — `addmm` 46.5%, `_to_copy` 24.3%, `clone` 19.9% — and only
+**2.35%** is cache/FIFO movement, so there is no custom ring buffer to write.
+
 ## Rejected
 
 ### ❌ Replacing Sortformer with the streaming target-STNO checkpoint
@@ -326,6 +366,77 @@ had been protecting the model. `require_supported()` refuses to load such a
 config.
 
 ---
+
+### ❌ A GGUF/ggml port of the diarizer
+
+`handy-computer/transcribe.cpp` publishes F32/F16/Q8_0 GGUF Sortformer weights.
+Built and measured at our shipped 12:4 geometry on one exclusive node: the C++
+port needs **~2x the CPU** for the same RTF (NeMo at 8 cores equals ggml at 16),
+and on meeting-length audio it plateaus **31–38% slower** (0.207/0.219 vs our
+0.159). **Q8_0 is slower than its own F32 at every thread count**, on
+AVX512-VNNI hardware — the same occupancy-bound result as our own int8 work,
+reproduced in a completely different runtime.
+
+The port itself is faithful: F32/F16 reproduce our posteriors to 100% frame
+agreement, Q8_0 to 98.8%, none with a slot permutation. Its published "51–171x
+realtime" figures are the 30.4 s-lookahead offline preset, not a real-time one.
+
+Separately, the API could not host us anyway: the model sits on the RUN slot with
+no push-audio entry point, exposes thresholded segments rather than per-frame
+posteriors, and offers no speaker-cache access. Full write-up in the evaluation
+tree (`transcribe_cpp_eval/RESULTS.md`).
+
+### ❌ `torch.compile` on the streaming step
+
+PyTorch 2.6.0 inductor **cannot compile it at all**: `AssertionError: buf44` in
+CPP codegen (`V.graph.removed_buffers`), raised from NeMo
+`sortformer_diar_models.py:771` in `sortformer_modules.concat_and_pad` inside
+`forward_streaming_step`. A fallback run with `TORCHDYNAMO_SUPPRESS_ERRORS=1`
+produced nothing useful.
+
+Even if it compiled, the ceiling is ~10–15%: inductor fuses the elementwise tail
+(~12% of self time) but cannot make a small GEMM parallelise better, and 62% of
+the time is GEMM. `scripts/diagnose_sortformer_compile.py` exists to re-test this
+if the toolchain moves.
+
+### ❌ Per-token activation quantization via torchao (for now)
+
+The ASR batch ceiling of 2 exists because dynamic quantization picks activation
+scales over the whole batched tensor. Per-token scales remove that coupling —
+**and measurably do**: a fixed row was exactly invariant to co-tenants where the
+shipped path shifts.
+
+But torchao per-token is **2–4x slower than the shipped per-channel path at every
+batch size** (0.250x at batch 1, 0.489x at 16), and slower than plain fp32 at
+batches 1/2/4. Only 9 of 25 narrow compile probes succeeded. Its optimised CPU
+path is documented in conjunction with `torch.compile`, which does not work here.
+
+**The prize is real and quantified, so revisit if a fast kernel appears:** the
+shipped path does 31.9 ms at batch 1 and 91.6 ms at batch 16 — **16x the rows for
+2.87x the time**, implying roughly **1.8x ASR throughput** if the ceiling could
+rise. Benchmark: `scripts/benchmark_per_token_quant.py` on branch
+`spike/per-token-quant`.
+
+### ❌ Ideas that did not survive contact with the profile
+
+Proposed during an occupancy review and falsified with measurement, recorded so
+they are not re-proposed:
+
+* **Fixed-size masked AOSC/FIFO** — already true; NeMo allocates `(B, 188, 512)`
+  when `async_streaming=True`, which `diarizer_batch.py` forces. Making the
+  regions *permanently* full-size would break NeMo's single-prefix length mask
+  and need new attention masks: a model rewrite, not a layout change.
+* **Per-head or per-segment GEMM loops** — none exist. Attention is one 4-D
+  `matmul`; enrollment cross-attention is one SDPA call.
+* **oneDNN brgemm routing** — tracing shows `addmm`→MKL `SGEMM`, `bmm`→MKL
+  `SGEMM_BATCH`, convs→oneDNN direct AVX-512.
+* **oneDNN primitive cache sizing** — 302 misses against 13,286 hits, far under
+  the 1024 default, and the dominant GEMMs use MKL anyway.
+* **A fused cache ring buffer** — cache movement is 2.35% of `copy_`.
+
+**One live finding:** the OpenMP runtime is GNU `libgomp`, not Intel `libiomp`,
+so **`KMP_BLOCKTIME=1` in `scripts/env.sh` is silently ignored.** `GOMP_SPINCOUNT`
+is the equivalent knob; its value is a co-tenancy tradeoff and was not changed.
 
 ## Not applicable to serving, recorded so nobody re-derives them
 

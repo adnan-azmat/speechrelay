@@ -351,8 +351,16 @@ def main() -> None:
         "latencies separately."))
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
-    if not os.environ.get("SLURM_JOB_ID"):
-        parser.error("benchmark_service.py must run under Slurm")
+    # The guard exists to stop an accidental run on a shared login node, not
+    # because anything here needs Slurm: SLURM_JOB_ID is read nowhere else, and
+    # provenance is recorded from socket.gethostname(). Cloud SKU validation is
+    # now a deployment requirement (DEPLOYMENT.md §4 says to re-benchmark the
+    # exact instance type), and those hosts have no scheduler, so allow an
+    # explicit opt-out for a dedicated machine the operator owns.
+    if not os.environ.get("SLURM_JOB_ID") and not os.environ.get("DICON_ALLOW_NON_SLURM"):
+        parser.error("benchmark_service.py must run under Slurm, or set "
+                     "DICON_ALLOW_NON_SLURM=1 on a dedicated host you own "
+                     "(never a shared login node)")
     if args.mode == "ts_asr" and not args.enrollment:
         parser.error("TS-ASR requires --enrollment")
     if args.threads < 1:

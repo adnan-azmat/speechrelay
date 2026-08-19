@@ -97,3 +97,47 @@ behind it. Eight commits on `perf/engine-efficiency`, no push, no remote.
   yet" — stale as of SR-007, left as found.
 - `BACKLOG.md` statuses lag the tree: SR-007 and SR-080 both still read
   `TODO`.
+
+### Documentation reconciliation, later the same day
+
+An independent verification pass checked the docs against the built image and
+the repository and found four confirmed-false claims. All are now corrected in
+place; nothing above this heading was edited, per this file's rule.
+
+- `OPEN_ITEMS.md` said the NVIDIA and Apache attribution notices "are not
+  shipped yet" and told the reader to withhold publication until they existed.
+  **False** — layer 12 of the job-2457 OCI archive carries
+  `usr/share/doc/dicon-serve/LICENSE` and `.../NOTICE`. It also contradicted the
+  job-2457 record 120 lines above it. Corrected; the SR-007 precondition on
+  publishing is satisfied.
+- `CLAUDE.md`, `BACKLOG.md` and `HANDOFF.md` each still said the container had
+  never built. **False** since job 2457, and contradicted by
+  `AZURE_VALIDATION.md:347`. All three corrected, and the "cluster denied
+  rootless Podman six ways" framing withdrawn — the failures were on compute
+  nodes and the cause of jobs 617766-617784 remains unverifiable.
+- `BACKLOG.md` statuses reconciled: SR-080 and SR-007 to `DONE`, SR-033 to
+  `BLOCKED`, and SR-004 split into **SR-004a** (build and verify, done) and the
+  honest remainder (no service smoke test, no CI, no registry, no remote, not
+  byte-reproducible, nothing hash-pinned, never run as UID 1000, one build host).
+- `CLAUDE.md` and `.claude/agents/security-reviewer.md` both pointed the
+  "set auth before opening a port" rule at SR-021; per `BACKLOG.md` that work is
+  **SR-020** (SR-021 is key issuance). Corrected in both.
+
+Two new low-severity gaps were found in `slurm/build_container.sbatch` and
+recorded in `OPEN_ITEMS.md` **without being fixed** (this pass was documentation
+only): no gate reads `packages_not_in_constraints`, so a newly-pulled unpinned
+transitive dependency would pass all five gates silently; and the `tool_caps`
+assignment at line 92 dies under `set -e -o pipefail` on a host without
+`libcap`, before `PREFLIGHT_FATAL` can explain why — fails closed, but mutely.
+
+The owner decisions listed above were written into `DECISIONS.md` (a new
+*Owner decisions* section), `LICENSING.md` §6 and the affected tickets.
+`HANDOFF.md` was rewritten as a current-state snapshot rather than a paste-in
+prompt.
+
+Two entries in *Still open* above are closed by this pass: `OPEN_ITEMS.md` no
+longer says the notices are unshipped, and the `BACKLOG.md` statuses no longer
+lag. The rest of *Still open* stands unchanged. One owner decision missing from
+the list above is also now recorded: **staying on the Visual Studio Enterprise
+subscription is DEFERRED** (~$150/month of credit) while remaining a launch
+blocker under SR-002.

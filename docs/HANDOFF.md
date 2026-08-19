@@ -1,182 +1,192 @@
-# SpeechRelay — session handoff prompt
+# SpeechRelay — current-state handoff
 
-Paste the block below into a new chat to continue. Keep this file updated as
-state changes; it is the fastest path back into context.
+Current state, for a session starting with no prior context. **Not a diary** —
+chronology is in [`JOURNAL.md`](JOURNAL.md), settled reasoning in
+[`DECISIONS.md`](DECISIONS.md). Read [`BACKLOG.md`](BACKLOG.md) first (the ticket
+system and single source of truth for what to work on), then this, then say which
+ticket you are taking and why before writing anything.
 
 ---
 
-I'm Adnan. I'm turning `dicon_serve` into a commercial streaming speech-AI API
-at **speechrelay.online** (domain registered at Spaceship, nothing pointed at it
-yet). The repo is at `/home3/adnan/repos/SpeechRelay/dicon_serve`, branch
-`perf/engine-efficiency`. Read `docs/BACKLOG.md` first — it is the ticket system
-and the single source of truth for what to work on. Then read this whole prompt
-before doing anything.
+## The product
 
-## What the product is
+A **CPU-only streaming speech-AI API**, becoming a commercial service at
+`speechrelay.online`. It does two things off-the-shelf ASR APIs mostly don't:
+**MT (multi-talker)** — separating simultaneous speakers out of one mixed stream
+— and **TS (target-speaker)** — transcribing only an enrolled voice and ignoring
+everyone else. Pipeline: streaming Sortformer diarizer (fp32, **4 speaker slots,
+hard**) → STNO masks → DiCoN encoder + RNNT ASR (dynamic per-channel int8) →
+FastAPI/WebSocket, 320 ms chunks. English only. Checkpoint `Adnan256/SE-DiCoN-en`
+on Hugging Face (gated; token at `~/.cache/huggingface/token` — use it, **never
+print it**).
 
-A CPU-only streaming ASR pipeline that does two things off-the-shelf APIs mostly
-don't: **multi-talker** transcription (MT — separate simultaneous speakers from a
-single mixed stream) and **target-speaker** transcription (TS — transcribe only
-an enrolled voice, ignoring everyone else).
+**Honest state: a working, heavily measured engine with no product around it.**
+No customers, no traffic, no public endpoint, no billing, no CI, no registry.
+**Current phase: Phase 1 — foundation and reproducibility** — make it buildable,
+publishable and provable from a clean host. Not scaling, not selling: the
+product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
 
-Architecture: streaming Sortformer diarizer (fp32, 4 speaker slots) → STNO masks
-→ DiCoN encoder + RNNT ASR (dynamic per-channel int8). Fine-tuned checkpoint is
-`Adnan256/SE-DiCoN-en` on Hugging Face (gated; my HF token is at
-`~/.cache/huggingface/token` — use it, never print it).
+## Repository state
 
-## What is already live
+- `/home3/adnan/repos/SpeechRelay/dicon_serve`, branch
+  **`perf/engine-efficiency`**, working tree clean, **8 commits landed
+  2026-08-19** (`0222a80` … `4bd1a38`).
+- **There is no git remote.** The owner has chosen a **private GitHub repo**; it
+  **does not exist yet**. Do not create it, add a remote, or push without him.
+- `gh` is authenticated as `adnan-azmat`, scopes `gist, read:org, repo, workflow`.
+  **`write:packages` is missing** and is required for GHCR — needs an interactive
+  `gh auth refresh -s write:packages` from the owner.
 
-**`sr-mt-01`** — a running dev VM, provisioned and verified 2026-08-19:
+## Done, with evidence
 
-- Azure `Standard_F4als_v6`, centralindia, resource group `speechrelay-dev`
-- Public IP `40.80.83.96`, 4 physical EPYC 9V74 cores (SMT off), 8 GB RAM
-- $0.157/hr = **$114/month** at 24×7
-- SSH helper: `~/speechrelay_dev/vm '<cmd>'`. Note `~/.ssh/config` has
-  `Host * IdentityFile ~/.ssh/cluster`, so ssh **must** be given
-  `-i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes` or the Azure key is never offered.
-- Service runs as `dicon.service` (systemd, enabled, restart-on-failure),
-  **two** workers via a templated unit `dicon@0` / `dicon@1`, `DICON_THREADS=2`,
-  `DICON_MAX_SESSIONS=1` each, pinned `taskset -c 0-1` and `2-3`, ports 8001/8002
-- Models in `~/models/` on the VM: `se_dicon.nemo`, `sortformer.nemo`,
-  `se_dicon_int8/` (the built artifact)
-- Test audio in `~/audio/` (LibriSpeech dev-clean, 2-speaker overlapped mixture)
-- Verified: 111 tests pass in 7 s; `/ready` 200; a real 2-speaker overlapped
-  30 s clip transcribes with both speakers cleanly separated
+- **SR-080 — repo conventions for agents.** `ca1382f`. `CLAUDE.md` at the root
+  plus six subagent definitions under `.claude/agents/`.
+- **SR-007 — LICENSE and NOTICE.** `721ed10`. Apache-2.0 `LICENSE` and a `NOTICE`
+  naming TS-ASR-Whisper, NeMo and the NVIDIA Open Model License line. Shipped in
+  the repo **and verified inside the image**: layer 12 of the job-2457 OCI
+  archive holds `usr/share/doc/dicon-serve/LICENSE` and `.../NOTICE`. The licence
+  precondition on publishing an image or source package is satisfied.
+- **SR-004a — the container image builds.** `7e3ad8a`. Authoritative build:
+  **Slurm job 2457** (`node01`, 00:04:52) — amd64, **2,357,684,848 B / 2.196 GiB,
+  13 layers**, production 220 s, digest `sha256:10b923ba168c6ab2…`, import check
+  `1.1.0 2.6.0+cpu x86_64`, in-image fast tier **111 passed / 13 skipped**,
+  **188/188** constraint pins matched, **all five gates true** with `complete`
+  derived from the gates, not asserted. Job 2456 was rejected the same day by the
+  build-context hygiene gate — the gate is not decorative.
 
-**Security posture, deliberate:** the service binds `127.0.0.1` and the NSG opens
-only SSH, so port 8000 is unreachable from the internet. `DICON_AUTH_HEADER` is
-unset, and `service/app.py` makes auth a **complete no-op** when unset — so
-exposing the port without first setting a token would publish an open
-unauthenticated transcription service. Reach it via
-`ssh -L 8000:127.0.0.1:8000`. Setting auth + opening the port is ticket SR-021.
+**Any doc claiming the Dockerfile "has never built" is stale and wrong.** The
+failures were on *compute nodes*, not everywhere; the "cluster denied rootless
+Podman six ways" framing was wrong; and the cause of jobs `617766`-`617784` is
+**unverifiable**, the accounting records are purged. See `OPEN_ITEMS.md`.
 
-**Cost stop:** `az vm deallocate -g speechrelay-dev -n sr-mt-01` stops billing.
-`az vm stop` does **not**. This VM should be deallocated when not in use.
+## Explicitly UNPROVEN — do not report any of this as done
 
-## Measured economics — these are measurements, not estimates
+The build half of SR-004 is done. The rest is not, and the gap is wide:
 
-From two full benchmark campaigns on real Azure hardware
-(`docs/AZURE_VALIDATION.md` is the complete record, including the mistakes):
+- **The service has never been started from the image** — the entrypoint has
+  never executed. No `/models` artifact exists on this host to mount, so nothing
+  has opened a WebSocket or transcribed anything from the image.
+- **No CI** (every build was a hand-submitted `sbatch`), **no registry push**, no
+  digest-pinned deploy, no remote.
+- **Not byte-reproducible** (no `SOURCE_DATE_EPOCH`-style normalisation; a
+  single-mapping build diverges from a subuid-capable one in two ownership
+  places) and **nothing is hash-pinned** (`--require-hashes` unused; `==` pins
+  constrain the version, not the file, across two indexes).
+- **Never run as UID 1000**, and built on exactly **one host type**.
 
-- **`sr-mt-01` sustains 2 concurrent MT sessions**, measured over 120 s streams
-  at 2.29 s lag p99 (flat). That requires **two 2-core workers**; one 4-core
-  worker manages only 1. Small pinned workers win all the way down to 2 cores.
-- **Cores cap this box, not memory, and 2 cores is the worker floor.** RSS
-  double-counts: `Pss` says the two workers cost 4.82 GB true physical, not the
-  6.10 GB RSS suggests, because ~1.27 GB is already shared (the artifact loads
-  `mmap=True` + `assign=True`). A third worker would fit in RAM but has no cores.
-  A 1-core worker was measured and fails outright — lag p99 28.36 s.
-- **Sharing model weights buys nothing on the SKUs worth buying** (SR-010b). A
-  fork-from-preloaded-parent prototype saves 74% of memory, but a worker needs
-  2 cores and ~2.4 GB, so memory binds only below ~1.2 GB/core and every
-  `F*als_v6` ships 2 GB/core. Its real value is cold start (~18 ms fork vs
-  21-63 s load), which matters for autoscaling, not for capacity today.
-- **The older per-VM capacity figures are not trustworthy** (SR-008). §7 and §13
-  of `AZURE_VALIDATION.md` claim 12 MT / 4 TS per 16-core host, but were measured
-  on **12-second sessions**. Lag accumulates whenever a worker is below realtime,
-  so short clips hide the deficit — the same host reads 3.13 s lag at 12 s of
-  audio and 11.02 s at 30 s under identical load. Judge capacity by whether lag
-  is *flat* over a long stream, never by a small number on a short one.
-- **Cost per session-hour: MT $0.079 measured** (2 sessions on a $0.157/hr box).
-  Market rate is ~$0.45/audio-hour, so gross margin is ~5.7x on pay-go.
-- **Silence does not buy capacity.** A realistic conversation (32 turns, 7%
-  overlap, 38% near-silence) performed the same as continuous full overlap,
-  because the Sortformer diarizer processes every frame regardless of speech.
-  Most of the per-session cost is fixed — the diarizer, not the ASR, is what an
-  idle session costs. That is where optimisation effort should go.
-- **Cheapest region is centralindia**, ~35% below eastus for identical EPYC 9V74
-  silicon. `F*als_v6` is the cheapest family per physical core ($0.0391/core-hr
-  centralindia, $0.0605 eastus). Cores bind; RAM never does.
-- Reservations are 38% (1-yr) / 62% (3-yr). Spot is ~80% off but **must never
-  carry a live WebSocket** — model state is deliberately not migrated, so an
-  evicted worker drops its sessions.
+## Standing decisions (full text in `DECISIONS.md`)
 
-## Licensing — resolved, see `docs/LICENSING.md`
+- **Artifact storage: Azure Blob, `centralindia`** — same region as the dev VM,
+  so intra-region egress is free. The SR-005 target. **Nothing created yet.**
+- **SR-008 capacity re-measurement is DEFERRED** — no traffic, one VM, no quota
+  raise, no autoscaling.
+  > ⚠️ **Therefore: quote NO capacity figure and NO price figure to anyone.**
+  > Every such number here descends from **12-second benchmark arms** that hide
+  > accumulated lag. The deferral does not promote the old numbers to usable — it
+  > means there is nothing publishable to say about capacity or price at all.
+- **Staying on the Visual Studio Enterprise subscription — DEFERRED** (~$150/mo
+  of credit), but **still a launch blocker (SR-002)**: VS Enterprise is
+  dev/test-only under Microsoft's terms, so move off it before the first customer.
+- **First market: self-serve developers, anywhere. No data-residency guarantee** —
+  the public position is that we do not offer data residency (SR-062, SR-060).
+- **NOTSOFAR-1 is ASSUMED not to be in the fine-tuning corpus** — an **owner
+  assumption, not a verified finding**; the DiCoNe training manifests have not
+  been read. Never restate it as fact. **SR-006 stays open**, is the only
+  licensing item that can still block launch, and must be confirmed from those
+  manifests before commercial launch ([`LICENSING.md`](LICENSING.md) §6).
+- **Licensing otherwise resolved (SR-001).** Both NVIDIA checkpoints are under
+  the NVIDIA Open Model License — royalty-free commercial use, sale and service
+  hosting, no user or revenue cap, no ownership of outputs; FDDT/enrollment and
+  NeMo are Apache-2.0. What is owed is **attribution, not permission**.
 
-**Commercial API serving is permitted.** Both NVIDIA checkpoints (Sortformer
-diarizer, Nemotron speech ASR) are under the NVIDIA Open Model License:
-royalty-free commercial use, sale and service hosting, no user or revenue cap.
-NVIDIA claims no ownership of outputs. FDDT/enrollment code (from TS-ASR-Whisper)
-and NeMo are Apache-2.0. What is owed is **attribution, not permission**.
+## Recommended next ticket — SR-005
 
-One item still open (**SR-006**): which corpora the SE-DiCoN-en fine-tune was
-*trained* on. Evaluation terms and training terms differ — LibriSpeech and AMI
-are CC-BY-4.0 and safe, NOTSOFAR-1 carries Microsoft's own terms. Answer from the
-DiCoNe training manifests.
+**Publish the int8 artifact once to Azure Blob (`centralindia`) with
+`SHA256SUMS`, at a versioned immutable prefix.** Why it comes first: it is **the
+only thing that unblocks the SR-004 service smoke test** (the image cannot start
+without an artifact to mount), it unblocks provisioning **any** additional host,
+and per-host rebuilds are not byte-identical so one canonical artifact is
+mandatory rather than convenient. The verified candidate is the hash-complete
+`2.6.0+cpu` artifact from job `617810` (state file 1,116,878,104 B, SHA-256
+`60b2ea76…`). **Needs the owner present** — the storage account is billable.
 
-## Traps — read before changing any default
+## Hard constraints — violating these is a regression, not a tradeoff
 
-`docs/DECISIONS.md` records what was tried and rejected **with evidence**. Read it
-before touching a config default. The ones that have already bitten:
+- **Read [`DECISIONS.md`](DECISIONS.md) before changing any configuration
+  default.** If you change a knob anyway, say what evidence overrides the
+  recorded evidence.
+- **Measurement discipline.** Sessions **≥ 120 s** for any capacity claim; lag
+  must be **flat**, not merely small; **never extrapolate**, and measure the
+  worker layout too; **never quote a number from a 12-second arm**; always say
+  where a number came from and what it does not cover.
+- **Never expose the service publicly before SR-020.** `_authorize()` in
+  `dicon_serve/service/app.py` is a **complete no-op when `DICON_AUTH_HEADER` is
+  unset**; it is safe today only because it binds `127.0.0.1` and the NSG opens
+  only SSH. Opening the port without auth would publish an open, unauthenticated
+  transcription service. Reach it with `ssh -L 8000:127.0.0.1:8000`.
+- **Never print the HF token or any Azure subscription/tenant ID.** Ask before
+  creating billable cloud resources or exposing anything publicly.
+- **Podman's default NFS graphroot under `/home3` hangs** on compute nodes. Use a
+  node-local `--root`/`--runroot` under `$TMPDIR`; `/run/user/$UID` does not exist
+  there. Never run checkpoint tests or benchmarks on a login node — use `slurm/`.
+- **Test tier:** `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`
+  → **111 passed / 13 skipped = 124 collected**, ~8 s. That interpreter, not the
+  base conda python (3.9, cannot import the stack). It must pass on every commit.
+- Engine invariants, all measured, detail in `CLAUDE.md`: 4 speaker slots;
+  `max_asr_batch_rows = 2`; int8 per-channel on the ASR only and **never quantize
+  the diarizer**; `att_context [70, 13]`; TS enrollment the full 12 s; the int8
+  artifact is build-architecture-specific; arm64 is ruled out.
 
-1. **The latency tiers I originally proposed were inverted.** The diarizer floor
-   is 1.28 s, not 1.04 s. And lower ASR lookahead is worse on *every* axis:
-   `att_context [70,6]` costs +0.58 pp cpWER, `[70,1]` costs +1.76 pp **and**
-   raises RTF 4.7×. The shipped default `[70,13]` (2.40 s total) is the best
-   option. Ship one tier; do not offer a "faster" tier that is slower and worse.
-2. **Never extrapolate capacity, and always measure the worker layout too.**
-   This bit twice in one session: scaling the 16-core profile down predicted 3 MT
-   sessions on 4 cores; one 4-core worker actually does 1, and two 2-core workers
-   do 2. Measure on the host, with sessions **at least 120 s long**, and check
-   that lag is *flat*, not merely small — a rising lag curve means the worker is
-   below realtime and the number only gets worse from there.
-3. **The int8 artifact is build-architecture-specific.** Three AMD builds agree
-   byte-for-byte; the Intel build differs. Build once, publish once with
-   `SHA256SUMS` (SR-005). Verification by rebuild works only on matching silicon.
-4. **TS enrollment must be the full 12 s.** Shorter silently misses the wide
-   192-frame Sortformer prefill gate and costs 3× on setup (0.251 s → 0.750 s).
-5. **Don't trust proxy microbenchmarks.** An isolated `nn.Linear` test said int8
-   gave no benefit on AMD; end-to-end it is **1.68× faster** than fp32. fp16 is
-   3–4.5× *slower* on CPU (kernel dispatch, not memory). Keep int8.
-6. **Hard limits:** Sortformer has 4 speaker slots, full stop.
-   `max_asr_batch_rows=2` because dynamic int8 picks activation scales over the
-   batched tensor, so larger cohorts change results.
-7. Arm64 is ruled out — the artifact is FBGEMM-packed x86.
+## Infrastructure that exists
 
-## API design decisions already made
+- **`sr-mt-01`** — Azure `Standard_F4als_v6`, `centralindia`, RG
+  `speechrelay-dev`, 4 physical EPYC 9V74 cores, 8 GB, $0.157/hr. Two pinned
+  2-core systemd workers (`dicon@0`/`dicon@1`, ports 8001/8002); models and test
+  audio in `~/models` and `~/audio`. SSH helper `~/speechrelay_dev/vm '<cmd>'` —
+  `~/.ssh/config` forces `IdentityFile ~/.ssh/cluster`, so ssh needs
+  `-i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes`. **`az vm deallocate` stops
+  billing; `az vm stop` does not.** Deallocate when idle.
+- **`speechrelay.online`** — registered at Spaceship, **nothing pointed at it**.
+  DNS, TLS and subdomain plan are SR-040.
 
-- Expose **`max_speakers`** for MT (1–4, or `auto`).
-- **Hide all internals** from users: no diarizer, no ASR, no `att_context`, no
-  worker layout. The public surface is mode, language, `max_speakers`, and a
-  latency/quality choice if one is ever justified.
-- MT and TS are priced separately — TS costs 3× MT to serve.
+## Measured facts, and the traps that produced them
 
-## What to do next
+Full record — including the mistakes — in [`AZURE_VALIDATION.md`](AZURE_VALIDATION.md)
+and [`DECISIONS.md`](DECISIONS.md). These shape design; per the SR-008 deferral
+above they are **not** publishable.
 
-Work `docs/BACKLOG.md` top-down within priority, one ticket at a time. Current
-state: SR-001 DONE. The near-term order that matters:
+- `sr-mt-01` sustains **2 concurrent MT sessions** over 120 s streams at 2.29 s
+  lag p99, flat — and only as **two 2-core workers** (one 4-core worker does 1; a
+  1-core worker fails outright at 28.36 s lag p99). **2 cores is the worker
+  floor, cores bind, RAM never does.** Scaling the 16-core profile down predicted
+  3 sessions on 4 cores — **never extrapolate capacity.**
+- **Silence buys no capacity.** A 32-turn conversation with 38% near-silence cost
+  the same as continuous full overlap, because Sortformer processes every frame.
+  The **fp32 diarizer, not the ASR, is the dominant idle cost** (SR-009).
+- **Lower latency is worse on every axis.** `att_context [70,6]` costs +0.58 pp
+  cpWER, `[70,1]` costs +1.76 pp **and** raises RTF 4.7x; the diarizer floor is
+  1.28 s. Ship one tier — there is no faster tier to sell (SR-024).
+- **Proxy metrics lie.** `fifo_len=40` looked free at 99.45% frame agreement and
+  cost +11.1 pp DER in speaker *confusion*; an ONNX Runtime port matched 20 token
+  IDs on a 10 s wav then scored +20 pp cpWER end to end; an `nn.Linear` probe
+  said int8 bought nothing, while end to end it is 1.68x faster than fp32.
+- **Spot instances must never carry a live WebSocket** — model state is
+  deliberately not migrated, so an eviction drops sessions. `centralindia` is
+  ~35% below `eastus` on identical silicon; reservations are 38% / 62%.
 
-1. **SR-005** — publish the int8 artifact once to object storage with
-   `SHA256SUMS`. Highest value per hour: it unblocks every additional VM.
-2. **SR-006** — the training-corpus provenance check (only I can answer this;
-   ask me).
-3. **SR-004** — get `docker/Dockerfile` building. It has *never* built anywhere
-   (`docs/OPEN_ITEMS.md`); the cluster denied rootless Podman six ways. This is
-   what makes the deployment reproducible and genuinely cloud-portable.
-4. **SR-010** — put artifact fetch behind a scheme-driven storage interface
-   (s3://, gs://, az://) so the same image runs on any cloud.
-5. **SR-002 / SR-003** — pay-as-you-go subscription and a vCPU quota raise.
-   Neither blocks the current 4-core box (quota is 20/region and this uses 4;
-   VS Enterprise permits dev/test), but both block anything customer-facing.
+## API design already settled
 
-**SR-008 is the most important open ticket** and is P0 for a reason: all
-published pricing and every sessions-per-VM figure rests on 12-second benchmark
-arms that hide accumulated lag. Re-measure MT and TS density on a 16-core host
-with sessions of at least 120 s before quoting capacity or price to anyone.
+- Expose **`mode`**, **`language`**, **`max_speakers`** (1-4 or `auto`), and a
+  latency tier only if one is ever justified. **Hide every internal** — diarizer,
+  ASR, `att_context`, thread counts, batch rows, worker layout.
+- **MT and TS price separately** — TS costs ~3x MT to serve (pricing itself is
+  blocked, SR-033). Be honest publicly about the **4-speaker cap**, **English
+  only**, and the ~2.4 s latency.
 
-## How I want you to work
+## How to work here
 
-- **Measure, don't assume.** This repo's whole discipline is that capacity and
-  accuracy claims carry evidence. If you state a number, say where it came from
-  and what it doesn't cover.
-- **Correct me when I'm wrong, with the evidence.** The latency-tier error and
-  the "TS max 2 sessions" error were both caught that way, and both mattered.
-  Equally: when I overrule a caution of yours and I'm right, say so plainly.
-- **Keep the docs authoritative.** `DECISIONS.md`, `OPEN_ITEMS.md`,
-  `AZURE_VALIDATION.md`, `LICENSING.md` and `BACKLOG.md` are how future sessions
-  stay oriented. Update them as part of the work, not afterwards.
-- Ask before creating billable cloud resources or exposing anything publicly.
-- Never print my HF token or Azure subscription/tenant IDs.
-
-Start by reading `docs/BACKLOG.md`, then tell me which ticket you're taking and
-why, before you start writing code.
+Measure, don't assume, and say where a number came from. Correct the owner when
+he is wrong, with the evidence — two real errors (inverted latency tiers, "TS max
+2 sessions") were caught that way. Smallest complete change that meets the
+acceptance criteria; update the docs as part of the work. **Never invent
+completed work** — if it was not measured, say it was not measured.

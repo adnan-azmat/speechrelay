@@ -4,9 +4,10 @@ Reviewed 2026-08-19 against the terms as published on that date. This is an
 engineering read of the licences, not legal advice; the conclusions are strong
 enough to build on, and the one genuinely open item is called out in §6.
 
-`OPEN_ITEMS.md` says redistribution is blocked pending review. This document is
-that review. **Serving this pipeline as a commercial API is permitted.** The
-obligations are attribution and notice, not permission.
+This document is the redistribution review `OPEN_ITEMS.md` used to be blocked
+on. **Serving this pipeline as a commercial API is permitted.** The obligations
+are attribution and notice, not permission — and as of SR-007 the notices ship,
+in the repository and inside the image at `/usr/share/doc/dicon-serve/`.
 
 ## 1. `nvidia/nemotron-speech-streaming-en-0.6b` — ASR backbone
 
@@ -60,6 +61,29 @@ must be read before a model trained on it is monetised.
 Evaluating on a restricted corpus is not the same act as training on it. Confirm
 against the DiCoNe training manifests which sets fed the fine-tune, and record
 the answer here. **This is the only licensing item that can still block launch.**
+
+### The NOTSOFAR-1 position is an ASSUMPTION, not a finding
+
+On 2026-08-19 the owner instructed that work proceed on the assumption that
+**NOTSOFAR-1 is not part of the SE-DiCoN-en fine-tuning corpus**. That is the
+current planning position and it is recorded here so nobody re-litigates it.
+
+It is equally important what this is **not**:
+
+* **The DiCoNe training manifests have not been read.** Nobody has opened them.
+* **Nothing has been verified.** No manifest, no training config, no dataset
+  listing and no author statement supports the assumption. It rests on the
+  owner's recollection alone.
+* **It is therefore an owner assumption, not a verified finding**, and it must
+  never be restated — in a policy, a contract, a customer answer, a README or
+  another doc — as though the provenance had been checked.
+
+**Confirm this against the DiCoNe training manifests before any commercial
+launch.** SR-006 stays open until then. This is the one item in the whole
+project that could unwind the product *commercially* rather than technically: if
+NOTSOFAR-1 did feed the fine-tune, Microsoft's dataset terms govern a model we
+intend to monetise, and that is discovered cheapest now and most expensively
+after the first paying customer.
 
 ## 7. What we must actually do
 

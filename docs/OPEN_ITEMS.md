@@ -196,6 +196,30 @@ architecture `amd64`, zero constraint mismatches, zero constrained packages
 missing from the image, and zero host bytecode — the failing gate names are
 serialised alongside, and the job exits non-zero when any of them fails.
 
+**But no gate reads `packages_not_in_constraints`, so an unpinned transitive
+dependency would land silently.** `slurm/build_container.sbatch:313` computes
+`extra` — every package frozen in the image that has no entry in
+`constraints-linux-py310.txt` — and line 361 serialises it as
+`packages_not_in_constraints`. None of the five gates at lines 322-328 consults
+it. Today the set holds exactly the three intended entries (`dicon-serve`,
+`pip`, `wheel`), so the current record is clean and job 2457's five-true verdict
+stands. The gap is prospective: if a future resolve pulls in a new transitive
+dependency that is not in the constraints file, it appears in that dictionary
+and every gate still returns true, so `complete` stays true and the job exits 0.
+The fix is a sixth gate asserting the set equals a small allow-list, but that is
+a change to a build script this pass is not permitted to touch, so it is
+recorded rather than fixed.
+
+**The rootless preflight can die silently on a host without `libcap`.**
+`slurm/build_container.sbatch:92` is
+`tool_caps=$(getcap "$tool_path" 2>/dev/null | head -1 | cut -s -d' ' -f2-)` —
+a bare assignment under `set -e -o pipefail`. If `getcap` is not installed the
+shell returns 127, `pipefail` propagates it, and `set -e` kills the script at
+that line, *before* the `PREFLIGHT_FATAL` logic that exists to explain a
+preflight failure ever runs. The job fails closed, which is the safe direction,
+but it fails with no diagnostic — an operator sees a dead job and no reason.
+Recorded, not fixed.
+
 **The image is not byte-reproducible, and a compute-node build diverges from a
 subuid-capable one in two recorded places.** Reproducing bytes would need
 `SOURCE_DATE_EPOCH`-style build-time normalisation, which is not attempted and
@@ -245,15 +269,28 @@ Closing the gap properly means generating a hashed requirements file and
 building with `--require-hashes`; that changes how every layer resolves and
 needs its own build and gate, so it is recorded here rather than attempted.
 
-**Redistribution needs the notice files, not permission.** The review is
+**Redistribution is cleared, and the notices now ship.** The review is
 done: [`LICENSING.md`](LICENSING.md) records that both NVIDIA checkpoints are
 under the NVIDIA Open Model License (royalty-free commercial use, sale and
-service hosting) and that the TS-ASR-Whisper and NeMo code is Apache-2.0. What
-is still missing is mechanical — this extract asserts no code licence of its
-own, and the NVIDIA and Apache attribution notices are not shipped yet. Publish
-an image or source package only once those exist. One substantive question also
-remains open: which corpora the SE-DiCoN-en fine-tune was trained on, since
-evaluation terms and training terms differ (`LICENSING.md` §6).
+service hosting) and that the TS-ASR-Whisper and NeMo code is Apache-2.0. The
+mechanical half is done too, under SR-007 (commit `721ed10`): root `LICENSE`
+(Apache-2.0) and root `NOTICE` (TS-ASR-Whisper, NeMo, and the NVIDIA Open Model
+License line for both checkpoints and for SE-DiCoN-en as a Derivative Model)
+exist in the repository, and `docker/Dockerfile` copies both into the image.
+**Verified inside the artefact, not merely asserted:** layer 12 of the job-2457
+OCI archive contains `usr/share/doc/dicon-serve/LICENSE` and
+`usr/share/doc/dicon-serve/NOTICE`. This paragraph previously said the notices
+“are not shipped yet” and told the reader to withhold publication until they
+existed; that was stale as of SR-007 and contradicted the job-2457 record above.
+The SR-007 precondition on publishing an image or source package is satisfied.
+
+One substantive licensing question remains open and it is the one that can
+still block a commercial launch (**SR-006**): which corpora the SE-DiCoN-en
+fine-tune was *trained* on, since evaluation terms and training terms differ
+(`LICENSING.md` §6). The owner has instructed that NOTSOFAR-1 be **assumed**
+absent from the fine-tuning corpus. That is an owner assumption, not a verified
+finding — the DiCoNe training manifests have not been read — and it must be
+confirmed against those manifests before launch.
 
 **Promote the verified CPU artifact to deployment storage.** The historical
 `prequant_current` artifact was built with PyTorch `2.6.0+cu124` and remains

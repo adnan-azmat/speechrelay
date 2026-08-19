@@ -25,22 +25,34 @@ licence. **Commercial API serving is permitted.** Residual work is SR-006 and
 SR-007, neither of which blocks building.
 
 ### SR-006 · Confirm the fine-tuning corpus provenance `P0` `TODO`
-The only licensing question that can still block launch. `LICENSING.md` §6:
-the checkpoint's *training* manifests are not recorded here, and corpus terms
-differ — LibriSpeech and AMI are CC-BY-4.0 and safe to monetise, NOTSOFAR-1
-carries Microsoft's own dataset terms. Evaluating on a set is not training on
-it. Read the DiCoNe training manifests, list every corpus that fed the
-fine-tune, and record each one's terms in `LICENSING.md` §6.
-**Done when:** §6 names every training corpus with its licence and a
-commercial-use verdict, and §6 no longer says the item is open.
+The only licensing question that can still block launch, and it stays open.
+`LICENSING.md` §6: the checkpoint's *training* manifests are not recorded here,
+and corpus terms differ — LibriSpeech and AMI are CC-BY-4.0 and safe to
+monetise, NOTSOFAR-1 carries Microsoft's own dataset terms. Evaluating on a set
+is not training on it. Read the DiCoNe training manifests, list every corpus
+that fed the fine-tune, and record each one's terms in `LICENSING.md` §6.
 
-### SR-007 · Ship LICENSE and NOTICE files `P1` `TODO`
-Mechanical follow-through on `LICENSING.md` §7: an Apache-2.0 `LICENSE` for our
-code, a `NOTICE` naming TS-ASR-Whisper and NeMo and marking modified files, and
-the NVIDIA attribution line (`Licensed by NVIDIA Corporation under the NVIDIA
-Open Model License`) shipped both in the repo and inside the service image.
-**Done when:** all three exist, and the built image contains the notices at a
-documented path.
+**Owner decision, 2026-08-19: work on the assumption that NOTSOFAR-1 is NOT in
+the fine-tuning corpus.** This is an **owner assumption, not a verified
+finding** — nobody has read the training manifests. It unblocks planning; it
+does not close the ticket, and it must not be quoted as fact anywhere. This is
+the one open item that could unwind the product commercially rather than
+technically, so confirm it from the manifests before any commercial launch.
+**Done when:** §6 names every training corpus with its licence and a
+commercial-use verdict *from the manifests*, and §6 no longer says the item is
+open.
+
+### SR-007 · Ship LICENSE and NOTICE files `P1` `DONE`
+Done 2026-08-19, commit `721ed10`. Root `LICENSE` is the verbatim Apache-2.0
+text (Copyright 2026 Adnan); root `NOTICE` names TS-ASR-Whisper and NeMo with
+the modified files listed, and carries the NVIDIA line
+(`Licensed by NVIDIA Corporation under the NVIDIA Open Model License`) for both
+checkpoints and for SE-DiCoN-en as a Derivative Model. `docker/Dockerfile`
+copies both into the image at the documented path `/usr/share/doc/dicon-serve/`.
+**Verified in the artefact, not asserted:** layer 12 of the job-2457 OCI archive
+contains `usr/share/doc/dicon-serve/LICENSE` and `.../NOTICE`. `LICENSING.md`
+§7 records all three items done. The licence precondition on publishing an image
+or source package is therefore satisfied.
 
 ### SR-008 · Re-measure capacity with realistic session lengths `P0` `TODO`
 `AZURE_VALIDATION.md` §15: every capacity number in §7 and §13 was measured on
@@ -57,6 +69,20 @@ Re-run the MT and TS density arms on a 16-core host with sessions of **at least
 120 s**, sweeping worker widths down to 2 cores, confirm lag is flat rather than
 merely small, and correct §7, §13, `DEPLOYMENT.md` §4 and the cost tables.
 Until then, quote no capacity number sourced from a 12-second arm.
+
+**Owner decision, 2026-08-19: DEFERRED.** There is no traffic, the product
+stays on the single 4-core dev VM, and no quota raise or autoscaling is being
+pursued, so re-measurement buys nothing today.
+
+> ⚠️ **CONSEQUENCE, AND IT BINDS: quote NO capacity figure and NO price figure
+> to anyone — customer, investor, landing page or README — while this ticket is
+> deferred.** Every existing sessions-per-host and cost-per-session-hour number
+> in this repository descends from 12-second benchmark arms that hide
+> accumulated lag. The only long-session measurement that exists is 2 MT
+> sessions on the 4-core dev VM. Deferring the measurement does not make the old
+> numbers usable; it means there is nothing publishable to say about capacity or
+> price at all. See also SR-033.
+
 **Done when:** long-session density is measured for MT and TS across worker
 widths, the affected tables are corrected in place with the old figures marked
 superseded, and `DEPLOYMENT.md` capacity guidance matches.
@@ -112,6 +138,12 @@ realistic speech density, and a recommendation with evidence is recorded in
 VS Enterprise is dev/test-only under Microsoft's terms and carries a monthly
 credit plus a spending limit. A customer-facing API on it risks the
 subscription being disabled mid-traffic and breaches the terms.
+
+**Owner decision, 2026-08-19: DEFERRED while there is no customer traffic** —
+the subscription supplies roughly $150/month of credit and there is no reason to
+give that up during Phase 1. **This does not stop being a launch blocker.** The
+moment any customer traffic is served, running it on VS Enterprise is a terms
+breach, so this must be closed before the first external user, not after.
 **Done when:** a pay-as-you-go or CSP subscription exists, billing alerts are
 set, and production resources live only there.
 
@@ -121,16 +153,59 @@ over the cap. Request 100+ vCPU on `Standard Falsv6 Family` in the launch
 region. Lead time is days, so file early.
 **Done when:** quota is granted and verified with `az vm list-usage`.
 
-### SR-004 · Build and publish the container image `P0` `TODO`
-The pinned `docker/Dockerfile` has never built successfully anywhere
-(`OPEN_ITEMS.md`). Everything cloud-agnostic depends on a working image.
-**Done when:** CI builds it reproducibly, pushes by digest to a registry, and a
-smoke test starts the service from that digest.
+### SR-004a · Build the container image on Slurm, gated `P0` `DONE`
+Done 2026-08-19, commit `7e3ad8a`. **The claim that the Dockerfile "has never
+built successfully anywhere" was false and is withdrawn** — it survived in this
+file, `CLAUDE.md` and `HANDOFF.md` after the build already existed.
+
+Authoritative build: Slurm job **2457** on `node01`, elapsed 00:04:52. amd64,
+2,357,684,848 B (2.196 GiB), **13 layers**, production build 220 s (development
++37 s from cache), manifest digest `sha256:10b923ba168c6ab2…`, import check
+`1.1.0 2.6.0+cpu x86_64`, fast tier in-image **111 passed / 13 skipped**,
+**188 of 188** constraint pins matched with 0 mismatched and 0 absent, 0
+`__pycache__` under `/opt/dicon_serve`, **all five gates true**. `complete` in
+`result.json` is derived from those gates, not asserted; job 2456 was rejected
+by the build-context hygiene gate the same day, which is the worked proof the
+gate is not decorative. Full record and the superseded 2451/2452/2453 figures:
+`OPEN_ITEMS.md`.
+
+Historical failures were on **compute nodes**, not everywhere. The old
+"the cluster denied rootless Podman six ways" framing was wrong; the original
+cause of jobs `617766`-`617784` is **unverifiable** because the Slurm accounting
+records are purged.
+
+### SR-004 · Publish and smoke-test the container image `P0` `TODO`
+The build half is SR-004a, above, and it is done. Everything below is **not**
+done and must not be reported as done:
+
+- **No service smoke test.** The image entrypoint has never been executed. No
+  `/models` artifact exists on this host to mount, so nothing has started the
+  app, opened a WebSocket or transcribed anything from the image. **SR-005
+  unblocks this** and is the reason SR-005 comes first.
+- **No CI.** Every build so far was a hand-submitted `sbatch`.
+- **No registry push, no digest-pinned deploy.** There is no registry, no remote
+  and no `write:packages` scope on the current `gh` token.
+- **Not byte-reproducible.** No `SOURCE_DATE_EPOCH`-style normalisation; a
+  single-mapping build diverges from a subuid-capable one in two ownership
+  places (`OPEN_ITEMS.md`).
+- **Nothing is hash-pinned.** `--require-hashes` is unused; `==` pins constrain
+  the version, not the file, across two indexes.
+- **Never run as UID 1000**, and built on exactly one host type.
+
+**Done when:** CI builds the image, pushes it by digest to a registry, and a
+smoke test starts the service from that digest and transcribes a real clip.
 
 ### SR-005 · Publish the model artifact to object storage `P0` `TODO`
 Build the int8 artifact **once**, publish with `SHA256SUMS` to a versioned,
 immutable prefix. Per-host rebuilds are not byte-identical
 (`AZURE_VALIDATION.md` §4), so one canonical artifact is mandatory.
+
+**Owner decision, 2026-08-19: the target is Azure Blob Storage in
+`centralindia`** — the same region as the dev VM `sr-mt-01`, so intra-region
+egress to the VM is free. Nothing has been created; the storage account needs
+the owner present. **This is the recommended next ticket:** it is the only thing
+that unblocks the SR-004 service smoke test, and it unblocks provisioning any
+additional host.
 **Done when:** a versioned prefix exists and a fresh host can provision from it
 with hash verification passing.
 
@@ -238,11 +313,19 @@ Per-key concurrent-session caps and monthly audio-second quotas, enforced at
 the gateway. Must degrade to a retryable overload response, matching the
 service's existing admission semantics rather than fighting them.
 
-### SR-033 · Pricing model `P1` `TODO`
-Measured floor: **$0.052/MT-session-hour** and **$0.157/TS-session-hour** at
-pay-go, before gateway, storage, egress, support and margin. Price per
-audio-minute. TS costs ~3x MT — reflect that. Model gross margin at 30/60/90%
-utilisation; idle pre-warmed workers still bill.
+### SR-033 · Pricing model `P1` `BLOCKED`
+> ⚠️ **Blocked on SR-008, which the owner has deferred. Until SR-008 is
+> measured, NO price figure may be quoted to anyone.** The numbers below are
+> recorded only so they are not re-derived; they descend from 12-second
+> benchmark arms that hide accumulated lag and they are **not publishable**.
+
+Superseded floor figures, do not quote: $0.052/MT-session-hour and
+$0.157/TS-session-hour at pay-go, before gateway, storage, egress, support and
+margin. The one long-session measurement that exists gives $0.079 per MT
+session-hour on the 4-core dev VM — one host, one arm, not a pricing basis.
+When SR-008 lands: price per audio-minute, reflect that TS costs ~3x MT, and
+model gross margin at 30/60/90% utilisation, remembering idle pre-warmed workers
+still bill.
 
 ---
 
@@ -304,7 +387,10 @@ crash-loop, artifact hash mismatch and region outage.
 ## EPIC F — Legal and compliance for voice data
 
 ### SR-060 · Privacy policy, ToS, DPA `P0` `TODO`
-Audio is personal data. Publish policies before the first external user.
+Audio is personal data. Publish policies before the first external user. Must
+state the SR-062 position explicitly: **we do not offer data residency**, and
+the first market is self-serve developers anywhere. Do not let a policy template
+imply a residency guarantee we have not built.
 
 ### SR-061 · Data retention and deletion `P0` `TODO`
 Decide and enforce what is stored and for how long. Note the enrollment cache
@@ -314,6 +400,14 @@ covers it. Provide a deletion path.
 ### SR-062 · Regional data residency `P1` `TODO`
 India's DPDP Act and GDPR both bite here. Decide processing regions and say so
 publicly.
+
+**Owner decision, 2026-08-19 — current product position:** the first market is
+**self-serve developers, anywhere**, and **no data-residency guarantee is
+offered**. The public position to state plainly is that we do not offer data
+residency. Processing is in `centralindia` today; that is a fact about where we
+run, not a commitment. This scopes the ticket down to *disclosing* the position
+accurately rather than engineering multi-region processing, and it bears
+directly on SR-060.
 
 ### SR-063 · Consent for recording `P1` `TODO`
 Multi-party audio means multi-party consent in many jurisdictions. Push the
@@ -345,19 +439,31 @@ All arms were 12 s. Meetings are hours. Resource flatness was shown once at
 
 ## EPIC H — Agentic development platform
 
-### SR-080 · Repo conventions for agents `P1` `TODO`
-`CLAUDE.md` with architecture, invariants and the "read DECISIONS.md before
-changing a default" rule. The single highest-leverage file for long-term agent
-work.
+### SR-080 · Repo conventions for agents `P1` `DONE`
+Done 2026-08-19, commit `ca1382f`. `CLAUDE.md` exists at the repository root —
+what the service is, repo layout, the fast-tier command, the nine measured
+invariants, the measurement discipline, which doc is authoritative for what, and
+the security and cost rules. Six subagent definitions live under
+`.claude/agents/`.
 
 ### SR-081 · Fast deterministic test tier `P1` `TODO`
-The 8-second, 111-test tier is already excellent. Keep it that way and require
-it on every agent commit.
+The ~8-second fast tier is already excellent — **124 collected, 111 passed /
+13 skipped**, the same counts the in-image run reported on build job 2457. Run
+it with `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`; the
+base conda python is 3.9 and cannot import the stack. Keep the tier fast and
+deterministic, and require it on every agent commit.
 
 ### SR-082 · Benchmark harness runnable anywhere `P1` `DONE`
 Done: the Slurm-only guard now accepts `DICON_ALLOW_NON_SLURM=1`, and
 `density.sh` orchestrates pinned multi-worker arms without a scheduler.
 
 ### SR-083 · Move this backlog to GitHub Issues `P1` `TODO`
-A private repo plus Issues gives agents an API to read and close tickets. Needs
-a decision on repo visibility given SR-001.
+A private repo plus Issues gives agents an API to read and close tickets.
+
+**Owner decision, 2026-08-19: a PRIVATE GitHub repository.** The visibility
+question is settled. The repository **does not exist yet** and there is **no git
+remote** — all eight of today's commits are local only. `gh` is authenticated as
+`adnan-azmat` with scopes `gist, read:org, repo, workflow`; `repo` is enough to
+create the private repo and push, but **`write:packages` is missing** and is
+required for GHCR, so pushing an image there needs an interactive
+`gh auth refresh -s write:packages` by the owner.

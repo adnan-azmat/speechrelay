@@ -23,7 +23,7 @@ chunks behind a FastAPI/WebSocket service. The fine-tuned checkpoint is
 | `tests/` | the fast tier plus a `slow` tier that restores the real 3 GB checkpoint |
 | `docs/` | the authoritative record — see below |
 | `deploy/` | `azure/` Bicep + cloud-init for the dev VM |
-| `docker/` | `Dockerfile` for the reproducible serving image (**has never built anywhere yet** — SR-004) |
+| `docker/` | `Dockerfile` for the serving image. **It builds** — authoritative Slurm build job `2457`, 2026-08-19: amd64, 2,357,684,848 B / 2.196 GiB, 13 layers, 220 s, 188/188 constraint pins matched, 111 passed / 13 skipped in-image, all five gates true. The image has **never been run as a service** (no CI, no registry push, no smoke test) — that remainder is SR-004 |
 
 ## Tests
 
@@ -137,8 +137,9 @@ not measured.
   `DICON_AUTH_HEADER` is unset.** The service is safe today only because it
   binds `127.0.0.1` and the NSG opens only SSH. Exposing the port without first
   setting a token would publish an open, unauthenticated transcription service.
-  Setting auth and opening the port is ticket SR-021 — not a side effect of
-  other work.
+  Enforcing auth before traffic reaches a worker, and opening the port, is
+  ticket **SR-020** (SR-021 is key issuance on top of it) — never a side effect
+  of other work.
 - **Ask the owner before creating billable cloud resources or exposing anything
   publicly.** The dev VM `sr-mt-01` costs $0.157/hr; `az vm deallocate` stops
   billing, `az vm stop` does **not**.

@@ -4,6 +4,10 @@ Read this before changing a default. Several settings that look free are not,
 and several obvious ideas were measured and rejected. Each entry says what was
 tried, what it measured, and the verdict.
 
+Owner-level product and programme decisions — storage target, market, what has
+been deferred and what may not be quoted — are at the **end of this file**,
+under *Owner decisions*. They are durable and they bind the same way.
+
 ---
 
 ## Adopted
@@ -458,3 +462,68 @@ is the equivalent knob; its value is a co-tenancy tradeoff and was not changed.
   Getting `max()` instead of `sum()` would mean letting the mask lag — condition
   frame *t* on the mask as of *t−k*. That is an architectural change with
   unknown accuracy cost, not a config flag.
+
+---
+
+## Owner decisions — product and programme
+
+Not measurements. These are choices the owner made, recorded so a later session
+does not reopen them or, worse, act against them. All taken 2026-08-19.
+
+### Artifact storage: Azure Blob Storage, `centralindia`
+
+The SR-005 target. Same region as the dev VM `sr-mt-01`, so intra-region egress
+to the VM is free; the artifact is ~1.1 GB per state file and every additional
+host pulls it. **Nothing has been created** — no storage account, no container,
+no versioned prefix. Creating it is billable and needs the owner present.
+
+### SR-008 capacity re-measurement: DEFERRED — and no number may be quoted
+
+There is no traffic, the product stays on the single 4-core dev VM, and neither
+a vCPU quota raise nor autoscaling is being pursued, so long-session
+re-measurement buys nothing right now.
+
+**The consequence binds and is not optional: no capacity figure and no price
+figure may be quoted to anyone while this is deferred.** Every sessions-per-host
+and cost-per-session-hour figure in this repository descends from **12-second
+benchmark arms**, and lag accumulates whenever a worker is below realtime — the
+same host read 3.13 s lag at 12 s of audio and 11.02 s at 30 s under identical
+load. The single long-session data point that exists is 2 MT sessions on the
+4-core dev VM at 2.29 s lag p99. Deferring the measurement does not promote the
+old numbers to usable; it means there is currently nothing publishable to say
+about capacity or price. See `BACKLOG.md` SR-008 and SR-033.
+
+### Subscription: stay on Visual Studio Enterprise for now — DEFERRED
+
+Roughly $150/month of credit, and there is no customer traffic to jeopardise
+during Phase 1. **This does not stop being a launch blocker.** VS Enterprise is
+dev/test-only under Microsoft's terms; serving customer traffic on it breaches
+those terms and risks the subscription being disabled mid-traffic. SR-002 must
+close before the first external user.
+
+### First market: self-serve developers, anywhere — no data residency
+
+The launch audience is self-serve developers with no geographic restriction, and
+**no data-residency guarantee is offered**. The stated public position is that
+we do not offer data residency. Processing runs in `centralindia` today; that is
+a description of where we run, not a commitment to a customer. This scopes
+SR-062 to disclosing the position honestly rather than engineering multi-region
+processing, and SR-060's policies must state it plainly.
+
+### Source control: a private GitHub repository
+
+Visibility is settled: **private**. The repository does not exist yet and there
+is **no git remote** — every commit so far is local only. Do not add a remote,
+create the repository, or push without the owner. `gh` is authenticated as
+`adnan-azmat` with scopes `gist, read:org, repo, workflow`; `write:packages` is
+**missing** and is required for GHCR, which needs an interactive
+`gh auth refresh -s write:packages` from the owner. Relevant to SR-083.
+
+### NOTSOFAR-1: assumed absent from the fine-tuning corpus — an ASSUMPTION
+
+Work proceeds on the assumption that NOTSOFAR-1 did not feed the SE-DiCoN-en
+fine-tune. **This is an owner assumption and explicitly not a verified finding.**
+The DiCoNe training manifests have not been read; nothing corroborates it.
+Never restate it as fact. SR-006 stays open and must be confirmed against the
+manifests before any commercial launch — it is the one item that could unwind
+the product commercially rather than technically. Full text: `LICENSING.md` §6.

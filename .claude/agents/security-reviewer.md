@@ -20,7 +20,7 @@ calls it — `/v1/metadata`, `/metrics`, session creation, the WebSocket — is
 fully open. The service is safe today only because it binds `127.0.0.1` and the
 Azure NSG opens only SSH. Any change that binds a non-loopback address, opens a
 port, adds an ingress rule, or fronts the service with a proxy **must** set an
-auth token in the same change, or it is blocking. That work is ticket SR-021 and
+auth token in the same change, or it is blocking. That work is ticket SR-020 and
 is never a side effect of something else.
 
 Also check: `/v1/admin/drain` allows unauthenticated drain from loopback — verify

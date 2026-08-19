@@ -109,7 +109,13 @@ without an artifact to mount), it unblocks provisioning **any** additional host,
 and per-host rebuilds are not byte-identical so one canonical artifact is
 mandatory rather than convenient. The verified candidate is the hash-complete
 `2.6.0+cpu` artifact from job `617810` (state file 1,116,878,104 B, SHA-256
-`60b2ea76…`). **Needs the owner present** — the storage account is billable.
+`60b2ea76…`).
+
+> **APPROVED by the owner, 2026-08-19.** Creating the Azure Storage account in
+> `centralindia` and the versioned blob prefix is authorised — you do not need
+> to ask again. Cost is a few cents/month for ~3.5 GB at cool-tier rates plus
+> egress; intra-region pulls to `sr-mt-01` are free. Keep it to storage only:
+> this approval does **not** extend to VMs, quota raises, or anything public.
 
 ## Hard constraints — violating these is a regression, not a tradeoff
 

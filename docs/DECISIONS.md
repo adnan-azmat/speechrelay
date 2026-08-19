@@ -513,8 +513,14 @@ processing, and SR-060's policies must state it plainly.
 ### Source control: a private GitHub repository
 
 Visibility is settled: **private**. The repository does not exist yet and there
-is **no git remote** — every commit so far is local only. Do not add a remote,
-create the repository, or push without the owner. `gh` is authenticated as
+is **no git remote** — every commit so far is local only.
+
+**APPROVED by the owner, 2026-08-19:** creating the private GitHub repository
+under `adnan-azmat`, adding it as the remote, and pushing
+`perf/engine-efficiency` are authorised. Two conditions hold regardless:
+the repository must be **private** (it carries deployment detail and the
+gated-checkpoint workflow), and **no secret may enter history** — the HF
+token and any Azure subscription/tenant ID stay out of every commit. `gh` is authenticated as
 `adnan-azmat` with scopes `gist, read:org, repo, workflow, write:packages` —
 `write:packages` was granted by the owner on 2026-08-19 and verified with
 `gh auth status`, so GHCR is credential-ready. Relevant to SR-083.

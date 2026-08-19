@@ -7,18 +7,22 @@ no real-artifact integration test; that remains a deployment verification gap.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from pathlib import Path
 
 import pytest
 import torch
 import torch.nn as nn
+from omegaconf import OmegaConf
 
 from dicon_serve.prequant import (
     _artifact_file,
     _load_packed_linears,
     _replace_meta_linears,
+    _sanitize_export_config,
     _sha256,
+    _source_provenance,
     build_prequant_artifact,
     load_prequant_artifact,
 )
@@ -142,3 +146,39 @@ def test_production_loader_rejects_a_partial_hash_manifest(tmp_path: Path):
     }))
     with pytest.raises(RuntimeError, match="complete file set"):
         load_prequant_artifact(str(tmp_path), require_hashes=True)
+
+
+def test_export_config_drops_training_only_wiring():
+    """The shipped config must carry no dataset or training-augmentation
+    wiring: `restore_from` suppresses dataset setup, but the artifact loader
+    constructs the model directly and would act on whatever is left here."""
+    cfg = OmegaConf.create({
+        "train_ds": {"manifest_filepath": "/data/train.json"},
+        "validation_ds": {"manifest_filepath": "/data/val.json"},
+        "test_ds": {"manifest_filepath": "/data/test.json"},
+        "dicon_data": {"text_norm": "whisper_nsf", "aug": {"prob": 0.75}},
+        "encoder": {"feat_in": 80},
+    })
+
+    _sanitize_export_config(cfg)
+
+    assert cfg.train_ds is None
+    assert cfg.validation_ds is None
+    assert cfg.test_ds is None
+    # Dropped outright, not nulled — serving never reads it.
+    assert "dicon_data" not in cfg
+    # Model wiring is untouched.
+    assert cfg.encoder.feat_in == 80
+
+
+def test_manifest_provenance_carries_no_build_host_paths(tmp_path: Path):
+    """`source_nemo` used to be an absolute path, baking the build host's
+    filesystem layout and username into every published artifact."""
+    source = tmp_path / "se_dicon.nemo"
+    source.write_bytes(b"checkpoint bytes")
+
+    provenance = _source_provenance(str(source))
+
+    assert provenance["source_nemo"] == "se_dicon.nemo"
+    assert str(tmp_path) not in json.dumps(provenance)
+    assert provenance["source_nemo_sha256"] == hashlib.sha256(b"checkpoint bytes").hexdigest()

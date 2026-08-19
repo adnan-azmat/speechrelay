@@ -205,6 +205,35 @@ def _extract_tokenizer_assets(nemo_path: str, cfg, artifact_dir: Path) -> None:
             cfg.tokenizer[key] = str(Path("tokenizer") / destination.name)
 
 
+def _source_provenance(nemo_path: str) -> dict:
+    """Identify the source checkpoint without leaking the build host.
+
+    The absolute path this used to record baked the builder's filesystem layout
+    and username into every published artifact. The basename plus a content
+    hash identifies the checkpoint strictly better, and hashing it is a few
+    seconds against a build that already restores and reserialises the model.
+    """
+    return {
+        "source_nemo": os.path.basename(nemo_path),
+        "source_nemo_sha256": _sha256(Path(nemo_path)),
+    }
+
+
+def _sanitize_export_config(cfg) -> None:
+    """Strip training-only wiring from the config the artifact ships.
+
+    `restore_from` suppresses dataset setup while reconstructing a model;
+    direct construction (which loading an artifact does) would not. `dicon_data`
+    is training augmentation/normalisation config that serving never reads, so
+    it is dropped outright rather than nulled.
+    """
+    with open_dict(cfg):
+        cfg.train_ds = None
+        cfg.validation_ds = None
+        cfg.test_ds = None
+        cfg.pop("dicon_data", None)
+
+
 def build_prequant_artifact(nemo_path: str, artifact_dir: str) -> dict:
     """Restore, quantize, fuse and persist a CPU-loadable artifact, once."""
     out = Path(artifact_dir).resolve()
@@ -229,12 +258,7 @@ def build_prequant_artifact(nemo_path: str, artifact_dir: str) -> dict:
     # Start from the exact merged config held by the restored model.
     cfg = OmegaConf.create(OmegaConf.to_container(model.cfg, resolve=False))
     _extract_tokenizer_assets(nemo_path, cfg, out)
-    # `restore_from` suppresses dataset setup while reconstructing a model;
-    # direct construction (which loading an artifact does) would not.
-    with open_dict(cfg):
-        cfg.train_ds = None
-        cfg.validation_ds = None
-        cfg.test_ds = None
+    _sanitize_export_config(cfg)
     OmegaConf.save(cfg, out / CONFIG_NAME)
 
     state_path = out / STATE_NAME
@@ -247,7 +271,7 @@ def build_prequant_artifact(nemo_path: str, artifact_dir: str) -> dict:
         "format_version": FORMAT_VERSION,
         "torch_version": torch.__version__,
         "quantized_engine": torch.backends.quantized.engine,
-        "source_nemo": os.path.abspath(nemo_path),
+        **_source_provenance(nemo_path),
         "precision": "int8 dynamic, per-channel",
         "exclude": list(DEFAULT_QUANT_EXCLUDE),
         "fddt_fused_on_load": True,

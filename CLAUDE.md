@@ -1,0 +1,156 @@
+# CLAUDE.md — working agreement for agents in this repo
+
+## What this is
+
+SpeechRelay (`dicon_serve`) is a **CPU-only streaming speech-AI service** being
+turned into a commercial API at `speechrelay.online`. It does two things
+off-the-shelf ASR APIs mostly don't: **multi-talker (MT)** transcription —
+separating simultaneous speakers out of one mixed stream — and **target-speaker
+(TS)** transcription — transcribing only an enrolled voice and ignoring everyone
+else. The pipeline is a streaming Sortformer diarizer (fp32, 4 speaker slots) →
+STNO masks → DiCoN encoder + RNNT ASR (dynamic per-channel int8), fed in 320 ms
+chunks behind a FastAPI/WebSocket service. The fine-tuned checkpoint is
+`Adnan256/SE-DiCoN-en` on Hugging Face (gated).
+
+## Repo layout
+
+| path | what lives there |
+|---|---|
+| `dicon_serve/` | the package. `model/` (DiCoN encoder, FDDT, enrollment, loading), `streaming/` (diarizer, batched ASR, alignment, events, timeline), `service/` (FastAPI app, scheduler, session, engine, metrics, protocol), `pipeline.py` whole-file wrapper, `prequant.py` int8 artifact, `cli.py` |
+| `dicon_serve/service/` | the network service: `app.py` routes/auth, `scheduler.py` owner loop and admission, `real_engine.py` model ownership, `session.py`, `protocol.py` versioned event schema |
+| `scripts/` | benchmarks, evaluations, artifact builder, `env.sh` (threads/OMP/HF env), client |
+| `slurm/` | `sbatch` wrappers that run the heavy scripts on the HPC cluster; never run these on a login node |
+| `tests/` | the fast tier plus a `slow` tier that restores the real 3 GB checkpoint |
+| `docs/` | the authoritative record — see below |
+| `deploy/` | `azure/` Bicep + cloud-init for the dev VM |
+| `docker/` | `Dockerfile` for the reproducible serving image (**has never built anywhere yet** — SR-004) |
+
+## Tests
+
+The fast tier is pure unit/integration, no model, no audio — **124 tests**,
+~8 s on an unloaded host (slower on a busy cluster login node, where the import
+alone dominates):
+
+```bash
+/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q
+```
+
+(Use that interpreter, or any env installed per `README.md#install`; the base
+conda python is 3.9 and cannot import the stack.)
+
+**SR-081: the fast tier must pass on every commit.** No exceptions, no "it was
+already failing". Keep it fast and deterministic — do not add model loads,
+network calls, or sleeps to it.
+
+The slow tier proves the serving path actually works and needs the checkpoint:
+
+```bash
+DICON_RUN_SLOW=1 DICON_NEMO_PATH=... pytest tests -q     # or: sbatch slurm/real_tests.sbatch
+```
+
+## Hard invariants — do not violate these
+
+Every one of these was measured. Breaking one is a regression, not a tradeoff.
+
+1. **Sortformer has exactly 4 speaker slots. Full stop.** There is no larger
+   checkpoint. Do not write code, config, or docs that imply 5+.
+2. **`max_asr_batch_rows = 2`.** Dynamic int8 picks activation scales over the
+   *batched* tensor, so a row's output depends on its co-tenants. Paired
+   2,620-cut gates passed only at ceiling 2; 4/8/16 all failed the +0.10 pp
+   non-inferiority rule. Do not widen it from a throughput benchmark.
+3. **Keep int8 (per-channel, ASR only).** fp16 is 3–4.5x *slower* on CPU (kernel
+   dispatch, not memory) and bf16 is 4x slower pre-Sapphire-Rapids. The RNNT
+   decoder/joint stay fp32. **Never quantize the diarizer** — no speedup at all,
+   +0.58 pp cpWER.
+4. **Isolated microbenchmarks lie.** An `nn.Linear` probe said int8 bought
+   nothing on AMD; end-to-end it is 1.68x faster than fp32. Judge with
+   end-to-end, long-session measurements.
+5. **`att_context` default `[70, 13]` is optimal.** Lower lookahead is worse on
+   *both* axes: `[70,6]` costs +0.58 pp cpWER, `[70,1]` costs +1.76 pp **and**
+   raises RTF 4.7x. There is no "faster tier" to ship.
+6. **TS enrollment must be the full 12 s.** Shorter silently misses the
+   192-frame Sortformer prefill gate and costs 3x on setup (0.251 s → 0.750 s).
+7. **The int8 artifact is build-architecture-specific.** Three AMD builds agree
+   byte-for-byte; the Intel build differs. Build once, publish once with
+   `SHA256SUMS`. Rebuild-verification only works on matching silicon.
+8. **arm64 is ruled out.** The artifact is FBGEMM-packed x86.
+9. Other pinned defaults with evidence behind them: diarizer cadence `12:4`,
+   `fifo_len=188` (40 costs +11.1 pp DER in speaker confusion), right context 4
+   (rc 1 costs +10.1 pp DER), `min_active_s=1.0`, FDDT fusion on.
+
+### The rule
+
+**Read `docs/DECISIONS.md` before changing any configuration default.** It
+records what was tried, what it measured, and the verdict — including a long
+list of obvious ideas that were measured and rejected (ONNX Runtime, torchao
+per-token quant, `torch.compile`, GGUF/ggml, flicker smoothing, low-rank FDDT,
+STNO substitution). If you are about to change a knob, the measurement is
+probably already there. If you change one anyway, say what evidence overrides
+the recorded evidence.
+
+## Measurement discipline
+
+Capacity and accuracy claims in this project carry evidence, or they are not
+made.
+
+- **Sessions must be ≥ 120 s** to support any capacity claim. Lag accumulates
+  whenever a worker is below realtime, so short clips hide the deficit — the
+  same host read 3.13 s lag at 12 s of audio and 11.02 s at 30 s under identical
+  load.
+- **Lag must be FLAT, not merely small.** A rising lag curve means the worker is
+  below realtime and the number only gets worse from there.
+- **Never extrapolate capacity, and always measure the worker layout too.**
+  Scaling a 16-core profile down predicted 3 MT sessions on 4 cores; one 4-core
+  worker actually does 1, and two 2-core workers do 2.
+- **Never quote a number from a 12-second benchmark arm.** The §7/§13 figures in
+  `docs/AZURE_VALIDATION.md` (12 MT / 4 TS per 16-core host) are exactly this and
+  are not trustworthy — that is what SR-008 exists to fix.
+- Say where a number came from and what it does *not* cover. Proxy metrics
+  (frame agreement, diarization F1, token-ID equality on a 10 s wav) have each
+  hidden a real long-session failure in this project at least once.
+
+## Docs are authoritative — update them as part of the work, not after
+
+| doc | role |
+|---|---|
+| `docs/BACKLOG.md` | **the ticket system and single source of truth for what to work on.** Read it first. Work top-down within priority, one ticket at a time. Say which ticket you are taking before writing code. |
+| `docs/DECISIONS.md` | what was tried and rejected, with evidence. Read before changing a default; add an entry when you settle one. |
+| `docs/HANDOFF.md` | compact CURRENT-state snapshot for a new session. Keep it current, not chronological. |
+| `docs/OPEN_ITEMS.md` | known limits and honest edges |
+| `docs/AZURE_VALIDATION.md` | the complete cloud/AMD benchmark record, including the mistakes. Read before choosing an Azure SKU. |
+| `docs/LICENSING.md` | what the model and code licences permit (commercial serving: permitted; attribution owed) |
+| `docs/DEPLOYMENT.md` | production config, capacity, VM sizing, operational rules |
+
+Supporting reference: `docs/CONFIGURATION.md` (every knob), `docs/API.md`
+(protocol), `docs/DESIGN.md` (code arrangement), `docs/PERFORMANCE.md`,
+`docs/ACCURACY.md`, `docs/TROUBLESHOOTING.md`, `docs/HISTORY.md`.
+
+Never invent completed work in a doc. If something was not measured, say it was
+not measured.
+
+## Security and cost rules
+
+- **Never print the HF token** (`~/.cache/huggingface/token`) or any Azure
+  subscription/tenant ID — not in logs, output, commits, or docs. Use the token;
+  never echo it.
+- **`_authorize()` in `dicon_serve/service/app.py` is a complete no-op when
+  `DICON_AUTH_HEADER` is unset.** The service is safe today only because it
+  binds `127.0.0.1` and the NSG opens only SSH. Exposing the port without first
+  setting a token would publish an open, unauthenticated transcription service.
+  Setting auth and opening the port is ticket SR-021 — not a side effect of
+  other work.
+- **Ask the owner before creating billable cloud resources or exposing anything
+  publicly.** The dev VM `sr-mt-01` costs $0.157/hr; `az vm deallocate` stops
+  billing, `az vm stop` does **not**.
+- Do not run checkpoint tests or benchmarks on a shared login node — submit them
+  through `slurm/`.
+
+## How to work here
+
+- **Measure, don't assume.** If you state a number, say where it came from.
+- **Correct the owner when he is wrong, with the evidence.** Two significant
+  errors (inverted latency tiers, "TS max 2 sessions") were caught exactly that
+  way. Equally, when he overrules a caution of yours and is right, say so.
+- Smallest complete change that satisfies the stated acceptance criteria. No
+  drive-by refactors.
+- Commit only when asked. The working tree is the deliverable.

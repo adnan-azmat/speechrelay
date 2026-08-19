@@ -106,6 +106,31 @@ podman run --rm --userns=keep-id \
     --entrypoint python dicon-serve-dev:1.1.0 -m pytest tests/ -q
 ```
 
+## Licence notices in the image
+
+`LICENSE` (Apache-2.0, our code) and `NOTICE` (upstream attribution) are copied
+into the image at **`/usr/share/doc/dicon-serve/`**:
+
+```bash
+podman run --rm --user 0 --entrypoint ls dicon-serve:1.1.0 -l /usr/share/doc/dicon-serve
+podman run --rm --user 0 --entrypoint cat dicon-serve:1.1.0 /usr/share/doc/dicon-serve/NOTICE
+```
+
+Both the `production` and `development` targets contain them. `NOTICE` names
+TS-ASR-Whisper (DiCoW / SE-DiCoW) and NeMo as the Apache-2.0 upstreams and lists
+the files in this repository that are modified derivatives of each, and it
+carries `Licensed by NVIDIA Corporation under the NVIDIA Open Model License` for
+`nemotron-speech-streaming-en-0.6b`, `diar_streaming_sortformer_4spk-v2.1` and
+the `SE-DiCoN-en` derivative. Do not publish an image or a source package
+without them — see [`../docs/LICENSING.md`](../docs/LICENSING.md) §7.
+
+The `COPY` sits after every pip layer on purpose, so rewording a notice
+rebuilds only that tiny layer and the `RUN useradd` layer that follows it, never
+the multi-GB pip layers. It is **not** the last instruction in the Dockerfile —
+`RUN useradd`, `USER 1000`, `STOPSIGNAL` and `ENTRYPOINT` all come after it, and
+the `development` stage adds three more. Note that `.dockerignore` excludes
+`docs/`; the two notice files live at the repository root and are unaffected.
+
 ## Notes and gotchas
 
 **Base image is bullseye, not bookworm — deliberately.** Bookworm's glibc 2.36

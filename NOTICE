@@ -1,0 +1,81 @@
+SpeechRelay (dicon_serve)
+Copyright 2026 Adnan
+
+This product includes software developed by third parties, as set out below.
+The licensing determination behind this file is recorded in docs/LICENSING.md.
+
+
+===============================================================================
+1. TS-ASR-Whisper (DiCoW / SE-DiCoW)
+===============================================================================
+
+  BUT Speech@FIT, Brno University of Technology
+  https://github.com/BUTSpeechFIT/TS-ASR-Whisper
+  Licensed under the Apache License, Version 2.0.
+
+The following files in this repository are derived from that project and HAVE
+BEEN MODIFIED:
+
+  dicon_serve/model/fddt.py
+      Derived from `src/models/dicow/FDDT.py`. Modified: only the diagonal
+      (per-channel vector) branch form is implemented; the full-matrix,
+      bias-only and low-rank FDDT variants carried upstream are not reproduced
+      and are rejected at load time by `require_supported`; training-side code
+      is absent.
+
+  dicon_serve/model/enrollment.py
+      Derived from SE-DiCoW's `CrossAttentionEnrollBlock` in
+      `src/models/dicow/layers.py`. Modified: the enrollment memory's attention
+      keys and values are projected once by `project_memory` and carried as
+      per-session state, rather than re-projected on every step, so the block
+      can be driven from a streaming loop.
+
+  dicon_serve/model/fddt_fused.py
+      Contains no upstream source text. It re-derives the FDDT computation
+      above as a single per-frame affine, and is therefore listed here as a
+      derivative of the same work.
+
+
+===============================================================================
+2. NVIDIA NeMo
+===============================================================================
+
+  NVIDIA Corporation
+  https://github.com/NVIDIA/NeMo
+  Pinned at commit 8cad3a635a36782cb91571edcb4d1c4ec07b836e (NeMo 2.8.0rc0).
+  Licensed under the Apache License, Version 2.0.
+
+NeMo is installed as an unmodified dependency. In addition, the following file
+in this repository is derived from NeMo source and HAS BEEN MODIFIED:
+
+  dicon_serve/model/encoder.py
+      `ExplicitConditionedConformerEncoder.forward_internal_explicit` carries
+      over `ConformerEncoder.forward_internal` from NeMo 2.8.0rc0
+      (`nemo/collections/asr/modules/conformer_encoder.py`). Modified: one
+      conditioning call is added inside the layer loop, and the interCTC tensor
+      capture block is removed. `tests/test_nemo_api_pin.py` pins the upstream
+      source this copy tracks.
+
+
+===============================================================================
+3. Model checkpoints
+===============================================================================
+
+The model weights are not contained in this image or source distribution; they
+are mounted at runtime. Their attribution is carried here because this software
+is built to run them.
+
+  nvidia/nemotron-speech-streaming-en-0.6b   (ASR backbone)
+      Licensed by NVIDIA Corporation under the NVIDIA Open Model License
+
+  nvidia/diar_streaming_sortformer_4spk-v2.1   (streaming diarizer)
+      Licensed by NVIDIA Corporation under the NVIDIA Open Model License
+
+Adnan256/SE-DiCoN-en, the fine-tuned checkpoint this software serves, is a
+Derivative Model of nvidia/nemotron-speech-streaming-en-0.6b and carries the
+same attribution:
+
+      Licensed by NVIDIA Corporation under the NVIDIA Open Model License
+
+NVIDIA Open Model License Agreement:
+https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/

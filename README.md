@@ -287,7 +287,11 @@ repository. This repository is the serving extract of branch `cpu_se_dicon_en`,
 verified to produce identical transcripts and identical word timings to that
 branch on real audio at both fp32 and int8.
 
-**Licensing:** no licence is asserted for this code yet — it inherits whatever
-the DiCoNe project settles on. The two model checkpoints carry their own
-licences (NVIDIA's on Hugging Face); read them before redistributing weights.
-FDDT and the enrollment block derive from TS-ASR-Whisper (DiCoW / SE-DiCoW).
+**Licensing:** see [`docs/LICENSING.md`](docs/LICENSING.md) for the full
+determination. Both NVIDIA checkpoints are under the NVIDIA Open Model License,
+which permits royalty-free commercial use and service hosting; FDDT and the
+enrollment block derive from TS-ASR-Whisper (DiCoW / SE-DiCoW) and NeMo, both
+Apache-2.0. This code is Apache-2.0 — see [`LICENSE`](LICENSE), with upstream
+attribution and the list of modified files in [`NOTICE`](NOTICE); the service
+image carries both at `/usr/share/doc/dicon-serve/`. One item is still open:
+which corpora the fine-tune was trained on.

@@ -88,6 +88,15 @@ EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=3s --start-period=120s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)"]
 
+# Licence notices. Apache-2.0 §4(a), §4(b) and §4(d), and the NVIDIA Open Model
+# License attribution, all have to travel with the image, not just with the
+# repo. Placed after every pip layer so rewording a notice rebuilds only this
+# tiny layer and the `useradd` layer below it, never the multi-GB pip layers.
+# It is not the last instruction in the file: `RUN useradd` follows.
+# Documented path: /usr/share/doc/dicon-serve/ (see docker/README.md and
+# docs/LICENSING.md §7). Not under docs/, which .dockerignore excludes.
+COPY LICENSE NOTICE /usr/share/doc/dicon-serve/
+
 # Rootless-friendly: an unprivileged UID, and nothing in the image needs to be
 # written at runtime. With `--userns=keep-id` podman maps your host UID straight
 # through, which is what makes bind-mounted audio readable without chowning it.

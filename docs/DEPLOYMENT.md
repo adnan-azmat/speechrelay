@@ -282,6 +282,14 @@ batched tensor. That is an explicit paired-accuracy gate, not hidden as
 
 ## 8. Azure recommendation
 
+> **Measured on Azure since this was written.** A live campaign on
+> `Standard_F16as_v6` found that the AMD `Fasv6`/`Fasv7` families run with SMT
+> disabled, so **16 vCPU is 16 physical cores** — one full worker for half the
+> vCPU quota of the `Standard_F32s_v2` default below. It also found int8 worth
+> 1.68x on that part, and no MT/TS interference. Read
+> [`AZURE_VALIDATION.md`](AZURE_VALIDATION.md) before choosing a SKU or
+> deploying `main.bicep`; its defaults exceed a 20 vCPU regional quota.
+
 For a small or medium fleet, use one container per Azure VM Scale Set instance,
 pin its worker to 16 measured physical cores, and place Application Gateway in
 front for TLS, WebSocket routing and gateway health probes. Keep

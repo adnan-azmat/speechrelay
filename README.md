@@ -261,12 +261,15 @@ scripts write logs and machine-readable JSON to persistent result directories.
 | [`docs/API.md`](docs/API.md) | versioned HTTP/WebSocket protocol and event ordering |
 | [`docs/RESEARCH.md`](docs/RESEARCH.md) | current serving-stack and open-source component review |
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | the production config, capacity, VM sizing, operational rules |
+| [`docs/AZURE_VALIDATION.md`](docs/AZURE_VALIDATION.md) | the 2026-08-18 cloud/AMD campaign — **read before choosing an Azure SKU** |
 | [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | overload, WebSocket, readiness, performance, and privacy diagnostics |
 | [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) | the full measurement record — RTF, memory, latency, scaling |
 | [`docs/ACCURACY.md`](docs/ACCURACY.md) | cpWER and DER numbers, the evaluation protocol, and its caveats |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | how the code is arranged and why |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | **what was tried and rejected, with the evidence** — read before changing a default |
 | [`docs/OPEN_ITEMS.md`](docs/OPEN_ITEMS.md) | known limits and what to do next |
+| [`docs/LICENSING.md`](docs/LICENSING.md) | what the model and code licences permit |
+| [`docs/HANDOFF.md`](docs/HANDOFF.md) | paste-ready context prompt for a new working session |
 | [`docs/HISTORY.md`](docs/HISTORY.md) | how these numbers were arrived at, including the mistakes |
 
 If you are about to change a configuration default, `DECISIONS.md` probably

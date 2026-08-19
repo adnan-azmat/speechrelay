@@ -27,8 +27,9 @@ write_files:
       }
       provisioned=0
       for attempt in $(seq 1 60); do
-        if login_registry && azcopy login --identity \
-            && azcopy copy '__MODEL_URL__/*' /srv/dicon/models --recursive=true; then
+        if login_registry \
+            && AZCOPY_AUTO_LOGIN_TYPE=MSI azcopy copy '__MODEL_URL__/*' \
+               /srv/dicon/models --recursive=true; then
           provisioned=1
           break
         fi

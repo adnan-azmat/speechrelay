@@ -21,7 +21,7 @@ OTHER_ARGS=()
 if [[ "$MAX_OTHER" != "none" ]]; then
   OTHER_ARGS=(--max-other "$MAX_OTHER")
 fi
-cd /home3/adnan/repos/dicon_serve
+cd /home3/adnan/repos/SpeechRelay/dicon_serve
 /home3/adnan/conda-envs/dicon-cpu/bin/python scripts/generate_speaker_matching_manifest.py \
   --source-manifest /home3/adnan/DICOW/evaluation_ts_asr_methods/datasets/l2m/wav16k/max/test/manifest.jsonl \
   --eval-root /home3/adnan/DICOW/evaluation_ts_asr_methods \

@@ -18,7 +18,7 @@ exec >"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.out" 2>"$OUTPUT_ROOT/slurm-${SLURM_JOB
 export OMP_NUM_THREADS=${DICON_BENCH_THREADS:-16} MKL_NUM_THREADS=${DICON_BENCH_THREADS:-16}
 export OMP_PROC_BIND=close OMP_PLACES=cores
 export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
-cd /home3/adnan/repos/dicon_serve
+cd /home3/adnan/repos/SpeechRelay/dicon_serve
 "$PYTHON" scripts/benchmark_service.py \
   --artifact "$ARTIFACT" \
   --sortformer /home3/adnan/.cache/huggingface/hub/models--nvidia--diar_streaming_sortformer_4spk-v2.1/snapshots/fafaab5faa1617a0ca52d38dd3dc4bd636800d3d/diar_streaming_sortformer_4spk-v2.1.nemo \

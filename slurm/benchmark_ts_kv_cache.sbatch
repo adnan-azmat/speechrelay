@@ -20,7 +20,7 @@
 #SBATCH --output=/home3/adnan/data/TS_ASR/dicon_serve_prod_20260806/slurm-%j.kv.bootstrap.out
 
 set -euo pipefail
-REPO=/home3/adnan/repos/dicon_serve
+REPO=/home3/adnan/repos/SpeechRelay/dicon_serve
 OUTPUT_ROOT=${DICON_BENCH_ROOT:-/home3/adnan/data/TS_ASR/dicon_serve_prod_20260806/ts_kv_cache/run-${SLURM_JOB_ID}}
 PYTHON=${DICON_BENCH_PYTHON:-/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/cpu_artifact/run-617810/venv/bin/python}
 ARTIFACT=${DICON_BENCH_ARTIFACT:-/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/cpu_artifact/run-617810/prequant_cpu}

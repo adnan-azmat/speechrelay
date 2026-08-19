@@ -23,7 +23,7 @@ THREAD_COUNTS=${DICON_BENCH_THREAD_COUNTS:-"16 8"}
 mkdir -p "$OUTPUT_ROOT"
 exec >"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.out" 2>"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.err"
 export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false OMP_PROC_BIND=close OMP_PLACES=cores
-cd /home3/adnan/repos/dicon_serve
+cd /home3/adnan/repos/SpeechRelay/dicon_serve
 
 run_arm() {
   local mode=$1 threads=$2 port=$3

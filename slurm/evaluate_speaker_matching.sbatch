@@ -21,7 +21,7 @@ PYTHON=${DICON_MATCH_PYTHON:-/home3/adnan/conda-envs/dicon-cpu/bin/python}
 BACKEND=${DICON_MATCH_BACKEND:-titanet}
 CHECKPOINT=${DICON_MATCH_CHECKPOINT:-/home3/adnan/.cache/torch/NeMo/NeMo_2.8.0rc0/titanet-l/11ba0924fdf87c049e339adbf6899d48/titanet-l.nemo}
 REDIMNET_SOURCE=${DICON_REDIMNET_SOURCE:-}
-cd /home3/adnan/repos/dicon_serve
+cd /home3/adnan/repos/SpeechRelay/dicon_serve
 ARGS=(
   --manifest "$OUTPUT_ROOT/manifest.jsonl" --output "$OUTPUT_ROOT/results.json"
   --checkpoint "$CHECKPOINT" --backend "$BACKEND"

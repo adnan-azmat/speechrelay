@@ -16,7 +16,7 @@ mkdir -p "$OUTPUT_ROOT"
 exec >"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.out" 2>"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.err"
 export OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 OMP_PROC_BIND=close OMP_PLACES=cores
 export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
-cd /home3/adnan/repos/dicon_serve
+cd /home3/adnan/repos/SpeechRelay/dicon_serve
 /home3/adnan/conda-envs/dicon-cpu/bin/python scripts/evaluate_enrollment_prefill.py \
   --source-manifest /home3/adnan/DICOW/evaluation_ts_asr_methods/datasets/l2m/wav16k/max/test/manifest.jsonl \
   --eval-root /home3/adnan/DICOW/evaluation_ts_asr_methods \

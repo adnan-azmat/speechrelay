@@ -15,7 +15,7 @@ mkdir -p "$OUTPUT_ROOT"
 exec >"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.out" 2>"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.err"
 export OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 OMP_PROC_BIND=close OMP_PLACES=cores
 export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
-cd /home3/adnan/repos/dicon_serve
+cd /home3/adnan/repos/SpeechRelay/dicon_serve
 # This site's task plugin binds `--cpu-bind=cores` to one core even when the
 # step owns 16. `none` leaves libgomp free to pin its workers across exactly the
 # step cgroup; the result JSON unions native-thread affinities and verifies 16.

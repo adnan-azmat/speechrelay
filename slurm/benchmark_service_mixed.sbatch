@@ -31,7 +31,7 @@ exec >"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.out" 2>"$OUTPUT_ROOT/slurm-${SLURM_JOB
 export OMP_NUM_THREADS=${DICON_BENCH_THREADS:-16} MKL_NUM_THREADS=${DICON_BENCH_THREADS:-16}
 export OMP_PROC_BIND=close OMP_PLACES=cores
 export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
-cd /home3/adnan/repos/dicon_serve
+cd /home3/adnan/repos/SpeechRelay/dicon_serve
 echo "host=$(hostname) commit=$(git rev-parse --short HEAD) mixed=${MIXED}"
 
 # `--loads` provides same-node MT reference arms; the mixed arms are the point.

@@ -22,7 +22,7 @@ ENROLLMENT=${DICON_BENCH_ENROLLMENT:-/home3/adnan/data/TS_ASR/librimix_dicow/dat
 mkdir -p "$OUTPUT_ROOT"
 exec >"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.out" 2>"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.err"
 export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
-cd /home3/adnan/repos/dicon_serve
+cd /home3/adnan/repos/SpeechRelay/dicon_serve
 
 mapfile -t ALLOCATED_CPUS < <("$PYTHON" - <<'PY'
 import os

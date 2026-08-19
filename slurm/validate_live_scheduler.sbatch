@@ -21,7 +21,7 @@ export KMP_BLOCKTIME=1
 export HF_HUB_OFFLINE=1
 export TOKENIZERS_PARALLELISM=false
 
-cd /home3/adnan/repos/dicon_serve
+cd /home3/adnan/repos/SpeechRelay/dicon_serve
 /home3/adnan/conda-envs/dicon-cpu/bin/python scripts/validate_live_scheduler.py \
   --artifact /home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/cpu_artifact/run-617810/prequant_cpu \
   --wav /home3/adnan/repos/TS-ASR-Whisper/sess_01_LOTR_JANE_mixed_input.wav \

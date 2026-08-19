@@ -15,7 +15,7 @@ export OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 OMP_PROC_BIND=close OMP_PLACES=core
 export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
 START_CUT=${DICON_COUNT_START:-0}
 MAX_CUTS=${DICON_COUNT_MAX:-6}
-cd /home3/adnan/repos/dicon_serve
+cd /home3/adnan/repos/SpeechRelay/dicon_serve
 /home3/adnan/conda-envs/dicon-cpu/bin/python scripts/evaluate_expected_count.py \
   --artifact /home3/adnan/data/TS_ASR/cpu_eval_20260802/outputs/repo_readiness/prequant_current \
   --output "$OUTPUT_ROOT/results.json" --start-cut "$START_CUT" --max-cuts "$MAX_CUTS"

@@ -15,6 +15,6 @@ export OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 OMP_PROC_BIND=close OMP_PLACES=core
 export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false DICON_RUN_SLOW=1
 export DICON_NEMO_PATH=/home3/adnan/exp/DiCoN/se_dicon/se_dicon.nemo
 export DICON_TEST_WAV=/home3/adnan/repos/TS-ASR-Whisper/sess_01_LOTR_JANE_mixed_input.wav
-cd /home3/adnan/repos/dicon_serve
+cd /home3/adnan/repos/SpeechRelay/dicon_serve
 /home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q \
   --junitxml="$OUTPUT_ROOT/junit.xml"

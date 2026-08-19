@@ -18,7 +18,7 @@ PREFILL_ARGS=()
 if [[ -n ${DICON_DIAG_PREFILL:-} ]]; then
   PREFILL_ARGS=(--prefill-wav "$DICON_DIAG_PREFILL")
 fi
-cd /home3/adnan/repos/dicon_serve
+cd /home3/adnan/repos/SpeechRelay/dicon_serve
 /home3/adnan/conda-envs/dicon-cpu/bin/python scripts/diagnose_sortformer_batch.py \
   --nemo /home3/adnan/.cache/huggingface/hub/models--nvidia--diar_streaming_sortformer_4spk-v2.1/snapshots/fafaab5faa1617a0ca52d38dd3dc4bd636800d3d/diar_streaming_sortformer_4spk-v2.1.nemo \
   --wav /home3/adnan/repos/TS-ASR-Whisper/sess_01_LOTR_JANE_mixed_input.wav \

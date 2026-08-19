@@ -20,8 +20,8 @@ mkdir -p "$RUN_ROOT"
 exec >"$RUN_ROOT/slurm.out" 2>"$RUN_ROOT/slurm.err"
 export OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 OMP_PROC_BIND=close OMP_PLACES=cores
 export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
-export PYTHONPATH=/home3/adnan/repos/dicon_serve${PYTHONPATH:+:$PYTHONPATH}
-cd /home3/adnan/repos/dicon_serve
+export PYTHONPATH=/home3/adnan/repos/SpeechRelay/dicon_serve${PYTHONPATH:+:$PYTHONPATH}
+cd /home3/adnan/repos/SpeechRelay/dicon_serve
 
 "$BASE_PYTHON" -m venv --system-site-packages "$VENV"
 "$VENV/bin/python" -m pip install --quiet --upgrade 'pip==26.1.2'

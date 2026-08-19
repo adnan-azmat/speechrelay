@@ -11,7 +11,7 @@ set -euo pipefail
 OUTPUT_ROOT=${DICON_LOCK_ROOT:?set DICON_LOCK_ROOT}
 mkdir -p "$OUTPUT_ROOT"
 exec >"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.out" 2>"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.err"
-cd /home3/adnan/repos/dicon_serve
+cd /home3/adnan/repos/SpeechRelay/dicon_serve
 /home3/adnan/conda-envs/dicon-cpu/bin/python -m pip install \
   --dry-run --ignore-installed --report "$OUTPUT_ROOT/report.json" \
   --index-url https://download.pytorch.org/whl/cpu \

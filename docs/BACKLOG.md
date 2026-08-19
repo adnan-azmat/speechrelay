@@ -183,8 +183,9 @@ done and must not be reported as done:
   app, opened a WebSocket or transcribed anything from the image. **SR-005
   unblocks this** and is the reason SR-005 comes first.
 - **No CI.** Every build so far was a hand-submitted `sbatch`.
-- **No registry push, no digest-pinned deploy.** There is no registry, no remote
-  and no `write:packages` scope on the current `gh` token.
+- **No registry push, no digest-pinned deploy.** There is no registry and no
+  remote. The `gh` token does now carry `write:packages` (2026-08-19), so the
+  blocker is the missing repo and registry, not the credential.
 - **Not byte-reproducible.** No `SOURCE_DATE_EPOCH`-style normalisation; a
   single-mapping build diverges from a subuid-capable one in two ownership
   places (`OPEN_ITEMS.md`).
@@ -463,7 +464,7 @@ A private repo plus Issues gives agents an API to read and close tickets.
 **Owner decision, 2026-08-19: a PRIVATE GitHub repository.** The visibility
 question is settled. The repository **does not exist yet** and there is **no git
 remote** — all eight of today's commits are local only. `gh` is authenticated as
-`adnan-azmat` with scopes `gist, read:org, repo, workflow`; `repo` is enough to
-create the private repo and push, but **`write:packages` is missing** and is
-required for GHCR, so pushing an image there needs an interactive
-`gh auth refresh -s write:packages` by the owner.
+`adnan-azmat` with scopes `gist, read:org, repo, workflow, write:packages`
+(granted 2026-08-19). `repo` covers creating the private repo and pushing;
+`write:packages` covers GHCR. No credential work is outstanding — what is
+missing is the repository itself, which is the owner's to create.

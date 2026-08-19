@@ -33,9 +33,10 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
   2026-08-19** (`0222a80` … `4bd1a38`).
 - **There is no git remote.** The owner has chosen a **private GitHub repo**; it
   **does not exist yet**. Do not create it, add a remote, or push without him.
-- `gh` is authenticated as `adnan-azmat`, scopes `gist, read:org, repo, workflow`.
-  **`write:packages` is missing** and is required for GHCR — needs an interactive
-  `gh auth refresh -s write:packages` from the owner.
+- `gh` is authenticated as `adnan-azmat`, scopes `gist, read:org, repo,
+  workflow, write:packages` — granted 2026-08-19, verified with `gh auth status`.
+  `repo` is enough to create the private repo and push; `write:packages` covers
+  GHCR. No scope work is outstanding.
 
 ## Done, with evidence
 

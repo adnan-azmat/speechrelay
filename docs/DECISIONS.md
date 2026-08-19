@@ -515,9 +515,9 @@ processing, and SR-060's policies must state it plainly.
 Visibility is settled: **private**. The repository does not exist yet and there
 is **no git remote** — every commit so far is local only. Do not add a remote,
 create the repository, or push without the owner. `gh` is authenticated as
-`adnan-azmat` with scopes `gist, read:org, repo, workflow`; `write:packages` is
-**missing** and is required for GHCR, which needs an interactive
-`gh auth refresh -s write:packages` from the owner. Relevant to SR-083.
+`adnan-azmat` with scopes `gist, read:org, repo, workflow, write:packages` —
+`write:packages` was granted by the owner on 2026-08-19 and verified with
+`gh auth status`, so GHCR is credential-ready. Relevant to SR-083.
 
 ### NOTSOFAR-1: assumed absent from the fine-tuning corpus — an ASSUMPTION
 

@@ -19,9 +19,29 @@
 # Bullseye's glibc 2.31 uses clone and works everywhere. Switch to bookworm
 # only if your runtime's seccomp profile is new enough — do NOT reach for
 # `--security-opt seccomp=unconfined` instead.
-FROM docker.io/library/python:3.10-slim-bullseye@sha256:f1fb49e4d5501ac93d0ca519fb7ee6250842245aba8612926a46a0832a1ed089 AS runtime
+# --platform is not optional. The digest below is a multi-arch OCI index
+# (amd64, arm/v7, arm64/v8, 386); without an explicit platform an arm64
+# builder silently produces an arm64 image, and the int8 artifact is
+# FBGEMM-packed x86 — it cannot load there. See CLAUDE.md invariant 8 and
+# docs/AZURE_VALIDATION.md ("Arm64 SKUs remain ruled out").
+FROM --platform=linux/amd64 docker.io/library/python:3.10-slim-bullseye@sha256:f1fb49e4d5501ac93d0ca519fb7ee6250842245aba8612926a46a0832a1ed089 AS runtime
 
 COPY constraints-linux-py310.txt /tmp/constraints-linux-py310.txt
+
+# --constraint as a FLAG does not reach the PEP 517 isolated build environments
+# that `pip install .` and the NeMo sdist create; only an environment variable
+# does. Without one the pinned setuptools==83.0.0 is ignored and every build
+# picks up whatever setuptools is current, which defeats reproducibility.
+#
+# Both variables are set on purpose. PIP_CONSTRAINT still covers build
+# dependencies in pip 26.1, but pip warns that it will stop doing so and that
+# pip 26.2 enforces the change; PIP_BUILD_CONSTRAINT is the named replacement.
+# Setting both keeps isolated build envs pinned across that transition.
+#
+# pip itself is not pinned in the constraints file, so the pip upgrade below is
+# unaffected.
+ENV PIP_CONSTRAINT=/tmp/constraints-linux-py310.txt \
+    PIP_BUILD_CONSTRAINT=/tmp/constraints-linux-py310.txt
 
 # No apt layer, deliberately. The two native libraries this needs are already
 # inside the wheels: `soundfile` >= 0.12 bundles libsndfile, and the torch
@@ -48,6 +68,17 @@ RUN pip install --no-cache-dir \
 # dicon_serve/model/encoder.py reimplements. Installed from the GitHub source
 # tarball rather than `git+https://` so the image needs no git binary.
 ARG NEMO_COMMIT=8cad3a635a36782cb91571edcb4d1c4ec07b836e
+# Deliberately NO PyTorch index on this layer. It was briefly added here on the
+# theory that "a NeMo dependency triggering a torch reinstall would fail with
+# no matching distribution", and that was reverted: with torch==2.6.0+cpu in
+# the constraints file, any requirement that would force a different torch is a
+# hard resolution error whether or not the index is reachable, so the flag
+# bought nothing. What it did buy was risk — download.pytorch.org/whl/cpu is
+# not a torch-only mirror. It also carries numpy and setuptools (2.5.2 and
+# 78.1.0 at the time of writing), both of which this layer installs, so making
+# it the PRIMARY --index-url silently moves the wheel FILES for up to ~180
+# packages to a different host. Nothing here is hash-pinned, so `==` would not
+# have caught the substitution. Keep the PyTorch index on the torch layer only.
 RUN pip install --no-cache-dir \
         --constraint /tmp/constraints-linux-py310.txt \
         "nemo_toolkit[asr] @ https://github.com/NVIDIA/NeMo/archive/${NEMO_COMMIT}.tar.gz" \
@@ -63,8 +94,16 @@ COPY pyproject.toml README.md ./
 COPY dicon_serve ./dicon_serve
 # --no-deps: everything is already installed above at pinned versions, and we
 # do not want pip re-resolving NeMo's tree at image-build time.
+#
+# `python -B`, not `python`: the WORKDIR is /opt/dicon_serve, so this import
+# resolves `dicon_serve` from the COPYd source tree next to it and, without
+# -B, writes /opt/dicon_serve/dicon_serve/**/__pycache__ into this layer.
+# PYTHONDONTWRITEBYTECODE is only set further down (it must not suppress the
+# .pyc that pip precompiles into site-packages, which is what keeps container
+# start-up fast). -B scopes the suppression to this one command, so the layer
+# stays free of build-time bytecode without touching site-packages.
 RUN pip install --no-cache-dir --no-deps . \
-    && python -c "import dicon_serve, soundfile, torch; print('ok', torch.__version__)"
+    && python -B -c "import dicon_serve, soundfile, torch; print('ok', torch.__version__)"
 
 # Serving defaults. Threads are overridden per run with --threads; keep these in
 # step with it, or the OpenMP pool and torch disagree about how many workers

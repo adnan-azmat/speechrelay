@@ -1,0 +1,56 @@
+# Build context exclusions. Keep this conservative: everything the Dockerfile
+# COPYs must survive it — constraints-linux-py310.txt, pyproject.toml,
+# README.md, LICENSE, NOTICE, dicon_serve/, and (development target only)
+# scripts/ and tests/.
+#
+# PATTERNS HERE ARE NOT .gitignore PATTERNS. An OCI ignore pattern is matched
+# against the whole path relative to the context root, not re-applied inside
+# every directory. So a bare `__pycache__/` excludes ONLY `./__pycache__` and
+# leaves `dicon_serve/model/__pycache__/` in the context; a bare `*.wav`
+# excludes only a wav at the repo root. Anything that can appear at any depth
+# must be written `**/name`. This was not academic: the 2026-08-19 images
+# baked 68 host `__pycache__` entries — including `cpython-311` and
+# `cpython-39` bytecode that a Python-3.10-only image cannot produce — into the
+# `COPY dicon_serve` layer, making the published digest a function of the
+# builder's bytecode cache. `COPY` preserves mtimes, and CPython validates a
+# `.pyc` by magic number plus source mtime and size, so a host-built
+# `cpython-310.pyc` also *executes* inside the container in preference to the
+# copied source.
+#
+# Rule: if a name can occur below the context root, prefix it with `**/`.
+
+# Version control and local build/test detritus
+**/.git
+**/.gitignore
+**/build
+**/dist
+**/*.egg-info
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/__pycache__
+**/*.py[cod]
+**/.ipynb_checkpoints
+**/.DS_Store
+
+# Not needed inside the image. These four are deliberately root-anchored:
+# they name specific top-level directories of this repository, and a
+# `dicon_serve/docs/` (if one is ever added) should still ship.
+docs
+slurm
+deploy
+compose.yaml
+
+# Virtualenvs, at any depth
+**/.venv
+**/venv
+
+# Never send these to a build daemon: model weights, checkpoints, audio and
+# secrets. All four can appear at any depth.
+**/*.nemo
+**/*.pt
+**/*.pth
+**/*.ckpt
+**/*.wav
+**/*.flac
+**/.env

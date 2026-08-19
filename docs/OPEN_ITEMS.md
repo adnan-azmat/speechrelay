@@ -44,21 +44,216 @@ model. One pipeline per process.
 **NUMA is not controlled.** On a 2-socket box, pinning a worker to one socket
 would plausibly help. Untested.
 
-**The production image could not be built on this cluster account.** Slurm jobs
-`617766`, `617768`, `617770`, `617771`, `617774`, and `617784` tried the normal
-rootless store, job-local VFS, host user namespace, chroot, and crun
-keep-original-groups paths. The compute nodes provide neither `/etc/subuid` nor
-`/etc/subgid` mappings and deny `setgroups`; Podman exits before the first
-Dockerfile `RUN`. This is an infrastructure validation gap, not a successful
-image test. Build the pinned Dockerfile in CI or on a host with a supported
-rootless/rootful container runtime before deployment.
+**The production image builds on both node types; the compute-node story is
+narrower than previously recorded.** The earlier claim here — that the image
+"could not be built on this cluster account" — was wrong. Podman store metadata
+under `~/.local/share/containers/storage/overlay-images/images.json` holds **26
+image records**: the `python:3.10-slim-bullseye` base, created
+2025-06-03T21:49:13Z, plus an unbroken **25-record** build chain from
+2026-08-03T07:28:14Z to `localhost/dicon-serve:1.0.0` at 07:41:43Z — a
+successful 13 m 29 s build on the **login node**, at repo commit
+`05c6f88`/`fc78e1a`. (An earlier revision of this paragraph said "28-record
+chain". The file has 26 records; counted with `json.load`, not by eye.)
 
-**Redistribution is blocked until the repository licence is settled.** This
-serving extract does not assert a code licence, and the NeMo/SE-DiCoN and
-Sortformer checkpoints have separate model terms. Internal evaluation can
-continue, but do not publish an image, source package, or bundled weights until
-the DiCoNe-derived code licence and every checkpoint licence have been reviewed
-and recorded.
+**Why the six compute-node jobs failed is unverifiable.** Slurm jobs `617766`,
+`617768`, `617770`, `617771`, `617774` and `617784` ran on **compute** nodes and
+none produced an image. This document previously blamed a `cd` to
+`/home3/adnan/repos/dicon_serve`, a path that does not exist, in
+`slurm/build_container.sbatch`. That explanation is anachronistic and is
+withdrawn: `git log -S` puts the first appearance of that line — indeed of the
+whole file — in commit `84f3ebd`, dated **2026-08-06**, while the
+`constraints-linux-py310.txt` header dates job `617787` to **2026-08-05**, so
+617766-617784 predate the script they were blamed on. `sacct -j 617766,...`
+now returns no rows; the accounting records have been purged and the job output
+is gone. No cause is asserted here. Replacing one unverified claim with another
+would be the same failure mode that produced the first one.
+
+What is actually true per node, measured 2026-08-19:
+
+* **Login node (`ntu-speechlab`)** — `/etc/subuid` and `/etc/subgid` both
+  contain `adnan:2459296:65536`, and `newuidmap`/`newgidmap` do carry
+  `cap_setuid=ep` / `cap_setgid=ep` here. The "missing mappings" diagnosis was
+  simply wrong for this host. Building here is nonetheless against policy
+  (`docker/README.md`): it is network- and CPU-heavy and the login node is
+  shared.
+* **Compute nodes (checked on `node01`)** — genuinely have **no** `/etc/subuid`
+  or `/etc/subgid` entry and no `/run/user/$UID`. But `setgroups` reads `allow`,
+  unprivileged user namespaces are permitted (`unshare -U -r id` succeeds), and
+  podman 4.9.4 runs, falling back to *rootless single mapping*. In that mode a
+  build needs `--storage-opt overlay.ignore_chown_errors=true` — otherwise layer
+  extraction dies on `lchown /etc/gshadow: invalid argument` — and a container
+  cannot start as the image's UID 1000 (`cannot setgid to unmapped gid 1000`),
+  so verification runs need `--user 0`. Both are handled in
+  `slurm/build_container.sbatch`.
+* **`newuidmap`/`newgidmap` are unprivileged on the compute nodes.** An earlier
+  revision of this file said they carried `cap_setuid=ep`/`cap_setgid=ep` "on
+  either node type". That is false for compute nodes: on `node01` both are
+  plain `-rwxr-xr-x`, with no setuid bit and **no file capabilities at all**.
+  Job `2452`'s own preflight log contradicted the claim in the same artefact
+  that made it — lines 2-3 read `caps=`, empty. The preflight reported a pass
+  because it tested only that the binaries were on `PATH`, and because
+  `getcap X || echo none` can never print `none`: `getcap` exits 0 while
+  printing nothing for a file with no capabilities. Both bugs are fixed. The
+  preflight now tests the setuid bit or the specific capability, prints the
+  real per-node verdict, and treats an unprivileged helper as fatal **only**
+  when subordinate ranges exist to apply (in single-mapping mode podman maps
+  the caller's UID with `unshare(2)` and never invokes these binaries at all,
+  which is why `node01` builds fine without them).
+
+**A node-local `--root` is mandatory for `sbatch` builds — the earlier blanket
+claim was too strong.** This file used to say flatly that the default
+`/home3` graphroot hangs, three lines after citing a successful login-node
+build that used exactly that graphroot. Both cannot be unconditionally true,
+and the resolution is that `/home3` is not the same filesystem on the two node
+types: `findmnt --target /home3` reports `/dev/sdd1 ext4` on the login node and
+`10.200.0.254:/home3 nfs4` on `node01`. The 2026-08-03 build ran on the login
+node, where the default graphroot is on **local** ext4, and it completed. The
+hangs (`podman info` and `podman unshare id`, killed at >120 s and >180 s on
+two separate attempts) are recorded against NFS-backed access to that path,
+which is what every compute node sees. The exact node and date of those two
+hang observations were not recorded at the time, so the statement is scoped to
+the condition — NFS-backed graphroot — and not to the path. Point `--root` and
+`--runroot` at node-local disk (`$TMPDIR`); `/run/user/$UID` does not exist on
+these compute nodes. `slurm/build_container.sbatch` now resolves `$TMPDIR` and
+refuses to build if it lands on a network filesystem or under a shared home
+tree, instead of trusting it.
+
+**The authoritative build is Slurm job `2457`.** Every image figure quoted in
+this repository comes from that one job and no other. This matters because the
+figures previously recorded here (job `2452`: 2.197 GiB, 12 layers, 274 s,
+digest `sha256:61b62969…`) described an image built from a Dockerfile that no
+longer exists — `COPY LICENSE NOTICE /usr/share/doc/dicon-serve/` was added
+afterwards under SR-007 — and the `.dockerignore`, NeMo-layer and `python -B`
+changes recorded below moved them again. Those numbers, and the intermediate
+job `2453` figures, are **superseded and must not be quoted**. Job `2457` ran
+on `node01`
+on 2026-08-19, elapsed 00:04:52 wall (`sacct`), and produced:
+
+| | |
+|---|---|
+| image id | `853f7730d434f753…` |
+| manifest digest (docker format, in-store) | `sha256:10b923ba168c6ab2…` |
+| OCI-archive manifest digest | `sha256:920a789be09de7c3…` |
+| size | 2,357,684,848 B (2.196 GiB), **13 layers** |
+| OCI archive | 718,797,824 B, SHA-256 `f4faaffa44cef4f1…` |
+| build time | `production` **220 s**, `development` +37 s from the layer cache |
+| import check | `1.1.0 2.6.0+cpu x86_64` |
+| fast tier, in the `development` target | 111 passed, 13 skipped, 7.51 s |
+| resolved package set | **188 of 188** constraint pins matched exactly; 0 mismatched, 0 absent |
+| build-context hygiene | 0 `__pycache__` directories under `/opt/dicon_serve`, 0 non-`cpython-310` `.pyc` anywhere |
+| derived verdict | all five gates true, `"complete": true` |
+
+Full evidence, including `result.json`, `pip-freeze.txt`, `bytecode-audit.txt`
+and the OCI archive, is at
+`/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/image_build/sr004a-final-20260819/`.
+The rejected job `2456` is preserved beside it under `rejected-2456/` as the
+worked example of the gate firing.
+
+The only packages present that the constraints file does not pin are
+`dicon-serve` itself, `pip` (pinned in the Dockerfile) and `wheel` (from the
+base image). The fast tier gives the same 111/13 split as the host interpreter
+outside the container, so the image is not skipping tests silently.
+
+Independently re-checked by unpacking `dicon-serve-2457.oci.tar` layer by
+layer: the `COPY dicon_serve` layer holds exactly 42 entries, all of them
+source files and directories, and **zero** `__pycache__` entries — against 68
+in the job-`2453` archive. Every `__pycache__` that remains anywhere in the
+image lives under `usr/local/lib/python3.10/`, is `cpython-310`, and was
+produced by pip byte-compiling inside the image; that is wanted, because it is
+what keeps container start-up from paying compilation cost.
+
+**Host bytecode was being baked into the image, and `.dockerignore` was the
+cause.** OCI ignore patterns are matched against the whole path relative to the
+context root; they are *not* re-applied per directory the way `.gitignore`
+patterns are. The file therefore excluded only `./__pycache__`, `./*.wav`,
+`./*.pt` and `./*.nemo` — the repository-root instances — and every nested one
+was shipped. Unpacking the OCI archive of job `2453` shows **68 `__pycache__`
+entries in the `COPY dicon_serve` layer**, among them `cpython-311` and
+`cpython-39` bytecode, which a Python-3.10-only image cannot have produced: it
+came from the developer's working tree. That matters beyond tidiness. `COPY`
+preserves mtimes, and CPython validates a cached `.pyc` by magic number plus
+source mtime and size, so a host-built `cpython-310.pyc` passes validation
+inside the container and is executed **in preference to** the copied source.
+The published digest was a function of the builder's bytecode cache, which is
+the opposite of what this ticket exists to guarantee. Fixed two ways: every
+pattern that can occur at depth is now written `**/name`, and
+`slurm/build_container.sbatch` asserts the property from inside the built image
+rather than trusting the ignore file — it fails the job if any `__pycache__`
+survives under `/opt/dicon_serve` or any non-`cpython-310` `.pyc` exists. That
+gate is not decorative: it rejected job `2456`, which still carried one
+`__pycache__` directory created *in-image* by the post-install verification
+import running with the source tree on `sys.path`. The Dockerfile now runs that
+import with `python -B`.
+
+**`result.json` is now gated, and `complete` is derived.** The script computed
+`constraints_mismatched`, `constraints_absent_from_image` and
+`packages_not_in_constraints`, serialised them, and then wrote
+`"complete": true` unconditionally — so a future resolve that pulled an
+unpinned version would have recorded the drift and still exited 0. Under
+CLAUDE.md invariant 7 (build once, publish once) that has to be fail-hard.
+`complete` is now `all()` of five explicit gates — fast tier rc 0, image
+architecture `amd64`, zero constraint mismatches, zero constrained packages
+missing from the image, and zero host bytecode — the failing gate names are
+serialised alongside, and the job exits non-zero when any of them fails.
+
+**The image is not byte-reproducible, and a compute-node build diverges from a
+subuid-capable one in two recorded places.** Reproducing bytes would need
+`SOURCE_DATE_EPOCH`-style build-time normalisation, which is not attempted and
+is out of scope for this ticket. The evidence is jobs `2451` and `2452`, run
+minutes apart from the same tree: they differed in image id and by two bytes of
+size, from build timestamps in layer metadata, while resolving an identical
+package set. (Both are superseded builds; the observation about
+non-reproducibility is what survives, not their figures.) Pinning `setuptools`
+closed the one dependency-drift hole.
+
+Separately, two ownership divergences show up under rootless *single mapping*.
+Both were compared directly against the login-node `mapped` build, whose layers
+are still on disk in `~/.local/share/containers/storage/overlay/`:
+
+1. `useradd --create-home --uid 1000 serve` cannot chown the home directory, so
+   `/home/serve` is emitted `0/0`. The mapped build emitted it as host
+   `2460295:2460295`, i.e. container `1000:1000`.
+2. The same `useradd` layer **re-emits `etc/shadow` and `etc/gshadow` as
+   `0/0`, regressing them from the base image's `0/42`.** The base layer of the
+   archive reads `-rw-r----- 0/42 501 etc/shadow`; the `useradd` layer of the
+   job-`2453` archive reads `-rw-r----- 0/0 528 etc/shadow`, and the same for
+   `gshadow`, `shadow-` and `gshadow-`. The mapped build kept them at host gid
+   `2459337` = container gid `42`, so this is a consequence of
+   `overlay.ignore_chown_errors=true` swallowing the failed chown, not of
+   anything in the Dockerfile. It is harmless — nothing in the image reads
+   those files, the entrypoint does not authenticate, and they are already
+   mode `0640` — but it is a second unrecorded divergence, and a byte-identical
+   image still requires a builder with real subordinate ID ranges: CI, or any
+   host with `/etc/subuid` populated.
+
+**Nothing in the image is hash-pinned — known gap, not fixed here.**
+`pip install --require-hashes` is used nowhere in `docker/Dockerfile`, and
+`constraints-linux-py310.txt` carries `==` version pins only. A `==` pin
+constrains which *version* a resolver picks; it does not constrain which *file*
+that version resolves to. With more than one index in play — the torch layer
+uses `download.pytorch.org/whl/cpu`, everything else uses PyPI — the same
+`name==version` can be served by either host and pip has no way to notice the
+substitution. This is why the PyTorch index was reverted back off the NeMo
+layer on 2026-08-19: that index is not a torch-only mirror (it also carries
+`numpy` 2.5.2 and `setuptools` 78.1.0, both of which that layer installs), so
+promoting it to the primary `--index-url` widened the set of packages whose
+wheel *files* could come from a non-PyPI host to essentially the whole layer,
+unverified. The justification for adding it was hypothetical anyway: with
+`torch==2.6.0+cpu` in the constraints file, any requirement that would force a
+torch reinstall is a hard resolution error whether or not the index is present.
+Closing the gap properly means generating a hashed requirements file and
+building with `--require-hashes`; that changes how every layer resolves and
+needs its own build and gate, so it is recorded here rather than attempted.
+
+**Redistribution needs the notice files, not permission.** The review is
+done: [`LICENSING.md`](LICENSING.md) records that both NVIDIA checkpoints are
+under the NVIDIA Open Model License (royalty-free commercial use, sale and
+service hosting) and that the TS-ASR-Whisper and NeMo code is Apache-2.0. What
+is still missing is mechanical — this extract asserts no code licence of its
+own, and the NVIDIA and Apache attribution notices are not shipped yet. Publish
+an image or source package only once those exist. One substantive question also
+remains open: which corpora the SE-DiCoN-en fine-tune was trained on, since
+evaluation terms and training terms differ (`LICENSING.md` §6).
 
 **Promote the verified CPU artifact to deployment storage.** The historical
 `prequant_current` artifact was built with PyTorch `2.6.0+cu124` and remains

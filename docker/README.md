@@ -1,10 +1,21 @@
 # Running dicon_serve in a container
 
-The image is plain OCI and is intended for either `podman` or `docker`. The
-Dockerfile and deployment manifests pass static validation, but this HPC site's
-rootless runtime cannot execute even the first build layer because subordinate
-UID/GID mappings and `setgroups` are disabled. Build and smoke-test the image
-on CI or a compute/build host with a working OCI runtime before deployment.
+The image is plain OCI and is intended for either `podman` or `docker`. It has
+built successfully on this site: rootless podman produced
+`localhost/dicon-serve:1.0.0` on the **login node** on 2026-08-03 in 13 m 29 s,
+at repo commit `05c6f88`/`fc78e1a` (podman store metadata,
+`overlay-images/images.json`). Building on the login node is nevertheless
+against policy — see below — so route builds through
+`slurm/build_container.sbatch`.
+
+The earlier claim that "this site's rootless runtime cannot execute even the
+first build layer because subordinate UID/GID mappings and `setgroups` are
+disabled" was wrong. The login node has `adnan:2459296:65536` in both
+`/etc/subuid` and `/etc/subgid`, and `setgroups` reads `allow` on the compute
+nodes too. Compute nodes do lack the subordinate ranges, but podman still runs
+there in rootless *single mapping* mode; see
+[`../docs/OPEN_ITEMS.md`](../docs/OPEN_ITEMS.md) for exactly what that costs and
+which podman flags it needs.
 
 ## Build
 
@@ -14,23 +25,57 @@ podman build -t dicon-serve:1.1.0 -f docker/Dockerfile .
 ```
 
 Weights are **not** baked in; they are separately licensed and mounted at
-runtime. Image size and build duration must be recorded by the external image
-build, because the current image could not be built on this cluster.
-
-Building is network- and CPU-heavy, so never run it on the shared login node.
-Use an approved compute/build node or external CI, and first check that rootless
-podman actually works there. It needs a
-`/etc/subuid` range for your user and a `/run/user/$UID` runtime directory, and
-compute nodes often have neither even when the login node does:
+runtime. On this cluster, submit the build instead of running it by hand:
 
 ```bash
-srun --cpus-per-task=8 bash -c 'grep $USER /etc/subuid && ls -d /run/user/$(id -u)'
+DICON_IMAGE_ROOT=/path/for/results sbatch slurm/build_container.sbatch
 ```
 
-If that check fails, stop and use a correctly provisioned build host. Do not
-work around missing user namespaces with privileged containers. Rootless podman
-normally keeps its store under `~/.local/share/containers`, so an image built on
-a suitable node may be visible elsewhere when the home directory is shared.
+That script runs the rootless preflight, builds both the `production` and
+`development` targets, records digest/size/layer count/build time and the
+resolved package set to `result.json`, runs the fast test tier, audits the
+image for host bytecode, and saves an OCI archive. It then derives
+`"complete"` from those gates and exits non-zero if any of them failed — a
+drifted or dirty build cannot report success.
+
+The authoritative build is job **`2457`** (2026-08-19, `node01`): `production`
+in **220 s**, **2,357,684,848 B (2.196 GiB)**, **13 layers**, manifest digest
+`sha256:10b923ba168c6ab2…`, all **188** constraint pins matched with none
+missing, fast tier 111 passed / 13 skipped, zero `__pycache__` under
+`/opt/dicon_serve`. Quote those figures and no others: the numbers previously
+printed here (job `2452`: 274 s, 2.197 GiB, 12 layers) predate the licence
+`COPY`, the `.dockerignore` fix and the NeMo-layer index revert, and are
+superseded. Full evidence in
+[`../docs/OPEN_ITEMS.md`](../docs/OPEN_ITEMS.md).
+
+Building is network- and CPU-heavy, so never run it on the shared login node.
+Use a compute node or external CI, and first check what the rootless runtime
+there actually provides:
+
+```bash
+srun --cpus-per-task=8 bash -c 'grep $USER /etc/subuid; ls -d /run/user/$(id -u); unshare -U -r id'
+```
+
+Compute nodes here return no `/etc/subuid` line and no `/run/user/$UID`, but
+`unshare -U -r id` succeeds, so podman works in rootless *single mapping* mode.
+Two consequences, both already handled in the sbatch: layer extraction needs
+`--storage-opt overlay.ignore_chown_errors=true`, and containers cannot start as
+the image's UID 1000, so verification runs pass `--user 0`. Do not work around
+missing user namespaces with privileged containers.
+
+**Never put the podman graphroot on `/home3` from a compute node.** `/home3`
+is a local `ext4` filesystem on the login node but `10.200.0.254:/home3` over
+`nfs4` on the compute nodes, and with an NFS-backed store `podman info` and
+`podman unshare id` hang indefinitely. Pass a node-local `--root` **and** a
+node-local `--runroot`, both under `$TMPDIR`. Do **not** reach for
+`/run/user/$UID` here: as the preceding paragraph says, it does not exist on
+these compute nodes. (`/run/user/$UID` is the right runroot on a normal
+systemd-logind host; it just is not available on this cluster.)
+`slurm/build_container.sbatch` no longer trusts `$TMPDIR` blindly — it resolves
+it, refuses to run if the result is on a network filesystem or under a shared
+home tree, and prints the filesystem type it accepted. The consequence is that
+the resulting image lives on that node's local disk only — which is why the
+sbatch also writes a portable OCI archive.
 
 ## Lay out the model volume
 
@@ -145,9 +190,25 @@ current you may switch the base — but do **not** work around it with
 bundles libgomp, so the image needs no system packages at all. That also
 sidesteps `dpkg` failing under rootless podman on older kernels.
 
-**CPU-only torch.** The Dockerfile installs from
-`download.pytorch.org/whl/cpu`; the default index would pull ~2.5 GB of CUDA
-libraries the image can never use.
+**CPU-only torch, on the torch layer only.** The Dockerfile installs torch and
+torchaudio from `download.pytorch.org/whl/cpu`; the default index would pull
+~2.5 GB of CUDA libraries the image can never use. That index is deliberately
+**not** applied to the NeMo layer. It is not a torch-only mirror — it also
+carries `numpy` and `setuptools`, both of which the NeMo layer installs — so
+making it that layer's primary `--index-url` would silently move the wheel
+files for most of ~180 packages to a different host. Nothing here is
+hash-pinned (`--require-hashes` is unused), so a `==` pin would not catch the
+substitution. See [`../docs/OPEN_ITEMS.md`](../docs/OPEN_ITEMS.md).
+
+**`.dockerignore` patterns are path patterns, not `.gitignore` patterns.** They
+match the whole path relative to the context root and are not re-applied inside
+each directory, so `__pycache__/` excludes only the one at the repository root.
+Anything that can appear at depth must be written `**/name`. Getting this wrong
+baked 68 host `__pycache__` entries — including bytecode from Python 3.9 and
+3.11 — into the shipped image, and `COPY` preserves mtimes, so those `.pyc`
+files validate and execute inside the container in preference to the copied
+source. The sbatch now asserts the image is clean from the inside and fails the
+job if it is not.
 
 **The correctness-critical versions are pinned.** CPU-only torch and torchaudio
 are pinned together; the quantized artifact format is tied to that torch

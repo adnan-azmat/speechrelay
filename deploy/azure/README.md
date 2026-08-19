@@ -21,10 +21,24 @@ Blob download for up to ten minutes. The image reference must be pinned by
 digest and belong to `containerRegistryName`.
 The versioned Blob prefix must include `SHA256SUMS` entries for every file under
 `se_dicon_int8/` and for `sortformer.nemo`; startup verifies it before model
-loading. `se_dicon_int8/` is the hash-complete `2.6.0+cpu` artifact (Slurm job
-`617810`), **not** the historical `prequant_current`, which is `2.6.0+cu124`,
-carries no per-file hashes, and is refused by the CPU image. Generate it from
-the directory that will become the blob-prefix root:
+loading. `se_dicon_int8/` is the hash-complete `2.6.0+cpu` artifact, **not** the
+historical `prequant_current`, which is `2.6.0+cu124`, carries no per-file
+hashes, and is refused by the CPU image.
+
+The canonical artifact is the **AMD** build published at
+`dicon-serve/2026-08-19-amd64` (state file SHA-256 `32e7ef59…`), not the Intel
+build from Slurm job `617810` (same 1,116,878,104 B, but SHA-256 `60b2ea76…` —
+per-host rebuilds are not byte-identical, `AZURE_VALIDATION.md` §4). Every
+target host is AMD EPYC, and two independent AMD builds agree byte-for-byte
+(`AZURE_VALIDATION.md`:113-118), so the AMD artifact is the one that stays
+rebuild-verifiable on the fleet that actually runs it. Architecture is in the
+prefix name deliberately: the artifact is FBGEMM-packed and
+build-architecture-specific (invariant 7).
+
+`SHA256SUMS` lives at the **prefix root**, never inside `se_dicon_int8/` — the
+loader fails closed on any file in that directory the manifest does not record
+(`dicon_serve/prequant.py`). Generate it from the directory that will become
+the blob-prefix root:
 
 ```bash
 find se_dicon_int8 -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS

@@ -180,8 +180,8 @@ done and must not be reported as done:
 
 - **No service smoke test.** The image entrypoint has never been executed. No
   `/models` artifact exists on this host to mount, so nothing has started the
-  app, opened a WebSocket or transcribed anything from the image. **SR-005
-  unblocks this** and is the reason SR-005 comes first.
+  app, opened a WebSocket or transcribed anything from the image. **SR-005 is
+  now DONE**, so the artifact this needs is published and this is unblocked.
 - **No CI.** Every build so far was a hand-submitted `sbatch`.
 - **No registry push, no digest-pinned deploy.** There is no registry and no
   remote. The `gh` token does now carry `write:packages` (2026-08-19), so the
@@ -196,19 +196,36 @@ done and must not be reported as done:
 **Done when:** CI builds the image, pushes it by digest to a registry, and a
 smoke test starts the service from that digest and transcribes a real clip.
 
-### SR-005 · Publish the model artifact to object storage `P0` `TODO`
+### SR-005 · Publish the model artifact to object storage `P0` `DONE`
 Build the int8 artifact **once**, publish with `SHA256SUMS` to a versioned,
 immutable prefix. Per-host rebuilds are not byte-identical
 (`AZURE_VALIDATION.md` §4), so one canonical artifact is mandatory.
 
 **Owner decision, 2026-08-19: the target is Azure Blob Storage in
 `centralindia`** — the same region as the dev VM `sr-mt-01`, so intra-region
-egress to the VM is free. Nothing has been created; the storage account needs
-the owner present. **This is the recommended next ticket:** it is the only thing
-that unblocks the SR-004 service smoke test, and it unblocks provisioning any
-additional host.
+egress to the VM is free. This unblocked the SR-004 service smoke test and
+unblocks provisioning any additional host.
 **Done when:** a versioned prefix exists and a fresh host can provision from it
 with hash verification passing.
+
+**DONE 2026-08-19.** Published the **AMD** artifact (state file SHA-256
+`32e7ef59…`, the build `AZURE_VALIDATION.md`:113-118 records as reproduced
+byte-identically on two AMD hosts) to `speechrelayartifacts` / `models` /
+`dicon-serve/2026-08-19-amd64` — 8 blobs, 1,588,535,117 B. The Intel job
+`617810` build was deliberately not published; every target host is AMD EPYC.
+Full record in `DEPLOYMENT.md` §9.
+
+*What the acceptance proof shows:* on `sr-mt-01`, into a fresh empty directory,
+the prefix downloaded with the VM's system-assigned managed identity holding
+only Blob Data Reader — no account key, no SAS — and `sha256sum -c SHA256SUMS`
+returned OK for all 7 files, exit 0. So the storage, the RBAC path, the
+prefix layout and the bytes are all good, and `sortformer.nemo` published
+dereferenced (471,367,680 B) rather than as a symlink.
+
+*What it does not show:* the service has still never started from these bytes.
+No container was run, no model loaded, no WebSocket opened. That is **SR-004**,
+which this now unblocks. It also does not prove the cloud-init path end to end —
+only the `azcopy`+managed-identity download it depends on.
 
 ---
 

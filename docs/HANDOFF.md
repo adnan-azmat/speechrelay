@@ -107,14 +107,20 @@ The build half of SR-004 is done. The rest is not, and the gap is wide:
 only thing that unblocks the SR-004 service smoke test** (the image cannot start
 without an artifact to mount), it unblocks provisioning **any** additional host,
 and per-host rebuilds are not byte-identical so one canonical artifact is
-mandatory rather than convenient. The verified candidate is the hash-complete
-`2.6.0+cpu` artifact from job `617810` (state file 1,116,878,104 B, SHA-256
-`60b2ea76…`).
+mandatory rather than convenient. **PUBLISHED 2026-08-19** to
+`speechrelayartifacts` / `models` / `dicon-serve/2026-08-19-amd64`: the **AMD**
+hash-complete `2.6.0+cpu` artifact (state file 1,116,878,104 B, SHA-256
+`32e7ef59…`), reproduced byte-identically by two AMD builds. The Intel job
+`617810` build (`60b2ea76…`, same size) was deliberately not published — every
+target host is AMD EPYC. A fresh-directory download on `sr-mt-01` using the VM's
+managed identity verified all 7 `SHA256SUMS` entries.
 
 > **APPROVED by the owner, 2026-08-19.** Creating the Azure Storage account in
 > `centralindia` and the versioned blob prefix is authorised — you do not need
-> to ask again. Cost is a few cents/month for ~3.5 GB at cool-tier rates plus
-> egress; intra-region pulls to `sr-mt-01` are free. Keep it to storage only:
+> to ask again. Cost is a few cents/month: the serve set is **1.589 GB**, about
+> $0.03/mo at Hot LRS rates. (An earlier "~3.5 GB" here counted the fp32
+> `se_dicon.nemo`, which the container never mounts and which is deliberately
+> not published.) Intra-region pulls to `sr-mt-01` are free. Keep it to storage only:
 > this approval does **not** extend to VMs, quota raises, or anything public.
 
 ## Hard constraints — violating these is a regression, not a tradeoff

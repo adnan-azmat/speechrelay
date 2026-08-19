@@ -320,7 +320,75 @@ chosen SKU, pin only physical siblings once, and re-run the benchmark. Resource
 requests/limits will be filled from measured network-session results, not the
 historical row table.
 
-## 9. Terms for operators
+## 9. The published model artifact
+
+The canonical int8 artifact is published **once**, to an immutable versioned
+prefix. Built on AMD, published as-is.
+
+| | |
+|---|---|
+| storage account | `speechrelayartifacts` (not a secret) |
+| resource group | `speechrelay-artifacts`, `centralindia` |
+| container | `models`, private (no anonymous access) |
+| prefix | `dicon-serve/2026-08-19-amd64` |
+| total | 8 blobs, 1,588,535,117 B (1.589 GB) |
+
+```
+         779  SHA256SUMS
+       1,784  se_dicon_int8/manifest.json
+      20,824  se_dicon_int8/model_config.yaml
+1,116,878,104  se_dicon_int8/model_int8.pt
+       9,961  se_dicon_int8/tokenizer/26b131bdef564f2cbe451e9219efcbab_tokenizer.vocab
+       4,929  se_dicon_int8/tokenizer/5f463a58a6f9401796aae466cbf12f7d_vocab.txt
+     251,056  se_dicon_int8/tokenizer/e8dc9587bf16427491071501d9080e4e_tokenizer.model
+ 471,367,680  sortformer.nemo
+```
+
+Published `model_int8.pt` SHA-256:
+`32e7ef5975fa877c6be2e946816fd359ed41b9fe17a16c9a693a72141b2bb198`.
+
+**This prefix is never to be overwritten.** A new artifact gets a new dated
+prefix. Blob versioning and 7-day soft delete are enabled as a backstop against
+an accidental write, not as a licence to mutate it.
+
+**Why AMD, not the Intel job `617810` build.** Both are 1,116,878,104 B; the
+Intel one hashes `60b2ea76…`. Per-host rebuilds are not byte-identical
+(`AZURE_VALIDATION.md` §4), but two independent AMD builds agree byte-for-byte
+(`AZURE_VALIDATION.md`:113-118). Every target host is AMD EPYC, so the AMD
+artifact is the one that stays *rebuild-verifiable* on the fleet that runs it.
+The architecture is in the prefix name because the artifact is FBGEMM-packed and
+build-architecture-specific (invariant 7); arm64 is ruled out (invariant 8).
+
+**Auth model.** No account keys — shared-key access is disabled on the account,
+so every data-plane call is Entra-authenticated (`--auth-mode login`).
+Anonymous/public blob access is disabled, HTTPS-only, TLS 1.2 minimum. Consumers
+authenticate with a **system-assigned managed identity** holding **Storage Blob
+Data Reader** scoped to the *container*, not the account — matching
+`main.bicep`'s role `2a2b9908-6ea1-4ae2-8e65-a410df84e7d1`. `sr-mt-01` has such
+an identity. No SAS token is issued or stored anywhere.
+
+**Storage tier: Hot, LRS — deliberate.** At 1.589 GB, Hot costs ~$0.03/mo. Cool
+and Cold are cheaper per GB but add per-GB retrieval charges plus a 30/90-day
+early-delete penalty, which bites exactly when a bad artifact has to be replaced
+early. The saving is cents; the penalty is a deployment hazard. LRS is
+sufficient because the artifact is rebuildable from the checkpoint on any AMD
+host.
+
+**Deliberate deferral: no IP network rules, no default-Deny.** With shared-key
+access disabled and anonymous access disabled, RBAC is the real access control.
+A default-Deny rule set risks locking out management-plane access for marginal
+gain. Revisit if the artifact ever holds anything not already gated by RBAC.
+
+**Verified 2026-08-19.** On `sr-mt-01`, into a fresh empty directory, the whole
+prefix was downloaded with the VM's managed identity (Blob Data Reader only — no
+account key, no SAS), then `sha256sum -c SHA256SUMS` printed OK for all 7 files
+and exited 0. `sortformer.nemo` was published dereferenced (471,367,680 B), not
+as the 182-byte symlink it is on the build host.
+
+This proves provisioning and integrity. It does **not** prove the service starts
+from these bytes — that is SR-004, and the ground is now clear for it.
+
+## 10. Terms for operators
 
 - A **process** is one OS program and one model copy. A **worker** here is that
   process plus its scheduler/model-owner thread.

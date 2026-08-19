@@ -299,12 +299,19 @@ hash-complete `2.6.0+cpu` replacement and matched every speaker transcript and
 word timestamp on the paired 32.8-second overlapped sample. Its state file is
 1,116,878,104 bytes with SHA-256
 `60b2ea76330598212b5f534674e1a866b56f5470eba4e1bdfb269ab8d0bafdc6`.
-Copy the verified `run-617810/prequant_cpu` directory into an immutable,
-versioned Blob
-prefix and generate the deployment-level `SHA256SUMS` that also covers the
-Sortformer checkpoint; do not overwrite the historical artifact in place. Job
-`617815` also loaded this exact artifact through the actual network service and
-completed paced, burst, mixed-duration, and cancellation sessions.
+Job `617815` also loaded this exact artifact through the actual network service
+and completed paced, burst, mixed-duration, and cancellation sessions.
+
+**DONE 2026-08-19 — but the published artifact is the AMD build, not job
+`617810`.** Job `617810` was built on Intel; every target host is AMD EPYC, and
+`AZURE_VALIDATION.md`:113-118 records two independent AMD builds agreeing
+byte-for-byte, so the AMD artifact is the one that remains rebuild-verifiable on
+the fleet that runs it. Published to
+`speechrelayartifacts` / `models` / `dicon-serve/2026-08-19-amd64`, state file
+1,116,878,104 B, SHA-256
+`32e7ef5975fa877c6be2e946816fd359ed41b9fe17a16c9a693a72141b2bb198`. The Intel
+artifact (`60b2ea76…`, same size) was deliberately **not** published. See
+`DEPLOYMENT.md` for the published blob list and the auth model.
 
 **The production service cannot run in this cluster's `dicon-cpu` env.** That
 environment has torch `2.6.0+cu124`; the artifact records the build that packed

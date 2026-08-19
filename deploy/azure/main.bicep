@@ -1,7 +1,7 @@
 @description('Existing storage account containing an immutable model version.')
 param storageAccountName string
 
-@description('Blob container holding <version>/prequant_current and sortformer.nemo.')
+@description('Blob container holding <version>/se_dicon_int8/ and <version>/sortformer.nemo.')
 param modelContainerName string = 'models'
 
 @description('Immutable blob prefix, for example dicon-serve/2026-08-05.')

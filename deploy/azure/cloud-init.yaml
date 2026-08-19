@@ -36,7 +36,7 @@ write_files:
         sleep 10
       done
       test "$provisioned" -eq 1
-      test -f /srv/dicon/models/prequant_current/manifest.json
+      test -f /srv/dicon/models/se_dicon_int8/manifest.json
       test -f /srv/dicon/models/sortformer.nemo
       test -f /srv/dicon/models/SHA256SUMS
       (cd /srv/dicon/models && sha256sum -c SHA256SUMS)
@@ -50,7 +50,7 @@ write_files:
         --cpuset-cpus "$cpuset" --memory 6g --read-only \
         --tmpfs /tmp:rw,noexec,nosuid,size=256m \
         -v /srv/dicon/models:/models:ro \
-        -e DICON_PREQUANT_ARTIFACT=/models/prequant_current \
+        -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
         -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo \
         -e DICON_THREADS=16 -e DICON_MAX_SESSIONS=4 \
         -e DICON_MAX_SORTFORMER_SESSIONS=4 -e DICON_MAX_ASR_ROWS=16 \

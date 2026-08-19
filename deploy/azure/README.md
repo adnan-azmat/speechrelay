@@ -20,11 +20,14 @@ the instance identity to log into ACR and retries identity/RBAC propagation plus
 Blob download for up to ten minutes. The image reference must be pinned by
 digest and belong to `containerRegistryName`.
 The versioned Blob prefix must include `SHA256SUMS` entries for every file under
-`prequant_current/` and for `sortformer.nemo`; startup verifies it before model
-loading. Generate it from the directory that will become the blob-prefix root:
+`se_dicon_int8/` and for `sortformer.nemo`; startup verifies it before model
+loading. `se_dicon_int8/` is the hash-complete `2.6.0+cpu` artifact (Slurm job
+`617810`), **not** the historical `prequant_current`, which is `2.6.0+cu124`,
+carries no per-file hashes, and is refused by the CPU image. Generate it from
+the directory that will become the blob-prefix root:
 
 ```bash
-find prequant_current -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+find se_dicon_int8 -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
 sha256sum sortformer.nemo >> SHA256SUMS
 ```
 

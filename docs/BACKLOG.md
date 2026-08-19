@@ -225,7 +225,13 @@ dereferenced (471,367,680 B) rather than as a symlink.
 *What it does not show:* the service has still never started from these bytes.
 No container was run, no model loaded, no WebSocket opened. That is **SR-004**,
 which this now unblocks. It also does not prove the cloud-init path end to end —
-only the `azcopy`+managed-identity download it depends on.
+only the `azcopy`+managed-identity download it depends on. It says nothing about
+**accuracy**: these bytes are the AMD build, and the paired corpus accuracy gate
+has never been run on AMD (**SR-070**, P0, open) — the one build that went
+through the real network service was the Intel one, job `617815`. And the
+artifact predates `fe5884c`, so it still carries the build host's username in
+`manifest.json` and cluster paths in `model_config.yaml`, and 2 of its 7
+`SHA256SUMS` lines can no longer be reproduced by rebuild.
 
 ---
 
@@ -465,8 +471,9 @@ the security and cost rules. Six subagent definitions live under
 `.claude/agents/`.
 
 ### SR-081 · Fast deterministic test tier `P1` `TODO`
-The ~8-second fast tier is already excellent — **124 collected, 111 passed /
-13 skipped**, the same counts the in-image run reported on build job 2457. Run
+The ~12-second fast tier is already excellent — **128 collected, 115 passed /
+13 skipped**. (The in-image run on build job 2457 reported 111 passed / 13
+skipped against the 124 tests that existed then; the tier has grown since.) Run
 it with `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`; the
 base conda python is 3.9 and cannot import the stack. Keep the tier fast and
 deterministic, and require it on every agent commit.

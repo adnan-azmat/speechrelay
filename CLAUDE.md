@@ -27,9 +27,9 @@ chunks behind a FastAPI/WebSocket service. The fine-tuned checkpoint is
 
 ## Tests
 
-The fast tier is pure unit/integration, no model, no audio — **124 tests**,
-~8 s on an unloaded host (slower on a busy cluster login node, where the import
-alone dominates):
+The fast tier is pure unit/integration, no model, no audio — **128 tests**
+(115 passed, 13 skipped), ~12 s on an unloaded host (slower on a busy cluster
+login node, where the import alone dominates):
 
 ```bash
 /home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q
@@ -70,7 +70,7 @@ Every one of these was measured. Breaking one is a regression, not a tradeoff.
    raises RTF 4.7x. There is no "faster tier" to ship.
 6. **TS enrollment must be the full 12 s.** Shorter silently misses the
    192-frame Sortformer prefill gate and costs 3x on setup (0.251 s → 0.750 s).
-7. **The int8 artifact is build-architecture-specific.** Three AMD builds agree
+7. **The int8 artifact is build-architecture-specific.** Two AMD builds agree
    byte-for-byte; the Intel build differs. Build once, publish once with
    `SHA256SUMS`. Rebuild-verification only works on matching silicon.
 8. **arm64 is ruled out.** The artifact is FBGEMM-packed x86.

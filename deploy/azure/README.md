@@ -30,15 +30,39 @@ The canonical artifact is the **AMD** build published at
 build from Slurm job `617810` (same 1,116,878,104 B, but SHA-256 `60b2ea76…` —
 per-host rebuilds are not byte-identical, `AZURE_VALIDATION.md` §4). Every
 target host is AMD EPYC, and two independent AMD builds agree byte-for-byte
-(`AZURE_VALIDATION.md`:113-118), so the AMD artifact is the one that stays
-rebuild-verifiable on the fleet that actually runs it. Architecture is in the
-prefix name deliberately: the artifact is FBGEMM-packed and
-build-architecture-specific (invariant 7).
+(`AZURE_VALIDATION.md`:113-118). Architecture is in the prefix name
+deliberately: the artifact is FBGEMM-packed and build-architecture-specific
+(invariant 7).
 
-`SHA256SUMS` lives at the **prefix root**, never inside `se_dicon_int8/` — the
-loader fails closed on any file in that directory the manifest does not record
-(`dicon_serve/prequant.py`). Generate it from the directory that will become
-the blob-prefix root:
+**The published artifact predates `fe5884c` and is only partly
+rebuild-verifiable.** Rebuild-verifiability was the stated reason for choosing
+the AMD build over the Intel one, so the limit matters. `fe5884c` changed what
+the builder emits: `manifest.json` now records the checkpoint basename plus
+`source_nemo_sha256` instead of an absolute path, and `model_config.yaml` no
+longer carries the training-only `dicon_data` block. An AMD rebuild today
+therefore reproduces **5 of the 7** `SHA256SUMS` lines — `model_int8.pt`
+(the 1.1 GB state file, which is what actually holds the model), the three
+tokenizer assets, and `sortformer.nemo`. It cannot reproduce `manifest.json`
+or `model_config.yaml`. Verifying the published artifact by rebuild means
+checking those five and diffing the other two by content, not by hash.
+
+**The published bytes contain the build host's username and cluster paths,
+permanently.** `se_dicon_int8/manifest.json` carries
+`"source_nemo": "/home/azureuser/models/se_dicon.nemo"`, and
+`model_config.yaml` carries the whole `dicon_data` block with
+`/home3/adnan/data/TS_ASR/...` paths. `fe5884c` fixed the builder, not this
+artifact, and the prefix is never overwritten. The container is private with
+anonymous access disabled and shared-key access disabled, so the practical
+disclosure risk is low — but the fact is permanent, and the next published
+prefix is the first one that will be clean.
+
+`SHA256SUMS` lives at the **prefix root**, never inside `se_dicon_int8/`.
+Keeping it out is a convention that keeps one manifest authoritative for the
+whole prefix — *not* a fail-closed check: `prequant.py` explicitly exempts the
+name (`path.name not in {MANIFEST_NAME, "SHA256SUMS"}`), so a stray copy inside
+`se_dicon_int8/` would be silently ignored rather than rejected. The loader
+does fail closed on any *other* unrecorded file in that directory. Generate it
+from the directory that will become the blob-prefix root:
 
 ```bash
 find se_dicon_int8 -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS

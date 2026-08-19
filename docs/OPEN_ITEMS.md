@@ -151,8 +151,10 @@ worked example of the gate firing.
 
 The only packages present that the constraints file does not pin are
 `dicon-serve` itself, `pip` (pinned in the Dockerfile) and `wheel` (from the
-base image). The fast tier gives the same 111/13 split as the host interpreter
-outside the container, so the image is not skipping tests silently.
+base image). The fast tier gave the same 111/13 split as the host interpreter
+did outside the container at build time, so the image is not skipping tests
+silently. (The host tier has since grown to 115/13 = 128 collected; the image
+has not been rebuilt, so its 111/13 still describes build job 2457 correctly.)
 
 Independently re-checked by unpacking `dicon-serve-2457.oci.tar` layer by
 layer: the `COPY dicon_serve` layer holds exactly 42 entries, all of them

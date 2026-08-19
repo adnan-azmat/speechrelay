@@ -143,7 +143,7 @@ managed identity verified all 7 `SHA256SUMS` entries.
   node-local `--root`/`--runroot` under `$TMPDIR`; `/run/user/$UID` does not exist
   there. Never run checkpoint tests or benchmarks on a login node — use `slurm/`.
 - **Test tier:** `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`
-  → **111 passed / 13 skipped = 124 collected**, ~8 s. That interpreter, not the
+  → **115 passed / 13 skipped = 128 collected**, ~12 s. That interpreter, not the
   base conda python (3.9, cannot import the stack). It must pass on every commit.
 - Engine invariants, all measured, detail in `CLAUDE.md`: 4 speaker slots;
   `max_asr_batch_rows = 2`; int8 per-channel on the ASR only and **never quantize

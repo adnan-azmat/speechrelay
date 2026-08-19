@@ -322,8 +322,28 @@ historical row table.
 
 ## 9. The published model artifact
 
-The canonical int8 artifact is published **once**, to an immutable versioned
-prefix. Built on AMD, published as-is.
+> **These bytes are not accuracy-validated on the CPU that serves them
+> (SR-070, P0, open).** "Canonical" below means *this is the artifact the fleet
+> pulls*, decided on rebuild-verifiability grounds. It does not mean the output
+> has been checked. `AZURE_VALIDATION.md` §5 found that on this exact build
+> (`32e7ef59…`, AMD Genoa), speaker_1 came out materially worse than the Intel
+> reference on the same audio and lost its opening entirely. That is one clip,
+> not a corpus, and neither transcript was scored against a reference — but the
+> paired corpus accuracy gate has not been run on AMD. The Intel build
+> (`60b2ea76…`) is the one that actually went through the real network service
+> (`OPEN_ITEMS.md`:302-303, job `617815`). **Do not sell output from an
+> unvalidated CPU** until SR-070 closes.
+
+The canonical int8 artifact is published **once**, to a versioned prefix that
+is treated as write-once by convention. Built on AMD, published as-is.
+
+"Immutable" is a policy here, not a storage guarantee: `az storage container
+list` reports `Immutable: False, LegalHold: False`. There is no immutability
+policy and no legal hold on the container, and the owner holds Contributor at
+account scope, so an overwrite or delete is possible — it is simply forbidden.
+Blob versioning plus 7-day soft delete give **recovery** from an accidental
+write within a week, not prevention. If this artifact ever needs to be
+tamper-evident to a third party, that requires an actual immutability policy.
 
 | | |
 |---|---|
@@ -346,16 +366,38 @@ prefix. Built on AMD, published as-is.
 
 Published `model_int8.pt` SHA-256:
 `32e7ef5975fa877c6be2e946816fd359ed41b9fe17a16c9a693a72141b2bb198`.
+Published `sortformer.nemo` SHA-256: `8abd3283…` — the full value is the
+`sortformer.nemo` line of the published `SHA256SUMS` at the prefix root, which
+is authoritative. Recording the prefix here pins *which* Sortformer checkpoint
+was published; `SHA256SUMS` alone proves transport integrity but names nothing.
 
 **This prefix is never to be overwritten.** A new artifact gets a new dated
-prefix. Blob versioning and 7-day soft delete are enabled as a backstop against
-an accidental write, not as a licence to mutate it.
+prefix.
 
 **Why AMD, not the Intel job `617810` build.** Both are 1,116,878,104 B; the
 Intel one hashes `60b2ea76…`. Per-host rebuilds are not byte-identical
 (`AZURE_VALIDATION.md` §4), but two independent AMD builds agree byte-for-byte
 (`AZURE_VALIDATION.md`:113-118). Every target host is AMD EPYC, so the AMD
 artifact is the one that stays *rebuild-verifiable* on the fleet that runs it.
+
+**That rebuild-verifiability is now partial, and it was the whole argument.**
+`fe5884c` changed the builder after this artifact was published: `manifest.json`
+now carries the checkpoint basename plus `source_nemo_sha256` rather than an
+absolute path, and `model_config.yaml` no longer carries `dicon_data`. An AMD
+rebuild today reproduces **5 of the 7** `SHA256SUMS` lines — `model_int8.pt`,
+the three tokenizer assets, and `sortformer.nemo` — and cannot reproduce
+`manifest.json` or `model_config.yaml`. The 1.1 GB state file, which is what
+actually carries the model, remains fully rebuild-verifiable; the two metadata
+files must be compared by content instead.
+
+**The published bytes carry the build host's username and cluster paths.**
+`manifest.json` records `"source_nemo": "/home/azureuser/models/se_dicon.nemo"`
+and `model_config.yaml` retains the `dicon_data` block with
+`/home3/adnan/data/TS_ASR/...` paths. `fe5884c` fixed future builds only, and
+this prefix is never rewritten, so the leak is permanent. The container is
+private, anonymous access is disabled and shared-key access is disabled, so the
+practical risk is low — but it is a fact about the shipped artifact, and the
+next published prefix will be the first clean one.
 The architecture is in the prefix name because the artifact is FBGEMM-packed and
 build-architecture-specific (invariant 7); arm64 is ruled out (invariant 8).
 
@@ -363,9 +405,16 @@ build-architecture-specific (invariant 7); arm64 is ruled out (invariant 8).
 so every data-plane call is Entra-authenticated (`--auth-mode login`).
 Anonymous/public blob access is disabled, HTTPS-only, TLS 1.2 minimum. Consumers
 authenticate with a **system-assigned managed identity** holding **Storage Blob
-Data Reader** scoped to the *container*, not the account — matching
-`main.bicep`'s role `2a2b9908-6ea1-4ae2-8e65-a410df84e7d1`. `sr-mt-01` has such
-an identity. No SAS token is issued or stored anywhere.
+Data Reader** scoped to the *container*, not the account. `sr-mt-01` has such an
+identity, configured by hand, and it is the only role assignment that identity
+holds anywhere in the subscription. No SAS token is issued or stored anywhere.
+
+Only the role *definition* id `2a2b9908-6ea1-4ae2-8e65-a410df84e7d1` matches
+`main.bicep`. **The IaC grant is broader than the hand-configured VM:**
+`main.bicep`:214-222 assigns that role at `scope: storage` — the whole storage
+account — not at container scope. Anything provisioned from the Bicep template
+therefore gets read access to every container in the account. Narrow the
+template to container scope before it provisions anything that matters.
 
 **Storage tier: Hot, LRS — deliberate.** At 1.589 GB, Hot costs ~$0.03/mo. Cool
 and Cold are cheaper per GB but add per-GB retrieval charges plus a 30/90-day

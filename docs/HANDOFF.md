@@ -66,8 +66,11 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
   (`6975cdb` … `2ae5112`) — artifact publication, the container service smoke
   test, the production run command — and the SR-014/SR-086 series on
   2026-08-21.
-- **There is no git remote.** The owner has chosen a **private GitHub repo**; it
-  **does not exist yet**. Do not create it, add a remote, or push without him.
+- **Remote: `origin` → `https://github.com/adnan-azmat/speechrelay`** (private,
+  created 2026-08-21, default branch `perf/engine-efficiency`). Only that branch
+  is pushed; `se_dicon_en`, `spike/cow-lanes` and `spike/per-token-quant` are
+  still local-only. **Keep it private** and keep secrets out of history — the HF
+  token and any Azure subscription/tenant ID.
 - `gh` is authenticated as `adnan-azmat`, scopes `gist, read:org, repo,
   workflow, write:packages` — granted 2026-08-19, verified with `gh auth status`.
   `repo` is enough to create the private repo and push; `write:packages` covers

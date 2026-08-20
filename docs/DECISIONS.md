@@ -620,8 +620,19 @@ processing, and SR-060's policies must state it plainly.
 
 ### Source control: a private GitHub repository
 
-Visibility is settled: **private**. The repository does not exist yet and there
-is **no git remote** — every commit so far is local only.
+Visibility is settled: **private**. **Created and pushed 2026-08-21:**
+`https://github.com/adnan-azmat/speechrelay`, private confirmed via the API
+(`isPrivate: true`), remote `origin`, default branch `perf/engine-efficiency`.
+Before the first push, the full 57-commit history was scanned for HF tokens,
+Azure account keys, SAS signatures, private keys and `.env`/credential files —
+**none found**. The only GUIDs present are the public Azure **role-definition**
+constants `2a2b9908…` (Storage Blob Data Reader) and `7f951dda…` (AcrPull),
+which are documented Microsoft identifiers, not subscription or tenant IDs.
+
+**Only `perf/engine-efficiency` was pushed.** The local branches `se_dicon_en`,
+`spike/cow-lanes` and `spike/per-token-quant` remain local-only and are
+therefore still exposed to single-disk loss — pushing them was not part of the
+2026-08-19 authorisation and needs the owner.
 
 **APPROVED by the owner, 2026-08-19:** creating the private GitHub repository
 under `adnan-azmat`, adding it as the remote, and pushing

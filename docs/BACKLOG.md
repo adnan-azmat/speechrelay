@@ -824,9 +824,11 @@ Done: the Slurm-only guard now accepts `DICON_ALLOW_NON_SLURM=1`, and
 ### SR-083 · Move this backlog to GitHub Issues `P1` `TODO`
 A private repo plus Issues gives agents an API to read and close tickets.
 
-**Owner decision, 2026-08-19: a PRIVATE GitHub repository.** The visibility
-question is settled. The repository **does not exist yet** and there is **no git
-remote** — all eight of today's commits are local only. `gh` is authenticated as
+**Owner decision, 2026-08-19: a PRIVATE GitHub repository. DONE 2026-08-21** —
+`https://github.com/adnan-azmat/speechrelay`, private, remote `origin`, default
+branch `perf/engine-efficiency`, secret-scanned before the first push. That
+unblocks this ticket: the repository this needs now exists, so what remains is
+migrating the tickets themselves. `gh` is authenticated as
 `adnan-azmat` with scopes `gist, read:org, repo, workflow, write:packages`
 (granted 2026-08-19). `repo` covers creating the private repo and pushing;
 `write:packages` covers GHCR. No credential work is outstanding — what is

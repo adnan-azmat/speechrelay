@@ -203,13 +203,28 @@ cause of jobs `617766`-`617784` is **unverifiable** because the Slurm accounting
 records are purged.
 
 ### SR-004 · Publish and smoke-test the container image `P0` `TODO`
-The build half is SR-004a, above, and it is done. Everything below is **not**
-done and must not be reported as done:
+The build half is SR-004a, above, and it is done. **The service smoke test is
+now also done** (see below). Everything else here is **not** done and must not
+be reported as done:
 
-- **No service smoke test.** The image entrypoint has never been executed. No
-  `/models` artifact exists on this host to mount, so nothing has started the
-  app, opened a WebSocket or transcribed anything from the image. **SR-005 is
-  now DONE**, so the artifact this needs is published and this is unblocked.
+- ~~**No service smoke test.**~~ **DONE 2026-08-20, Slurm job `2509` on
+  `node01`, elapsed 00:01:25, all 10 gates true.** `slurm/smoke_container.sbatch`
+  restored `dicon-serve-2457.oci.tar` with `podman load`, started
+  `dicon-serve-api` from it against the **Intel** int8 artifact (state SHA-256
+  `60b2ea76…`, invariant 7 — the published Azure artifact is the AMD build and
+  this cluster cannot fetch it) and the real Sortformer checkpoint, reached
+  `/ready`, served `/v1/metadata` (`protocol_version 1.0`, `service_version
+  1.1.0`), and returned **two non-empty `transcript.final` events for two
+  separated speakers** over a real WebSocket from a 32.79 s MT clip, with
+  `session.completed reason=end_of_stream audio_seconds=32.789875`, zero `error`
+  events, zero `[gap]` markers and a clean SIGTERM shutdown (exit 0). Evidence:
+  `/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/container_smoke/`.
+  **It ran as `--user 0`** (this cluster has no `/etc/subuid` range, so rootless
+  podman is in single-mapping mode), so it does **not** close the UID-1000 item
+  below. It is a functional proof only: the clip is far under the 120 s that
+  CLAUDE.md requires for any capacity claim, and it says nothing about accuracy.
+  It also surfaced a **production-blocking finding about `--read-only`** —
+  `OPEN_ITEMS.md`.
 - **No CI.** Every build so far was a hand-submitted `sbatch`.
 - **No registry push, no digest-pinned deploy.** There is no registry and no
   remote. The `gh` token does now carry `write:packages` (2026-08-19), so the
@@ -219,10 +234,14 @@ done and must not be reported as done:
   places (`OPEN_ITEMS.md`).
 - **Nothing is hash-pinned.** `--require-hashes` is unused; `==` pins constrain
   the version, not the file, across two indexes.
-- **Never run as UID 1000**, and built on exactly one host type.
+- **Never run as UID 1000**, and built on exactly one host type. Job `2509`
+  did not change this: it ran `--user 0` because rootless single mapping cannot
+  start a container as an unmapped UID.
 
 **Done when:** CI builds the image, pushes it by digest to a registry, and a
 smoke test starts the service from that digest and transcribes a real clip.
+The last clause is now satisfied **from an OCI archive, not from a digest in a
+registry** (job `2509`); the CI and registry clauses are still open.
 
 ### SR-005 · Publish the model artifact to object storage `P0` `DONE`
 Build the int8 artifact **once**, publish with `SHA256SUMS` to a versioned,

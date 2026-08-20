@@ -77,19 +77,23 @@ Podman six ways" framing was wrong; and the cause of jobs `617766`-`617784` is
 
 ## Explicitly UNPROVEN — do not report any of this as done
 
-The build half of SR-004 is done. The rest is not, and the gap is wide:
+The build and smoke-test halves of SR-004 are done. The rest is not:
 
-- **The service has never been started from the image** — the entrypoint has
-  never executed. Nothing has loaded a model, opened a WebSocket or transcribed
-  anything from the image, on any host. The artifact to mount now exists
-  (SR-005), so the blocker is gone; the work is not.
+- **The service has never started under production's own run command.** Job
+  `2509` started it from the image with a plain `podman run`; the hardened
+  `docker run` in `deploy/azure/cloud-init.yaml` fails during model load under
+  `--read-only` (see above), and no host has ever executed it.
+- **Accuracy from the image is unmeasured.** Job `2509` gates that a transcript
+  comes back, not that it is right, and it served the **Intel** artifact.
 - **No CI** (every build was a hand-submitted `sbatch`), **no registry push**, no
   digest-pinned deploy, no remote.
 - **Not byte-reproducible** (no `SOURCE_DATE_EPOCH`-style normalisation; a
   single-mapping build diverges from a subuid-capable one in two ownership
   places) and **nothing is hash-pinned** (`--require-hashes` unused; `==` pins
   constrain the version, not the file, across two indexes).
-- **Never run as UID 1000**, and built on exactly **one host type**.
+- **Never run as UID 1000**, and built on exactly **one host type**. Job `2509`
+  ran `--user 0`: this cluster has no `/etc/subuid` range, so rootless podman is
+  in single-mapping mode and cannot start a container as an unmapped UID.
 
 ## Standing decisions (full text in `DECISIONS.md`)
 
@@ -126,25 +130,40 @@ The build half of SR-004 is done. The rest is not, and the gap is wide:
   hosting, no user or revenue cap, no ownership of outputs; FDDT/enrollment and
   NeMo are Apache-2.0. What is owed is **attribution, not permission**.
 
-## Recommended next ticket — SR-004 (service smoke test)
+## The container image now runs as a service — and production's run command does not
 
-**Start the service from the container image and transcribe a real clip.** The
-build half (SR-004a) is done — job 2457, digest `sha256:10b923ba168c6ab2…` — but
-**the entrypoint has never executed**. Nothing has loaded a model, opened a
-WebSocket or produced a transcript from the image, on any host.
+**SR-004's smoke-test half is DONE (Slurm job `2509`, `node01`, 2026-08-20,
+elapsed 00:01:25, all 10 gates true).** `slurm/smoke_container.sbatch` restores
+`dicon-serve-2457.oci.tar`, starts `dicon-serve-api` from it against the
+**Intel** int8 artifact (state SHA-256 `60b2ea76…`) and the real Sortformer
+checkpoint, reaches `/ready`, serves `/v1/metadata` (`protocol_version 1.0`,
+`service_version 1.1.0`), and gets **two non-empty finals for two separated
+speakers** back over a real WebSocket from a 32.79 s MT clip —
+`reason=end_of_stream`, `audio_seconds=32.789875`, zero errors, zero `[gap]`
+markers, clean SIGTERM exit 0. The client runs on the **host**, because
+`scripts/` is not in the production target, which makes it the better proof.
 
-It comes first because the thing that blocked it is gone: the image needs a
-`/models` artifact to mount, and **SR-005 published one on 2026-08-19**. The
-managed-identity download path is already proven on `sr-mt-01` — fresh
-directory, no key, all 7 `SHA256SUMS` verified — so the bytes and the pull are
-not the risk; the untested surface is the entrypoint, the mount layout, UID
-1000, and the first real WebSocket out of a container.
+Read that narrowly. It is a **functional** proof: the clip is 32.79 s, so the
+job records no RTF, lag or capacity number at all, and it says nothing about
+**accuracy** (no reference, no cpWER — **SR-070**, P0, open). It ran
+**`--user 0`**, because this cluster has no `/etc/subuid` range, so the image's
+`USER 1000` is still unexercised.
 
-Scope note: SR-004 also carries CI, a registry push and a digest-pinned deploy,
-and those need the private GitHub repo that does not exist yet. The smoke test
-does **not** — do that part first and report it as exactly that. And it proves
-the service runs, **not that the output is right**: these are the AMD bytes and
-the paired corpus accuracy gate has never run on AMD (**SR-070**, P0, open).
+**The finding that matters most: `deploy/azure/cloud-init.yaml`'s `docker run`
+would not have started.** A second, non-gating arm reproduced production's
+`--read-only --tmpfs /tmp:rw,noexec,nosuid,size=256m` and the worker died during
+model load — numba cannot write its in-tree cache beside
+`librosa/core/notation.py` when `site-packages` is read-only, so the NeMo mel
+preprocessor fails to instantiate and uvicorn exits. Container exit code 3,
+`/ready` never reached. The separate 256 MB-`/tmp`-vs-471 MB-`.nemo` problem is
+**untested, not refuted** — the run died before the diarizer untar. Nothing was
+patched: the fix is a real trade-off (redirect `NUMBA_CACHE_DIR`/`MPLCONFIGDIR`
+and enlarge the tmpfs, drop `--read-only`, or pre-extract at build time) and
+needs an owner decision. Details in `OPEN_ITEMS.md`.
+
+**What is still open under SR-004:** CI, a registry push, a digest-pinned
+deploy (all needing the private GitHub repo that does not exist), byte
+reproducibility, hash-pinning, and running as UID 1000.
 
 ## Hard constraints — violating these is a regression, not a tradeoff
 
@@ -157,9 +176,15 @@ the paired corpus accuracy gate has never run on AMD (**SR-070**, P0, open).
   where a number came from and what it does not cover.
 - **Never expose the service publicly before SR-020.** `_authorize()` in
   `dicon_serve/service/app.py` is a **complete no-op when `DICON_AUTH_HEADER` is
-  unset**; it is safe today only because it binds `127.0.0.1` and the NSG opens
-  only SSH. Opening the port without auth would publish an open, unauthenticated
-  transcription service. Reach it with `ssh -L 8000:127.0.0.1:8000`.
+  unset**. It is safe today **only because the NSG opens nothing but SSH** — and
+  that is the whole mechanism. It does **not** bind loopback, whatever this file
+  used to say: `server.py:66` defaults `DICON_HOST` to **`0.0.0.0`**, and
+  `deploy/azure/cloud-init.yaml:50` runs `--network host` without setting
+  `DICON_HOST`, so on `sr-mt-01` the service listens on `0.0.0.0:8000` with a
+  single packet-filter rule between it and the internet. Opening the port would
+  publish an open, unauthenticated transcription service. Reach it with
+  `ssh -L 8000:127.0.0.1:8000`. (`slurm/smoke_container.sbatch` sets
+  `DICON_HOST=127.0.0.1` explicitly — deliberately stricter than production.)
 - **Never print the HF token or any Azure subscription/tenant ID.** Ask before
   creating billable cloud resources or exposing anything publicly.
 - **Podman's default NFS graphroot under `/home3` hangs** on compute nodes. Use a

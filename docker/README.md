@@ -135,6 +135,61 @@ Or use Compose after arranging the two model paths shown above:
 DICON_MODEL_ROOT=/srv/models DICON_CPUSET=0-15 docker compose up --build
 ```
 
+### `--read-only` does not work today
+
+`deploy/azure/cloud-init.yaml:50-52` adds `--read-only --tmpfs
+/tmp:rw,noexec,nosuid,size=256m`. **That combination fails during model load**
+and has never started a service. NeMo's mel preprocessor imports
+`librosa.filters`, which pulls in a `@numba.jit(cache=True)` module; numba's
+in-tree cache locator writes beside the source file, `site-packages` is not
+writable under `--read-only`, and it raises rather than skipping the cache.
+Container exit code 3, `/ready` never reached. Measured in Slurm job `2509`;
+full trace and the still-untested 471 MB-into-256 MB-`/tmp` problem behind it
+are in [`../docs/OPEN_ITEMS.md`](../docs/OPEN_ITEMS.md). Leave `--read-only`
+off until that is decided.
+
+## Smoke-test the published image on the cluster
+
+`slurm/smoke_container.sbatch` is the proof that the **entrypoint runs**, not
+just that the image builds: it hash-checks the published OCI archive, loads it,
+starts the service, and drives one real MT WebSocket session with
+`scripts/client.py` from the **host** (`scripts/` is not in the production
+target, so the client cannot come from inside the image).
+
+```bash
+ROOT=/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/container_smoke
+mkdir -p "$ROOT"
+sbatch --export=ALL,TMPDIR=/tmp,DICON_SMOKE_ROOT="$ROOT" slurm/smoke_container.sbatch
+```
+
+It writes `result.json` with ten gates, derives `complete` from them, and exits
+non-zero if any is false. Overridable inputs: `DICON_SMOKE_ARCHIVE`,
+`DICON_SMOKE_IMAGE`, `DICON_SMOKE_ARTIFACT`, `DICON_SMOKE_STATE_SHA`,
+`DICON_SMOKE_SORTFORMER`, `DICON_SMOKE_WAV`, `DICON_SMOKE_WAV_SECONDS`,
+`DICON_SMOKE_PYTHON`.
+
+Three things about it are deliberate and easy to get wrong:
+
+- **`--user 0`, not `--userns=keep-id`.** Compute nodes here have no
+  `/etc/subuid` range, so rootless podman is in single-mapping mode and cannot
+  start a container as the image's UID 1000 (`cannot setgid to unmapped gid
+  1000`). This means the job does **not** exercise `USER 1000`.
+- **No `--cpuset-cpus`, `--memory` or `--cpus`.** This is RHEL 8 with cgroup v1,
+  where rootless podman cannot enforce any of them; passing them would look like
+  a pinned run that it is not. The Slurm step's own cpuset confines the tree.
+- **`-e DICON_HOST=127.0.0.1` on top of `--network=host`.** `server.py:66`
+  defaults to `0.0.0.0`, and `_authorize()` is a no-op without
+  `DICON_AUTH_HEADER` (SR-020), so the listener is pinned to the compute node's
+  loopback. This is stricter than production.
+
+Both models are staged onto node-local disk first: `prequant.py` loads the
+1.1 GB state with `mmap=True`, and `/home3` is NFS from the compute nodes.
+
+**It is a functional proof and nothing else.** The clip is 32.79 s, well under
+the 120 s that any capacity claim requires, so `result.json` carries no RTF,
+lag or sessions-per-host figure and labels its timings as diagnostics. It also
+gates that a transcript comes back, never that it is correct.
+
 ## Verify the image
 
 ```bash

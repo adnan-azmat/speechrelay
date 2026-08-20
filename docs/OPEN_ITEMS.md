@@ -164,6 +164,78 @@ image lives under `usr/local/lib/python3.10/`, is `cpython-310`, and was
 produced by pip byte-compiling inside the image; that is wanted, because it is
 what keeps container start-up from paying compilation cost.
 
+**The image's entrypoint has now been executed, and it works — Slurm job
+`2509`, `node01`, 2026-08-20, elapsed 00:01:25, all 10 gates true.**
+`slurm/smoke_container.sbatch` verified `dicon-serve-2457.oci.tar` against its
+`.sha256`, `podman load`ed it, and ran `dicon-serve-api` from it. What that job
+established, and nothing more:
+
+| | |
+|---|---|
+| image id **as loaded from the archive** | `1324f7d3d5aa4e2b…` |
+| image digest as loaded | `sha256:920a789be09de7c3…` (the OCI-archive manifest digest, as expected) |
+| architecture / OS | `amd64` / `linux` |
+| artifact served | the **Intel** build, state SHA-256 `60b2ea76…`, asserted as a gate against `/v1/metadata` |
+| `/v1/metadata` | `protocol_version 1.0`, `service_version 1.1.0`, `max_asr_batch_rows 2`, `att_context [70,13]`, `diar_chunk [12,4]`, `fifo_len 188` |
+| transcript | **2 non-empty `transcript.final` events for 2 separated speakers**, 47 partials, 0 `error` events, 0 `[gap]` markers |
+| session end | `session.completed`, `reason=end_of_stream`, `audio_seconds=32.789875` |
+| shutdown | `podman stop -t 60` → container exit code **0** |
+
+The image ID that comes back from `podman load` (`1324f7d3d5aa…`) is **not**
+the in-store ID build job `2457` recorded (`853f7730d434…`), for the same
+reason the digests differ: `podman save --format oci-archive` rewrites the
+manifest and config into OCI form, and the ID is the hash of the config blob.
+Neither is a discrepancy; both are recorded as diagnostics, and only the
+architecture is gated, because invariant 8 makes it load-bearing.
+
+**What job `2509` does NOT establish, and must not be quoted as establishing.**
+The clip is **32.79 s**, far below the ≥ 120 s that CLAUDE.md's measurement
+discipline requires, so the job records **no** RTF, lag, capacity or
+sessions-per-host figure and `result.json` labels every timing it does carry as
+a diagnostic. It also says nothing about **accuracy** — there is no reference
+transcript and no cpWER (SR-070), and these are the Intel bytes, not the
+published AMD ones. And it ran **`--user 0`**, because this cluster has no
+`/etc/subuid` range for the user and rootless podman falls back to single
+mapping, which cannot start a container as the image's unmapped UID 1000. The
+"never run as UID 1000" gap under SR-004 is therefore still open.
+
+**The production run command in `deploy/azure/cloud-init.yaml` is broken:
+`--read-only` kills the service during model load.** Job `2509` ran a second,
+deliberately non-gating arm with production's exact hardening —
+`--read-only --tmpfs /tmp:rw,noexec,nosuid,size=256m` (`cloud-init.yaml:50-52`)
+— and the worker **failed during startup**, container exit code 3, `/ready`
+never reached:
+
+```
+RuntimeError: cannot cache function '__o_fold': no locator available for file
+'/usr/local/lib/python3.10/site-packages/librosa/core/notation.py'
+→ hydra InstantiationException on AudioToMelSpectrogramPreprocessor
+→ scheduler.py:206 RuntimeError: inference worker failed during startup
+→ uvicorn: Application startup failed. Exiting.
+```
+
+Root cause: NeMo's mel preprocessor imports `librosa.filters`, which imports a
+module carrying `@numba.jit(cache=True)`. Numba's in-tree cache locator writes
+next to the source file, and under `--read-only` `site-packages` is not
+writable, so it raises instead of degrading to no caching. Arm 1 passes only
+because the container's writable overlay let numba write there. The same arm
+also showed `/root` unwritable (matplotlib and lhotse fell back with warnings —
+those two are non-fatal).
+
+**The 256 MB `/tmp` hypothesis is still UNTESTED, not refuted.** NeMo's
+`restore_from` untars the whole 471 MB `.nemo` into `TMPDIR`
+(`save_restore_connector.py:149-162`; `filter_fn` is `None` unless
+`return_config=True`), which cannot fit a 256 MB tmpfs. Arm 2 died at **ASR**
+preprocessor construction, which happens *before* the diarizer is restored, so
+it never reached the untar. Expect a second failure behind the first.
+
+Deliberately **not fixed here** — it is a live design decision with at least
+three defensible answers (point `NUMBA_CACHE_DIR`/`MPLCONFIGDIR` at the tmpfs
+and enlarge it past 471 MB; drop `--read-only`; or pre-extract the checkpoint
+at image-build time), and SR-004's smoke-test scope was to find out whether the
+entrypoint runs, not to redesign the deployment. No host has ever executed
+`cloud-init.yaml`'s `docker run`, which is why this survived undetected.
+
 **Host bytecode was being baked into the image, and `.dockerignore` was the
 cause.** OCI ignore patterns are matched against the whole path relative to the
 context root; they are *not* re-applied per directory the way `.gitignore`
@@ -220,7 +292,10 @@ shell returns 127, `pipefail` propagates it, and `set -e` kills the script at
 that line, *before* the `PREFLIGHT_FATAL` logic that exists to explain a
 preflight failure ever runs. The job fails closed, which is the safe direction,
 but it fails with no diagnostic — an operator sees a dead job and no reason.
-Recorded, not fixed.
+Recorded, not fixed **in `build_container.sbatch`**. The same preflight was
+copied into `slurm/smoke_container.sbatch` (job `2509`) with the guard applied
+— `tool_caps=$( { getcap … || true; } | head -1 | cut -s -d' ' -f2- || true)` —
+so the two files now differ on this one line by intent, not by accident.
 
 **The image is not byte-reproducible, and a compute-node build diverges from a
 subuid-capable one in two recorded places.** Reproducing bytes would need

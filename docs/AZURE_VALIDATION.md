@@ -123,8 +123,10 @@ rebuild and expect hashes to agree.
 
 ## 5. Correctness — a real difference, not yet a verdict
 
-`pytest tests/`: **111 passed, 13 skipped** (the skips are the weight-dependent
-tier, which the later real runs covered).
+`pytest tests/`: **111 passed, 13 skipped** as the tier stood on that date (the
+skips are the weight-dependent tier, which the later real runs covered). The
+fast tier has since grown to **128 collected — 115 passed / 13 skipped**; do not
+quote the 111 here as the current local count.
 
 On the README's own 32.8 s two-speaker sample, against the README's Xeon output:
 

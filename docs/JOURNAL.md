@@ -10,6 +10,43 @@ wrong, the correction goes in the later entry.
 
 ---
 
+## 2026-08-20
+
+### Corrections to the 2026-08-19 entry
+
+**SR-006 — the NOTSOFAR-1 assumption below is WRONG and is withdrawn.** The
+2026-08-19 entry records the owner decision to work on the assumption that
+NOTSOFAR-1 was *not* in the SE-DiCoN-en fine-tuning corpus. The owner read the
+fine-tuning manifest today: **NOTSOFAR-1 is in it, at weight 6**, at
+`se_dicon_ml_v1.yaml:53-54` — a file in the DiCoNe training tree outside this
+repository, so the read is his, not an agent verification here.
+
+It blocks nothing. **NOTSOFAR-1 is CC BY 4.0**, verified from the dataset's
+`DATA_LICENSE` and the `LICENSE.txt` shipped with the data on Hugging Face, so
+commercial use is permitted and what is owed is **attribution**. SR-006 is
+**DONE**. `NOTICE` gained a §4 attributing the dataset; the Hugging Face model
+card for `Adnan256/SE-DiCoN-en` does **not** carry it yet — new ticket
+**SR-084**, the only residual licensing obligation. **Owner direction: licensing
+is not a launch blocker and corpus/model licence questions are not to be
+investigated further.**
+
+**Artifact storage — "nothing created yet" below is superseded.** SR-005
+published on 2026-08-19 to `speechrelayartifacts` / `models` /
+`dicon-serve/2026-08-19-amd64`, 8 blobs / 1,588,535,117 B, verified by a
+managed-identity download on `sr-mt-01` (all 7 `SHA256SUMS` entries, exit 0).
+`DEPLOYMENT.md` §9.
+
+**"No `/models` artifact is available to mount" below is superseded** by the
+same publication. The image entrypoint has still never executed — SR-004's
+smoke test is unmet and now unblocked.
+
+Docs-only day: five commits (`6975cdb` … `6544310`) folded the artifact
+publication into the record, and one more carries the corrections above. No
+code, tests or configuration changed. Fast tier re-run to confirm that:
+**115 passed / 13 skipped** (128 collected), 156 s on a busy login node.
+
+---
+
 ## 2026-08-19
 
 ### Done

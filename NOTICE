@@ -79,3 +79,21 @@ same attribution:
 
 NVIDIA Open Model License Agreement:
 https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/
+
+
+===============================================================================
+4. Training corpora
+===============================================================================
+
+The corpora below are not contained in this image or source distribution. Their
+attribution is carried here because Adnan256/SE-DiCoN-en, the checkpoint this
+software serves, was fine-tuned on them and their licences require attribution
+wherever that model is distributed or served.
+
+  NOTSOFAR-1 Meeting Transcription dataset
+      Microsoft Corporation
+      Licensed under the Creative Commons Attribution 4.0 International
+      licence (CC BY 4.0).
+      https://creativecommons.org/licenses/by/4.0/
+
+  No modification is made to the dataset itself; it was used as training data.

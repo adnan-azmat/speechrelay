@@ -286,13 +286,18 @@ OCI archive contains `usr/share/doc/dicon-serve/LICENSE` and
 existed; that was stale as of SR-007 and contradicted the job-2457 record above.
 The SR-007 precondition on publishing an image or source package is satisfied.
 
-One substantive licensing question remains open and it is the one that can
-still block a commercial launch (**SR-006**): which corpora the SE-DiCoN-en
-fine-tune was *trained* on, since evaluation terms and training terms differ
-(`LICENSING.md` §6). The owner has instructed that NOTSOFAR-1 be **assumed**
-absent from the fine-tuning corpus. That is an owner assumption, not a verified
-finding — the DiCoNe training manifests have not been read — and it must be
-confirmed against those manifests before launch.
+**The corpus-provenance limit is removed (SR-006, closed 2026-08-20).** It was
+recorded here as the one licensing question that could still block launch, on
+the assumption that NOTSOFAR-1 was absent from the SE-DiCoN-en fine-tuning
+corpus. **That assumption was wrong.** The owner read the fine-tuning manifest
+on 2026-08-20 and found NOTSOFAR-1 present at weight 6
+(`se_dicon_ml_v1.yaml:53-54`, in the DiCoNe training tree outside this repo —
+the owner's read, not an agent verification here). It blocks nothing: NOTSOFAR-1
+is **CC BY 4.0**, verified from the dataset's `DATA_LICENSE` and the shipped
+`LICENSE.txt`, so commercial use is permitted and what is owed is
+**attribution**. `NOTICE` §4 carries it; the Hugging Face model card for
+`Adnan256/SE-DiCoN-en` does not yet — the only residual obligation, **SR-084**.
+See `LICENSING.md` §6.
 
 **Promote the verified CPU artifact to deployment storage.** The historical
 `prequant_current` artifact was built with PyTorch `2.6.0+cu124` and remains

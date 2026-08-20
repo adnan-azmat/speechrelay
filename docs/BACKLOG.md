@@ -21,26 +21,38 @@ royalty-free commercial use, sale and distribution with no user or revenue cap;
 the ASR card states it is ready for commercial use. FDDT/enrollment (from
 TS-ASR-Whisper) and NeMo are Apache-2.0. Outputs are unencumbered — NVIDIA
 claims no ownership. Our own code and the SE-DiCoN-en derivative are ours to
-licence. **Commercial API serving is permitted.** Residual work is SR-006 and
-SR-007, neither of which blocks building.
+licence. **Commercial API serving is permitted.** SR-006 (corpus provenance) and
+SR-007 (notices) are both now closed too; the only residual licensing work is
+the model-card attribution in SR-084, which blocks nothing.
 
-### SR-006 · Confirm the fine-tuning corpus provenance `P0` `TODO`
-The only licensing question that can still block launch, and it stays open.
-`LICENSING.md` §6: the checkpoint's *training* manifests are not recorded here,
-and corpus terms differ — LibriSpeech and AMI are CC-BY-4.0 and safe to
-monetise, NOTSOFAR-1 carries Microsoft's own dataset terms. Evaluating on a set
-is not training on it. Read the DiCoNe training manifests, list every corpus
-that fed the fine-tune, and record each one's terms in `LICENSING.md` §6.
+### SR-006 · Confirm the fine-tuning corpus provenance `P0` `DONE`
+**DONE 2026-08-20 — and the assumption this ticket was built on was WRONG.**
 
-**Owner decision, 2026-08-19: work on the assumption that NOTSOFAR-1 is NOT in
-the fine-tuning corpus.** This is an **owner assumption, not a verified
-finding** — nobody has read the training manifests. It unblocks planning; it
-does not close the ticket, and it must not be quoted as fact anywhere. This is
-the one open item that could unwind the product commercially rather than
-technically, so confirm it from the manifests before any commercial launch.
-**Done when:** §6 names every training corpus with its licence and a
-commercial-use verdict *from the manifests*, and §6 no longer says the item is
-open.
+*Finding.* The owner read the fine-tuning manifest on 2026-08-20:
+**NOTSOFAR-1 IS in the SE-DiCoN-en fine-tuning corpus**, listed at weight 6 at
+`se_dicon_ml_v1.yaml:53-54`. That file lives in the DiCoNe training tree,
+**outside this repository**, so nothing here cites it; the read is the owner's
+on that date, not an agent verification in this repo.
+
+*What that overturns.* From 2026-08-19 this ticket carried an owner decision to
+work on the assumption that NOTSOFAR-1 was **not** in the corpus. It was
+labelled an assumption, and it was wrong. Reading the source refuted it. Recorded
+plainly because the failure mode — a recollection propagating through six
+documents until someone opened the file — is what to avoid.
+
+*Verdict: commercial use is permitted.* **NOTSOFAR-1 is CC BY 4.0**, verified
+from the dataset's `DATA_LICENSE` and the `LICENSE.txt` shipped with the data on
+Hugging Face. So the obligation is **attribution, not permission**, and the
+licensing risk that this ticket existed to size does not materialise.
+`LICENSING.md` §6 records the finding, the evidence and the verdict, and no
+longer describes itself as open.
+
+*Residual.* Attribution in `NOTICE` §4 is shipped; the `Adnan256/SE-DiCoN-en`
+model card attribution is **not** — that is **SR-084**.
+
+**Owner direction, 2026-08-20: licensing is not a launch blocker, and corpus and
+model licence questions are not to be investigated further. Do not reopen this.**
+(`DECISIONS.md`, "Owner decisions — product and programme".)
 
 ### SR-007 · Ship LICENSE and NOTICE files `P1` `DONE`
 Done 2026-08-19, commit `721ed10`. Root `LICENSE` is the verbatim Apache-2.0
@@ -53,6 +65,22 @@ copies both into the image at the documented path `/usr/share/doc/dicon-serve/`.
 contains `usr/share/doc/dicon-serve/LICENSE` and `.../NOTICE`. `LICENSING.md`
 §7 records all three items done. The licence precondition on publishing an image
 or source package is therefore satisfied.
+
+### SR-084 · Attribute NOTSOFAR-1 on the SE-DiCoN-en model card `P1` `TODO`
+Filed here beside SR-001/SR-006/SR-007 because it is the last open licensing
+obligation, not because of its number.
+
+NOTSOFAR-1 fed the SE-DiCoN-en fine-tune and is **CC BY 4.0** (SR-006), so
+attribution is owed wherever the model is distributed. `NOTICE` §4 carries it in
+the repository (the image picks it up on the next build; the job-2457 image
+predates it). The **Hugging Face model card for
+`Adnan256/SE-DiCoN-en` does not**, and that card is where a downstream user of
+the weights actually looks. Not a blocker for building or serving; it is a real
+licence condition and must not be silently dropped.
+
+**Done when:** the `Adnan256/SE-DiCoN-en` card names the NOTSOFAR-1 Meeting
+Transcription dataset, Microsoft, CC BY 4.0, with the licence URL, alongside the
+existing NVIDIA Open Model License line; `LICENSING.md` §7 item 4 is marked done.
 
 ### SR-008 · Re-measure capacity with realistic session lengths `P0` `TODO`
 `AZURE_VALIDATION.md` §15: every capacity number in §7 and §13 was measured on

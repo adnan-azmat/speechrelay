@@ -29,8 +29,9 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
 ## Repository state
 
 - `/home3/adnan/repos/SpeechRelay/dicon_serve`, branch
-  **`perf/engine-efficiency`**, working tree clean, **8 commits landed
-  2026-08-19** (`0222a80` … `4bd1a38`).
+  **`perf/engine-efficiency`**, working tree clean, HEAD **`6544310`**. Eight
+  commits landed 2026-08-19 (`0222a80` … `4bd1a38`) and five more on 2026-08-20
+  (`6975cdb` … `6544310`), all artifact-publication and doc-correction work.
 - **There is no git remote.** The owner has chosen a **private GitHub repo**; it
   **does not exist yet**. Do not create it, add a remote, or push without him.
 - `gh` is authenticated as `adnan-azmat`, scopes `gist, read:org, repo,
@@ -54,6 +55,20 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
   **188/188** constraint pins matched, **all five gates true** with `complete`
   derived from the gates, not asserted. Job 2456 was rejected the same day by the
   build-context hygiene gate — the gate is not decorative.
+- **SR-005 — the model artifact is published.** 2026-08-19, to
+  `speechrelayartifacts` / `models` / `dicon-serve/2026-08-19-amd64`
+  (`centralindia`): 8 blobs, **1,588,535,117 B**, the **AMD** hash-complete
+  `2.6.0+cpu` build (`model_int8.pt` SHA-256 `32e7ef59…`), reproduced
+  byte-identically by two AMD builds. Private container, **RBAC only — no
+  account keys, no SAS**; `sr-mt-01` holds a system-assigned managed identity
+  with Blob Data Reader scoped to the container. Proof: a fresh-directory
+  download on `sr-mt-01` using only that identity verified **all 7 `SHA256SUMS`
+  entries, exit 0**. The Intel job-`617810` build (`60b2ea76…`) was deliberately
+  **not** published — every target host is AMD EPYC. Full record
+  `DEPLOYMENT.md` §9, which also carries the caveats: these bytes are **not**
+  accuracy-validated on AMD (**SR-070**, P0, open), the prefix predates
+  `fe5884c` so 2 of its 7 `SHA256SUMS` lines can no longer be reproduced by
+  rebuild, and "immutable" is convention, not a storage policy.
 
 **Any doc claiming the Dockerfile "has never built" is stale and wrong.** The
 failures were on *compute nodes*, not everywhere; the "cluster denied rootless
@@ -65,8 +80,9 @@ Podman six ways" framing was wrong; and the cause of jobs `617766`-`617784` is
 The build half of SR-004 is done. The rest is not, and the gap is wide:
 
 - **The service has never been started from the image** — the entrypoint has
-  never executed. No `/models` artifact exists on this host to mount, so nothing
-  has opened a WebSocket or transcribed anything from the image.
+  never executed. Nothing has loaded a model, opened a WebSocket or transcribed
+  anything from the image, on any host. The artifact to mount now exists
+  (SR-005), so the blocker is gone; the work is not.
 - **No CI** (every build was a hand-submitted `sbatch`), **no registry push**, no
   digest-pinned deploy, no remote.
 - **Not byte-reproducible** (no `SOURCE_DATE_EPOCH`-style normalisation; a
@@ -78,7 +94,10 @@ The build half of SR-004 is done. The rest is not, and the gap is wide:
 ## Standing decisions (full text in `DECISIONS.md`)
 
 - **Artifact storage: Azure Blob, `centralindia`** — same region as the dev VM,
-  so intra-region egress is free. The SR-005 target. **Nothing created yet.**
+  so intra-region egress is free. **Executed: SR-005 is DONE and the artifact is
+  live** (see above). The prefix is write-once **by convention only** — there is
+  no immutability policy and no legal hold; versioning plus 7-day soft delete
+  give recovery, not prevention. Do not overwrite it.
 - **SR-008 capacity re-measurement is DEFERRED** — no traffic, one VM, no quota
   raise, no autoscaling.
   > ⚠️ **Therefore: quote NO capacity figure and NO price figure to anyone.**
@@ -90,38 +109,42 @@ The build half of SR-004 is done. The rest is not, and the gap is wide:
   dev/test-only under Microsoft's terms, so move off it before the first customer.
 - **First market: self-serve developers, anywhere. No data-residency guarantee** —
   the public position is that we do not offer data residency (SR-062, SR-060).
-- **NOTSOFAR-1 is ASSUMED not to be in the fine-tuning corpus** — an **owner
-  assumption, not a verified finding**; the DiCoNe training manifests have not
-  been read. Never restate it as fact. **SR-006 stays open**, is the only
-  licensing item that can still block launch, and must be confirmed from those
-  manifests before commercial launch ([`LICENSING.md`](LICENSING.md) §6).
+- **NOTSOFAR-1 IS in the fine-tuning corpus — and it blocks nothing. SR-006 is
+  CLOSED (2026-08-20).** The earlier position — that it was absent — was an
+  owner assumption and it was **refuted**: the owner read the fine-tuning manifest on
+  2026-08-20 and found NOTSOFAR-1 at weight 6 (`se_dicon_ml_v1.yaml:53-54`, in
+  the DiCoNe training tree **outside this repo** — his read, not an agent
+  verification here). NOTSOFAR-1 is **CC BY 4.0** (dataset `DATA_LICENSE` and
+  the `LICENSE.txt` shipped with the data on HF), so commercial use is permitted
+  and what is owed is **attribution**. `NOTICE` §4 ships it; the
+  `Adnan256/SE-DiCoN-en` **model card does not yet — SR-084, the only residual
+  licensing obligation**. **Owner direction, 2026-08-20: licensing is not a
+  launch blocker and corpus/model licence questions are not to be investigated
+  further — do not reopen this.** ([`LICENSING.md`](LICENSING.md) §6.)
 - **Licensing otherwise resolved (SR-001).** Both NVIDIA checkpoints are under
   the NVIDIA Open Model License — royalty-free commercial use, sale and service
   hosting, no user or revenue cap, no ownership of outputs; FDDT/enrollment and
   NeMo are Apache-2.0. What is owed is **attribution, not permission**.
 
-## Recommended next ticket — SR-005
+## Recommended next ticket — SR-004 (service smoke test)
 
-**Publish the int8 artifact once to Azure Blob (`centralindia`) with
-`SHA256SUMS`, at a versioned immutable prefix.** Why it comes first: it is **the
-only thing that unblocks the SR-004 service smoke test** (the image cannot start
-without an artifact to mount), it unblocks provisioning **any** additional host,
-and per-host rebuilds are not byte-identical so one canonical artifact is
-mandatory rather than convenient. **PUBLISHED 2026-08-19** to
-`speechrelayartifacts` / `models` / `dicon-serve/2026-08-19-amd64`: the **AMD**
-hash-complete `2.6.0+cpu` artifact (state file 1,116,878,104 B, SHA-256
-`32e7ef59…`), reproduced byte-identically by two AMD builds. The Intel job
-`617810` build (`60b2ea76…`, same size) was deliberately not published — every
-target host is AMD EPYC. A fresh-directory download on `sr-mt-01` using the VM's
-managed identity verified all 7 `SHA256SUMS` entries.
+**Start the service from the container image and transcribe a real clip.** The
+build half (SR-004a) is done — job 2457, digest `sha256:10b923ba168c6ab2…` — but
+**the entrypoint has never executed**. Nothing has loaded a model, opened a
+WebSocket or produced a transcript from the image, on any host.
 
-> **APPROVED by the owner, 2026-08-19.** Creating the Azure Storage account in
-> `centralindia` and the versioned blob prefix is authorised — you do not need
-> to ask again. Cost is a few cents/month: the serve set is **1.589 GB**, about
-> $0.03/mo at Hot LRS rates. (An earlier "~3.5 GB" here counted the fp32
-> `se_dicon.nemo`, which the container never mounts and which is deliberately
-> not published.) Intra-region pulls to `sr-mt-01` are free. Keep it to storage only:
-> this approval does **not** extend to VMs, quota raises, or anything public.
+It comes first because the thing that blocked it is gone: the image needs a
+`/models` artifact to mount, and **SR-005 published one on 2026-08-19**. The
+managed-identity download path is already proven on `sr-mt-01` — fresh
+directory, no key, all 7 `SHA256SUMS` verified — so the bytes and the pull are
+not the risk; the untested surface is the entrypoint, the mount layout, UID
+1000, and the first real WebSocket out of a container.
+
+Scope note: SR-004 also carries CI, a registry push and a digest-pinned deploy,
+and those need the private GitHub repo that does not exist yet. The smoke test
+does **not** — do that part first and report it as exactly that. And it proves
+the service runs, **not that the output is right**: these are the AMD bytes and
+the paired corpus accuracy gate has never run on AMD (**SR-070**, P0, open).
 
 ## Hard constraints — violating these is a regression, not a tradeoff
 

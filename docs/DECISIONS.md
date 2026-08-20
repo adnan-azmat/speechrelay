@@ -468,14 +468,22 @@ is the equivalent knob; its value is a co-tenancy tradeoff and was not changed.
 ## Owner decisions — product and programme
 
 Not measurements. These are choices the owner made, recorded so a later session
-does not reopen them or, worse, act against them. All taken 2026-08-19.
+does not reopen them or, worse, act against them. Taken 2026-08-19 unless the
+entry says otherwise; the NOTSOFAR-1 entry below is 2026-08-20.
 
 ### Artifact storage: Azure Blob Storage, `centralindia`
 
-The SR-005 target. Same region as the dev VM `sr-mt-01`, so intra-region egress
-to the VM is free; the artifact is ~1.1 GB per state file and every additional
-host pulls it. **Nothing has been created** — no storage account, no container,
-no versioned prefix. Creating it is billable and needs the owner present.
+Same region as the dev VM `sr-mt-01`, so intra-region egress to the VM is free;
+the artifact is ~1.1 GB per state file and every additional host pulls it. The
+decision stands and **it has been executed** — SR-005 is DONE. What exists as of
+2026-08-19: storage account `speechrelayartifacts` (resource group
+`speechrelay-artifacts`, `centralindia`), private container `models`, prefix
+`dicon-serve/2026-08-19-amd64`, 8 blobs / 1,588,535,117 B. Access is **RBAC
+only — no account keys, no SAS**: `sr-mt-01` holds a system-assigned managed
+identity with Blob Data Reader scoped to the container, and a fresh-directory
+download on that VM using only that identity verified all 7 `SHA256SUMS`
+entries, exit 0. Operational detail, including what "immutable" does and does
+not mean here, is `DEPLOYMENT.md` §9.
 
 ### SR-008 capacity re-measurement: DEFERRED — and no number may be quoted
 
@@ -525,11 +533,29 @@ token and any Azure subscription/tenant ID stay out of every commit. `gh` is aut
 `write:packages` was granted by the owner on 2026-08-19 and verified with
 `gh auth status`, so GHCR is credential-ready. Relevant to SR-083.
 
-### NOTSOFAR-1: assumed absent from the fine-tuning corpus — an ASSUMPTION
+### NOTSOFAR-1 IS in the fine-tuning corpus — the assumption was refuted (2026-08-20)
 
-Work proceeds on the assumption that NOTSOFAR-1 did not feed the SE-DiCoN-en
-fine-tune. **This is an owner assumption and explicitly not a verified finding.**
-The DiCoNe training manifests have not been read; nothing corroborates it.
-Never restate it as fact. SR-006 stays open and must be confirmed against the
-manifests before any commercial launch — it is the one item that could unwind
-the product commercially rather than technically. Full text: `LICENSING.md` §6.
+**The 2026-08-19 assumption that NOTSOFAR-1 was absent from the SE-DiCoN-en
+fine-tune is WRONG and is withdrawn.** The owner read the fine-tuning manifest
+on 2026-08-20: NOTSOFAR-1 is listed at **weight 6**, at
+`se_dicon_ml_v1.yaml:53-54`. That file is in the DiCoNe training tree, outside
+this repository, so it cannot be cited from here — the read is the owner's, on
+that date, not an agent verification in this repo.
+
+**It does not block anything.** NOTSOFAR-1 is **CC BY 4.0**, verified from the
+dataset's `DATA_LICENSE` and the `LICENSE.txt` shipped with the data on Hugging
+Face. Commercial use of a model trained on it is permitted; what is owed is
+**attribution, not permission**. `NOTICE` §4 now carries it; the
+`Adnan256/SE-DiCoN-en` model card does not yet (SR-084). Full text:
+`LICENSING.md` §6.
+
+Worth keeping for the shape of the mistake: a recollection-based assumption,
+correctly labelled as an assumption, propagated into five documents and was
+overturned the moment someone opened the source file. Labelling it helped;
+opening the file sooner would have helped more.
+
+**OWNER DIRECTION, 2026-08-20 — do not reopen this.** Licensing is **not a
+launch blocker**, and corpus and model licence questions are **not to be
+investigated further**. SR-006 is closed on this basis. Do not spend further
+effort enumerating corpora or re-reading licences; the remaining work is the
+attribution in SR-084 and nothing else.

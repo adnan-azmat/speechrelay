@@ -2,7 +2,8 @@
 
 Reviewed 2026-08-19 against the terms as published on that date. This is an
 engineering read of the licences, not legal advice; the conclusions are strong
-enough to build on, and the one genuinely open item is called out in §6.
+enough to build on. §6 (fine-tuning corpus provenance), the last item that was
+still open, was closed on 2026-08-20 — commercial use is permitted throughout.
 
 This document is the redistribution review `OPEN_ITEMS.md` used to be blocked
 on. **Serving this pipeline as a commercial API is permitted.** The obligations
@@ -49,41 +50,45 @@ Serving output is unencumbered either way: *"NVIDIA claims no ownership rights
 in outputs. You are responsible for outputs and their subsequent uses."*
 Customer transcripts are the customer's.
 
-## 6. The one open item: fine-tuning corpus provenance
+## 6. Fine-tuning corpus provenance — CLOSED, and the earlier assumption was wrong
 
-Every licence above clears the *code and weights*. What is not yet written down
-is which corpora `SE-DiCoN-en` was **trained** on, and under what terms. The
-docs here record evaluation sets — LibriSpeechMix, Libri2Mix, AMI, NOTSOFAR —
-and their terms differ: LibriSpeech and AMI are CC-BY-4.0 and fine for
-commercial use, while NOTSOFAR-1 carries Microsoft's own dataset terms that
-must be read before a model trained on it is monetised.
+Every licence above clears the *code and weights*. This section covers the
+separate question of which corpora `SE-DiCoN-en` was **trained** on, and under
+what terms; evaluating on a restricted corpus is not the same act as training
+on it.
 
-Evaluating on a restricted corpus is not the same act as training on it. Confirm
-against the DiCoNe training manifests which sets fed the fine-tune, and record
-the answer here. **This is the only licensing item that can still block launch.**
+**Finding, 2026-08-20: NOTSOFAR-1 *is* in the SE-DiCoN-en fine-tuning corpus.**
+The owner read the fine-tuning manifest on 2026-08-20 and found NOTSOFAR-1
+listed at weight 6, at `se_dicon_ml_v1.yaml:53-54`. That file lives in the
+DiCoNe training tree, **outside this repository**, so it cannot be cited from
+here; the read is the owner's, on that date, and no agent has verified it in
+this repo.
 
-### The NOTSOFAR-1 position is an ASSUMPTION, not a finding
+**This refutes the position recorded from 2026-08-19 to 2026-08-20**, which was
+that NOTSOFAR-1 was *absent* from the fine-tune. That was an owner assumption
+resting on recollection, it was labelled as an assumption, and reading the
+source overturned it. It is kept on the record here because the failure mode —
+a plausible recollection propagating through five documents until someone opened
+the file — is the thing to avoid, not the conclusion.
 
-On 2026-08-19 the owner instructed that work proceed on the assumption that
-**NOTSOFAR-1 is not part of the SE-DiCoN-en fine-tuning corpus**. That is the
-current planning position and it is recorded here so nobody re-litigates it.
+**Verdict: commercial use is permitted. What is owed is attribution.**
+NOTSOFAR-1 is licensed **CC BY 4.0**, verified from the dataset's `DATA_LICENSE`
+and the `LICENSE.txt` shipped with the data on Hugging Face. CC BY 4.0 grants
+commercial use of the licensed material and of adaptations, so a model trained
+on it may be monetised; the condition is attribution of the source, not
+Microsoft's permission. The obligation this creates is tracked in §7 —
+`NOTICE` (shipped) and the `Adnan256/SE-DiCoN-en` model card (outstanding,
+SR-084).
 
-It is equally important what this is **not**:
-
-* **The DiCoNe training manifests have not been read.** Nobody has opened them.
-* **Nothing has been verified.** No manifest, no training config, no dataset
-  listing and no author statement supports the assumption. It rests on the
-  owner's recollection alone.
-* **It is therefore an owner assumption, not a verified finding**, and it must
-  never be restated — in a policy, a contract, a customer answer, a README or
-  another doc — as though the provenance had been checked.
-
-**Confirm this against the DiCoNe training manifests before any commercial
-launch.** SR-006 stays open until then. This is the one item in the whole
-project that could unwind the product *commercially* rather than technically: if
-NOTSOFAR-1 did feed the fine-tune, Microsoft's dataset terms govern a model we
-intend to monetise, and that is discovered cheapest now and most expensively
-after the first paying customer.
+**A full corpus-by-corpus listing was not produced and will not be.** The other
+sets these docs name — LibriSpeechMix, Libri2Mix, AMI — appear here as
+*evaluation* sets; the 2026-08-19 review recorded LibriSpeech and AMI as
+CC BY 4.0, and nothing has been checked beyond that. Whether they also fed the
+fine-tune is **not established** and is not being pursued: the owner has
+directed that corpus and model licence questions are **not to be investigated
+further** and are **not a launch blocker** (`DECISIONS.md`, "Owner decisions —
+product and programme"). Do not reopen it, and do not restate the unchecked
+corpora as cleared.
 
 ## 7. What we must actually do
 
@@ -100,6 +105,16 @@ after the first paying customer.
    and §2 names `dicon_serve/model/encoder.py` as a modified derivative of NeMo.
 3. **Done (SR-007).** Add a `LICENSE` for our own code — root `LICENSE` is the
    verbatim Apache-2.0 text, `Copyright 2026 Adnan`.
+4. **Half done — `NOTICE` yes, model card no (SR-084).** CC BY 4.0 obliges us to
+   attribute NOTSOFAR-1 wherever the fine-tuned model is distributed. `NOTICE`
+   §4 now carries it (Microsoft's NOTSOFAR-1 Meeting Transcription dataset,
+   CC BY 4.0, <https://creativecommons.org/licenses/by/4.0/>). It ships in the
+   repository now; the image copy at `/usr/share/doc/dicon-serve/NOTICE` picks
+   it up on the **next** build — the job-2457 image predates this edit and does
+   not contain §4. **Still outstanding: the Hugging Face
+   model card for `Adnan256/SE-DiCoN-en` does not carry the attribution.** That
+   is where a downstream user of the weights actually looks, and it is a real
+   obligation, not a formality — ticket **SR-084**.
 
 **Where the notices ship.** `docker/Dockerfile` copies both files into the
 service image at **`/usr/share/doc/dicon-serve/`** (`/usr/share/doc/dicon-serve/LICENSE`
@@ -109,12 +124,12 @@ so editing a notice does not invalidate the pip layers. Also documented in
 [`../docker/README.md`](../docker/README.md#licence-notices-in-the-image).
 Source distributions carry them at the repository root.
 
-Items 4-6 below are standing conditions of use, not one-off deliverables.
+Items 5-7 below are standing conditions of use, not one-off deliverables.
 
-4. Do not disable or weaken any safety guardrail in the NVIDIA models without
+5. Do not disable or weaken any safety guardrail in the NVIDIA models without
    substituting equivalent protection — an explicit condition of the grant.
-5. Keep use aligned with NVIDIA's Trustworthy AI terms.
-6. Note that the grant terminates if we bring an IP infringement claim against
+6. Keep use aligned with NVIDIA's Trustworthy AI terms.
+7. Note that the grant terminates if we bring an IP infringement claim against
    NVIDIA over the models. Not a practical constraint; worth knowing.
 
 Nothing here requires us to publish source, pay a royalty, or ask NVIDIA's

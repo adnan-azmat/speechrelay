@@ -235,15 +235,16 @@ WebSocket handshakes when readiness fails; existing connections remain pinned
 to their worker. The service manager's total stop timeout must exceed the drain
 timeout plus its final container-stop grace.
 
-**Verify each host on a compute node before it takes traffic:**
+**Verify each host before it takes traffic** by running the slow tier and the MT
+capacity probe on it — `tests` with `DICON_RUN_SLOW=1` and the mixed-service
+benchmark under `scripts/`. The capacity probe prints the worst-step RTF per
+stream count and flags anything above the 0.75 margin.
 
-```bash
-sbatch slurm/real_tests.sbatch
-sbatch slurm/benchmark_service_mt.sbatch
-```
-
-The capacity probe prints the worst-step RTF per stream count and flags
-anything above the 0.75 margin.
+`slurm/` is **not** part of this or any deployment path. Those `sbatch` wrappers
+are scaffolding for the development environment only — the repository lives on a
+GPU cluster login node, where heavy jobs must not run in-place. A production
+host is an Azure VM with no Slurm on it. On the cluster the same two checks are
+`sbatch slurm/real_tests.sbatch` and `sbatch slurm/benchmark_service_mt.sbatch`.
 
 ## 6. What a request costs end to end
 

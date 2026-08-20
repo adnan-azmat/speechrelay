@@ -29,7 +29,7 @@ dev = ["pytest>=8"]
 
 [project.scripts]
 dicon-serve = "dicon_serve.cli:main"
-dicon-serve-api = "dicon_serve.service.server:main"
+dicon-serve-api = "dicon_serve.service.entrypoint:main"
 
 [tool.setuptools.packages.find]
 include = ["dicon_serve*"]

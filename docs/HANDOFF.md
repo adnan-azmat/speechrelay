@@ -8,35 +8,37 @@ ticket you are taking and why before writing anything.
 
 ---
 
-## Take this ticket next: SR-014, then SR-008
+## Take this ticket next: SR-008
 
-**SR-085 is DONE** (2026-08-20, smoke job `2600`, **17/17 gates**). The service
-now starts under production's own hardening flags — `--read-only` retained —
-and returns a real transcript. Fix: `NUMBA_CACHE_DIR`, `MPLCONFIGDIR`, tmpfs
-`mode=1777,size=768m`. No image rebuild, no engine default changed.
+**SR-014 and SR-086 are DONE** (2026-08-21). Worker CPU pinning now happens
+inside the container, in `dicon_serve/service/entrypoint.py`, which the
+`dicon-serve-api` console script targets. It selects whole physical cores from
+the process's own `sched_getaffinity` allowance and pins to them **before torch
+is imported** — mandatory, because under the image's baked `OMP_PROC_BIND=close`
+`import torch` collapses the affinity mask to one CPU and it cannot be widened
+again (measured; `DECISIONS.md`). `DICON_THREADS` is the single width knob and
+now drives `OMP_NUM_THREADS`/`MKL_NUM_THREADS` too; everything fails closed,
+with `DICON_CPU_PIN=off` as the documented bypass. `cloud-init.yaml`'s
+hard-coded 16 became a `workerCores` bicep parameter, and SR-086 baked
+`NUMBA_CACHE_DIR`/`MPLCONFIGDIR` into the image.
 
-**But `deploy/azure/cloud-init.yaml` still does not work end to end**, and this
-is the thing most likely to be misread. It had **three** independent startup
-defects. SR-085 fixed two. The third is `cloud-init.yaml:49`:
+Evidence: build job **`2733`** (five gates true) — now the authoritative image,
+superseding `2457` — and smoke job **`2734`**, **21/21 gates**, re-confirmed
+with bare defaults by job **`2735`**. Fast tier **140 passed / 13 skipped**.
 
-```bash
-test "$(awk -F, '{print NF}' <<<"$cpuset")" -eq 16
-```
+**`cloud-init.yaml` still has never run end to end on any host**, and that has
+not changed. Two of its defects are now open as **SR-087** (a 4-core VM wants
+two 2-core workers; `main.bicep` hard-codes port 8000 and gives one health
+signal per VM) and **SR-088** (the 16-core admission set is applied unchanged to
+any width).
 
-It demands **exactly 16 whole cores**, so it cannot start on the 4-core dev VM
-`sr-mt-01` at all; `16` is hard-coded again at `:56` (`DICON_THREADS=16`) and
-`:57`. That is **SR-014** (`P1`, EPIC E) — make the worker width configurable
-and move the selector into the entrypoint. **No host has ever executed
-`cloud-init.yaml` end to end**, and SR-085 closing does not change that.
-
-Then **SR-008** (`P0`) — un-deferred and scoped 2026-08-20 — but **do not
-provision the 16-core VM without asking the owner.** It is billable.
-
-Also newly actionable, and both `P0`: **SR-008** (capacity re-measurement) was
-**un-deferred and scoped** on 2026-08-20 — but **do not provision the 16-core
-VM without asking the owner**, and the quote-freeze below stays in force until
-the measurement lands. **SR-070** (paired accuracy gate on the serving CPU) is
-untouched and still open.
+**Next: SR-008** (`P0`) — capacity re-measurement, un-deferred and scoped
+2026-08-20 — but **do not provision the VM without asking the owner.** It is
+billable, and the quote-freeze below stays in force until the measurement lands.
+SR-008 is also where SR-014's one unanswered question belongs: **a 32.79 s smoke
+clip cannot confirm the latency profile survived pinning**, so run SR-008's
+>= 120 s arms with the new entrypoint in place. **SR-070** (paired accuracy gate
+on the serving CPU) is untouched and still open.
 
 ## The product
 
@@ -59,10 +61,11 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
 ## Repository state
 
 - `/home3/adnan/repos/SpeechRelay/dicon_serve`, branch
-  **`perf/engine-efficiency`**, working tree clean, HEAD **`26ce0bb`**. Eight
-  commits landed 2026-08-19 (`0222a80` … `4bd1a38`) and seven more on 2026-08-20
-  (`6975cdb` … `26ce0bb`) — artifact publication, the container service smoke
-  test (`26ce0bb`), and doc corrections.
+  **`perf/engine-efficiency`**, working tree clean. Eight commits landed
+  2026-08-19 (`0222a80` … `4bd1a38`), eight more on 2026-08-20
+  (`6975cdb` … `2ae5112`) — artifact publication, the container service smoke
+  test, the production run command — and the SR-014/SR-086 series on
+  2026-08-21.
 - **There is no git remote.** The owner has chosen a **private GitHub repo**; it
   **does not exist yet**. Do not create it, add a remote, or push without him.
 - `gh` is authenticated as `adnan-azmat`, scopes `gist, read:org, repo,
@@ -76,16 +79,21 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
   plus six subagent definitions under `.claude/agents/`.
 - **SR-007 — LICENSE and NOTICE.** `721ed10`. Apache-2.0 `LICENSE` and a `NOTICE`
   naming TS-ASR-Whisper, NeMo and the NVIDIA Open Model License line. Shipped in
-  the repo **and verified inside the image**: layer 12 of the job-2457 OCI
-  archive holds `usr/share/doc/dicon-serve/LICENSE` and `.../NOTICE`. The licence
+  the repo **and verified inside the image**: the licence layer
+  (`baee3af592f3…`) of `dicon-serve-2733.oci.tar` holds
+  `usr/share/doc/dicon-serve/LICENSE` and `.../NOTICE`, and that `NOTICE` now
+  carries the NOTSOFAR-1 §4 attribution the job-2457 image predated. The licence
   precondition on publishing an image or source package is satisfied.
 - **SR-004a — the container image builds.** `7e3ad8a`. Authoritative build:
-  **Slurm job 2457** (`node01`, 00:04:52) — amd64, **2,357,684,848 B / 2.196 GiB,
-  13 layers**, production 220 s, digest `sha256:10b923ba168c6ab2…`, import check
-  `1.1.0 2.6.0+cpu x86_64`, in-image fast tier **111 passed / 13 skipped**,
-  **188/188** constraint pins matched, **all five gates true** with `complete`
-  derived from the gates, not asserted. Job 2456 was rejected the same day by the
-  build-context hygiene gate — the gate is not decorative.
+  **Slurm job 2733** (`node01`, 2026-08-21, 00:04:30) — amd64,
+  **2,357,747,514 B / 2.196 GiB, 13 layers**, production 221 s, digest
+  `sha256:7b2ffee9e78a7f05…`, import check `1.1.0 2.6.0+cpu x86_64`, in-image
+  fast tier **138 passed / 15 skipped**, **188/188** constraint pins matched,
+  **all five gates true** with `complete` derived from the gates, not asserted.
+  It supersedes job **2457** (2026-08-19), which stays named as the previous
+  authoritative build; SR-014/SR-086 changed the `ENV` block and the
+  console-script target. Job 2456 was rejected by the build-context hygiene gate
+  — the gate is not decorative.
 - **SR-005 — the model artifact is published.** 2026-08-19, to
   `speechrelayartifacts` / `models` / `dicon-serve/2026-08-19-amd64`
   (`centralindia`): 8 blobs, **1,588,535,117 B**, the **AMD** hash-complete
@@ -110,12 +118,21 @@ Podman six ways" framing was wrong; and the cause of jobs `617766`-`617784` is
 
 The build and smoke-test halves of SR-004 are done. The rest is not:
 
-- **`cloud-init.yaml` has never run end to end on any host.** SR-085 (job
-  `2600`) proved the image serves under production's `--read-only` hardening
-  flags, but `cloud-init.yaml:49` still demands exactly 16 whole cores and so
-  cannot start on the 4-core dev VM. **Ticket: SR-014, `P1`.**
-- **Accuracy from the image is unmeasured.** Job `2509` gates that a transcript
-  comes back, not that it is right, and it served the **Intel** artifact.
+- **`cloud-init.yaml` has never run end to end on any host.** Smoke job `2734`
+  proves its `docker run` FLAGS, and SR-014 fixed its hard-coded core count, but
+  the surrounding script is still unexecuted. Open: **SR-087** (two workers per
+  VM cannot be expressed — one port, one health signal) and **SR-088** (the
+  16-core admission set is applied at any width).
+- **Accuracy from the image is unmeasured.** The smoke jobs gate that a
+  transcript comes back, not that it is right, and they served the **Intel**
+  artifact.
+- **Pinning's effect on latency is unmeasured.** A 32.79 s clip cannot show it.
+  SR-008's >= 120 s arms, run with the new entrypoint, are where this is settled.
+- **The SMT branch of the core selector is exercised by unit tests only** — every
+  `defq` node is SMT-off and `Fasv6`/`Fasv7` ship SMT-disabled — and
+  **`docker --cpuset-cpus` on cgroup v2 is unproven**: rootless podman here
+  cannot enforce it, so the smoke run narrowed the mask via the Slurm step's own
+  cgroup cpuset instead. Same code path, different imposer.
 - **No CI** (every build was a hand-submitted `sbatch`), **no registry push**, no
   digest-pinned deploy, no remote.
 - **Not byte-reproducible** (no `SOURCE_DATE_EPOCH`-style normalisation; a
@@ -183,11 +200,26 @@ The build and smoke-test halves of SR-004 are done. The rest is not:
   hosting, no user or revenue cap, no ownership of outputs; FDDT/enrollment and
   NeMo are Apache-2.0. What is owed is **attribution, not permission**.
 
-## The container image now runs as a service — and production's run command does not
+## The container image runs as a service, pinned, under production's flags
 
-**SR-004's smoke-test half is DONE (Slurm job `2509`, `node01`, 2026-08-20,
-elapsed 00:01:25, all 10 gates true).** `slurm/smoke_container.sbatch` restores
-`dicon-serve-2457.oci.tar`, starts `dicon-serve-api` from it against the
+**Current authoritative smoke run: Slurm job `2734`** (`node01`, 2026-08-21,
+00:01:37, **all 21 gates true**) against `dicon-serve-2733.oci.tar`, with a
+bare-defaults re-run as job `2735`. Both arms — bare, and under production's
+`--read-only` hardening plus its full `DICON_MAX_*` admission set — start the
+service, transcribe, and shut down clean, and their transcript text is
+**byte-identical**. Four of the 21 gates are SR-014's: the worker reports
+`threads = 16`, equal to the whole-core count derived host-side from the Slurm
+step's cpuset, and the entrypoint's pin-decision line is in both server logs.
+The logged line reads `"allowed":[0,…,15],"available_cores":16` while the same
+worker's `/v1/metadata` reports `cpu.n_cpus: 56` — in-container proof that
+`sched_getaffinity` sees the cgroup cpuset and anything topology-derived does
+not. SR-086 is proven subtractively in the same run: neither arm passes
+`NUMBA_CACHE_DIR` or `MPLCONFIGDIR`, and the `--read-only` arm logged zero
+writability markers.
+
+The first run, which established the entrypoint works at all, was **job `2509`,
+2026-08-20, all 10 gates true.** `slurm/smoke_container.sbatch` restored
+`dicon-serve-2457.oci.tar`, started `dicon-serve-api` from it against the
 **Intel** int8 artifact (state SHA-256 `60b2ea76…`) and the real Sortformer
 checkpoint, reaches `/ready`, serves `/v1/metadata` (`protocol_version 1.0`,
 `service_version 1.1.0`), and gets **two non-empty finals for two separated
@@ -219,9 +251,9 @@ before any read/write distinction exists. Evidence in `OPEN_ITEMS.md` and
 
 **What is still open under SR-004:** CI, a registry push, a digest-pinned
 deploy (all needing the private GitHub repo that does not exist), byte
-reproducibility, hash-pinning, and running as UID 1000. **SR-014 now joins that
-list as a hard precondition for any real deploy** — a digest-pinned deploy that
-will not boot is not a deploy.
+reproducibility, hash-pinning, and running as UID 1000. SR-014 was on this list
+as a hard precondition — a digest-pinned deploy that will not boot is not a
+deploy — and is now closed.
 
 ## Hard constraints — violating these is a regression, not a tradeoff
 
@@ -237,7 +269,7 @@ will not boot is not a deploy.
   unset**. It is safe today **only because the NSG opens nothing but SSH** — and
   that is the whole mechanism. It does **not** bind loopback, whatever this file
   used to say: `server.py:66` defaults `DICON_HOST` to **`0.0.0.0`**, and
-  `deploy/azure/cloud-init.yaml:50` runs `--network host` without setting
+  `deploy/azure/cloud-init.yaml:79` runs `--network host` without setting
   `DICON_HOST`, so on `sr-mt-01` the service listens on `0.0.0.0:8000` with a
   single packet-filter rule between it and the internet. Opening the port would
   publish an open, unauthenticated transcription service. Reach it with

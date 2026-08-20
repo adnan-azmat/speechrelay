@@ -61,8 +61,11 @@ the modified files listed, and carries the NVIDIA line
 (`Licensed by NVIDIA Corporation under the NVIDIA Open Model License`) for both
 checkpoints and for SE-DiCoN-en as a Derivative Model. `docker/Dockerfile`
 copies both into the image at the documented path `/usr/share/doc/dicon-serve/`.
-**Verified in the artefact, not asserted:** layer 12 of the job-2457 OCI archive
-contains `usr/share/doc/dicon-serve/LICENSE` and `.../NOTICE`. `LICENSING.md`
+**Verified in the artefact, not asserted:** the licence layer of the job-2457
+OCI archive contains `usr/share/doc/dicon-serve/LICENSE` and `.../NOTICE`, and
+re-verified in the current authoritative build — layer `baee3af592f3…` of
+`dicon-serve-2733.oci.tar` holds both, and that `NOTICE` now carries the
+NOTSOFAR-1 §4 attribution the 2457 image predated. `LICENSING.md`
 §7 records all three items done. The licence precondition on publishing an image
 or source package is therefore satisfied.
 
@@ -72,8 +75,8 @@ obligation, not because of its number.
 
 NOTSOFAR-1 fed the SE-DiCoN-en fine-tune and is **CC BY 4.0** (SR-006), so
 attribution is owed wherever the model is distributed. `NOTICE` §4 carries it in
-the repository (the image picks it up on the next build; the job-2457 image
-predates it). The **Hugging Face model card for
+the repository, and **as of build job `2733` the image carries it too** —
+verified by unpacking the archive's licence layer. The **Hugging Face model card for
 `Adnan256/SE-DiCoN-en` does not**, and that card is where a downstream user of
 the weights actually looks. Not a blocker for building or serving; it is a real
 licence condition and must not be silently dropped.
@@ -210,7 +213,14 @@ Done 2026-08-19, commit `7e3ad8a`. **The claim that the Dockerfile "has never
 built successfully anywhere" was false and is withdrawn** — it survived in this
 file, `CLAUDE.md` and `HANDOFF.md` after the build already existed.
 
-Authoritative build: Slurm job **2457** on `node01`, elapsed 00:04:52. amd64,
+**Superseded as the authoritative build on 2026-08-21 by job `2733`**
+(SR-014/SR-086 changed the `ENV` block and the console-script target). Job 2457
+stays named here as the previous authoritative build and its figures stay
+readable as history; quote `2733`'s. Job 2733: amd64, 2,357,747,514 B / 2.196
+GiB, 13 layers, 221 s, 188/188 pins, 138 passed / 15 skipped in-image, all five
+gates true, digest `sha256:7b2ffee9e78a7f05…`. Record in `OPEN_ITEMS.md`.
+
+Authoritative build at the time: Slurm job **2457** on `node01`, elapsed 00:04:52. amd64,
 2,357,684,848 B (2.196 GiB), **13 layers**, production build 220 s (development
 +37 s from cache), manifest digest `sha256:10b923ba168c6ab2…`, import check
 `1.1.0 2.6.0+cpu x86_64`, fast tier in-image **111 passed / 13 skipped**,
@@ -231,8 +241,12 @@ The build half is SR-004a, above, and it is done. **The service smoke test is
 now also done** (see below). Everything else here is **not** done and must not
 be reported as done:
 
-- ~~**No service smoke test.**~~ **DONE 2026-08-20, Slurm job `2509` on
-  `node01`, elapsed 00:01:25, all 10 gates true.** `slurm/smoke_container.sbatch`
+- ~~**No service smoke test.**~~ **DONE.** The current authoritative run is
+  Slurm job **`2734`** (2026-08-21, `node01`, 00:01:37, **all 21 gates true**)
+  against `dicon-serve-2733.oci.tar`, re-confirmed with bare defaults by job
+  **`2735`**. The first run, which established the entrypoint works at all, was
+  **job `2509`, 2026-08-20, `node01`, elapsed 00:01:25, all 10 gates true**:
+  `slurm/smoke_container.sbatch`
   restored `dicon-serve-2457.oci.tar` with `podman load`, started
   `dicon-serve-api` from it against the **Intel** int8 artifact (state SHA-256
   `60b2ea76…`, invariant 7 — the published Azure artifact is the AMD build and
@@ -292,8 +306,10 @@ RuntimeError: cannot cache function '__o_fold': no locator available for file
 ```
 
 *The fix — `--read-only` KEPT.* Two environment variables and one number in
-`deploy/azure/cloud-init.yaml:67-71`. No image rebuild, no change under
-`dicon_serve/`:
+`deploy/azure/cloud-init.yaml`'s `docker run`. No image rebuild, no change under
+`dicon_serve/`. (The two environment variables moved into the image's `ENV`
+under SR-086 on 2026-08-21 and are no longer passed by the run command; the
+tmpfs number stays there.):
 
 ```
 --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m
@@ -354,14 +370,14 @@ freeze is in force. The startup numbers in `result.json` are labelled
 diagnostics.
 
 **SCOPE — what this does NOT close.** `cloud-init.yaml` had **three**
-independent startup defects and this ticket fixes **two**. The third is
-`cloud-init.yaml:49`, `test "$(awk -F, '{print NF}' <<<"$cpuset")" -eq 16`, which
-demands **exactly 16 whole cores** and therefore cannot start on the 4-core dev
-VM `sr-mt-01` at all (`16` is hard-coded again at `:74`). That is **SR-014**'s
-territory — make the worker width configurable — and was deliberately left
-alone. Only the run command's FLAGS are proven; **`cloud-init.yaml` as a whole
-is still not proven end-to-end on any host**, and no host has ever executed it.
-Both arms also ran `--user 0`, so `USER 1000` remains unexercised (SR-004).
+independent startup defects and this ticket fixed **two**. The third —
+`test "$(awk -F, '{print NF}' <<<"$cpuset")" -eq 16`, which demanded exactly 16
+whole cores and so could not start on the 4-core dev VM at all — was left to
+**SR-014**, and SR-014 closed it on 2026-08-21. Only the run command's FLAGS are
+proven; **`cloud-init.yaml` as a whole is still not proven end-to-end on any
+host**, and no host has ever executed it. Both arms also ran `--user 0`, so
+`USER 1000` remains unexercised (SR-004). Two further cloud-init defects are
+open as SR-087 and SR-088.
 
 *Security finding handed to `SR-020`, latent not live.* `main.bicep:24,75,78`
 opens TCP/8000 from `ingressSourcePrefix` (default `10.42.2.0/24`, a private
@@ -377,23 +393,24 @@ That choice belongs to SR-020. The smoke test keeps `DICON_HOST=127.0.0.1` for
 its own arms — a shared compute node must not carry an unauthenticated listener
 — and records the divergence in `does_not_prove`.
 
-### SR-086 · Bake the cache env vars into the Dockerfile `P2` `TODO`
-`NUMBA_CACHE_DIR=/tmp/numba-cache` and `MPLCONFIGDIR=/tmp/matplotlib` currently
-live in three places that must be kept in step by hand:
-`deploy/azure/cloud-init.yaml`, `compose.yaml`, and the production arm of
-`slurm/smoke_container.sbatch`. `docker/Dockerfile` is the durable home — an
-`ENV` line there fixes every caller at once, including the `docker run` examples
-in `docker/README.md`, and means a future read-only runner cannot forget them.
+### SR-086 · Bake the cache env vars into the Dockerfile `P2` `DONE`
+Done 2026-08-21, folded into SR-014, which supplied the rebuild this ticket was
+waiting for. `NUMBA_CACHE_DIR=/tmp/numba-cache` and `MPLCONFIGDIR=/tmp/matplotlib`
+are now in `docker/Dockerfile`'s `ENV` block — placed after every pip layer, so
+no pip layer's cache key changed and the layer count stayed at 13 — and removed
+from `deploy/azure/cloud-init.yaml`, `compose.yaml` and the production arm of
+`slurm/smoke_container.sbatch`.
 
-Deferred deliberately in SR-085: a Dockerfile change means a rebuild, a new
-digest, a republish and re-verification of all 188 constraint pins, which is far
-too much to attach to a `P0` that blocks every deploy. Do it on the **next
-legitimate rebuild**, not as a rebuild of its own.
+**The proof is subtractive.** Smoke job `2734`'s production arm passes *no*
+cache flags at all and still came up clean under `--read-only`, with zero
+writability markers in its log. Passing them again would have masked a missing
+`ENV`, so their absence is the only thing that tests the baked values. The
+`prod_arm_flags` record in `result.json` was updated too, and a
+`prod_arm_flags_deliberately_not_passed` key added, so the record cannot claim
+flags that were not passed.
 
-**Done when:** the `ENV` lines are in `docker/Dockerfile`, a rebuild has
-happened for an independent reason, and `slurm/smoke_container.sbatch`'s
-production arm still passes with the `-e` flags removed — which is the only
-proof that the image-level defaults actually took effect.
+Build job `2733` (all five gates true) carries the change; the image grew
+**62,666 B**.
 
 ### SR-005 · Publish the model artifact to object storage `P0` `DONE`
 Build the int8 artifact **once**, publish with `SHA256SUMS` to a versioned,
@@ -587,28 +604,119 @@ Public uptime and incident history, fed by real probes.
 
 ## EPIC E — Operations
 
-### SR-014 · Pin worker CPU sets portably `P1` `TODO`
-**Moved out of EPIC A into EPIC E on 2026-08-20, and kept at `P1` while the rest
-of EPIC A dropped to `P3`.** Justification: the core-selector lives in
-`deploy/azure/cloud-init.yaml` — the same file the SR-004 smoke test (job
-`2509`, arm 2) just proved **cannot start the service at all** (SR-085). Moving
-the selector into the container entrypoint is a **correctness fix in shipped
-code**, not cloud-portability speculation.
+### SR-014 · Pin worker CPU sets portably `P1` `DONE`
+Done 2026-08-21. Build job **`2733`** (five gates true), smoke job **`2734`**
+(**21 gates true**, four of them new), and a defaults re-run.
 
-The core-selector lives in Azure cloud-init. Move it into the container
-entrypoint so it works under Kubernetes, Nomad or a bare VM.
-Must keep the fail-closed behaviour when it cannot find whole cores.
+**The shape of the fix was forced by one measured fact.** Under the image's
+baked `OMP_PROC_BIND=close`, `import torch` collapses the process affinity mask
+to a single CPU and it cannot be widened again:
 
-*Precision, read the file before starting:* in `deploy/azure/cloud-init.yaml`
-the selector is **not** `taskset` — it is an `lscpu -p=CPU,CORE,SOCKET` + awk
-one-liner at line 48 that picks the first CPU of each distinct core/socket pair,
-passed to `docker run --cpuset-cpus` at line 51. (`taskset` is used in
-`slurm/benchmark_worker_density.sbatch:59` and in the `sr-mt-01` systemd units,
-which is where the name comes from.) The fail-closed behaviour is line 49,
-`test "$(...)" -eq 16` — it aborts unless it finds **exactly 16** whole cores,
-so as written this command cannot start on the 4-core dev VM either. Keep the
-fail-closed property; the hard-coded 16 is what needs to become the worker's
-configured width.
+| environment | before `import torch` | after |
+|---|---|---|
+| `OMP_PROC_BIND=close OMP_PLACES=cores taskset -c 0-3` | `[0,1,2,3]` | **`[0]`** |
+| `OMP_PROC_BIND` unset, `taskset -c 0-3` | `[0,1,2,3]` | `[0,1,2,3]` |
+
+`server.py` imports torch at module scope, so pinning inside `server.main()`
+would have read `{0}`, picked one core and built a **1-core worker** — measured
+at 28.36 s lag p99 with dropped connections. Hence a separate torch-free
+entry-point module, `dicon_serve/service/entrypoint.py`, which the
+`dicon-serve-api` console script now targets. No `exec`, so PID 1,
+`STOPSIGNAL SIGTERM`, uvicorn's handlers and the 45 s drain are untouched, and
+`server:main` still works when called directly. Full record in `DECISIONS.md`.
+
+`dicon_serve/service/cpuset.py` does the selection: allowance from
+`os.sched_getaffinity`, topology from sysfs keyed on
+`(physical_package_id, core_id)` — the pair, because `core_id` is unique only
+within a package. No NUMA policy. Fails closed on a narrow allowance, on fewer
+than 2 whole cores, and on unreadable topology; `DICON_CPU_PIN=off` is the
+documented, non-silent bypass.
+
+**`DICON_THREADS` stays the only width knob** — no `DICON_CPU_CORES` was added.
+Every measured profile has threads == pinned whole cores, and the docs already
+required them to agree; a second knob's only reachable effect is to let them
+disagree. It also fixed a latent bug: `server.py` defaulted `threads` to 16
+regardless of the allowance.
+
+**cloud-init keeps its host-side `awk`, deliberately**, because `lscpu` inside a
+container reports host topology and ignores the cgroup cpuset (job `2725`). Its
+hard-coded `16` became a `__WORKER_CORES__` substitution from a new
+`workerCores` bicep parameter (`@minValue(2)`), the fail-closed `test` is kept
+against it, and a `>= 2` floor added. **`--cpuset-cpus` stays**: the entrypoint
+can narrow within its allowance but cannot partition a host, so without a cpuset
+two co-located workers would both pick cores `0..W-1` and collide.
+
+*In-container confirmation.* Both smoke arms logged
+`"allowed":[0,…,15],"available_cores":16,"width":16` while the same worker's
+`/v1/metadata` reported `cpu.n_cpus: 56`. The selected `core_id`s were
+non-contiguous (`0-6, 8-14, 16, 17`).
+
+*New test coverage — the first the deployment surface has ever had.*
+`tests/test_cpuset.py`, 25 tests on sysfs fixture directories: SMT-off,
+SMT-on sibling collapse, dual-socket duplicate `core_id`, narrow allowance,
+sub-floor allowance, missing/unparsable topology, non-contiguous allowance,
+derived width, and a guard that neither new module imports torch. Fast tier:
+**140 passed / 13 skipped** (was 115/13).
+
+**What this does NOT establish.** The SMT branch is exercised by the unit tests
+alone — every `defq` node is SMT-off and `Fasv6`/`Fasv7` ship SMT-disabled.
+`docker --cpuset-cpus` on cgroup v2 stays unproven; rootless podman on this
+cgroup-v1 cluster cannot enforce it, so the smoke run exercised the identical
+code path with the mask imposed by the Slurm step instead. `USER 1000` remains
+unexercised. And **the performance question is untouched**: a 32.79 s clip
+cannot confirm the latency profile survived pinning — that belongs to SR-008's
+>= 120 s arms, run with this entrypoint in place.
+
+**Two cloud-init defects remain open**, filed below as SR-087 and SR-088.
+
+### SR-087 · Express a 2x2-core worker layout in the Azure template `P2` `TODO`
+Filed out of SR-014, 2026-08-21. `workerCores` now makes the worker width
+configurable, but the **4-core VM's measured best layout is two 2-core workers,
+and the template cannot express it.** `deploy/azure/main.bicep:121,135,205`
+hard-code port **8000** — health probe, load-balancer rule and the
+application-health extension all point at it — so there is exactly **one health
+signal per VM** and one backend port. Two workers on one host need two ports,
+two backend-pool memberships and two health signals.
+
+Measured background (`AZURE_VALIDATION.md` §15): on the 4-core dev VM, one
+4-core worker carried **1** MT session and two 2-core workers carried **2**.
+Capacity is not extrapolable and `cloud-init.yaml` also assumes one container
+per host (`--name dicon-serve`, one systemd unit).
+
+**Done when:** the template can place N workers per VM with distinct ports and
+per-worker health, or the option is explicitly rejected with a reason. Note the
+SR-008 freeze: no capacity figure may be quoted while designing this.
+
+### SR-088 · Scale the admission set with the worker width `P2` `TODO`
+Filed out of SR-014, 2026-08-21. `deploy/azure/cloud-init.yaml:85-86` applies
+the **16-core** admission set — `DICON_MAX_SESSIONS=4`, `DICON_MAX_ASR_ROWS=16`
+— unchanged to whatever `workerCores` now says. On a 4-core VM, whose measured
+capacity is 1-2 MT sessions, that admits four and degrades every stream instead
+of returning a retryable overload.
+
+SR-014 deliberately did not touch it: the *right* numbers per width are a
+measurement, not an edit, and they are exactly what SR-008 is scoped to
+produce. Until then the limits must be set by hand to match the SKU.
+
+**Done when:** the admission set is derived from (or fail-closed checked
+against) the worker width, using figures SR-008 measured. Not before.
+
+### SR-089 · `README.md`'s container transcription example is wrong `P3` `TODO`
+Filed out of SR-014, 2026-08-21; **pre-existing, not caused by it.**
+`README.md:123-126` shows
+
+```bash
+podman run ... dicon-serve --wav /audio/meeting.wav --prequant-artifact ... --threads 16
+```
+
+but the image's `ENTRYPOINT` is `dicon-serve-api`, which reads **no argv**. Those
+arguments are silently ignored and the command starts the **service** instead of
+transcribing the file. It was equally wrong before SR-014 (the previous
+entrypoint also ignored argv). Either point the example at
+`--entrypoint dicon-serve`, or drop it and show the service invocation.
+
+**Done when:** the example either works as written or is replaced by one that
+does.
 
 ### SR-050 · Observability stack `P1` `TODO`
 Scrape the existing Prometheus `/metrics`, ship logs, add tracing across
@@ -698,9 +806,13 @@ the security and cost rules. Six subagent definitions live under
 `.claude/agents/`.
 
 ### SR-081 · Fast deterministic test tier `P1` `TODO`
-The ~12-second fast tier is already excellent — **128 collected, 115 passed /
-13 skipped**. (The in-image run on build job 2457 reported 111 passed / 13
-skipped against the 124 tests that existed then; the tier has grown since.) Run
+The ~12-second fast tier is already excellent — **153 collected, 140 passed /
+13 skipped** (SR-014 added 25). The in-image run on build job `2733` reports
+**138 passed / 15 skipped**: same 153 collected, and the two extra skips are the
+live-pinning tests, which skip because the image bakes `OMP_PROC_BIND=close` and
+pytest has already imported torch by the time they run — the tier reproduces
+SR-014's trap inside the image. (Earlier: 128 collected on the host, 111/13
+in-image on the superseded build job 2457.) Run
 it with `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`; the
 base conda python is 3.9 and cannot import the stack. Keep the tier fast and
 deterministic, and require it on every agent commit.

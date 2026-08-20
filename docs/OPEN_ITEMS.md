@@ -118,57 +118,98 @@ these compute nodes. `slurm/build_container.sbatch` now resolves `$TMPDIR` and
 refuses to build if it lands on a network filesystem or under a shared home
 tree, instead of trusting it.
 
-**The authoritative build is Slurm job `2457`.** Every image figure quoted in
-this repository comes from that one job and no other. This matters because the
-figures previously recorded here (job `2452`: 2.197 GiB, 12 layers, 274 s,
-digest `sha256:61b62969…`) described an image built from a Dockerfile that no
-longer exists — `COPY LICENSE NOTICE /usr/share/doc/dicon-serve/` was added
-afterwards under SR-007 — and the `.dockerignore`, NeMo-layer and `python -B`
-changes recorded below moved them again. Those numbers, and the intermediate
-job `2453` figures, are **superseded and must not be quoted**. Job `2457` ran
-on `node01`
-on 2026-08-19, elapsed 00:04:52 wall (`sacct`), and produced:
+**The authoritative build is Slurm job `2733` (2026-08-21).** Every image
+figure quoted in this repository must come from that one job and no other. It
+supersedes job `2457` (2026-08-19), which was authoritative until SR-014
+repointed the `dicon-serve-api` console script at
+`dicon_serve.service.entrypoint:main` and SR-086 added `NUMBA_CACHE_DIR` and
+`MPLCONFIGDIR` to the `ENV` block — both of which change the image. Job `2457`
+in turn superseded `2452`/`2453`, whose figures described a Dockerfile that no
+longer exists (`COPY LICENSE NOTICE /usr/share/doc/dicon-serve/` was added
+afterwards under SR-007, and the `.dockerignore`, NeMo-layer and `python -B`
+changes recorded below moved them again). **All pre-2733 figures are superseded
+and must not be quoted.** Job `2733` ran on `node01`, elapsed 00:04:30 wall
+(`sacct`), and produced:
 
-| | |
-|---|---|
-| image id | `853f7730d434f753…` |
-| manifest digest (docker format, in-store) | `sha256:10b923ba168c6ab2…` |
-| OCI-archive manifest digest | `sha256:920a789be09de7c3…` |
-| size | 2,357,684,848 B (2.196 GiB), **13 layers** |
-| OCI archive | 718,797,824 B, SHA-256 `f4faaffa44cef4f1…` |
-| build time | `production` **220 s**, `development` +37 s from the layer cache |
-| import check | `1.1.0 2.6.0+cpu x86_64` |
-| fast tier, in the `development` target | 111 passed, 13 skipped, 7.51 s |
-| resolved package set | **188 of 188** constraint pins matched exactly; 0 mismatched, 0 absent |
-| build-context hygiene | 0 `__pycache__` directories under `/opt/dicon_serve`, 0 non-`cpython-310` `.pyc` anywhere |
-| derived verdict | all five gates true, `"complete": true` |
+| | job `2733` (authoritative) | job `2457` (superseded) |
+|---|---|---|
+| image id | `6d6bfc42b8724280…` | `853f7730d434f753…` |
+| manifest digest (docker format, in-store) | `sha256:7b2ffee9e78a7f05…` | `sha256:10b923ba168c6ab2…` |
+| size | 2,357,747,514 B (2.196 GiB), **13 layers** | 2,357,684,848 B, 13 layers |
+| OCI archive | 718,823,424 B, SHA-256 `6c0694f06961e601…` | 718,797,824 B, `f4faaffa44cef4f1…` |
+| build time | `production` **221 s**, `development` +6 s from the layer cache | 220 s, +37 s |
+| import check | `1.1.0 2.6.0+cpu x86_64` | same |
+| fast tier, in the `development` target | **138 passed, 15 skipped**, 7.78 s | 111 passed, 13 skipped |
+| resolved package set | **188 of 188** constraint pins matched exactly; 0 mismatched, 0 absent | 188 of 188 |
+| build-context hygiene | 0 `__pycache__` under `/opt/dicon_serve`, 0 non-`cpython-310` `.pyc` anywhere | same |
+| derived verdict | all five gates true, `"complete": true` | all five true |
+
+The image grew by **62,666 B** — two `ENV` keys and a one-line console-script
+change. The layer count is unchanged, which is the point of putting the `ENV`
+after every pip layer.
+
+**The 15 skips are not a regression, and they are evidence.** Two of the new
+`tests/test_cpuset.py` tests pin the live process and are skipped when fewer
+than two whole cores are visible. In-image they skip *because the image bakes
+`OMP_PROC_BIND=close`*: by the time they run, pytest has already imported torch
+and the process affinity mask has collapsed to one CPU. The image reproduces
+the exact trap SR-014 exists to avoid, inside its own test run. On the host
+interpreter, with `OMP_PROC_BIND` unset, the same two tests run and the tier is
+140 passed / 13 skipped.
 
 Full evidence, including `result.json`, `pip-freeze.txt`, `bytecode-audit.txt`
 and the OCI archive, is at
-`/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/image_build/sr004a-final-20260819/`.
-The rejected job `2456` is preserved beside it under `rejected-2456/` as the
-worked example of the gate firing.
+`/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/image_build/sr014-20260821/`.
+Job `2457`'s evidence remains at `.../image_build/sr004a-final-20260819/`, and
+the rejected job `2456` beside it under `rejected-2456/` as the worked example
+of the gate firing.
 
 The only packages present that the constraints file does not pin are
 `dicon-serve` itself, `pip` (pinned in the Dockerfile) and `wheel` (from the
-base image). The fast tier gave the same 111/13 split as the host interpreter
-did outside the container at build time, so the image is not skipping tests
-silently. (The host tier has since grown to 115/13 = 128 collected; the image
-has not been rebuilt, so its 111/13 still describes build job 2457 correctly.)
+base image). The tier is 153 collected either way — 138/15 in the image,
+140/13 on the host — so the image is not skipping tests silently; the two
+extra skips are the affinity tests explained above.
 
-Independently re-checked by unpacking `dicon-serve-2457.oci.tar` layer by
-layer: the `COPY dicon_serve` layer holds exactly 42 entries, all of them
+Independently re-checked at the time, by unpacking `dicon-serve-2457.oci.tar`
+layer by layer: the `COPY dicon_serve` layer holds exactly 42 entries, all of them
 source files and directories, and **zero** `__pycache__` entries — against 68
 in the job-`2453` archive. Every `__pycache__` that remains anywhere in the
 image lives under `usr/local/lib/python3.10/`, is `cpython-310`, and was
 produced by pip byte-compiling inside the image; that is wanted, because it is
 what keeps container start-up from paying compilation cost.
 
-**The image's entrypoint has now been executed, and it works — Slurm job
-`2509`, `node01`, 2026-08-20, elapsed 00:01:25, all 10 gates true.**
-`slurm/smoke_container.sbatch` verified `dicon-serve-2457.oci.tar` against its
-`.sha256`, `podman load`ed it, and ran `dicon-serve-api` from it. What that job
-established, and nothing more:
+**The current authoritative smoke run is Slurm job `2734`** (`node01`,
+2026-08-21, elapsed 00:01:37, **all 21 gates true**), against
+`dicon-serve-2733.oci.tar`. Both arms reached `/ready`, returned two non-empty
+`transcript.final` events for two separated speakers, and shut down cleanly,
+and the production arm's transcript text is **byte-identical** to the
+unhardened arm's. It added four gates over job `2600`'s seventeen:
+
+* `threads_match_pinned_cores` / `prod_…` — `/v1/metadata`'s
+  `model.config.threads` is **16**, equal to the whole-core count the job
+  derived host-side from the Slurm step's cpuset.
+* `entrypoint_pinned_before_torch` / `prod_…` — the entrypoint's decision line
+  is in both server logs.
+
+**That decision line is the direct in-container confirmation of job `2725`'s
+finding.** It reads
+`"allowed":[0,…,15],"available_cores":16,"width":16,"width_source":"DICON_THREADS"`
+— while the same worker's `/v1/metadata` reports `cpu.n_cpus: 56`, the host's
+count. `sched_getaffinity` saw the cgroup cpuset; anything topology-derived
+would have seen 56. The selected `core_id`s are also non-contiguous
+(`0-6, 8-14, 16, 17`), which is why the selector keys on
+`(physical_package_id, core_id)` pairs and never assumes dense ids.
+
+**SR-086 is proven subtractively in the same run.** Neither arm passes
+`NUMBA_CACHE_DIR` or `MPLCONFIGDIR` any more; the production arm still ran
+`--read-only` with **zero** writability markers in its log. The image's own
+`ENV` supplied them.
+
+The earlier run — Slurm job `2509`, `node01`, 2026-08-20, elapsed 00:01:25, all
+10 gates true — is what first established that the entrypoint runs at all,
+against `dicon-serve-2457.oci.tar`. `slurm/smoke_container.sbatch` verified the
+archive against its `.sha256`, `podman load`ed it, and ran `dicon-serve-api`
+from it. What that job established, and nothing more:
 
 | | |
 |---|---|
@@ -211,7 +252,10 @@ numba ended up with no locator and **raised** instead of degrading to no
 caching.
 
 The fix is two environment variables and one number in
-`deploy/azure/cloud-init.yaml:67-71`, with `--read-only` **kept**:
+`deploy/azure/cloud-init.yaml`'s `docker run`, with `--read-only` **kept**.
+(Under SR-086, 2026-08-21, the two environment variables moved into the image's
+own `ENV` block and the run command no longer passes them; the tmpfs number
+stays.)
 
 ```
 --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m

@@ -23,7 +23,7 @@ chunks behind a FastAPI/WebSocket service. The fine-tuned checkpoint is
 | `tests/` | the fast tier plus a `slow` tier that restores the real 3 GB checkpoint |
 | `docs/` | the authoritative record — see below |
 | `deploy/` | `azure/` Bicep + cloud-init for the dev VM |
-| `docker/` | `Dockerfile` for the serving image. **It builds** — authoritative Slurm build job `2457`, 2026-08-19: amd64, 2,357,684,848 B / 2.196 GiB, 13 layers, 220 s, 188/188 constraint pins matched, 111 passed / 13 skipped in-image, all five gates true. **It also runs** — smoke-test job `2509`, 2026-08-20: the entrypoint starts, loads both models, serves `/ready` and `/v1/metadata`, and returns a real MT transcript over a WebSocket, all 10 gates true (`slurm/smoke_container.sbatch`). Read that narrowly: 32.79 s clip, so **no** capacity or accuracy claim; it ran `--user 0`, so **UID 1000 is still unexercised**; and production's own `--read-only` run command in `deploy/azure/cloud-init.yaml` **fails during model load** (`OPEN_ITEMS.md`). CI, registry push and digest-pinned deploy remain SR-004 |
+| `docker/` | `Dockerfile` for the serving image. **It builds** — authoritative Slurm build job `2733`, 2026-08-21: amd64, 2,357,747,514 B / 2.196 GiB, 13 layers, 221 s, 188/188 constraint pins matched, 138 passed / 15 skipped in-image, all five gates true. It supersedes job `2457`, which stays named as the previous authoritative build. **It also runs** — smoke job `2734`, 2026-08-21, **all 21 gates true**: both arms start the service from the archive, load both models, serve `/ready` and `/v1/metadata`, return a real MT transcript over a WebSocket and shut down clean, with the production arm's transcript byte-identical to the unhardened arm's, under `--read-only` and production's full `DICON_MAX_*` set (`slurm/smoke_container.sbatch`). Read that narrowly: 32.79 s clip, so **no** capacity or accuracy claim; it ran `--user 0`, so **UID 1000 is still unexercised**; and it proves the run command's FLAGS, not `cloud-init.yaml` end to end — no host has ever executed that file. CI, registry push and digest-pinned deploy remain SR-004 |
 
 ## Tests
 
@@ -137,7 +137,7 @@ not measured.
   `DICON_AUTH_HEADER` is unset.** The service is safe today **only because the
   NSG opens nothing but SSH** — that is the entire mechanism. It does **not**
   bind loopback: `server.py:66` defaults `DICON_HOST` to `0.0.0.0` and
-  `deploy/azure/cloud-init.yaml:50` runs `--network host` without setting it, so
+  `deploy/azure/cloud-init.yaml:79` runs `--network host` without setting it, so
   on `sr-mt-01` it listens on `0.0.0.0:8000`. Exposing the port without first
   setting a token would publish an open, unauthenticated transcription service.
   Enforcing auth before traffic reaches a worker, and opening the port, is

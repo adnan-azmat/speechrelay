@@ -145,6 +145,16 @@ Measure, do not extrapolate.
 
 ## 4. Sizing a machine
 
+> ⚠️ **Every sessions-per-host figure in this section descends from 12-second
+> benchmark arms**, which hide the lag a below-realtime worker accumulates. The
+> only long-session measurement that exists is the 4-core dev VM: **2 MT
+> sessions as 2x2-core workers, 2.29 s lag p99, flat** (`AZURE_VALIDATION.md`
+> §15). Use this section to size a machine internally; **quote none of it to
+> anyone.** The re-measurement is **SR-008**, which was **un-deferred and scoped
+> on 2026-08-20** (one 16-core `F16als_v6`, MT and TS, sessions ≥ 120 s, worker
+> widths down to 2 cores, lag flat). Un-deferring did not lift the freeze —
+> completing SR-008 will.
+
 | physical cores | workers @16 threads | default sessions | MT / TS row budgets | RAM needed |
 |---|---|---|---|---|
 | 16 | 1 | 4 MT / 1 TS | 16 / 1 | ~6 GB |

@@ -98,18 +98,42 @@ Re-run the MT and TS density arms on a 16-core host with sessions of **at least
 merely small, and correct §7, §13, `DEPLOYMENT.md` §4 and the cost tables.
 Until then, quote no capacity number sourced from a 12-second arm.
 
-**Owner decision, 2026-08-19: DEFERRED.** There is no traffic, the product
-stays on the single 4-core dev VM, and no quota raise or autoscaling is being
-pursued, so re-measurement buys nothing today.
+**Owner decision, 2026-08-20: UN-DEFERRED, scoped.** The 2026-08-19 deferral
+framed this as an *operations* question — "no traffic, one VM, no autoscaling,
+so re-measurement buys nothing today". **That framing was wrong.** It is a
+**pricing** question, and pricing sits upstream of EPIC C (metering and billing)
+and EPIC D (web presence): neither can be built on numbers nobody is allowed to
+quote. The deferral is reversed because its rationale was misframed, not because
+circumstances changed.
 
-> ⚠️ **CONSEQUENCE, AND IT BINDS: quote NO capacity figure and NO price figure
-> to anyone — customer, investor, landing page or README — while this ticket is
-> deferred.** Every existing sessions-per-host and cost-per-session-hour number
-> in this repository descends from 12-second benchmark arms that hide
-> accumulated lag. The only long-session measurement that exists is 2 MT
-> sessions on the 4-core dev VM. Deferring the measurement does not make the old
-> numbers usable; it means there is nothing publishable to say about capacity or
-> price at all. See also SR-033.
+*Scope, deliberately narrower than the original ticket:* **one 16-core host**
+(`F16als_v6`, `centralindia`), **MT and TS arms**, sessions of **at least
+120 s**, worker widths swept **down to 2 cores**, and lag confirmed **FLAT, not
+merely small**. The one question it must answer: **does density improve with
+worker width** — does a 16-core host do materially more than 4x what the 4-core
+host does? The 4-core measurement to beat is 2 MT sessions as 2x2-core workers,
+2.29 s lag p99, flat, $0.079 per MT session-hour (`AZURE_VALIDATION.md` §15).
+
+> 🚨 **UN-DEFERRING IS NOT APPROVAL TO PROVISION.** An `F16als_v6` is a
+> **billable resource** and **the owner must be asked before it is created**.
+> *Estimate, not a measurement:* at roughly 4x the `F4als_v6` rate of $0.157/hr,
+> `F16als_v6` is on the order of **~$0.63/hr**, so a few hours of benchmarking is
+> a few dollars. That number is an **estimate** and must be confirmed against
+> actual Azure pricing before anyone quotes it. `az vm deallocate` stops billing;
+> `az vm stop` does **not** — deallocate the moment the arms finish. (16 vCPU
+> fits inside the current 20-vCPU regional cap; a second such host does not —
+> SR-003.)
+
+> ⚠️ **CONSEQUENCE, AND IT STILL BINDS: quote NO capacity figure and NO price
+> figure to anyone — customer, investor, landing page or README — until this
+> measurement actually lands.** Un-deferring the ticket does **not** lift the
+> freeze. **Only completing it does.** Every existing sessions-per-host and
+> cost-per-session-hour number in this repository descends from 12-second
+> benchmark arms that hide accumulated lag. The only long-session measurement
+> that exists is 2 MT sessions on the 4-core dev VM. Reversing the deferral does
+> not promote the old numbers to usable; until the re-measurement is in hand
+> there is still nothing publishable to say about capacity or price at all. See
+> also SR-033.
 
 **Done when:** long-session density is measured for MT and TS across worker
 widths, the affected tables are corrected in place with the old figures marked
@@ -238,10 +262,70 @@ be reported as done:
   did not change this: it ran `--user 0` because rootless single mapping cannot
   start a container as an unmapped UID.
 
+**Its remaining scope is now joined by SR-085 as a hard precondition for any
+real deploy.** CI, registry push, digest-pinned deploy, byte reproducibility,
+hash-pinning and UID 1000 are all still open here — and on top of them, the
+production run command itself cannot start the service (**SR-085**, `P0`). A
+digest-pinned deploy that will not boot is not a deploy.
+
 **Done when:** CI builds the image, pushes it by digest to a registry, and a
 smoke test starts the service from that digest and transcribes a real clip.
 The last clause is now satisfied **from an OCI archive, not from a digest in a
 registry** (job `2509`); the CI and registry clauses are still open.
+
+### SR-085 · The production run command cannot start the service `P0` `TODO`
+Filed 2026-08-20. **`deploy/azure/cloud-init.yaml`'s hardened `docker run` has
+never started the service and, as written, cannot.** This blocks every deploy:
+the image is proven sound but the command that production would use to run it is
+not. Fix it next.
+
+*Evidence — all from smoke job `2509`, `node01`, 2026-08-20, arm 2.* Raw log
+`server-arm2.log` under
+`/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/container_smoke/`. Arm 2 ran
+the image with production's exact flags from `deploy/azure/cloud-init.yaml:51-52`
+(`--read-only --tmpfs /tmp:rw,noexec,nosuid,size=256m`), **never reached
+`/ready`**, and uvicorn logged `Application startup failed. Exiting.`
+
+*Root cause, confirmed:*
+
+```
+RuntimeError: cannot cache function '__o_fold': no locator available for file
+'/usr/local/lib/python3.10/site-packages/librosa/core/notation.py'
+→ hydra InstantiationException on AudioToMelSpectrogramPreprocessor
+→ scheduler.py:206 RuntimeError: inference worker failed during startup
+→ uvicorn: Application startup failed. Exiting.
+```
+
+NeMo's mel preprocessor imports `librosa.filters`, which pulls in a module
+carrying `@numba.jit(cache=True)`. Numba's in-tree cache locator writes beside
+the source file; `--read-only` forbids that, and numba **raises rather than
+degrading to no caching**. This fails at **ASR** load, *before* the diarizer is
+restored.
+
+*A SECOND, INDEPENDENT defect sits behind it — UNREFUTED AND STILL UNTESTED.*
+NeMo's `restore_from` untars the full **471,367,680 B** `sortformer.nemo` into
+`TMPDIR` on every start (`save_restore_connector.py:149-162`; the member filter
+applies only when `return_config=True`), against a `/tmp` tmpfs sized **256 MB**.
+Startup never got far enough to reach the untar, so this is **not confirmed** —
+it is untested. **Fixing only the numba issue will very likely expose it.** Plan
+for two failures, not one.
+
+*Also observed in arm 2, non-fatal:* `/root` is unwritable, so matplotlib and
+lhotse warned and fell back.
+
+*The image is not the defect.* Arm 1 (same image, no `--read-only`) passed all
+ten gates and returned a real transcript. The defect is in the **run command**.
+
+*Candidate fixes, none chosen — choosing is this ticket's job:* redirect
+`NUMBA_CACHE_DIR` and `MPLCONFIGDIR` at a writable tmpfs; enlarge the `/tmp`
+tmpfs past 471 MB; pre-warm the numba cache at image-build time; pre-extract the
+`.nemo` at image-build time; or drop `--read-only` and accept the weaker
+security posture.
+
+**Done when:** the image starts and reaches `/ready` under the production run
+command with `--read-only` retained if at all possible; a real transcript comes
+back under those flags; and `slurm/smoke_container.sbatch` **gates** on the
+production-flags arm instead of treating it as a diagnostic.
 
 ### SR-005 · Publish the model artifact to object storage `P0` `DONE`
 Build the int8 artifact **once**, publish with `SHA256SUMS` to a versioned,
@@ -284,33 +368,36 @@ artifact predates `fe5884c`, so it still carries the build host's username in
 
 ## EPIC A — Cloud-agnostic serving
 
-### SR-010 · Abstract artifact fetch behind a storage interface `P1` `TODO`
+> **Owner decision, 2026-08-20: this epic is DEMOTED to `P3`.** Helm, Terraform
+> and multi-cloud abstraction are over-engineering for a product with no
+> customers, one 4-core dev VM, no CI, no registry and no authentication.
+> Nothing here is reachable until there is a second host or a paying customer.
+> **Re-entry trigger:** a second host, a Kubernetes target, or a second cloud
+> actually being adopted. Nothing is deleted — this work is **deferred, not
+> rejected**. (SR-014 was pulled out of this epic to EPIC E at `P1`; see there.)
+
+### SR-010 · Abstract artifact fetch behind a storage interface `P3` `TODO`
 `deploy/azure/cloud-init.yaml` hard-codes `azcopy` + Azure Blob + managed
 identity. Replace with a small fetcher supporting S3-compatible, GCS and Azure
 Blob, selected by URL scheme, with checksum verification built in.
 **Done when:** the same image provisions from `s3://`, `gs://` and `az://`.
 
-### SR-011 · Helm chart for the worker `P1` `TODO`
+### SR-011 · Helm chart for the worker `P3` `TODO`
 One worker pod per pinned CPU allocation. Readiness gate on `/ready`,
 `PodDisruptionBudget`, `preStop` calling `/v1/admin/drain`, termination grace >
 drain timeout. CPU manager static policy so pods get whole cores, not shares —
 this workload is core-bound and CPU shares will destroy the latency profile.
 **Done when:** `helm install` yields a serving worker on any conformant cluster.
 
-### SR-012 · Terraform modules replacing Bicep `P1` `TODO`
+### SR-012 · Terraform modules replacing Bicep `P3` `TODO`
 Bicep is Azure-only. Provide Terraform for: network, node pool, registry,
 object storage, ingress, DNS. Keep provider-specific detail in thin per-cloud
 modules behind one interface. Retain `main.bicep` until parity is proven.
 **Done when:** `terraform apply` stands up a working cluster on two clouds.
 
-### SR-013 · Workload identity abstraction `P2` `TODO`
+### SR-013 · Workload identity abstraction `P3` `TODO`
 Azure managed identity, AWS IRSA and GCP Workload Identity all differ. Wrap
 credential acquisition so the app never knows which cloud it is on.
-
-### SR-014 · Pin worker CPU sets portably `P1` `TODO`
-The `taskset` core-selector lives in Azure cloud-init. Move it into the
-container entrypoint so it works under Kubernetes, Nomad or a bare VM.
-Must keep the fail-closed behaviour when it cannot find whole cores.
 
 ---
 
@@ -385,8 +472,10 @@ the gateway. Must degrade to a retryable overload response, matching the
 service's existing admission semantics rather than fighting them.
 
 ### SR-033 · Pricing model `P1` `BLOCKED`
-> ⚠️ **Blocked on SR-008, which the owner has deferred. Until SR-008 is
-> measured, NO price figure may be quoted to anyone.** The numbers below are
+> ⚠️ **Blocked on SR-008, which was un-deferred and scoped on 2026-08-20 but
+> is not yet measured. Until SR-008 is measured, NO price figure may be quoted
+> to anyone.** Un-deferring did not lift the freeze; completing SR-008 will.
+> The numbers below are
 > recorded only so they are not re-derived; they descend from 12-second
 > benchmark arms that hide accumulated lag and they are **not publishable**.
 
@@ -429,6 +518,29 @@ Public uptime and incident history, fed by real probes.
 ---
 
 ## EPIC E — Operations
+
+### SR-014 · Pin worker CPU sets portably `P1` `TODO`
+**Moved out of EPIC A into EPIC E on 2026-08-20, and kept at `P1` while the rest
+of EPIC A dropped to `P3`.** Justification: the core-selector lives in
+`deploy/azure/cloud-init.yaml` — the same file the SR-004 smoke test (job
+`2509`, arm 2) just proved **cannot start the service at all** (SR-085). Moving
+the selector into the container entrypoint is a **correctness fix in shipped
+code**, not cloud-portability speculation.
+
+The core-selector lives in Azure cloud-init. Move it into the container
+entrypoint so it works under Kubernetes, Nomad or a bare VM.
+Must keep the fail-closed behaviour when it cannot find whole cores.
+
+*Precision, read the file before starting:* in `deploy/azure/cloud-init.yaml`
+the selector is **not** `taskset` — it is an `lscpu -p=CPU,CORE,SOCKET` + awk
+one-liner at line 48 that picks the first CPU of each distinct core/socket pair,
+passed to `docker run --cpuset-cpus` at line 51. (`taskset` is used in
+`slurm/benchmark_worker_density.sbatch:59` and in the `sr-mt-01` systemd units,
+which is where the name comes from.) The fail-closed behaviour is line 49,
+`test "$(...)" -eq 16` — it aborts unless it finds **exactly 16** whole cores,
+so as written this command cannot start on the 4-core dev VM either. Keep the
+fail-closed property; the hard-coded 16 is what needs to become the worker's
+configured width.
 
 ### SR-050 · Observability stack `P1` `TODO`
 Scrape the existing Prometheus `/metrics`, ship logs, add tracing across

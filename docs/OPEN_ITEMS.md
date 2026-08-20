@@ -230,11 +230,20 @@ preprocessor construction, which happens *before* the diarizer is restored, so
 it never reached the untar. Expect a second failure behind the first.
 
 Deliberately **not fixed here** — it is a live design decision with at least
-three defensible answers (point `NUMBA_CACHE_DIR`/`MPLCONFIGDIR` at the tmpfs
-and enlarge it past 471 MB; drop `--read-only`; or pre-extract the checkpoint
-at image-build time), and SR-004's smoke-test scope was to find out whether the
-entrypoint runs, not to redesign the deployment. No host has ever executed
-`cloud-init.yaml`'s `docker run`, which is why this survived undetected.
+five defensible answers (point `NUMBA_CACHE_DIR`/`MPLCONFIGDIR` at a writable
+tmpfs; enlarge the `/tmp` tmpfs past 471 MB; pre-warm the numba cache at
+image-build time; pre-extract the checkpoint at image-build time; or drop
+`--read-only` and accept the weaker posture), and SR-004's smoke-test scope was
+to find out whether the entrypoint runs, not to redesign the deployment. No host
+has ever executed `cloud-init.yaml`'s `docker run`, which is why this survived
+undetected.
+
+**Filed 2026-08-20 as `SR-085`, `P0`, EPIC 0 — it blocks every deploy and is the
+next ticket to take.** Acceptance criteria there: the image reaches `/ready`
+under the production run command with `--read-only` retained if at all possible,
+a real transcript comes back under those flags, and
+`slurm/smoke_container.sbatch` **gates** on the production-flags arm instead of
+treating it as a diagnostic. `BACKLOG.md` SR-085.
 
 **Host bytecode was being baked into the image, and `.dockerignore` was the
 cause.** OCI ignore patterns are matched against the whole path relative to the

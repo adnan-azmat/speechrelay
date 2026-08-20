@@ -8,6 +8,24 @@ ticket you are taking and why before writing anything.
 
 ---
 
+## Take this ticket next: SR-085
+
+**`SR-085` — the production run command cannot start the service.** `P0`,
+EPIC 0, filed 2026-08-20. `deploy/azure/cloud-init.yaml`'s hardened `docker run`
+has never started the service and, as written, cannot: under `--read-only`,
+numba cannot write its in-tree cache beside `librosa/core/notation.py`, NeMo's
+mel preprocessor fails to instantiate, and uvicorn exits before `/ready`
+(smoke job `2509`, arm 2). It blocks every deploy, and a second defect — the
+471 MB `.nemo` untar into a 256 MB `/tmp` tmpfs — is **unrefuted and still
+untested** behind it. Ticket text, evidence and acceptance criteria:
+`BACKLOG.md` SR-085; raw analysis in `OPEN_ITEMS.md`.
+
+Also newly actionable, and both `P0`: **SR-008** (capacity re-measurement) was
+**un-deferred and scoped** on 2026-08-20 — but **do not provision the 16-core
+VM without asking the owner**, and the quote-freeze below stays in force until
+the measurement lands. **SR-070** (paired accuracy gate on the serving CPU) is
+untouched and still open.
+
 ## The product
 
 A **CPU-only streaming speech-AI API**, becoming a commercial service at
@@ -29,9 +47,10 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
 ## Repository state
 
 - `/home3/adnan/repos/SpeechRelay/dicon_serve`, branch
-  **`perf/engine-efficiency`**, working tree clean, HEAD **`6544310`**. Eight
-  commits landed 2026-08-19 (`0222a80` … `4bd1a38`) and five more on 2026-08-20
-  (`6975cdb` … `6544310`), all artifact-publication and doc-correction work.
+  **`perf/engine-efficiency`**, working tree clean, HEAD **`26ce0bb`**. Eight
+  commits landed 2026-08-19 (`0222a80` … `4bd1a38`) and seven more on 2026-08-20
+  (`6975cdb` … `26ce0bb`) — artifact publication, the container service smoke
+  test (`26ce0bb`), and doc corrections.
 - **There is no git remote.** The owner has chosen a **private GitHub repo**; it
   **does not exist yet**. Do not create it, add a remote, or push without him.
 - `gh` is authenticated as `adnan-azmat`, scopes `gist, read:org, repo,
@@ -82,7 +101,7 @@ The build and smoke-test halves of SR-004 are done. The rest is not:
 - **The service has never started under production's own run command.** Job
   `2509` started it from the image with a plain `podman run`; the hardened
   `docker run` in `deploy/azure/cloud-init.yaml` fails during model load under
-  `--read-only` (see above), and no host has ever executed it.
+  `--read-only`, and no host has ever executed it. **Ticket: SR-085, `P0`.**
 - **Accuracy from the image is unmeasured.** Job `2509` gates that a transcript
   comes back, not that it is right, and it served the **Intel** artifact.
 - **No CI** (every build was a hand-submitted `sbatch`), **no registry push**, no
@@ -102,12 +121,33 @@ The build and smoke-test halves of SR-004 are done. The rest is not:
   live** (see above). The prefix is write-once **by convention only** — there is
   no immutability policy and no legal hold; versioning plus 7-day soft delete
   give recovery, not prevention. Do not overwrite it.
-- **SR-008 capacity re-measurement is DEFERRED** — no traffic, one VM, no quota
-  raise, no autoscaling.
-  > ⚠️ **Therefore: quote NO capacity figure and NO price figure to anyone.**
-  > Every such number here descends from **12-second benchmark arms** that hide
-  > accumulated lag. The deferral does not promote the old numbers to usable — it
-  > means there is nothing publishable to say about capacity or price at all.
+- **SR-008 capacity re-measurement: UN-DEFERRED and scoped (2026-08-20).** The
+  2026-08-19 deferral framed it as an operations question ("no traffic, one VM,
+  no autoscaling"); that framing was wrong — it is a **pricing** question, and
+  pricing is upstream of EPIC C and EPIC D. Reversed because the rationale was
+  misframed, not because circumstances changed. New scope: **one 16-core host**
+  (`F16als_v6`, `centralindia`), MT and TS arms, sessions **≥ 120 s**, worker
+  widths swept down to 2 cores, **lag confirmed FLAT not merely small** — does
+  density improve with worker width, i.e. does 16 cores beat 4x the 4-core host?
+  **Un-deferring is NOT approval to provision** — an `F16als_v6` is billable and
+  the owner must be asked first (**estimate only**, unconfirmed: ~4x the
+  `F4als_v6` $0.157/hr, so on the order of ~$0.63/hr; `az vm deallocate` stops
+  billing, `az vm stop` does not).
+  > ⚠️ **The quote-freeze STANDS until the measurement lands: quote NO capacity
+  > figure and NO price figure to anyone.** Every such number here descends from
+  > **12-second benchmark arms** that hide accumulated lag. **Un-deferring the
+  > ticket does not lift the freeze; only completing it does.** Until then there
+  > is nothing publishable to say about capacity or price at all.
+- **EPIC A (cloud-agnostic serving) is DEMOTED to `P3` (2026-08-20).** Helm,
+  Terraform and multi-cloud abstraction are over-engineering for a product with
+  no customers, one 4-core dev VM, no CI, no registry and no auth — SR-010,
+  SR-011, SR-012 and SR-013 all drop to `P3`. **Deferred, not rejected**; nothing
+  was deleted. Re-entry trigger: a second host, a Kubernetes target, or a second
+  cloud actually being adopted. **SR-014** (pin worker CPU sets portably) was
+  pulled **out** of EPIC A into **EPIC E at `P1`** — its `taskset` selector lives
+  in the very `cloud-init.yaml` that SR-085 shows cannot start the service, so
+  moving it into the container entrypoint is a correctness fix in shipped code,
+  not portability speculation.
 - **Staying on the Visual Studio Enterprise subscription — DEFERRED** (~$150/mo
   of credit), but **still a launch blocker (SR-002)**: VS Enterprise is
   dev/test-only under Microsoft's terms, so move off it before the first customer.
@@ -156,14 +196,19 @@ model load — numba cannot write its in-tree cache beside
 `librosa/core/notation.py` when `site-packages` is read-only, so the NeMo mel
 preprocessor fails to instantiate and uvicorn exits. Container exit code 3,
 `/ready` never reached. The separate 256 MB-`/tmp`-vs-471 MB-`.nemo` problem is
-**untested, not refuted** — the run died before the diarizer untar. Nothing was
-patched: the fix is a real trade-off (redirect `NUMBA_CACHE_DIR`/`MPLCONFIGDIR`
-and enlarge the tmpfs, drop `--read-only`, or pre-extract at build time) and
-needs an owner decision. Details in `OPEN_ITEMS.md`.
+**untested, not refuted** — the run died before the diarizer untar, and fixing
+only the numba issue will very likely expose it. Nothing was patched: the fix is
+a real trade-off (redirect `NUMBA_CACHE_DIR`/`MPLCONFIGDIR`, enlarge the tmpfs
+past 471 MB, pre-warm the numba cache or pre-extract the `.nemo` at build time,
+or drop `--read-only`) and the choice belongs to the implementation ticket.
+**That ticket is now `SR-085`, `P0` — the next one to take.** Evidence in
+`OPEN_ITEMS.md`.
 
 **What is still open under SR-004:** CI, a registry push, a digest-pinned
 deploy (all needing the private GitHub repo that does not exist), byte
-reproducibility, hash-pinning, and running as UID 1000.
+reproducibility, hash-pinning, and running as UID 1000. **SR-085 now joins that
+list as a hard precondition for any real deploy** — a digest-pinned deploy that
+will not boot is not a deploy.
 
 ## Hard constraints — violating these is a regression, not a tradeoff
 
@@ -213,8 +258,9 @@ reproducibility, hash-pinning, and running as UID 1000.
 ## Measured facts, and the traps that produced them
 
 Full record — including the mistakes — in [`AZURE_VALIDATION.md`](AZURE_VALIDATION.md)
-and [`DECISIONS.md`](DECISIONS.md). These shape design; per the SR-008 deferral
-above they are **not** publishable.
+and [`DECISIONS.md`](DECISIONS.md). These shape design; per the SR-008
+quote-freeze above they are **not** publishable — un-deferring SR-008 did not
+change that, only completing it will.
 
 - `sr-mt-01` sustains **2 concurrent MT sessions** over 120 s streams at 2.29 s
   lag p99, flat — and only as **two 2-core workers** (one 4-core worker does 1; a

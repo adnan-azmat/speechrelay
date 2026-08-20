@@ -468,8 +468,8 @@ is the equivalent knob; its value is a co-tenancy tradeoff and was not changed.
 ## Owner decisions — product and programme
 
 Not measurements. These are choices the owner made, recorded so a later session
-does not reopen them or, worse, act against them. Taken 2026-08-19 unless the
-entry says otherwise; the NOTSOFAR-1 entry below is 2026-08-20.
+does not reopen them or, worse, act against them. Each entry carries its date;
+where none is given the decision was taken 2026-08-19.
 
 ### Artifact storage: Azure Blob Storage, `centralindia`
 
@@ -485,21 +485,43 @@ download on that VM using only that identity verified all 7 `SHA256SUMS`
 entries, exit 0. Operational detail, including what "immutable" does and does
 not mean here, is `DEPLOYMENT.md` §9.
 
-### SR-008 capacity re-measurement: DEFERRED — and no number may be quoted
+### SR-008 capacity re-measurement: UN-DEFERRED and scoped (2026-08-20) — and still no number may be quoted
 
-There is no traffic, the product stays on the single 4-core dev VM, and neither
-a vCPU quota raise nor autoscaling is being pursued, so long-session
-re-measurement buys nothing right now.
+**The 2026-08-19 deferral is reversed.** Its reasoning is preserved here because
+the *way* it was wrong is the point: it read *"there is no traffic, the product
+stays on the single 4-core dev VM, and neither a vCPU quota raise nor
+autoscaling is being pursued, so long-session re-measurement buys nothing right
+now."* That is an **operations** argument, and operations was never what this
+ticket was for. SR-008 is a **pricing** question. Pricing sits upstream of
+EPIC C (metering, billing) and EPIC D (web presence, which has to show a price),
+and neither can be built on figures nobody is permitted to quote. **The deferral
+is superseded because its rationale was misframed, not because circumstances
+changed** — no new traffic, host or quota arrived.
 
-**The consequence binds and is not optional: no capacity figure and no price
-figure may be quoted to anyone while this is deferred.** Every sessions-per-host
-and cost-per-session-hour figure in this repository descends from **12-second
-benchmark arms**, and lag accumulates whenever a worker is below realtime — the
-same host read 3.13 s lag at 12 s of audio and 11.02 s at 30 s under identical
-load. The single long-session data point that exists is 2 MT sessions on the
-4-core dev VM at 2.29 s lag p99. Deferring the measurement does not promote the
-old numbers to usable; it means there is currently nothing publishable to say
-about capacity or price. See `BACKLOG.md` SR-008 and SR-033.
+**New scope, deliberately narrower than the original ticket.** One **16-core**
+host (`F16als_v6`, `centralindia`); **MT and TS** arms; sessions of **at least
+120 s**; worker widths swept **down to 2 cores**; lag confirmed **FLAT, not
+merely small**. The question it exists to answer: **does density improve with
+worker width** — does a 16-core host do materially more than 4x what the 4-core
+host does? The number to beat is the one long-session measurement that exists:
+2 MT sessions on `sr-mt-01` as 2x2-core workers, 2.29 s lag p99, flat, $0.079
+per MT session-hour (`AZURE_VALIDATION.md` §15).
+
+**Un-deferring is NOT approval to provision.** An `F16als_v6` is a billable
+resource; the owner must be asked before it is created. As an **estimate only** —
+roughly 4x the `F4als_v6` rate of $0.157/hr, so on the order of **~$0.63/hr** —
+a few hours of arms is a few dollars, but that rate must be confirmed against
+actual Azure pricing before anyone quotes it. `az vm deallocate` stops billing;
+`az vm stop` does not.
+
+**The quote-freeze STANDS, unchanged, until the measurement lands.** No capacity
+figure and no price figure may be quoted to anyone — customer, investor, landing
+page or README. Every sessions-per-host and cost-per-session-hour figure in this
+repository descends from **12-second benchmark arms**, and lag accumulates
+whenever a worker is below realtime: the same host read 3.13 s lag at 12 s of
+audio and 11.02 s at 30 s under identical load. **Un-deferring the ticket does
+not lift the freeze; only completing it does.** See `BACKLOG.md` SR-008 and
+SR-033.
 
 ### Subscription: stay on Visual Studio Enterprise for now — DEFERRED
 
@@ -559,3 +581,44 @@ launch blocker**, and corpus and model licence questions are **not to be
 investigated further**. SR-006 is closed on this basis. Do not spend further
 effort enumerating corpora or re-reading licences; the remaining work is the
 attribution in SR-084 and nothing else.
+
+### EPIC A (cloud-agnostic serving) is premature — demoted to `P3` (2026-08-20)
+
+**Helm, Terraform and multi-cloud abstraction are over-engineering for a product
+with no customers, one 4-core dev VM, no CI, no registry and no authentication.**
+Nothing in EPIC A is reachable until there is a second host or a paying customer.
+SR-010 (storage-interface abstraction), SR-011 (Helm chart), SR-012 (Terraform
+replacing Bicep) and SR-013 (workload identity abstraction) all drop to `P3`.
+
+**Deferred, not rejected** — no ticket body was deleted. **Re-entry trigger:** a
+second host, a Kubernetes target, or a second cloud actually being adopted.
+
+**One ticket was pulled out rather than demoted.** SR-014 (pin worker CPU sets
+portably) moves into **EPIC E — Operations at `P1`**. The core-selector
+lives in `deploy/azure/cloud-init.yaml`, the same file the SR-004 smoke test (job
+`2509`, arm 2) proved cannot start the service at all (SR-085). Moving that
+selector into the container entrypoint is a **correctness fix in shipped code**,
+not cloud-portability speculation. Its fail-closed behaviour when it cannot find
+whole cores is retained as a requirement.
+
+### The production run command is broken — fix it next (2026-08-20)
+
+Filed as **SR-085**, `P0`, in EPIC 0, because it blocks every deploy.
+`deploy/azure/cloud-init.yaml`'s hardened `docker run` has never started the
+service and, as written, cannot: under `--read-only`, numba cannot write its
+in-tree cache beside `librosa/core/notation.py`, so NeMo's mel preprocessor fails
+to instantiate and uvicorn exits before `/ready`. Measured in smoke job `2509`,
+`node01`, 2026-08-20, arm 2. **The image is sound** — arm 1, same image without
+`--read-only`, passed all ten gates; the defect is in the run command.
+
+A **second, independent defect is unrefuted and still untested behind it**: NeMo
+untars the full 471,367,680 B `sortformer.nemo` into `TMPDIR` on every start,
+against a 256 MB `/tmp` tmpfs. Startup never reached the untar. Fixing only the
+numba issue will very likely expose it.
+
+**No fix is chosen here** — the candidates (`NUMBA_CACHE_DIR`/`MPLCONFIGDIR`
+redirection, a larger tmpfs, a build-time numba warm-up, build-time `.nemo`
+extraction, or dropping `--read-only`) trade security posture against image size
+and start-up cost, and that choice belongs to the implementation ticket. Full
+evidence: `OPEN_ITEMS.md`; ticket text and acceptance criteria: `BACKLOG.md`
+SR-085.

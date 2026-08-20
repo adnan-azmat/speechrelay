@@ -608,6 +608,17 @@ for real traffic**, where sessions run for minutes. Their relative conclusions
 (region, family, small-workers-win) stand; their absolute sessions-per-VM
 figures need the long-session re-run tracked as SR-008.
 
+> **SR-008 status, 2026-08-20: UN-DEFERRED and scoped** (it had been deferred on
+> 2026-08-19 on an operations rationale that was misframed — it is a pricing
+> question). Its scope is now **one 16-core host** (`F16als_v6`, `centralindia`),
+> **MT and TS** arms, sessions **≥ 120 s**, worker widths swept **down to
+> 2 cores**, lag confirmed **FLAT not merely small** — asking whether density
+> improves with worker width, i.e. whether 16 cores beat 4x the 4-core result
+> below. **Nothing here has been re-measured yet, and the quote-freeze still
+> binds: no capacity or price figure from this document may be quoted to anyone
+> until that measurement lands.** Provisioning the 16-core VM is billable and
+> needs the owner's go-ahead first. `BACKLOG.md` SR-008.
+
 ### Two narrow workers beat one wide one, again — and it doubles the answer
 
 The first pass concluded "this host sustains 1 MT session". That was one

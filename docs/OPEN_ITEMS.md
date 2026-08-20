@@ -199,51 +199,83 @@ published AMD ones. And it ran **`--user 0`**, because this cluster has no
 mapping, which cannot start a container as the image's unmapped UID 1000. The
 "never run as UID 1000" gap under SR-004 is therefore still open.
 
-**The production run command in `deploy/azure/cloud-init.yaml` is broken:
-`--read-only` kills the service during model load.** Job `2509` ran a second,
-deliberately non-gating arm with production's exact hardening —
-`--read-only --tmpfs /tmp:rw,noexec,nosuid,size=256m` (`cloud-init.yaml:50-52`)
-— and the worker **failed during startup**, container exit code 3, `/ready`
-never reached:
+**The production run command under `--read-only` is FIXED and now GATED
+(SR-085, job `2600`).** Job `2509` had found it broken: a non-gating arm with
+production's hardening — `--read-only --tmpfs /tmp:rw,noexec,nosuid,size=256m`
+— failed during startup, container exit code 3, `/ready` never reached, with
+`RuntimeError: cannot cache function '__o_fold': no locator available` out of
+`librosa/core/notation.py`. Numba tries five cache locators
+(`numba/core/caching.py:376-382`); the two that would otherwise apply both
+write-probe their directory, `site-packages` and `$HOME` are both read-only, so
+numba ended up with no locator and **raised** instead of degrading to no
+caching.
+
+The fix is two environment variables and one number in
+`deploy/azure/cloud-init.yaml:67-71`, with `--read-only` **kept**:
 
 ```
-RuntimeError: cannot cache function '__o_fold': no locator available for file
-'/usr/local/lib/python3.10/site-packages/librosa/core/notation.py'
-→ hydra InstantiationException on AudioToMelSpectrogramPreprocessor
-→ scheduler.py:206 RuntimeError: inference worker failed during startup
-→ uvicorn: Application startup failed. Exiting.
+--tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m
+-e NUMBA_CACHE_DIR=/tmp/numba-cache
+-e MPLCONFIGDIR=/tmp/matplotlib
 ```
 
-Root cause: NeMo's mel preprocessor imports `librosa.filters`, which imports a
-module carrying `@numba.jit(cache=True)`. Numba's in-tree cache locator writes
-next to the source file, and under `--read-only` `site-packages` is not
-writable, so it raises instead of degrading to no caching. Arm 1 passes only
-because the container's writable overlay let numba write there. The same arm
-also showed `/root` unwritable (matplotlib and lhotse fell back with warnings —
-those two are non-fatal).
+`UserProvidedCacheLocator` is tried **first** and its only condition is a
+non-empty `NUMBA_CACHE_DIR`, so setting it skips the failing search entirely. A
+build-time `__pycache__` pre-warm was ruled out on evidence, not taste: on a
+read-only rig with a fully warmed cache and no env vars, the same RuntimeError
+still reproduces, because the locator is chosen in `CacheImpl.__init__` before
+any read/write distinction exists. Startup cost of the redirection is ≈ zero —
+librosa's `cache=True` functions compile lazily, so nothing is written at import.
+librosa is the only `cache=True` surface in the image (11 files); NeMo has none
+and `warprnnt_numba` uses plain `@jit`.
 
-**The 256 MB `/tmp` hypothesis is still UNTESTED, not refuted.** NeMo's
-`restore_from` untars the whole 471 MB `.nemo` into `TMPDIR`
-(`save_restore_connector.py:149-162`; `filter_fn` is `None` unless
-`return_config=True`), which cannot fit a 256 MB tmpfs. Arm 2 died at **ASR**
-preprocessor construction, which happens *before* the diarizer is restored, so
-it never reached the untar. Expect a second failure behind the first.
+**The 256 MB `/tmp` hypothesis was correct and is now also fixed.** The
+extracted `sortformer.nemo` tree is **471,356,465 B = 449.5 MiB**; the archive
+streams from the `:ro` mount and is not copied in, so 768m leaves ~318 MiB of
+headroom, and `size=` is a cap rather than a reservation. `--memory 6g` must not
+shrink: peak cgroup charge during the diarizer restore is ≈ 3.94 GB (2.55 GB ASR
+resident + 0.45 GB tmpfs + 0.47 GB `torch.load` heap + 0.47 GB Sortformer
+params).
 
-Deliberately **not fixed here** — it is a live design decision with at least
-five defensible answers (point `NUMBA_CACHE_DIR`/`MPLCONFIGDIR` at a writable
-tmpfs; enlarge the `/tmp` tmpfs past 471 MB; pre-warm the numba cache at
-image-build time; pre-extract the checkpoint at image-build time; or drop
-`--read-only` and accept the weaker posture), and SR-004's smoke-test scope was
-to find out whether the entrypoint runs, not to redesign the deployment. No host
-has ever executed `cloud-init.yaml`'s `docker run`, which is why this survived
-undetected.
+**Job `2600`, `node01`, 2026-08-20 — all 17 gates true.**
+`slurm/smoke_container.sbatch` now runs the production arm as a real gated arm
+(`prod_*` gate keys) rather than a diagnostic, with production's full
+`DICON_MAX_*` admission set, and asserts that `server-prod.log` carries no
+`cannot cache function` and no `No space left on device` / `Errno 28`. The
+worker reached `/ready`, served `/v1/metadata`, and returned a transcript whose
+`transcript.final` text is **byte-identical** to the unhardened arm's. **No
+third failure appeared**: the diarizer restore, RNNT decoder/joint,
+`warprnnt_numba`, FDDT fusion and `malloc_trim` all ran clean under
+`--read-only`. `MPLCONFIGDIR` removed matplotlib's warning; lhotse still warns
+that it cannot create `/root/.lhotse/tools`, which remains non-fatal.
 
-**Filed 2026-08-20 as `SR-085`, `P0`, EPIC 0 — it blocks every deploy and is the
-next ticket to take.** Acceptance criteria there: the image reaches `/ready`
-under the production run command with `--read-only` retained if at all possible,
-a real transcript comes back under those flags, and
-`slurm/smoke_container.sbatch` **gates** on the production-flags arm instead of
-treating it as a diagnostic. `BACKLOG.md` SR-085.
+**SR-085 closing does NOT mean `cloud-init.yaml` works.** Only its `docker run`
+FLAGS are now proven. The surrounding script has never been executed on any
+host, and it has a **third, independent defect that is deliberately left open**:
+`cloud-init.yaml:49` is `test "$(awk -F, '{print NF}' <<<"$cpuset")" -eq 16`,
+which demands **exactly 16 whole cores** and so cannot start on the 4-core dev
+VM `sr-mt-01` at all; `16` is hard-coded again at `:74` (`DICON_THREADS=16`). Making the worker width configurable is **SR-014**, not SR-085.
+
+**Security finding for SR-020, latent not live.** `deploy/azure/main.bicep:24,75,78`
+opens TCP/8000 from `ingressSourcePrefix` (default `10.42.2.0/24`, a private
+range), while `server.py:66` binds `0.0.0.0` and `_authorize()` is a complete
+no-op with `DICON_AUTH_HEADER` unset. As written, the template would therefore
+place an **unauthenticated** transcription service in front of a peer subnet.
+This template has **never been deployed** — `sr-mt-01` runs pinned systemd
+workers, not cloud-init — so it is a latent defect in an unused template, not a
+live exposure. SR-085 deliberately did **not** paper over it by adding
+`DICON_HOST=127.0.0.1` to the run command: the template's opened port says the
+intended topology is a peer subnet reaching the worker, and changing that is an
+architecture decision belonging to SR-020. `slurm/smoke_container.sbatch` keeps
+`DICON_HOST=127.0.0.1` for its own arms, because a shared compute node must not
+carry an unauthenticated listener, and records that as a divergence from
+production in `does_not_prove`.
+
+**Follow-up filed as `SR-086`, `P2`:** bake `NUMBA_CACHE_DIR` and `MPLCONFIGDIR`
+into `docker/Dockerfile` on the next legitimate rebuild. That is the more
+durable home and would fix `compose.yaml` and the README examples at once, but a
+rebuild means a new digest, a republish and re-verification of 188 constraint
+pins — too much to attach to a `P0` that blocks every deploy.
 
 **Host bytecode was being baked into the image, and `.dockerignore` was the
 cause.** OCI ignore patterns are matched against the whole path relative to the

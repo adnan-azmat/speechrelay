@@ -8,17 +8,29 @@ ticket you are taking and why before writing anything.
 
 ---
 
-## Take this ticket next: SR-085
+## Take this ticket next: SR-014, then SR-008
 
-**`SR-085` — the production run command cannot start the service.** `P0`,
-EPIC 0, filed 2026-08-20. `deploy/azure/cloud-init.yaml`'s hardened `docker run`
-has never started the service and, as written, cannot: under `--read-only`,
-numba cannot write its in-tree cache beside `librosa/core/notation.py`, NeMo's
-mel preprocessor fails to instantiate, and uvicorn exits before `/ready`
-(smoke job `2509`, arm 2). It blocks every deploy, and a second defect — the
-471 MB `.nemo` untar into a 256 MB `/tmp` tmpfs — is **unrefuted and still
-untested** behind it. Ticket text, evidence and acceptance criteria:
-`BACKLOG.md` SR-085; raw analysis in `OPEN_ITEMS.md`.
+**SR-085 is DONE** (2026-08-20, smoke job `2600`, **17/17 gates**). The service
+now starts under production's own hardening flags — `--read-only` retained —
+and returns a real transcript. Fix: `NUMBA_CACHE_DIR`, `MPLCONFIGDIR`, tmpfs
+`mode=1777,size=768m`. No image rebuild, no engine default changed.
+
+**But `deploy/azure/cloud-init.yaml` still does not work end to end**, and this
+is the thing most likely to be misread. It had **three** independent startup
+defects. SR-085 fixed two. The third is `cloud-init.yaml:49`:
+
+```bash
+test "$(awk -F, '{print NF}' <<<"$cpuset")" -eq 16
+```
+
+It demands **exactly 16 whole cores**, so it cannot start on the 4-core dev VM
+`sr-mt-01` at all; `16` is hard-coded again at `:56` (`DICON_THREADS=16`) and
+`:57`. That is **SR-014** (`P1`, EPIC E) — make the worker width configurable
+and move the selector into the entrypoint. **No host has ever executed
+`cloud-init.yaml` end to end**, and SR-085 closing does not change that.
+
+Then **SR-008** (`P0`) — un-deferred and scoped 2026-08-20 — but **do not
+provision the 16-core VM without asking the owner.** It is billable.
 
 Also newly actionable, and both `P0`: **SR-008** (capacity re-measurement) was
 **un-deferred and scoped** on 2026-08-20 — but **do not provision the 16-core
@@ -98,10 +110,10 @@ Podman six ways" framing was wrong; and the cause of jobs `617766`-`617784` is
 
 The build and smoke-test halves of SR-004 are done. The rest is not:
 
-- **The service has never started under production's own run command.** Job
-  `2509` started it from the image with a plain `podman run`; the hardened
-  `docker run` in `deploy/azure/cloud-init.yaml` fails during model load under
-  `--read-only`, and no host has ever executed it. **Ticket: SR-085, `P0`.**
+- **`cloud-init.yaml` has never run end to end on any host.** SR-085 (job
+  `2600`) proved the image serves under production's `--read-only` hardening
+  flags, but `cloud-init.yaml:49` still demands exactly 16 whole cores and so
+  cannot start on the 4-core dev VM. **Ticket: SR-014, `P1`.**
 - **Accuracy from the image is unmeasured.** Job `2509` gates that a transcript
   comes back, not that it is right, and it served the **Intel** artifact.
 - **No CI** (every build was a hand-submitted `sbatch`), **no registry push**, no
@@ -145,7 +157,8 @@ The build and smoke-test halves of SR-004 are done. The rest is not:
   was deleted. Re-entry trigger: a second host, a Kubernetes target, or a second
   cloud actually being adopted. **SR-014** (pin worker CPU sets portably) was
   pulled **out** of EPIC A into **EPIC E at `P1`** — its `taskset` selector lives
-  in the very `cloud-init.yaml` that SR-085 shows cannot start the service, so
+  in the very `cloud-init.yaml` whose remaining defect (`:49`, the hard-coded
+  16-core gate) still stops it starting on the 4-core VM, so
   moving it into the container entrypoint is a correctness fix in shipped code,
   not portability speculation.
 - **Staying on the Visual Studio Enterprise subscription — DEFERRED** (~$150/mo
@@ -195,18 +208,18 @@ would not have started.** A second, non-gating arm reproduced production's
 model load — numba cannot write its in-tree cache beside
 `librosa/core/notation.py` when `site-packages` is read-only, so the NeMo mel
 preprocessor fails to instantiate and uvicorn exits. Container exit code 3,
-`/ready` never reached. The separate 256 MB-`/tmp`-vs-471 MB-`.nemo` problem is
-**untested, not refuted** — the run died before the diarizer untar, and fixing
-only the numba issue will very likely expose it. Nothing was patched: the fix is
-a real trade-off (redirect `NUMBA_CACHE_DIR`/`MPLCONFIGDIR`, enlarge the tmpfs
-past 471 MB, pre-warm the numba cache or pre-extract the `.nemo` at build time,
-or drop `--read-only`) and the choice belongs to the implementation ticket.
-**That ticket is now `SR-085`, `P0` — the next one to take.** Evidence in
-`OPEN_ITEMS.md`.
+`/ready` never reached. **Both that and the 256 MB-`/tmp`-vs-471 MB-`.nemo`
+defect behind it were fixed under SR-085** (job `2600`, 17/17 gates):
+`NUMBA_CACHE_DIR=/tmp/numba-cache`, `MPLCONFIGDIR=/tmp/matplotlib`, tmpfs
+`mode=1777,size=768m`, `--read-only` kept. Worth remembering from that work: a
+**build-time numba warm-up does not work** — with a fully populated
+`__pycache__` present, numba still raised, because the cache locator is chosen
+before any read/write distinction exists. Evidence in `OPEN_ITEMS.md` and
+`DECISIONS.md`.
 
 **What is still open under SR-004:** CI, a registry push, a digest-pinned
 deploy (all needing the private GitHub repo that does not exist), byte
-reproducibility, hash-pinning, and running as UID 1000. **SR-085 now joins that
+reproducibility, hash-pinning, and running as UID 1000. **SR-014 now joins that
 list as a hard precondition for any real deploy** — a digest-pinned deploy that
 will not boot is not a deploy.
 

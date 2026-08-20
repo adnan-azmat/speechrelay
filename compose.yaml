@@ -11,6 +11,12 @@ services:
     environment:
       DICON_PREQUANT_ARTIFACT: /models/se_dicon_int8
       DICON_SORTFORMER_NEMO: /models/sortformer.nemo
+      # Kept in step with deploy/azure/cloud-init.yaml. Not needed while this
+      # service runs with a writable root, but required the moment `read_only:
+      # true` is added: numba raises rather than skipping its cache when no
+      # locator can write (SR-085). Cheap to carry, expensive to rediscover.
+      NUMBA_CACHE_DIR: /tmp/numba-cache
+      MPLCONFIGDIR: /tmp/matplotlib
       DICON_THREADS: "16"
       DICON_MAX_SESSIONS: "4"
       DICON_MAX_SORTFORMER_SESSIONS: "4"

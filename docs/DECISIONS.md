@@ -611,14 +611,53 @@ to instantiate and uvicorn exits before `/ready`. Measured in smoke job `2509`,
 `node01`, 2026-08-20, arm 2. **The image is sound** — arm 1, same image without
 `--read-only`, passed all ten gates; the defect is in the run command.
 
-A **second, independent defect is unrefuted and still untested behind it**: NeMo
-untars the full 471,367,680 B `sortformer.nemo` into `TMPDIR` on every start,
-against a 256 MB `/tmp` tmpfs. Startup never reached the untar. Fixing only the
-numba issue will very likely expose it.
+A **second, independent defect** sat behind it: NeMo untars the full
+471,367,680 B `sortformer.nemo` into `TMPDIR` on every start, against a 256 MB
+`/tmp` tmpfs. Startup never reached the untar, so it was never observed — only
+predicted.
 
-**No fix is chosen here** — the candidates (`NUMBA_CACHE_DIR`/`MPLCONFIGDIR`
-redirection, a larger tmpfs, a build-time numba warm-up, build-time `.nemo`
-extraction, or dropping `--read-only`) trade security posture against image size
-and start-up cost, and that choice belongs to the implementation ticket. Full
-evidence: `OPEN_ITEMS.md`; ticket text and acceptance criteria: `BACKLOG.md`
+### Resolved 2026-08-20 — the fix, and why this one
+
+Smoke job **2600** on `node01` closed both defects with **17 of 17 gates true**,
+`complete` derived. The chosen fix changes no image and no engine default: keep
+`--read-only`, add `NUMBA_CACHE_DIR=/tmp/numba-cache` and
+`MPLCONFIGDIR=/tmp/matplotlib`, and size the tmpfs
+`mode=1777,size=768m`.
+
+**Why `NUMBA_CACHE_DIR`.** `numba/core/caching.py:376-382` tries five locator
+classes in order. `UserProvidedCacheLocator` is **first** and its only gate is a
+non-empty `NUMBA_CACHE_DIR`; its cache path does not depend on the source file's
+directory. The two locators that would otherwise apply both call
+`ensure_cache_path()` (`:108-112`), which write-probes with
+`tempfile.TemporaryFile` — and `site-packages` and `$HOME` are both read-only.
+With no locator, `:423` raises rather than degrading to no caching.
+
+**A build-time numba warm-up was measured and REJECTED — it does not work.** On
+a read-only test rig with a fully populated, valid `__pycache__` already
+present, numba reproduced the identical `RuntimeError`. The locator is chosen in
+`CacheImpl.__init__` *before* any read/write distinction exists, so a cache
+**hit** still requires a **writable** locator. This is the trap worth
+remembering: pre-warming looks like a fix, ships clean, and does nothing.
+Startup cost of the redirect is ~0 (`import librosa.filters`: 0.80 s cold vs
+0.78 s warm — librosa's `cache=True` functions compile lazily, so nothing is
+written at import).
+
+**`--read-only` was kept, deliberately.** It is defence-in-depth, not
+load-bearing: the models are already mounted `:ro`, the container is `--rm` from
+a digest-pinned image so an attacker's writes vanish on restart anyway, and the
+service is unauthenticated regardless (SR-020). What stands between this service
+and an attacker is SR-020, not this flag. But keeping it costs exactly two `-e`
+flags, so dropping it would trade a real if small posture for nothing.
+`MPLCONFIGDIR` is **cosmetic** — matplotlib already fell back successfully; it
+only silences a warning. `size=768m` clears the measured 449.5 MiB extracted
+tree with ~318 MiB of headroom, and a tmpfs `size=` is a cap, not a
+reservation. Peak cgroup charge during the diarizer restore is ~3.94 GB against
+`--memory 6g` — **do not shrink `--memory`**.
+
+**This does NOT mean `cloud-init.yaml` works.** It had three independent startup
+defects; SR-085 fixed two. The third — `:49`'s `test ... -eq 16`, which demands
+exactly 16 whole cores and so cannot start on the 4-core dev VM — is SR-014.
+No host has yet executed that file end to end. Deferred to **SR-086**: baking
+the two env vars into `docker/Dockerfile`, which is their durable home, on the
+next legitimate rebuild. Full evidence: `OPEN_ITEMS.md`; ticket: `BACKLOG.md`
 SR-085.

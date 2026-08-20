@@ -47,10 +47,28 @@ write_files:
       docker pull "$container_image"
       cpuset=$(lscpu -p=CPU,CORE,SOCKET | awk -F, '!/^#/ { k=$2 ":" $3; if (!seen[k]++ && n++ < 16) out=out (out?",":"") $1 } END { print out }')
       test "$(awk -F, '{print NF}' <<<"$cpuset")" -eq 16
+      # --read-only is kept, and these three lines are what make it work.
+      # NUMBA_CACHE_DIR: librosa carries @numba.jit(cache=True) functions, and
+      #   numba's locator search (numba/core/caching.py:376-382) picks
+      #   UserProvidedCacheLocator FIRST when NUMBA_CACHE_DIR is non-empty. The
+      #   in-tree and user-wide locators it would otherwise pick both write-probe
+      #   their directory, and both site-packages and $HOME are read-only here,
+      #   so with no locator numba RAISES instead of skipping the cache
+      #   (measured: smoke job 2509, arm 2 died on exactly this).
+      # MPLCONFIGDIR: cosmetic only — matplotlib already falls back to a
+      #   tempdir successfully. This just silences the warning.
+      # size=768m: NeMo's restore_from untars the whole sortformer.nemo into
+      #   TMPDIR (471,356,465 B = 449.5 MiB extracted). The archive itself is
+      #   streamed from the :ro mount and is not copied in. 768m is a cap, not
+      #   a reservation, so the headroom costs nothing until it is used.
+      # Do not shrink --memory 6g: peak cgroup charge during the diarizer
+      #   restore is ~3.94 GB with this tmpfs live.
       exec docker run --rm --name dicon-serve --network host \
         --cpuset-cpus "$cpuset" --memory 6g --read-only \
-        --tmpfs /tmp:rw,noexec,nosuid,size=256m \
+        --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m \
         -v /srv/dicon/models:/models:ro \
+        -e NUMBA_CACHE_DIR=/tmp/numba-cache \
+        -e MPLCONFIGDIR=/tmp/matplotlib \
         -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
         -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo \
         -e DICON_THREADS=16 -e DICON_MAX_SESSIONS=4 \

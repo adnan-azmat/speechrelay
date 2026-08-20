@@ -273,20 +273,15 @@ smoke test starts the service from that digest and transcribes a real clip.
 The last clause is now satisfied **from an OCI archive, not from a digest in a
 registry** (job `2509`); the CI and registry clauses are still open.
 
-### SR-085 · The production run command cannot start the service `P0` `TODO`
-Filed 2026-08-20. **`deploy/azure/cloud-init.yaml`'s hardened `docker run` has
-never started the service and, as written, cannot.** This blocks every deploy:
-the image is proven sound but the command that production would use to run it is
-not. Fix it next.
+### SR-085 · The production run command could not start the service `P0` `DONE`
+Filed 2026-08-20, closed 2026-08-20 by smoke job **`2600`**, `node01`, **all 17
+gates true**. `deploy/azure/cloud-init.yaml`'s hardened `docker run` had never
+started the service and, as written, could not. Two of its three startup defects
+are fixed here; read the scope note at the end before quoting this as closed.
 
-*Evidence — all from smoke job `2509`, `node01`, 2026-08-20, arm 2.* Raw log
-`server-arm2.log` under
-`/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/container_smoke/`. Arm 2 ran
-the image with production's exact flags from `deploy/azure/cloud-init.yaml:51-52`
-(`--read-only --tmpfs /tmp:rw,noexec,nosuid,size=256m`), **never reached
-`/ready`**, and uvicorn logged `Application startup failed. Exiting.`
-
-*Root cause, confirmed:*
+*The defect, from smoke job `2509`, `node01`, arm 2.* Production's flags
+(`--read-only --tmpfs /tmp:rw,noexec,nosuid,size=256m`) **never reached
+`/ready`**; uvicorn logged `Application startup failed. Exiting.`
 
 ```
 RuntimeError: cannot cache function '__o_fold': no locator available for file
@@ -296,36 +291,109 @@ RuntimeError: cannot cache function '__o_fold': no locator available for file
 → uvicorn: Application startup failed. Exiting.
 ```
 
-NeMo's mel preprocessor imports `librosa.filters`, which pulls in a module
-carrying `@numba.jit(cache=True)`. Numba's in-tree cache locator writes beside
-the source file; `--read-only` forbids that, and numba **raises rather than
-degrading to no caching**. This fails at **ASR** load, *before* the diarizer is
-restored.
+*The fix — `--read-only` KEPT.* Two environment variables and one number in
+`deploy/azure/cloud-init.yaml:67-71`. No image rebuild, no change under
+`dicon_serve/`:
 
-*A SECOND, INDEPENDENT defect sits behind it — UNREFUTED AND STILL UNTESTED.*
-NeMo's `restore_from` untars the full **471,367,680 B** `sortformer.nemo` into
-`TMPDIR` on every start (`save_restore_connector.py:149-162`; the member filter
-applies only when `return_config=True`), against a `/tmp` tmpfs sized **256 MB**.
-Startup never got far enough to reach the untar, so this is **not confirmed** —
-it is untested. **Fixing only the numba issue will very likely expose it.** Plan
-for two failures, not one.
+```
+--tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m
+-e NUMBA_CACHE_DIR=/tmp/numba-cache
+-e MPLCONFIGDIR=/tmp/matplotlib
+```
 
-*Also observed in arm 2, non-fatal:* `/root` is unwritable, so matplotlib and
-lhotse warned and fell back.
+`numba/core/caching.py:376-382` tries five locators in order.
+`UserProvidedCacheLocator` is **first** and its only condition is a non-empty
+`NUMBA_CACHE_DIR`; its cache path does not depend on the source file's
+directory. The two that would otherwise apply both write-probe with
+`tempfile.TemporaryFile`, and `site-packages` and `$HOME` are both read-only, so
+`from_function` swallows the `OSError`, no locator remains, and numba **raises**.
+Cost is ≈ zero: `import librosa.filters` measured 0.80 s cold vs 0.78 s warm,
+because librosa's `cache=True` functions compile lazily. librosa is the only
+`cache=True` surface in the image (11 files); NeMo has none, `warprnnt_numba`
+uses plain `@jit`.
 
-*The image is not the defect.* Arm 1 (same image, no `--read-only`) passed all
-ten gates and returned a real transcript. The defect is in the **run command**.
+*A build-time `__pycache__` pre-warm was tested and REJECTED.* On a read-only
+rig with a fully warmed cache and no env vars, the identical RuntimeError still
+reproduces — the locator is chosen in `CacheImpl.__init__` before any read/write
+distinction exists. It is a fix that silently does nothing. Do not retry it.
 
-*Candidate fixes, none chosen — choosing is this ticket's job:* redirect
-`NUMBA_CACHE_DIR` and `MPLCONFIGDIR` at a writable tmpfs; enlarge the `/tmp`
-tmpfs past 471 MB; pre-warm the numba cache at image-build time; pre-extract the
-`.nemo` at image-build time; or drop `--read-only` and accept the weaker
-security posture.
+*The second defect — the 256 MB `/tmp` — was real and is fixed by `size=768m`.*
+The extracted `sortformer.nemo` tree is **471,356,465 B = 449.5 MiB**. The
+archive streams from the `:ro` mount and is not copied in, so it is not held
+simultaneously; 768m leaves ~318 MiB headroom and `size=` is a cap, not a
+reservation. **Do not shrink `--memory 6g`**: peak cgroup charge during the
+diarizer restore is ≈ 3.94 GB (2.55 GB ASR resident + 0.45 GB tmpfs + 0.47 GB
+`torch.load` heap + 0.47 GB Sortformer params). `mode=1777` is insurance for the
+production `USER 1000` path, which has never run anywhere. `MPLCONFIGDIR` is
+**cosmetic** — matplotlib already fell back to a tempdir successfully; it only
+removes a warning and is not part of the fix.
 
-**Done when:** the image starts and reaches `/ready` under the production run
-command with `--read-only` retained if at all possible; a real transcript comes
-back under those flags; and `slurm/smoke_container.sbatch` **gates** on the
-production-flags arm instead of treating it as a diagnostic.
+*The smoke test now GATES on it.* `slurm/smoke_container.sbatch` was refactored
+so both arms run through one `run_arm` function; arm 2 became a real production
+arm carrying the hardening flags **plus production's full `DICON_MAX_*`
+admission set**, which `COMMON_ENV` had omitted entirely, so the old arm proved
+"production hardening flags", not production flags. Seven `prod_`-prefixed gate
+keys were added alongside the three shared run-level gates; `complete` is still
+derived once from `all(gates.values())`. The prod gate also asserts that
+`server-prod.log` contains no `cannot cache function` and no `No space left on
+device` / `Errno 28`. The `diagnostics.arm2_readonly_tmpfs` block was deleted —
+it would have been a lie once the arm gated. Arm 1 keeps its unsuffixed
+filenames so job `2509`'s layout stays referenceable.
+
+*Result, job `2600`.* All 17 gates true. **No third failure appeared** — the
+diarizer restore, RNNT decoder/joint, `warprnnt_numba`, FDDT fusion and
+`malloc_trim` all ran clean under `--read-only`, which the source audit had
+predicted but had not executed. The production arm's `transcript.final` text is
+**byte-identical** to the unhardened arm's. `MPLCONFIGDIR` removed matplotlib's
+warning; lhotse still warns it cannot create `/root/.lhotse/tools` (non-fatal,
+as before). Output:
+`/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/container_smoke/sr085-20260820/`.
+
+*No performance figure is produced or quoted.* The clip is 32.79 s; SR-008's
+freeze is in force. The startup numbers in `result.json` are labelled
+diagnostics.
+
+**SCOPE — what this does NOT close.** `cloud-init.yaml` had **three**
+independent startup defects and this ticket fixes **two**. The third is
+`cloud-init.yaml:49`, `test "$(awk -F, '{print NF}' <<<"$cpuset")" -eq 16`, which
+demands **exactly 16 whole cores** and therefore cannot start on the 4-core dev
+VM `sr-mt-01` at all (`16` is hard-coded again at `:74`). That is **SR-014**'s
+territory — make the worker width configurable — and was deliberately left
+alone. Only the run command's FLAGS are proven; **`cloud-init.yaml` as a whole
+is still not proven end-to-end on any host**, and no host has ever executed it.
+Both arms also ran `--user 0`, so `USER 1000` remains unexercised (SR-004).
+
+*Security finding handed to `SR-020`, latent not live.* `main.bicep:24,75,78`
+opens TCP/8000 from `ingressSourcePrefix` (default `10.42.2.0/24`, a private
+range) while `server.py:66` binds `0.0.0.0` and `_authorize()` is a no-op
+without `DICON_AUTH_HEADER`, so the template as written would put an
+**unauthenticated** transcription service in front of a peer subnet. The
+template has **never been deployed** — `sr-mt-01` runs pinned systemd workers,
+not cloud-init — so this is latent, not a live exposure. Adding
+`DICON_HOST=127.0.0.1` to the production run command was **considered and
+rejected here**: the opened port is deliberate in the template, so binding
+loopback would silently break its intended topology to make a sentence true.
+That choice belongs to SR-020. The smoke test keeps `DICON_HOST=127.0.0.1` for
+its own arms — a shared compute node must not carry an unauthenticated listener
+— and records the divergence in `does_not_prove`.
+
+### SR-086 · Bake the cache env vars into the Dockerfile `P2` `TODO`
+`NUMBA_CACHE_DIR=/tmp/numba-cache` and `MPLCONFIGDIR=/tmp/matplotlib` currently
+live in three places that must be kept in step by hand:
+`deploy/azure/cloud-init.yaml`, `compose.yaml`, and the production arm of
+`slurm/smoke_container.sbatch`. `docker/Dockerfile` is the durable home — an
+`ENV` line there fixes every caller at once, including the `docker run` examples
+in `docker/README.md`, and means a future read-only runner cannot forget them.
+
+Deferred deliberately in SR-085: a Dockerfile change means a rebuild, a new
+digest, a republish and re-verification of all 188 constraint pins, which is far
+too much to attach to a `P0` that blocks every deploy. Do it on the **next
+legitimate rebuild**, not as a rebuild of its own.
+
+**Done when:** the `ENV` lines are in `docker/Dockerfile`, a rebuild has
+happened for an independent reason, and `slurm/smoke_container.sbatch`'s
+production arm still passes with the `-e` flags removed — which is the only
+proof that the image-level defaults actually took effect.
 
 ### SR-005 · Publish the model artifact to object storage `P0` `DONE`
 Build the int8 artifact **once**, publish with `SHA256SUMS` to a versioned,

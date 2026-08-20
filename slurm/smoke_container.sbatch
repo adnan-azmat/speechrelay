@@ -8,8 +8,8 @@
 #SBATCH --output=/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/container_smoke/slurm-%j.bootstrap.out
 
 # ---------------------------------------------------------------------------
-# SR-004, service smoke-test half: start the SERVICE from the published
-# container image and transcribe a real clip.
+# SR-004 (service smoke-test half) and SR-085 (production run command): start
+# the SERVICE from the published container image and transcribe a real clip.
 #
 # `slurm/build_container.sbatch` proves the image BUILDS. This job proves the
 # ENTRYPOINT RUNS: it restores the published OCI archive, starts
@@ -18,6 +18,16 @@
 # session with `scripts/client.py` from OUTSIDE the container (`scripts/` is
 # not in the production target, so the client cannot come from the image —
 # which makes it the better proof).
+#
+# TWO GATED ARMS, both of which must pass:
+#   arm 1  — the image with no container hardening. Answers "is the IMAGE
+#            sound?" independently of the run command.
+#   arm prod — deploy/azure/cloud-init.yaml's run-command flags: --read-only, a
+#            /tmp tmpfs, the two cache redirections that make numba work under
+#            it, and production's full DICON_MAX_* admission set. Answers "is
+#            the RUN COMMAND sound?". This was a non-gating diagnostic in job
+#            2509, where it found a real production-blocking defect (SR-085);
+#            it gates now that the fix is in.
 #
 # WHAT THIS IS NOT. The clip is 32.79 s. CLAUDE.md's measurement discipline
 # requires >= 120 s for ANY capacity claim, and DECISIONS.md SR-008 forbids
@@ -215,7 +225,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "podman store: $STORE_BASE/store  ($(df -h "$STORE_BASE" | tail -1 | awk '{print $4}') free)"
-echo "port: $PORT (arm 1), $PORT_ARM2 (arm 2)"
+echo "port: $PORT (arm 1), $PORT_ARM2 (arm prod)"
 
 # ---------------------------------------------------------------------------
 # 1. Verify the archive BEFORE loading it. `podman load` is not a hash check.
@@ -358,122 +368,178 @@ COMMON_ENV=(
 # non-fatal "unable to get systemd connection to add healthchecks".
 
 # ---------------------------------------------------------------------------
-# 4. ARM 1 — the smoke test proper. This is the arm that must pass.
-# ---------------------------------------------------------------------------
-echo "=== arm 1: start the service from the image ==="
-# Not fatal on its own: a failed start must still produce a result.json with
+# run_arm <label> <container> <port> [extra podman flags...]
+#
+# One complete arm: start the container, wait for /ready, fetch /v1/metadata,
+# drive one MT-ASR WebSocket session with scripts/client.py from the HOST, stop
+# the container and capture its log. Writes metadata-<label>.json,
+# client-<label>.jsonl, client-<label>.err and server-<label>.log — EXCEPT for
+# label `arm1`, which keeps the unsuffixed filenames (metadata.json,
+# client.jsonl, server.log) that job 2509 wrote, so that record stays
+# referenceable by the docs that cite it.
+#
+# Exports, read back out of the environment by the result.json builder:
+#   ARM_<LABEL>_{READY,READY_SECONDS,READY_NOTE,METADATA_OK,
+#                CLIENT_RC,CLIENT_SECONDS,STOP_RC,EXIT}
+#
+# Never fatal on its own: a failed arm must still produce a result.json naming
 # the gate that failed, not an unexplained non-zero exit.
-if ! "${PODMAN[@]}" run -d --name "$CONTAINER_A1" "${RUN_USER[@]}" \
-        --network=host --no-healthcheck \
-        -v "$MODELS":/models:ro \
-        "${COMMON_ENV[@]}" \
-        -e DICON_PORT="$PORT" \
-        -e HF_HOME=/tmp/hf \
-        "$IMAGE_REF"; then
-    echo "arm1: podman run failed to start the container"
-fi
+# ---------------------------------------------------------------------------
+run_arm() {
+    local label=$1 name=$2 port=$3
+    shift 3
+    local extra=("$@")
+    local upper=${label^^}
+    local suffix="-$label"
+    [ "$label" = arm1 ] && suffix=""
+    local base="http://127.0.0.1:${port}"
 
-wait_for_ready "$CONTAINER_A1" "$BASE" 240 "arm1"
-SERVICE_READY=$READY_RESULT
-READY_SECONDS=$READY_ELAPSED
-ARM1_READY_NOTE=$READY_ABORT_REASON
+    local ready=0 ready_seconds=0 ready_note="" metadata_ok=0
+    local client_rc=1 client_seconds=0 stop_rc=1 exit_code=-1
+    local client_start
 
-METADATA_OK=0
-CLIENT_RC=1
-CLIENT_SECONDS=0
-if [ "$SERVICE_READY" -eq 1 ]; then
-    echo "=== arm 1: /v1/metadata ==="
-    if "$CLIENT_PYTHON" "$STORE_BASE/fetch_json.py" "$BASE/v1/metadata" \
-            "$OUTPUT_ROOT/metadata.json"; then
-        METADATA_OK=1
-    else
-        echo "WARNING: /v1/metadata did not return 200"
+    echo "=== $label: start the service from the image ==="
+    if ! "${PODMAN[@]}" run -d --name "$name" "${RUN_USER[@]}" \
+            --network=host --no-healthcheck \
+            -v "$MODELS":/models:ro \
+            "${COMMON_ENV[@]}" \
+            -e DICON_PORT="$port" \
+            -e HF_HOME=/tmp/hf \
+            ${extra[@]+"${extra[@]}"} \
+            "$IMAGE_REF"; then
+        echo "$label: podman run failed to start the container"
     fi
 
-    # The client runs on the HOST: scripts/ is excluded from the production
-    # target, so it cannot come from the image. A real WebSocket crossing the
-    # container boundary is the stronger proof anyway.
-    echo "=== arm 1: one MT-ASR WebSocket session ==="
-    CLIENT_START=$SECONDS
+    wait_for_ready "$name" "$base" 240 "$label"
+    ready=$READY_RESULT
+    ready_seconds=$READY_ELAPSED
+    ready_note=$READY_ABORT_REASON
+
+    if [ "$ready" -eq 1 ]; then
+        echo "=== $label: /v1/metadata ==="
+        if "$CLIENT_PYTHON" "$STORE_BASE/fetch_json.py" "$base/v1/metadata" \
+                "$OUTPUT_ROOT/metadata${suffix}.json"; then
+            metadata_ok=1
+        else
+            echo "WARNING: $label /v1/metadata did not return 200"
+        fi
+
+        # The client runs on the HOST: scripts/ is excluded from the production
+        # target, so it cannot come from the image. A real WebSocket crossing
+        # the container boundary is the stronger proof anyway.
+        echo "=== $label: one MT-ASR WebSocket session ==="
+        client_start=$SECONDS
+        set +e
+        "$CLIENT_PYTHON" "$REPO/scripts/client.py" "$WAV" \
+            --url "$base" --mode mt_asr \
+            >"$OUTPUT_ROOT/client${suffix}.jsonl" 2>"$OUTPUT_ROOT/client${suffix}.err"
+        client_rc=$?
+        set -e
+        client_seconds=$(( SECONDS - client_start ))
+        echo "$label: client rc=$client_rc (wall ${client_seconds}s — DIAGNOSTIC ONLY, see the header)"
+        tail -5 "$OUTPUT_ROOT/client${suffix}.err" || true
+    fi
+
+    echo "=== $label: shutdown ==="
+    "${PODMAN[@]}" logs "$name" >"$OUTPUT_ROOT/server${suffix}.log" 2>&1 || true
     set +e
-    "$CLIENT_PYTHON" "$REPO/scripts/client.py" "$WAV" \
-        --url "$BASE" --mode mt_asr \
-        >"$OUTPUT_ROOT/client.jsonl" 2>"$OUTPUT_ROOT/client.err"
-    CLIENT_RC=$?
+    "${PODMAN[@]}" stop -t 60 "$name" >/dev/null
+    stop_rc=$?
     set -e
-    CLIENT_SECONDS=$(( SECONDS - CLIENT_START ))
-    echo "client rc=$CLIENT_RC (wall ${CLIENT_SECONDS}s — DIAGNOSTIC ONLY, see the header)"
-    tail -5 "$OUTPUT_ROOT/client.err" || true
-fi
+    exit_code=$("${PODMAN[@]}" inspect -f '{{.State.ExitCode}}' "$name" 2>/dev/null || echo -1)
+    # Re-read after the stop: the graceful-shutdown lines only exist now.
+    "${PODMAN[@]}" logs "$name" >"$OUTPUT_ROOT/server${suffix}.log" 2>&1 || true
+    "${PODMAN[@]}" rm -f "$name" >/dev/null 2>&1 || true
+    echo "$label: stop rc=$stop_rc container exit code=$exit_code"
+    tail -20 "$OUTPUT_ROOT/server${suffix}.log" || true
 
-echo "=== arm 1: shutdown ==="
-"${PODMAN[@]}" logs "$CONTAINER_A1" >"$OUTPUT_ROOT/server.log" 2>&1 || true
-set +e
-"${PODMAN[@]}" stop -t 60 "$CONTAINER_A1" >/dev/null
-STOP_RC=$?
-set -e
-CONTAINER_EXIT=$("${PODMAN[@]}" inspect -f '{{.State.ExitCode}}' "$CONTAINER_A1" 2>/dev/null || echo -1)
-# Re-read after the stop: the graceful-shutdown lines only exist now.
-"${PODMAN[@]}" logs "$CONTAINER_A1" >"$OUTPUT_ROOT/server.log" 2>&1 || true
-"${PODMAN[@]}" rm -f "$CONTAINER_A1" >/dev/null 2>&1 || true
-echo "stop rc=$STOP_RC container exit code=$CONTAINER_EXIT"
-tail -20 "$OUTPUT_ROOT/server.log" || true
+    export "ARM_${upper}_READY=$ready"
+    export "ARM_${upper}_READY_SECONDS=$ready_seconds"
+    export "ARM_${upper}_READY_NOTE=$ready_note"
+    export "ARM_${upper}_METADATA_OK=$metadata_ok"
+    export "ARM_${upper}_CLIENT_RC=$client_rc"
+    export "ARM_${upper}_CLIENT_SECONDS=$client_seconds"
+    export "ARM_${upper}_STOP_RC=$stop_rc"
+    export "ARM_${upper}_EXIT=$exit_code"
+}
 
 # ---------------------------------------------------------------------------
-# 5. ARM 2 — DIAGNOSTIC ONLY, GATES NOTHING.
-#
-# deploy/azure/cloud-init.yaml:50-52 runs production with `--read-only` plus
-# `--tmpfs /tmp:rw,noexec,nosuid,size=256m`. NeMo's restore_from untars the
-# WHOLE 471 MB .nemo into TMPDIR on every start
-# (save_restore_connector.py:149-162 — filter_fn is None unless
-# return_config=True), and with --read-only that tmpfs is the only writable
-# path. 471 MB into 256 MB does not fit. If this arm fails with ENOSPC, the
-# production run command is broken and has never been executed to find out.
-#
-# That is a FINDING to record and raise, not something to fix here: changing
-# cloud-init.yaml is a separate decision with its own trade-off (raise the
-# tmpfs, drop --read-only, or pre-extract the checkpoint).
+# 4. ARM 1 — the baseline arm: the image with no container hardening.
+#    Isolates "is the IMAGE sound?" from "is the RUN COMMAND sound?", which is
+#    exactly the distinction that made job 2509 diagnosable.
 # ---------------------------------------------------------------------------
-echo "=== arm 2 (diagnostic): production's --read-only + 256m /tmp ==="
-ARM2_READY=0
-ARM2_NOTE="not attempted"
-ARM2_EXIT=-1
-if "${PODMAN[@]}" run -d --name "$CONTAINER_A2" "${RUN_USER[@]}" \
-        --network=host --no-healthcheck \
-        --read-only --tmpfs /tmp:rw,noexec,nosuid,size=256m \
-        -v "$MODELS":/models:ro \
-        "${COMMON_ENV[@]}" \
-        -e DICON_PORT="$PORT_ARM2" \
-        -e HF_HOME=/tmp/hf \
-        "$IMAGE_REF"; then
-    wait_for_ready "$CONTAINER_A2" "http://127.0.0.1:${PORT_ARM2}" 240 "arm2"
-    ARM2_READY=$READY_RESULT
-    ARM2_NOTE=${READY_ABORT_REASON:-reached /ready}
-    "${PODMAN[@]}" logs "$CONTAINER_A2" >"$OUTPUT_ROOT/server-arm2.log" 2>&1 || true
-    "${PODMAN[@]}" stop -t 60 "$CONTAINER_A2" >/dev/null 2>&1 || true
-    ARM2_EXIT=$("${PODMAN[@]}" inspect -f '{{.State.ExitCode}}' "$CONTAINER_A2" 2>/dev/null || echo -1)
-    "${PODMAN[@]}" logs "$CONTAINER_A2" >"$OUTPUT_ROOT/server-arm2.log" 2>&1 || true
-    "${PODMAN[@]}" rm -f "$CONTAINER_A2" >/dev/null 2>&1 || true
-    echo "arm2 ready=$ARM2_READY exit=$ARM2_EXIT ($ARM2_NOTE)"
-    tail -20 "$OUTPUT_ROOT/server-arm2.log" || true
-else
-    ARM2_NOTE="podman run failed to start the container"
-    echo "arm2: $ARM2_NOTE"
-fi
+run_arm arm1 "$CONTAINER_A1" "$PORT"
+
+# ---------------------------------------------------------------------------
+# 5. ARM prod — the PRODUCTION run command, GATED (SR-085).
+#
+# This was a non-gating diagnostic in job 2509 and it found a real defect:
+# under `--read-only` numba could not write its in-tree cache beside
+# `librosa/core/notation.py`, so NeMo's mel preprocessor failed to instantiate
+# and uvicorn exited before /ready. Now that a fix exists, the arm gates.
+#
+# What the flags below are, and why:
+#   --read-only + --tmpfs /tmp   deploy/azure/cloud-init.yaml:51-52. Kept: it
+#       is defence-in-depth and, with the two cache env vars, it costs nothing.
+#   mode=1777                    insurance for the production USER 1000 path,
+#       which no host has ever run. Harmless under this job's --user 0.
+#   size=768m                    the extracted sortformer.nemo tree is
+#       471,356,465 B = 449.5 MiB and NeMo's restore_from untars all of it into
+#       TMPDIR. The archive itself streams from the :ro mount and is not copied
+#       in. `size=` is a cap, not a reservation.
+#   NUMBA_CACHE_DIR              numba/core/caching.py:376-382 tries locators in
+#       order; UserProvidedCacheLocator is FIRST and its only gate is a
+#       non-empty NUMBA_CACHE_DIR. The locators it would otherwise pick both
+#       write-probe their directory, and site-packages and $HOME are read-only
+#       here, so with none available numba RAISES instead of skipping the cache.
+#       Note: a build-time __pycache__ pre-warm does NOT help — the locator is
+#       chosen in CacheImpl.__init__ before any read/write distinction exists.
+#   MPLCONFIGDIR                 cosmetic. matplotlib already falls back to a
+#       tempdir successfully; this only removes the warning. Not part of the fix.
+#   DICON_MAX_*                  COMMON_ENV carries none of production's
+#       admission limits, so without these the arm would prove "production
+#       hardening flags", not production flags.
+#
+# Deliberately NOT matched to production, and recorded in does_not_prove:
+#   * --cpuset-cpus / --memory 6g are not passed — RHEL 8 cgroup v1 rootless
+#     cannot enforce them and would silently ignore them.
+#   * DICON_HOST stays 127.0.0.1 (COMMON_ENV): a compute node must not carry an
+#     unauthenticated listener on a routable address. Production leaves it unset
+#     and server.py:66 binds 0.0.0.0.
+# ---------------------------------------------------------------------------
+PROD_FLAGS=(
+    --read-only
+    --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m
+    -e NUMBA_CACHE_DIR=/tmp/numba-cache
+    -e MPLCONFIGDIR=/tmp/matplotlib
+    -e DICON_MAX_SESSIONS=4
+    -e DICON_MAX_SORTFORMER_SESSIONS=4
+    -e DICON_MAX_ASR_ROWS=16
+    -e DICON_MAX_ASR_BATCH_ROWS=2
+    -e DICON_MAX_ENROLLED_ASR_ROWS=1
+    -e DICON_MAX_PENDING_SESSIONS=8
+    -e DICON_MAX_SESSIONS_WITH_ENROLLMENT=1
+    -e DICON_DRAIN_TIMEOUT_SECONDS=45
+)
+run_arm prod "$CONTAINER_A2" "$PORT_ARM2" "${PROD_FLAGS[@]}"
 
 # ---------------------------------------------------------------------------
 # 6. result.json. `complete` is DERIVED from the gates, never asserted — the
 #    build job wrote it unconditionally once and a real drift would have
 #    exited 0 (docs/OPEN_ITEMS.md). The job then re-reads the file and exits on
 #    the same verdict, so exit status and recorded verdict cannot disagree.
+#
+#    Three gates are run-level (archive, load, architecture) and are not
+#    duplicated per arm. The seven per-arm gates appear once bare for arm 1 and
+#    once `prod_`-prefixed for the production arm, so failed_gates stays
+#    readable at a glance.
 # ---------------------------------------------------------------------------
 export SMOKE_OUTPUT_ROOT="$OUTPUT_ROOT" SMOKE_IMAGE_REF="$IMAGE_REF" \
        SMOKE_IMAGE_ID="$IMAGE_ID" SMOKE_IMAGE_DIGEST="$IMAGE_DIGEST" \
        SMOKE_IMAGE_ARCH="$IMAGE_ARCH" SMOKE_IMAGE_OS="$IMAGE_OS" \
        SMOKE_ARCHIVE="$ARCHIVE" SMOKE_ARTIFACT_SRC="$ARTIFACT_SRC" \
        SMOKE_SORTFORMER_SRC="$SORTFORMER_SRC" SMOKE_WAV="$WAV" \
-       SMOKE_STATE_SHA="$EXPECTED_STATE_SHA" SMOKE_SUBID_MODE="$SUBID_MODE" \
-       SMOKE_ARM1_NOTE="$ARM1_READY_NOTE" SMOKE_ARM2_NOTE="$ARM2_NOTE"
+       SMOKE_STATE_SHA="$EXPECTED_STATE_SHA" SMOKE_SUBID_MODE="$SUBID_MODE"
 
 "$CLIENT_PYTHON" - <<PY
 import json, os, pathlib
@@ -483,86 +549,152 @@ expected_seconds = float("$WAV_SECONDS")
 
 archive_sha_ok = int("$ARCHIVE_SHA_OK") == 1
 image_loaded = int("$IMAGE_LOADED") == 1
-service_ready = int("$SERVICE_READY") == 1
-metadata_ok = int("$METADATA_OK") == 1
-client_rc = int("$CLIENT_RC")
-stop_rc = int("$STOP_RC")
-container_exit = int("$CONTAINER_EXIT")
 
-metadata = {}
-if metadata_ok:
-    try:
-        metadata = json.loads((root / "metadata.json").read_text())
-    except (OSError, ValueError):
-        metadata = {}
-        metadata_ok = False
-
-# client.py prints one JSON object per server event and then a plain-text
-# per-speaker summary, so parse only the JSON lines and keep the rest for the
-# [gap] check.
-events, summary = [], []
-client_path = root / "client.jsonl"
-if client_path.exists():
-    for line in client_path.read_text().splitlines():
-        line = line.strip()
-        if line.startswith("{"):
-            try:
-                events.append(json.loads(line))
-                continue
-            except ValueError:
-                pass
-        if line:
-            summary.append(line)
-
-counts = {}
-for event in events:
-    counts[event.get("type", "?")] = counts.get(event.get("type", "?"), 0) + 1
-
-finals = [e for e in events if e.get("type") == "transcript.final"]
-completed = [e for e in events if e.get("type") == "session.completed"]
-errors = [e for e in events if e.get("type") == "error"]
-gaps = [line for line in summary if "[gap]" in line]
-
-audio_seconds = completed[0].get("audio_seconds") if completed else None
-completed_ok = (
-    len(completed) == 1
-    and completed[0].get("reason") == "end_of_stream"
-    and isinstance(audio_seconds, (int, float))
-    and abs(float(audio_seconds) - expected_seconds) <= 0.5
+# Signatures of the two SR-085 defects. Folded into the prod arm's
+# no_error_events rather than given gate keys of their own: a numba locator
+# failure or an ENOSPC on the /tmp tmpfs IS an error, whether or not it managed
+# to reach the client as an event.
+WRITABILITY_MARKERS = (
+    "cannot cache function",
+    "No space left on device",
+    "Errno 28",
 )
+
+
+def evaluate(label, suffix, check_writability=False):
+    """Read one arm's artefacts back and return (gates, diagnostics)."""
+
+    def env(key):
+        return os.environ.get("ARM_%s_%s" % (label.upper(), key), "")
+
+    ready = env("READY") == "1"
+    metadata_ok = env("METADATA_OK") == "1"
+    ready_seconds = int(env("READY_SECONDS") or 0)
+    client_rc = int(env("CLIENT_RC") or -1)
+    client_seconds = int(env("CLIENT_SECONDS") or 0)
+    stop_rc = int(env("STOP_RC") or -1)
+    container_exit = int(env("EXIT") or -1)
+
+    metadata = {}
+    if metadata_ok:
+        try:
+            metadata = json.loads((root / ("metadata%s.json" % suffix)).read_text())
+        except (OSError, ValueError):
+            metadata = {}
+            metadata_ok = False
+
+    # client.py prints one JSON object per server event and then a plain-text
+    # per-speaker summary, so parse only the JSON lines and keep the rest for
+    # the [gap] check.
+    events, summary = [], []
+    client_path = root / ("client%s.jsonl" % suffix)
+    if client_path.exists():
+        for line in client_path.read_text().splitlines():
+            line = line.strip()
+            if line.startswith("{"):
+                try:
+                    events.append(json.loads(line))
+                    continue
+                except ValueError:
+                    pass
+            if line:
+                summary.append(line)
+
+    counts = {}
+    for event in events:
+        counts[event.get("type", "?")] = counts.get(event.get("type", "?"), 0) + 1
+
+    finals = [e for e in events if e.get("type") == "transcript.final"]
+    completed = [e for e in events if e.get("type") == "session.completed"]
+    errors = [e for e in events if e.get("type") == "error"]
+    gaps = [line for line in summary if "[gap]" in line]
+
+    audio_seconds = completed[0].get("audio_seconds") if completed else None
+    completed_ok = (
+        len(completed) == 1
+        and completed[0].get("reason") == "end_of_stream"
+        and isinstance(audio_seconds, (int, float))
+        and abs(float(audio_seconds) - expected_seconds) <= 0.5
+    )
+
+    log_path = root / ("server%s.log" % suffix)
+    try:
+        log = log_path.read_text(errors="replace")
+    except OSError:
+        log = ""
+    found_markers = [m for m in WRITABILITY_MARKERS if m in log]
+
+    gates = {
+        "service_became_ready": ready,
+        "metadata_protocol_1_0": (
+            metadata_ok
+            and metadata.get("protocol_version") == "1.0"
+            and metadata.get("service_version") == "1.1.0"
+        ),
+        # The artifact path is deliberately stripped from /v1/metadata
+        # (real_engine.py:737-744), but the manifest's per-file hashes survive,
+        # so the served bytes are identifiable without leaking the build host.
+        "metadata_names_expected_artifact": (
+            metadata_ok and os.environ["SMOKE_STATE_SHA"] in json.dumps(metadata)
+        ),
+        "transcript_non_empty": any(e.get("text", "").strip() for e in finals),
+        "session_completed_end_of_stream": completed_ok,
+        "no_error_events": (
+            not errors
+            and not gaps
+            and client_rc == 0
+            and not (check_writability and found_markers)
+        ),
+        "clean_shutdown": stop_rc == 0 and container_exit == 0,
+    }
+
+    diagnostics = {
+        "load_and_ready_seconds": ready_seconds,
+        "ready_note": env("READY_NOTE"),
+        "client_wall_seconds": client_seconds,
+        "client_rc": client_rc,
+        "stop_rc": stop_rc,
+        "container_exit_code": container_exit,
+        "event_counts": counts,
+        "n_transcript_finals": len(finals),
+        "audio_seconds_reported": audio_seconds,
+        "gap_markers": gaps,
+        "transcripts": summary,
+        "writability_markers_in_log": found_markers,
+        "server_log": str(log_path),
+        "metadata_model": metadata.get("model", {}),
+        "metadata_limits": metadata.get("limits", {}),
+    }
+    return gates, diagnostics
+
+
+arm1_gates, arm1_diag = evaluate("arm1", "")
+prod_gates, prod_diag = evaluate("prod", "-prod", check_writability=True)
 
 gates = {
     "archive_sha256_verified": archive_sha_ok,
     "image_loaded": image_loaded,
     "image_architecture_amd64": os.environ["SMOKE_IMAGE_ARCH"] == "amd64",
-    "service_became_ready": service_ready,
-    "metadata_protocol_1_0": (
-        metadata_ok
-        and metadata.get("protocol_version") == "1.0"
-        and metadata.get("service_version") == "1.1.0"
-    ),
-    # The artifact path is deliberately stripped from /v1/metadata
-    # (real_engine.py:737-744), but the manifest's per-file hashes survive, so
-    # the served bytes are identifiable without leaking the build host.
-    "metadata_names_expected_artifact": (
-        metadata_ok and os.environ["SMOKE_STATE_SHA"] in json.dumps(metadata)
-    ),
-    "transcript_non_empty": any(e.get("text", "").strip() for e in finals),
-    "session_completed_end_of_stream": completed_ok,
-    "no_error_events": not errors and not gaps and client_rc == 0,
-    "clean_shutdown": stop_rc == 0 and container_exit == 0,
 }
+gates.update(arm1_gates)
+gates.update(dict(("prod_" + name, ok) for name, ok in prod_gates.items()))
 complete = all(gates.values())
+
+# Keep arm 1's diagnostic keys where job 2509 put them; the production arm gets
+# its own sub-object.
+arm1_diag["arm1_ready_note"] = arm1_diag.pop("ready_note")
 
 result = {
     "complete": complete,
     "gates": gates,
     "failed_gates": sorted(name for name, ok in gates.items() if not ok),
-    "ticket": "SR-004 (service smoke-test half)",
+    "ticket": "SR-004 (service smoke-test half) + SR-085 (production run command)",
     "proves": (
         "the published image's entrypoint starts the service, loads both "
         "models, serves /ready and /v1/metadata, and returns a transcript over "
-        "a real WebSocket"
+        "a real WebSocket — both bare (arm 1) and under the production run "
+        "command's --read-only /tmp-tmpfs hardening with production's "
+        "DICON_MAX_* admission limits (arm prod, SR-085)"
     ),
     "does_not_prove": [
         "nothing about capacity, throughput, RTF or lag: the clip is "
@@ -570,7 +702,18 @@ result = {
         "claim (SR-008)",
         "nothing about transcript ACCURACY: no reference, no cpWER (SR-070)",
         "nothing about the image's USER 1000: this cluster has no subuid range "
-        "so the container ran as --user 0",
+        "so BOTH arms ran as --user 0",
+        "nothing about resource pinning: neither arm passes --cpuset-cpus or "
+        "--memory, because RHEL 8 cgroup v1 rootless podman cannot enforce them "
+        "and would silently ignore them. Production passes --cpuset-cpus and "
+        "--memory 6g and those remain unexercised",
+        "nothing about production's listener address: both arms set "
+        "DICON_HOST=127.0.0.1, whereas production leaves it unset and "
+        "server.py:66 binds 0.0.0.0 (SR-020)",
+        "nothing about deploy/azure/cloud-init.yaml as a whole: the prod arm "
+        "reproduces its docker run FLAGS only. The surrounding script is still "
+        "unexecuted on any host, and its core selector demands exactly 16 whole "
+        "cores, so it cannot start on the 4-core dev VM at all (SR-014)",
         "nothing about CI, registry push or a digest-pinned deploy",
     ],
     "slurm_job_id": os.environ["SLURM_JOB_ID"],
@@ -584,10 +727,24 @@ result = {
     "sortformer_source": os.environ["SMOKE_SORTFORMER_SRC"],
     "wav": os.environ["SMOKE_WAV"],
     "wav_seconds": expected_seconds,
+    "prod_arm_flags": [
+        "--read-only",
+        "--tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m",
+        "-e NUMBA_CACHE_DIR=/tmp/numba-cache",
+        "-e MPLCONFIGDIR=/tmp/matplotlib",
+        "-e DICON_MAX_SESSIONS=4",
+        "-e DICON_MAX_SORTFORMER_SESSIONS=4",
+        "-e DICON_MAX_ASR_ROWS=16",
+        "-e DICON_MAX_ASR_BATCH_ROWS=2",
+        "-e DICON_MAX_ENROLLED_ASR_ROWS=1",
+        "-e DICON_MAX_PENDING_SESSIONS=8",
+        "-e DICON_MAX_SESSIONS_WITH_ENROLLMENT=1",
+        "-e DICON_DRAIN_TIMEOUT_SECONDS=45",
+    ],
     "diagnostics": {
         "note": (
-            "Startup and plumbing timings from a single 32.79 s session on an "
-            "unpinned 16-core Slurm step. NOT a capacity, RTF or latency "
+            "Startup and plumbing timings from a single 32.79 s session per arm "
+            "on an unpinned 16-core Slurm step. NOT a capacity, RTF or latency "
             "measurement and must never be quoted as one."
         ),
         "image_id": os.environ["SMOKE_IMAGE_ID"],
@@ -595,31 +752,8 @@ result = {
         "image_architecture": os.environ["SMOKE_IMAGE_ARCH"],
         "image_os": os.environ["SMOKE_IMAGE_OS"],
         "podman_load_seconds": int("$LOAD_SECONDS"),
-        "load_and_ready_seconds": int("$READY_SECONDS"),
-        "arm1_ready_note": os.environ["SMOKE_ARM1_NOTE"],
-        "client_wall_seconds": int("$CLIENT_SECONDS"),
-        "client_rc": client_rc,
-        "stop_rc": stop_rc,
-        "container_exit_code": container_exit,
-        "event_counts": counts,
-        "n_transcript_finals": len(finals),
-        "audio_seconds_reported": audio_seconds,
-        "gap_markers": gaps,
-        "transcripts": summary,
-        "arm2_readonly_tmpfs": {
-            "purpose": (
-                "diagnostic only, gates nothing: does production's "
-                "--read-only --tmpfs /tmp:rw,noexec,nosuid,size=256m "
-                "(deploy/azure/cloud-init.yaml:50-52) survive NeMo untarring "
-                "the 471 MB .nemo into /tmp?"
-            ),
-            "reached_ready": int("$ARM2_READY") == 1,
-            "container_exit_code": int("$ARM2_EXIT"),
-            "note": os.environ["SMOKE_ARM2_NOTE"],
-            "log": str(root / "server-arm2.log"),
-        },
-        "metadata_model": metadata.get("model", {}),
-        "metadata_limits": metadata.get("limits", {}),
+        "prod": prod_diag,
+        **arm1_diag,
     },
 }
 (root / "result.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -635,7 +769,10 @@ print(" ".join(json.load(open(sys.argv[1]))["failed_gates"]))
 ' "$OUTPUT_ROOT/result.json")
 if [ -n "$FAILED_GATES" ]; then
     echo "FAILED GATES: $FAILED_GATES"
-    echo "The image did NOT pass the service smoke test. SR-004 stays open on this point."
+    echo "The service smoke test did NOT pass."
+    echo "  bare gate names   -> arm 1, the image itself: SR-004 stays open on this point."
+    echo "  prod_* gate names -> the production run command: SR-085 stays open."
     exit 1
 fi
-echo "all gates passed; the entrypoint runs and returns a transcript"
+echo "all gates passed; the entrypoint runs and returns a transcript, bare and"
+echo "under the production run command's --read-only hardening"

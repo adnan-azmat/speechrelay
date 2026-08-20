@@ -135,18 +135,39 @@ Or use Compose after arranging the two model paths shown above:
 DICON_MODEL_ROOT=/srv/models DICON_CPUSET=0-15 docker compose up --build
 ```
 
-### `--read-only` does not work today
+### Running with `--read-only`
 
-`deploy/azure/cloud-init.yaml:50-52` adds `--read-only --tmpfs
-/tmp:rw,noexec,nosuid,size=256m`. **That combination fails during model load**
-and has never started a service. NeMo's mel preprocessor imports
-`librosa.filters`, which pulls in a `@numba.jit(cache=True)` module; numba's
-in-tree cache locator writes beside the source file, `site-packages` is not
-writable under `--read-only`, and it raises rather than skipping the cache.
-Container exit code 3, `/ready` never reached. Measured in Slurm job `2509`;
-full trace and the still-untested 471 MB-into-256 MB-`/tmp` problem behind it
-are in [`../docs/OPEN_ITEMS.md`](../docs/OPEN_ITEMS.md). Leave `--read-only`
-off until that is decided.
+`--read-only` works, but only with two cache redirections and a `/tmp` tmpfs
+big enough for the checkpoint. This is what `deploy/azure/cloud-init.yaml:67-71`
+now passes, and what `slurm/smoke_container.sbatch`'s production arm gates on:
+
+```bash
+--read-only \
+--tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m \
+-e NUMBA_CACHE_DIR=/tmp/numba-cache \
+-e MPLCONFIGDIR=/tmp/matplotlib
+```
+
+**`NUMBA_CACHE_DIR` is the load-bearing one.** NeMo's mel preprocessor imports
+`librosa.filters`, which pulls in `@numba.jit(cache=True)` modules. Numba tries
+five cache locators in order (`numba/core/caching.py:376-382`); the two that
+would otherwise apply both write-probe their directory, and both `site-packages`
+and `$HOME` are read-only here, so numba ends up with *no* locator and
+**raises** rather than degrading to no caching. `UserProvidedCacheLocator` is
+tried first and its only condition is a non-empty `NUMBA_CACHE_DIR`, so setting
+it sidesteps the whole search. Without it: container exit code 3, `/ready` never
+reached (Slurm job `2509`, arm 2). Pre-warming `__pycache__` at build time does
+**not** help — the locator is chosen before any read/write distinction exists.
+
+**`size=768m` is the other half.** NeMo's `restore_from` untars the whole
+`sortformer.nemo` into `TMPDIR` on every start; the extracted tree is
+471,356,465 B (449.5 MiB), so the default 256 MB tmpfs cannot hold it. `size=`
+is a cap, not a reservation, so the headroom costs nothing until it is used. Do
+not shrink `--memory 6g` to compensate: peak charge during the diarizer restore
+is around 3.94 GB with this tmpfs live.
+
+`MPLCONFIGDIR` is cosmetic — matplotlib already falls back to a temporary
+directory successfully. It only silences a warning.
 
 ## Smoke-test the published image on the cluster
 
@@ -162,8 +183,15 @@ mkdir -p "$ROOT"
 sbatch --export=ALL,TMPDIR=/tmp,DICON_SMOKE_ROOT="$ROOT" slurm/smoke_container.sbatch
 ```
 
-It writes `result.json` with ten gates, derives `complete` from them, and exits
-non-zero if any is false. Overridable inputs: `DICON_SMOKE_ARCHIVE`,
+It runs **two gated arms**: arm 1 is the image with no container hardening
+(is the *image* sound?), and the `prod` arm re-runs it under
+`deploy/azure/cloud-init.yaml`'s flags — `--read-only`, the `/tmp` tmpfs, the
+two cache redirections above, and production's full `DICON_MAX_*` admission set
+(is the *run command* sound?). It writes `result.json` with 17 gates — three
+run-level, seven for arm 1, seven `prod_`-prefixed — derives `complete` from
+them, and exits non-zero if any is false. Arm 1 keeps the unsuffixed
+`metadata.json` / `client.jsonl` / `server.log` filenames; the production arm
+writes `-prod` variants. Overridable inputs: `DICON_SMOKE_ARCHIVE`,
 `DICON_SMOKE_IMAGE`, `DICON_SMOKE_ARTIFACT`, `DICON_SMOKE_STATE_SHA`,
 `DICON_SMOKE_SORTFORMER`, `DICON_SMOKE_WAV`, `DICON_SMOKE_WAV_SECONDS`,
 `DICON_SMOKE_PYTHON`.

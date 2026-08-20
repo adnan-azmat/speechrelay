@@ -45,18 +45,31 @@ write_files:
       container_image='__CONTAINER_IMAGE__'
       [[ "$container_image" == *@sha256:* ]]
       docker pull "$container_image"
-      cpuset=$(lscpu -p=CPU,CORE,SOCKET | awk -F, '!/^#/ { k=$2 ":" $3; if (!seen[k]++ && n++ < 16) out=out (out?",":"") $1 } END { print out }')
-      test "$(awk -F, '{print NF}' <<<"$cpuset")" -eq 16
-      # --read-only is kept, and these three lines are what make it work.
-      # NUMBA_CACHE_DIR: librosa carries @numba.jit(cache=True) functions, and
-      #   numba's locator search (numba/core/caching.py:376-382) picks
-      #   UserProvidedCacheLocator FIRST when NUMBA_CACHE_DIR is non-empty. The
-      #   in-tree and user-wide locators it would otherwise pick both write-probe
-      #   their directory, and both site-packages and $HOME are read-only here,
-      #   so with no locator numba RAISES instead of skipping the cache
-      #   (measured: smoke job 2509, arm 2 died on exactly this).
-      # MPLCONFIGDIR: cosmetic only — matplotlib already falls back to a
-      #   tempdir successfully. This just silences the warning.
+      # Worker width, in WHOLE PHYSICAL CORES. Substituted from main.bicep's
+      # workerCores parameter, which must match the SKU; 16 was hard-coded here
+      # and could not start on a 4-core VM at all.
+      worker_cores=__WORKER_CORES__
+      test "$worker_cores" -ge 2          # measured worker floor; 1 core gave
+                                          # 28.36 s lag p99 and dropped conns
+      # This awk MUST stay on the HOST. Inside the container `lscpu` reports
+      # HOST topology and ignores the cgroup cpuset (measured, Slurm job 2725:
+      # a 2-CPU cgroup still listed 56 rows and this selector returned CPUs
+      # 0-15, fourteen of which the process may not touch). The container does
+      # its own selection from os.sched_getaffinity in
+      # dicon_serve/service/entrypoint.py.
+      #
+      # --cpuset-cpus STAYS, and not merely as defence-in-depth: the entrypoint
+      # can narrow within its allowance but cannot partition a host. With no
+      # cpuset, sched_getaffinity inside every container returns every host CPU
+      # and two co-located workers would both select cores 0..W-1 and collide.
+      cpuset=$(lscpu -p=CPU,CORE,SOCKET | awk -F, -v want="$worker_cores" '!/^#/ { k=$2 ":" $3; if (!seen[k]++ && n++ < want) out=out (out?",":"") $1 } END { print out }')
+      test "$(awk -F, '{print NF}' <<<"$cpuset")" -eq "$worker_cores"
+      # --read-only is kept. NUMBA_CACHE_DIR and MPLCONFIGDIR are what make it
+      #   work, and as of SR-086 the IMAGE supplies both (docker/Dockerfile's
+      #   ENV block) so this command no longer passes them. Both point into
+      #   /tmp, which is the tmpfs below. Do not re-add them here: smoke job
+      #   arms deliberately omit them so that a missing ENV fails the gate
+      #   instead of being masked.
       # size=768m: NeMo's restore_from untars the whole sortformer.nemo into
       #   TMPDIR (471,356,465 B = 449.5 MiB extracted). The archive itself is
       #   streamed from the :ro mount and is not copied in. 768m is a cap, not
@@ -67,11 +80,9 @@ write_files:
         --cpuset-cpus "$cpuset" --memory 6g --read-only \
         --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m \
         -v /srv/dicon/models:/models:ro \
-        -e NUMBA_CACHE_DIR=/tmp/numba-cache \
-        -e MPLCONFIGDIR=/tmp/matplotlib \
         -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
         -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo \
-        -e DICON_THREADS=16 -e DICON_MAX_SESSIONS=4 \
+        -e DICON_THREADS="$worker_cores" -e DICON_MAX_SESSIONS=4 \
         -e DICON_MAX_SORTFORMER_SESSIONS=4 -e DICON_MAX_ASR_ROWS=16 \
         -e DICON_MAX_ASR_BATCH_ROWS=2 \
         -e DICON_MAX_ENROLLED_ASR_ROWS=1 -e DICON_MAX_PENDING_SESSIONS=8 \

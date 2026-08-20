@@ -8,8 +8,9 @@
 #SBATCH --output=/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/container_smoke/slurm-%j.bootstrap.out
 
 # ---------------------------------------------------------------------------
-# SR-004 (service smoke-test half) and SR-085 (production run command): start
-# the SERVICE from the published container image and transcribe a real clip.
+# SR-004 (service smoke-test half), SR-085 (production run command), SR-014
+# (portable CPU pinning) and SR-086 (baked cache env): start the SERVICE from
+# the published container image and transcribe a real clip.
 #
 # `slurm/build_container.sbatch` proves the image BUILDS. This job proves the
 # ENTRYPOINT RUNS: it restores the published OCI archive, starts
@@ -23,11 +24,23 @@
 #   arm 1  — the image with no container hardening. Answers "is the IMAGE
 #            sound?" independently of the run command.
 #   arm prod — deploy/azure/cloud-init.yaml's run-command flags: --read-only, a
-#            /tmp tmpfs, the two cache redirections that make numba work under
-#            it, and production's full DICON_MAX_* admission set. Answers "is
-#            the RUN COMMAND sound?". This was a non-gating diagnostic in job
-#            2509, where it found a real production-blocking defect (SR-085);
-#            it gates now that the fix is in.
+#            /tmp tmpfs, and production's full DICON_MAX_* admission set.
+#            Answers "is the RUN COMMAND sound?". This was a non-gating
+#            diagnostic in job 2509, where it found a real production-blocking
+#            defect (SR-085); it gates now that the fix is in.
+#            SR-086 changed what this arm passes: the two cache redirections
+#            (NUMBA_CACHE_DIR, MPLCONFIGDIR) are now baked into the image, so
+#            the arm deliberately does NOT pass them. Coming up clean under
+#            --read-only without them is the proof the ENV is there.
+#
+# BOTH arms also carry SR-014: `dicon-serve-api` is now
+# dicon_serve.service.entrypoint:main, which selects whole physical cores from
+# the container's OWN cgroup cpuset and pins to them BEFORE torch is imported.
+# Two gates per arm cover it — `threads_match_pinned_cores` (the worker's
+# reported thread count equals the whole-core count this job derived host-side)
+# and `entrypoint_pinned_before_torch` (the entrypoint's decision line is in the
+# server log). Neither arm can pass by accident: with no pinning at all the
+# decision line is simply absent.
 #
 # WHAT THIS IS NOT. The clip is 32.79 s. CLAUDE.md's measurement discipline
 # requires >= 120 s for ANY capacity claim, and DECISIONS.md SR-008 forbids
@@ -46,7 +59,28 @@ cd "$REPO"
 
 # Nothing in slurm/ sources scripts/env.sh; every job inlines its exports so
 # the record of what it ran is in the job file itself.
-THREADS=${SLURM_CPUS_PER_TASK:-16}
+CLIENT_PYTHON=${DICON_SMOKE_PYTHON:-/home3/adnan/conda-envs/dicon-cpu/bin/python}
+
+# THREADS is the worker width in WHOLE PHYSICAL CORES, derived from this step's
+# own cgroup cpuset with the same module the container's entrypoint uses.
+#
+# NOT from SLURM_CPUS_PER_TASK: that counts allocated CPUs, i.e. hardware
+# threads. On an SMT node 16 CPUs can be 8 physical cores, the container's
+# entrypoint would compute 8, and passing DICON_THREADS=16 would then abort the
+# worker on purpose ("requested 16 whole cores, allowance contains only 8").
+# Deriving the same way both sides do keeps this job green on any node.
+#
+# This runs BEFORE the OMP_PROC_BIND export below on purpose: under
+# OMP_PROC_BIND=close a python that imports torch loses its affinity mask, and
+# although this particular call is torch-free, the ordering is the habit worth
+# keeping (docs/DECISIONS.md, SR-014).
+THREADS=$("$CLIENT_PYTHON" -c '
+import os
+from dicon_serve.service.cpuset import available_cores
+print(len(available_cores(os.sched_getaffinity(0))))
+') || { echo "FATAL: could not derive whole-core count"; exit 2; }
+echo "step cpuset -> $THREADS whole physical cores (SLURM_CPUS_PER_TASK=${SLURM_CPUS_PER_TASK:-unset})"
+
 export OMP_NUM_THREADS="$THREADS" MKL_NUM_THREADS="$THREADS"
 export OMP_PROC_BIND=close OMP_PLACES=cores
 export TOKENIZERS_PARALLELISM=false
@@ -66,7 +100,8 @@ EXPECTED_STATE_SHA=${DICON_SMOKE_STATE_SHA:-60b2ea76330598212b5f534674e1a866b56f
 SORTFORMER_SRC=${DICON_SMOKE_SORTFORMER:-/home3/adnan/.cache/huggingface/hub/models--nvidia--diar_streaming_sortformer_4spk-v2.1/blobs/8abd32832159c6ac1148c926b7276f35ba34582c444e559dce1f1253fea42ef8}
 WAV=${DICON_SMOKE_WAV:-/home3/adnan/repos/TS-ASR-Whisper/sess_01_LOTR_JANE_mixed_input.wav}
 WAV_SECONDS=${DICON_SMOKE_WAV_SECONDS:-32.79}
-CLIENT_PYTHON=${DICON_SMOKE_PYTHON:-/home3/adnan/conda-envs/dicon-cpu/bin/python}
+# CLIENT_PYTHON is set near the top of this file: the whole-core derivation
+# needs it before any of these inputs are resolved.
 
 for required in "$ARCHIVE" "$ARCHIVE.sha256" "$ARTIFACT_SRC/manifest.json" \
                 "$SORTFORMER_SRC" "$WAV" "$CLIENT_PYTHON"; do
@@ -487,18 +522,27 @@ run_arm arm1 "$CONTAINER_A1" "$PORT"
 #       471,356,465 B = 449.5 MiB and NeMo's restore_from untars all of it into
 #       TMPDIR. The archive itself streams from the :ro mount and is not copied
 #       in. `size=` is a cap, not a reservation.
-#   NUMBA_CACHE_DIR              numba/core/caching.py:376-382 tries locators in
-#       order; UserProvidedCacheLocator is FIRST and its only gate is a
-#       non-empty NUMBA_CACHE_DIR. The locators it would otherwise pick both
-#       write-probe their directory, and site-packages and $HOME are read-only
-#       here, so with none available numba RAISES instead of skipping the cache.
-#       Note: a build-time __pycache__ pre-warm does NOT help — the locator is
-#       chosen in CacheImpl.__init__ before any read/write distinction exists.
-#   MPLCONFIGDIR                 cosmetic. matplotlib already falls back to a
-#       tempdir successfully; this only removes the warning. Not part of the fix.
 #   DICON_MAX_*                  COMMON_ENV carries none of production's
 #       admission limits, so without these the arm would prove "production
 #       hardening flags", not production flags.
+#
+# DELIBERATELY ABSENT, and that absence is the proof (SR-086):
+#   NUMBA_CACHE_DIR and MPLCONFIGDIR used to be passed here with `-e`. The
+#   IMAGE now supplies both (docker/Dockerfile's ENV block), so this arm no
+#   longer passes them — and the arm still has to come up clean under
+#   --read-only. That is exactly what tests the baked-in values; passing them
+#   again would mask a missing ENV. Removing them from PROD_FLAGS and from the
+#   prod_arm_flags record in result.json is the whole of SR-086's verification.
+#   Why they are needed at all: numba/core/caching.py:376-382 tries locators in
+#   order; UserProvidedCacheLocator is FIRST and its only gate is a non-empty
+#   NUMBA_CACHE_DIR. The locators it would otherwise pick both write-probe their
+#   directory, and site-packages and $HOME are read-only here, so with none
+#   available numba RAISES instead of skipping the cache. A build-time
+#   __pycache__ pre-warm does NOT help — the locator is chosen in
+#   CacheImpl.__init__ before any read/write distinction exists. MPLCONFIGDIR is
+#   cosmetic; matplotlib already falls back to a tempdir. The `no_error_events`
+#   gate watches the server log for both signatures (WRITABILITY_MARKERS), so a
+#   regression here fails the arm rather than passing quietly.
 #
 # Deliberately NOT matched to production, and recorded in does_not_prove:
 #   * --cpuset-cpus / --memory 6g are not passed — RHEL 8 cgroup v1 rootless
@@ -510,8 +554,6 @@ run_arm arm1 "$CONTAINER_A1" "$PORT"
 PROD_FLAGS=(
     --read-only
     --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m
-    -e NUMBA_CACHE_DIR=/tmp/numba-cache
-    -e MPLCONFIGDIR=/tmp/matplotlib
     -e DICON_MAX_SESSIONS=4
     -e DICON_MAX_SORTFORMER_SESSIONS=4
     -e DICON_MAX_ASR_ROWS=16
@@ -530,9 +572,10 @@ run_arm prod "$CONTAINER_A2" "$PORT_ARM2" "${PROD_FLAGS[@]}"
 #    the same verdict, so exit status and recorded verdict cannot disagree.
 #
 #    Three gates are run-level (archive, load, architecture) and are not
-#    duplicated per arm. The seven per-arm gates appear once bare for arm 1 and
+#    duplicated per arm. The nine per-arm gates appear once bare for arm 1 and
 #    once `prod_`-prefixed for the production arm, so failed_gates stays
-#    readable at a glance.
+#    readable at a glance. `complete` stays `all(gates.values())`: new gates are
+#    added as keys, never as a second verdict.
 # ---------------------------------------------------------------------------
 export SMOKE_OUTPUT_ROOT="$OUTPUT_ROOT" SMOKE_IMAGE_REF="$IMAGE_REF" \
        SMOKE_IMAGE_ID="$IMAGE_ID" SMOKE_IMAGE_DIGEST="$IMAGE_DIGEST" \
@@ -546,6 +589,10 @@ import json, os, pathlib
 
 root = pathlib.Path(os.environ["SMOKE_OUTPUT_ROOT"])
 expected_seconds = float("$WAV_SECONDS")
+# Whole physical cores in this step's cgroup cpuset, computed host-side at the
+# top of this job. The container's entrypoint has to arrive at the same number
+# from inside, where lscpu would not (job 2725).
+expected_threads = int("$THREADS")
 
 archive_sha_ok = int("$ARCHIVE_SHA_OK") == 1
 image_loaded = int("$IMAGE_LOADED") == 1
@@ -645,6 +692,24 @@ def evaluate(label, suffix, check_writability=False):
             and client_rc == 0
             and not (check_writability and found_markers)
         ),
+        # SR-014. The worker must report the same width the host derived from
+        # the step's cpuset. metadata.model.config.threads is the value actually
+        # handed to torch.set_num_threads, so this catches both a pin that never
+        # happened and a pin that silently landed narrow -- the failure mode that
+        # matters, since a 1-core worker measured 28.36 s lag p99 with dropped
+        # connections.
+        "threads_match_pinned_cores": (
+            metadata_ok
+            and metadata.get("model", {}).get("config", {}).get("threads")
+            == expected_threads
+        ),
+        # The entrypoint's single decision line. Its presence proves the pin ran
+        # BEFORE torch was imported: `dicon-serve-api` is
+        # dicon_serve.service.entrypoint:main, and nothing else writes this
+        # event. Deliberately NOT a check on the union of /proc/*/task
+        # affinities -- an idle process reads one thread and that check would
+        # false-fail.
+        "entrypoint_pinned_before_torch": '"event":"cpu_pin_applied"' in log,
         "clean_shutdown": stop_rc == 0 and container_exit == 0,
     }
 
@@ -661,6 +726,10 @@ def evaluate(label, suffix, check_writability=False):
         "gap_markers": gaps,
         "transcripts": summary,
         "writability_markers_in_log": found_markers,
+        "cpu_pin_lines": [
+            line for line in log.splitlines() if '"event":"cpu_pin_' in line
+        ],
+        "expected_threads_from_step_cpuset": expected_threads,
         "server_log": str(log_path),
         "metadata_model": metadata.get("model", {}),
         "metadata_limits": metadata.get("limits", {}),
@@ -688,13 +757,24 @@ result = {
     "complete": complete,
     "gates": gates,
     "failed_gates": sorted(name for name, ok in gates.items() if not ok),
-    "ticket": "SR-004 (service smoke-test half) + SR-085 (production run command)",
+    "ticket": (
+        "SR-004 (service smoke-test half) + SR-085 (production run command) "
+        "+ SR-014 (portable CPU pinning) + SR-086 (baked cache env)"
+    ),
     "proves": (
         "the published image's entrypoint starts the service, loads both "
         "models, serves /ready and /v1/metadata, and returns a transcript over "
         "a real WebSocket — both bare (arm 1) and under the production run "
         "command's --read-only /tmp-tmpfs hardening with production's "
-        "DICON_MAX_* admission limits (arm prod, SR-085)"
+        "DICON_MAX_* admission limits (arm prod, SR-085). SR-086: neither arm "
+        "passes NUMBA_CACHE_DIR or MPLCONFIGDIR any more, so a clean "
+        "--read-only prod arm proves the image's own ENV supplies them. "
+        "SR-014: the entrypoint selected and pinned whole physical cores from "
+        "INSIDE the container before importing torch, and arrived at the same "
+        "width the host derived from the step's cpuset. The mask source here "
+        "is the Slurm step's cgroup cpuset rather than docker --cpuset-cpus, "
+        "but it is the identical code path — sched_getaffinity plus sysfs "
+        "topology — reading a differently-imposed mask"
     ),
     "does_not_prove": [
         "nothing about capacity, throughput, RTF or lag: the clip is "
@@ -703,17 +783,25 @@ result = {
         "nothing about transcript ACCURACY: no reference, no cpWER (SR-070)",
         "nothing about the image's USER 1000: this cluster has no subuid range "
         "so BOTH arms ran as --user 0",
-        "nothing about resource pinning: neither arm passes --cpuset-cpus or "
-        "--memory, because RHEL 8 cgroup v1 rootless podman cannot enforce them "
-        "and would silently ignore them. Production passes --cpuset-cpus and "
-        "--memory 6g and those remain unexercised",
+        "nothing about `docker --cpuset-cpus` on cgroup v2: neither arm passes "
+        "--cpuset-cpus or --memory, because RHEL 8 cgroup v1 rootless podman "
+        "cannot enforce them and would silently ignore them. The entrypoint's "
+        "narrowing IS exercised, but by the Slurm step's cgroup cpuset. "
+        "--cpuset-cpus under docker on sr-mt-01, and --memory 6g, stay "
+        "unexercised",
+        "nothing about the SMT branch of the core selector: every defq node is "
+        "SMT-off and the AMD Fasv6/Fasv7 SKUs ship SMT-disabled, so the "
+        "sibling-collapsing path is covered by tests/test_cpuset.py alone",
+        "nothing about the LATENCY cost of pinning: a 32.79 s clip cannot "
+        "confirm the latency profile is intact (CLAUDE.md invariant 4 — "
+        "isolated and short measurements lie). That belongs to SR-008's "
+        ">= 120 s arms, run with this entrypoint in place",
         "nothing about production's listener address: both arms set "
         "DICON_HOST=127.0.0.1, whereas production leaves it unset and "
         "server.py:66 binds 0.0.0.0 (SR-020)",
         "nothing about deploy/azure/cloud-init.yaml as a whole: the prod arm "
         "reproduces its docker run FLAGS only. The surrounding script is still "
-        "unexecuted on any host, and its core selector demands exactly 16 whole "
-        "cores, so it cannot start on the 4-core dev VM at all (SR-014)",
+        "unexecuted on any host",
         "nothing about CI, registry push or a digest-pinned deploy",
     ],
     "slurm_job_id": os.environ["SLURM_JOB_ID"],
@@ -730,8 +818,6 @@ result = {
     "prod_arm_flags": [
         "--read-only",
         "--tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m",
-        "-e NUMBA_CACHE_DIR=/tmp/numba-cache",
-        "-e MPLCONFIGDIR=/tmp/matplotlib",
         "-e DICON_MAX_SESSIONS=4",
         "-e DICON_MAX_SORTFORMER_SESSIONS=4",
         "-e DICON_MAX_ASR_ROWS=16",
@@ -740,6 +826,12 @@ result = {
         "-e DICON_MAX_PENDING_SESSIONS=8",
         "-e DICON_MAX_SESSIONS_WITH_ENROLLMENT=1",
         "-e DICON_DRAIN_TIMEOUT_SECONDS=45",
+    ],
+    "prod_arm_flags_deliberately_not_passed": [
+        "-e NUMBA_CACHE_DIR=/tmp/numba-cache",
+        "-e MPLCONFIGDIR=/tmp/matplotlib",
+        "(SR-086: the image's ENV supplies both. Passing them here would mask "
+        "a missing ENV, so their ABSENCE under --read-only is the proof.)",
     ],
     "diagnostics": {
         "note": (

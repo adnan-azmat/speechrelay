@@ -19,6 +19,13 @@ param sshPublicKey string
 
 param location string = resourceGroup().location
 param vmSku string = 'Standard_F32s_v2'
+
+@minValue(2)
+@description('''Worker width in WHOLE PHYSICAL CORES. Must fit vmSku: an Azure
+"32 vCPU" SKU with SMT is 16 physical cores. Drives both --cpuset-cpus and
+DICON_THREADS, which have to agree. The floor is 2: a 1-core worker measured
+28.36 s lag p99 with dropped connections (docs/AZURE_VALIDATION.md).''')
+param workerCores int = 16
 param instanceCount int = 2
 param adminUsername string = 'diconops'
 param ingressSourcePrefix string = '10.42.2.0/24'
@@ -27,12 +34,13 @@ param loadBalancerPrivateIp string = '10.42.1.10'
 var prefix = 'dicon'
 var modelUrl = 'https://${storageAccountName}.blob.${environment().suffixes.storage}/${modelContainerName}/${modelVersion}'
 var cloudInitTemplate = loadTextContent('cloud-init.yaml')
-var cloudInit = replace(replace(replace(replace(
+var cloudInit = replace(replace(replace(replace(replace(
   cloudInitTemplate,
   '__MODEL_URL__', modelUrl),
   '__CONTAINER_IMAGE__', containerImage),
   '__REGISTRY_SERVER__', registry.properties.loginServer),
-  '__TENANT_ID__', tenant().tenantId)
+  '__TENANT_ID__', tenant().tenantId),
+  '__WORKER_CORES__', string(workerCores))
 
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' existing = {
   name: storageAccountName

@@ -105,9 +105,31 @@ COPY dicon_serve ./dicon_serve
 RUN pip install --no-cache-dir --no-deps . \
     && python -B -c "import dicon_serve, soundfile, torch; print('ok', torch.__version__)"
 
-# Serving defaults. Threads are overridden per run with --threads; keep these in
-# step with it, or the OpenMP pool and torch disagree about how many workers
-# exist. See docs/CONFIGURATION.md §5.
+# Serving defaults.
+#
+# OMP_NUM_THREADS / MKL_NUM_THREADS are a floor, not the operating value: the
+# `dicon-serve-api` entrypoint (dicon_serve/service/entrypoint.py) overwrites
+# all three of DICON_THREADS, OMP_NUM_THREADS and MKL_NUM_THREADS with the
+# number of whole physical cores it actually pinned, before torch is imported.
+# They are kept here so a direct `python -m dicon_serve.service.server` run and
+# any tooling that reads them still see a sane value.
+#
+# OMP_PROC_BIND=close is why the entrypoint exists. Under it, `import torch`
+# collapses the process affinity mask to ONE cpu and the mask cannot be widened
+# again (measured; docs/DECISIONS.md, SR-014). All pinning therefore has to
+# happen before the first torch import.
+#
+# NUMBA_CACHE_DIR / MPLCONFIGDIR are what make `--read-only` work (SR-086).
+# librosa carries @numba.jit(cache=True) functions and numba's locator search
+# (numba/core/caching.py:376-382) picks UserProvidedCacheLocator FIRST when
+# NUMBA_CACHE_DIR is non-empty; the locators it would otherwise pick both
+# write-probe their directory, and both site-packages and $HOME are read-only
+# under production's run command, so with no locator numba RAISES rather than
+# skipping the cache (measured: smoke job 2509, arm 2 died on exactly this).
+# MPLCONFIGDIR is cosmetic — matplotlib already falls back to a tempdir — and
+# only removes the warning. Baking them in means the run command no longer has
+# to remember them. Both point into /tmp, which production mounts as a tmpfs.
+# See docs/CONFIGURATION.md §5.
 ENV OMP_NUM_THREADS=16 \
     MKL_NUM_THREADS=16 \
     OMP_PROC_BIND=close \
@@ -116,6 +138,8 @@ ENV OMP_NUM_THREADS=16 \
     TOKENIZERS_PARALLELISM=false \
     HF_HOME=/models/hf \
     HF_HUB_OFFLINE=1 \
+    NUMBA_CACHE_DIR=/tmp/numba-cache \
+    MPLCONFIGDIR=/tmp/matplotlib \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
@@ -143,6 +167,12 @@ RUN useradd --create-home --uid 1000 serve
 USER 1000
 
 STOPSIGNAL SIGTERM
+# `dicon-serve-api` is dicon_serve.service.entrypoint:main, NOT server:main. It
+# selects and pins whole physical cores from this container's own cgroup cpuset
+# and only then imports the service (and torch). It does not exec, so this
+# process keeps PID 1 and STOPSIGNAL/drain behaviour is unchanged. The
+# entrypoint reads no argv: `docker run <image> foo` starts the service and
+# ignores `foo`.
 ENTRYPOINT ["dicon-serve-api"]
 
 # Explicit local/CI target. The default final stage below contains neither

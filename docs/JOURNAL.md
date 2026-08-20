@@ -10,6 +10,62 @@ wrong, the correction goes in the later entry.
 
 ---
 
+## 2026-08-21
+
+**SR-014 and SR-086 — CPU pinning moved into the image, cache redirections baked
+in.** Commits `3301085`, `263516b`, `310a213`, `74f37ed`. Build job **2733**
+(five gates, `complete` derived), smoke jobs **2734** and **2735** (21 gates
+each). Fast tier 128 → **153 collected, 140 passed / 13 skipped**;
+`tests/test_cpuset.py` is the first test coverage the deployment surface has
+ever had.
+
+**The finding that shaped the design, and it was nearly missed.** `import torch`
+under the image's own baked `OMP_PROC_BIND=close` collapses the process
+affinity mask to a single CPU, unrecoverably — measured directly:
+`pre=[0,1,2,3] → post=[0]` with the flag set, unchanged without it. Because
+`server.py:9` imports the pipeline at module scope, the obvious implementation
+(pin inside `server.main()`) would have read one CPU, pinned to one core and set
+threads to 1 — and a 1-core worker was measured at 28.36 s lag p99 with dropped
+connections. The obvious design was a service-destroying bug that a 32.79 s
+smoke clip would not have caught.
+
+**It was already known and never written down.**
+`scripts/diagnose_asr_batch.py:422` carries a comment describing the same
+collapse. It lived in a script, never reached `DECISIONS.md`, and so was not
+where a design would find it. That is the process failure worth remembering from
+today, more than the fix itself. Now recorded in `DECISIONS.md`.
+
+**Confirmed live, unexpectedly.** Both smoke arms logged
+`allowed=[0..15], available_cores=16, width=16` while the same worker's
+`/v1/metadata` reported `cpu.n_cpus: 56` — `sched_getaffinity` saw the cgroup
+cpuset, anything topology-derived saw the host. That reproduces job 2725's
+finding inside a running container. Real `core_id`s also turned out not to be
+dense (gaps at 7 and 15); nothing assumed density, but the fixtures were more
+benign than the hardware.
+
+**Also:** the in-image skip count rose 13 → 15 because the two live-pinning
+tests skip inside the image — pytest imports torch during collection, so the
+mask has already collapsed. The image reproduces SR-014's own trap in its own
+test run. `main.bicep` gained a `workerCores` parameter (`@minValue(2)`), which
+the brief had not anticipated: `cloud-init.yaml` uses placeholder substitution,
+so parameterising the worker width required a fifth `replace()`.
+
+**Build 2733 supersedes 2457** as the authoritative image; 2457 stays named as
+the previous one. `LICENSING.md:113` said the `NOTICE` edit would be picked up
+"on the next build" — this was that build, and it was verified by unpacking the
+layer rather than asserted.
+
+**Left open.** The SMT-collapsing branch is exercised by unit tests alone (every
+cluster node and every AMD `Fasv6`/`Fasv7` is SMT-off). `docker --cpuset-cpus`
+on cgroup v2 stays unproven — the smoke run narrowed the mask via Slurm's own
+cgroup, same code path, different imposer. `USER 1000` is still unexercised.
+And **the performance question is not answered**: a 32.79 s clip cannot confirm
+the latency profile survived pinning. That is SR-008's ≥120 s arms, which must
+now be run with this entrypoint in place. Next ticket is SR-008 — and
+provisioning its 16-core host is billable and needs the owner.
+
+---
+
 ## 2026-08-20
 
 ### Corrections to the 2026-08-19 entry

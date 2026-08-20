@@ -218,6 +218,84 @@ and why micro-op reduction has a 3% ceiling. The 32,900 `copy_` calls are
 kernel plumbing — `addmm` 46.5%, `_to_copy` 24.3%, `clone` 19.9% — and only
 **2.35%** is cache/FIFO movement, so there is no custom ring buffer to write.
 
+### Pin whole cores in the process, before `import torch` (SR-014)
+
+Three measured facts settled the shape of the worker-pinning fix. None of them
+changed a default; they are recorded because each one is a trap that costs a
+day to re-derive.
+
+**1. Under `OMP_PROC_BIND=close`, `import torch` collapses the process affinity
+mask to a single CPU, and the mask cannot be recovered afterwards.** Measured
+directly on the cluster login node, 2026-08-21:
+
+| environment | before `import torch` | after |
+|---|---|---|
+| `OMP_PROC_BIND=close OMP_PLACES=cores taskset -c 0-3` | `[0,1,2,3]` | **`[0]`** |
+| `OMP_PROC_BIND` unset, `taskset -c 0-3` | `[0,1,2,3]` | `[0,1,2,3]` |
+
+`docker/Dockerfile` bakes `OMP_PROC_BIND=close`, and
+`dicon_serve/service/server.py` imports `dicon_serve.pipeline` — and therefore
+torch — at module scope. So any pinning logic placed inside `server.main()`
+would read an allowance of `{0}`, select one core, and configure a **1-core
+worker**, which was measured at **28.36 s lag p99 with dropped connections**
+(`AZURE_VALIDATION.md` §15). That is why the fix is a separate, torch-free
+entry-point module (`dicon_serve/service/entrypoint.py`) that the
+`dicon-serve-api` console script targets, and not a few lines inside
+`server.main()`. It does not `exec`, so PID 1, `STOPSIGNAL SIGTERM`, uvicorn's
+signal handlers and the 45 s drain are all unchanged.
+
+This was **already known inside the scripts and never written down**:
+`scripts/diagnose_asr_batch.py:422` carries a comment describing exactly this
+behaviour and unions `/proc/self/task/*` affinities to work around it, and
+`TROUBLESHOOTING.md` warned reporters about it. The design nearly walked
+straight into the trap anyway, which is the argument for the entry.
+
+Corollary, for anyone writing a checker: **do not gate on the union of
+`/proc/<pid>/task/*` affinities.** An idle process has one thread, so the union
+reads one CPU and the check false-fails. Gate on what the worker *reports*
+(`/v1/metadata` → `model.config.threads`) plus the entrypoint's own decision
+line.
+
+**2. `lscpu` inside a container reports HOST topology and ignores the cgroup
+cpuset.** Measured, Slurm job 2725: in a 2-CPU cgroup, `lscpu -p` still listed
+**56 rows**, and `cloud-init.yaml`'s selector returned CPUs `0-15` — fourteen of
+which the process may not touch. So the host-side `awk` selector could not
+simply be lifted into the container. The allowance must come from
+`os.sched_getaffinity`, which is cgroup- and `taskset`-aware; only the
+*topology* comes from sysfs, keyed on `(physical_package_id, core_id)` — the
+pair, because `core_id` is unique only within a package and would fold two real
+cores into one on a dual-socket host.
+
+The corollary runs the other way too: **`--cpuset-cpus` stays in the run
+command**, and not as defence-in-depth. The entrypoint can narrow *within* its
+allowance but cannot partition a host. With no cpuset, `sched_getaffinity`
+inside every container returns every host CPU, and two co-located workers would
+both select cores `0..W-1` and collide.
+
+**3. `DICON_THREADS` stays the single width knob; no `DICON_CPU_CORES` was
+added.** Every measured profile in this repository has threads == pinned whole
+cores (2, 4, 8, 16), and `CONFIGURATION.md` §5 and `DEPLOYMENT.md` already
+*require* them to agree. A second knob's only reachable effect would be to let
+them disagree, which is the oversubscription failure mode. Deriving the pin
+width from `DICON_THREADS` turns a documented rule into an enforced one, and
+fixed a live latent bug on the way: `server.py` defaulted `threads` to **16**
+regardless of what the process was actually allowed to run on.
+
+Everything fails closed and names the numbers: fewer whole cores than
+requested, fewer than 2 whole cores, or unreadable topology all abort.
+`DICON_CPU_PIN=off` is the documented, non-silent bypass that reproduces the
+old unpinned behaviour exactly.
+
+**What is not established.** The SMT-collapsing branch of the selector is
+exercised by `tests/test_cpuset.py` alone — every cluster `defq` node is SMT-off
+and the AMD `Fasv6`/`Fasv7` SKUs ship SMT-disabled. `docker --cpuset-cpus` on
+cgroup v2 remains unproven; rootless podman on this RHEL 8 cgroup-v1 cluster
+cannot enforce it, so the smoke run exercises the identical code path with the
+mask imposed by the Slurm step's own cgroup cpuset instead. And **the
+performance question is not answered here**: a 32.79 s smoke clip cannot confirm
+the latency profile is intact (invariant 4 — short and isolated measurements
+lie). That belongs to SR-008's >= 120 s arms, run with this entrypoint in place.
+
 ## Rejected
 
 ### ❌ Replacing Sortformer with the streaming target-STNO checkpoint

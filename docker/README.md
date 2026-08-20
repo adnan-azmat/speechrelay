@@ -38,14 +38,18 @@ image for host bytecode, and saves an OCI archive. It then derives
 `"complete"` from those gates and exits non-zero if any of them failed — a
 drifted or dirty build cannot report success.
 
-The authoritative build is job **`2457`** (2026-08-19, `node01`): `production`
-in **220 s**, **2,357,684,848 B (2.196 GiB)**, **13 layers**, manifest digest
-`sha256:10b923ba168c6ab2…`, all **188** constraint pins matched with none
-missing, fast tier 111 passed / 13 skipped, zero `__pycache__` under
-`/opt/dicon_serve`. Quote those figures and no others: the numbers previously
-printed here (job `2452`: 274 s, 2.197 GiB, 12 layers) predate the licence
-`COPY`, the `.dockerignore` fix and the NeMo-layer index revert, and are
-superseded. Full evidence in
+The authoritative build is job **`2733`** (2026-08-21, `node01`): `production`
+in **221 s**, **2,357,747,514 B (2.196 GiB)**, **13 layers**, manifest digest
+`sha256:7b2ffee9e78a7f05…`, all **188** constraint pins matched with none
+missing, fast tier 138 passed / 15 skipped, zero `__pycache__` under
+`/opt/dicon_serve`, all five gates true. It supersedes job **`2457`**
+(2026-08-19: 220 s, 2,357,684,848 B, 13 layers, digest
+`sha256:10b923ba168c6ab2…`, 111 passed / 13 skipped), which was authoritative
+until SR-014/SR-086 changed the `ENV` block and the console-script target.
+Quote 2733's figures and no others: the numbers printed here before 2457
+(job `2452`: 274 s, 2.197 GiB, 12 layers) predate the licence `COPY`, the
+`.dockerignore` fix and the NeMo-layer index revert, and were superseded then.
+Full evidence in
 [`../docs/OPEN_ITEMS.md`](../docs/OPEN_ITEMS.md).
 
 Building is network- and CPU-heavy, so never run it on the shared login node.
@@ -125,9 +129,16 @@ are readable without chowning anything. Without it, rootless podman maps the
 container's UID 1000 to some other host UID and read-only mounts of
 your own files can come back permission-denied.
 
-`--cpuset-cpus` matters. One worker wants **16 physical cores**; two unpinned
-workers on the same host will fight over them and both miss real time. Pin each
-worker to its own core range and keep `--threads` equal to the range size.
+`--cpuset-cpus` matters, and it is the *orchestrator's* half of the job. The
+entrypoint selects whole physical cores from the container's own cgroup cpuset
+and pins to them before torch loads (SR-014), but it can only narrow within its
+allowance — it cannot partition a host. Without a cpuset every container sees
+every host CPU, so two co-located workers would both pick cores `0..W-1` and
+collide. Pin each worker to its own core range and set `DICON_THREADS` to the
+number of **whole physical cores** in that range; the entrypoint then sets
+`OMP_NUM_THREADS` and `MKL_NUM_THREADS` to match, and aborts rather than
+starting narrow if the range cannot supply the width. `DICON_CPU_PIN=off`
+disables the selection entirely.
 
 Or use Compose after arranging the two model paths shown above:
 
@@ -204,7 +215,11 @@ Three things about it are deliberate and easy to get wrong:
   1000`). This means the job does **not** exercise `USER 1000`.
 - **No `--cpuset-cpus`, `--memory` or `--cpus`.** This is RHEL 8 with cgroup v1,
   where rootless podman cannot enforce any of them; passing them would look like
-  a pinned run that it is not. The Slurm step's own cpuset confines the tree.
+  a pinned run that it is not. The Slurm step's own cpuset confines the tree —
+  which means the entrypoint's core selection *is* exercised, from a real
+  narrowed mask, just one imposed by Slurm rather than by `--cpuset-cpus`. The
+  identical code path runs either way (`sched_getaffinity` plus sysfs
+  topology), but `docker --cpuset-cpus` on cgroup v2 stays unproven.
 - **`-e DICON_HOST=127.0.0.1` on top of `--network=host`.** `server.py:66`
   defaults to `0.0.0.0`, and `_authorize()` is a no-op without
   `DICON_AUTH_HEADER` (SR-020), so the listener is pinned to the compute node's
@@ -313,7 +328,12 @@ Sortformer paths. Start containers ahead of traffic; do not autoscale on demand.
 
 ## Service ownership
 
-The image entrypoint is `dicon-serve-api`. Uvicorn runs one process and the
+The image entrypoint is `dicon-serve-api` — `dicon_serve.service.entrypoint:main`,
+which pins whole physical cores from the container's own cgroup cpuset and only
+then imports the service and torch (SR-014). It does not `exec`, so the process
+keeps PID 1 and `STOPSIGNAL SIGTERM`, uvicorn's signal handlers and the 45 s
+drain are unchanged. It reads no argv: `docker run <image> --wav x.wav` starts
+the **service** and ignores the arguments. Uvicorn runs one process and the
 service creates one dedicated model-owner thread; HTTP/WebSocket handlers never
 touch mutable model state. Scale with separately pinned containers, not
 Uvicorn's `--workers`, so each model copy has an explicit core and memory

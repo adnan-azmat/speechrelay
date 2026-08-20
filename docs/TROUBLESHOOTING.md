@@ -96,9 +96,19 @@ normal `--mem=64G` requests are rejected. Repository jobs use `--mem=0` and
 explicit physical-core requests. This is cluster-specific; use a real memory
 request on correctly configured clusters. A submitted job is not evidence:
 verify `sacct` state/exit code and the result JSON's `complete` field.
-Also verify the recorded physical-core count: `OMP_PROC_BIND=close` pins the
-main thread to one core, so a correct reporter must union every native worker
-thread's affinity rather than inspecting only PID/TID zero.
+Also verify the recorded physical-core count. `OMP_PROC_BIND=close` does not
+merely pin the main thread: `import torch` under it **collapses the whole
+process's affinity mask to one CPU, unrecoverably** (measured; see
+`DECISIONS.md`, "Pin whole cores in the process"). So a reporter that inspects
+process-level `sched_getaffinity` after torch is loaded reads `1` no matter how
+wide the allocation is. Union every native worker thread's affinity instead
+(`scripts/diagnose_asr_batch.py:422` does), or read the number the worker
+itself reports at `/v1/metadata` → `model.config.threads`.
+
+The same fact is why the service pins **before** torch loads, in
+`dicon_serve.service.entrypoint`, and why the union trick must NOT be used as a
+gate: an idle process has one thread, so the union reads one CPU and the check
+false-fails.
 
 ## A worker is draining
 

@@ -343,10 +343,10 @@ exits. Check for a completion marker in the log, not for absence of a process.
 * **12-second sessions.** No long-session or multi-hour drift behaviour.
 * **Nothing here ran in the pinned image.** Everything ran in a venv. (The
   image itself has since been built — the authoritative build is Slurm job
-  `2457`, 2026-08-19: 2,357,684,848 B / 2.196 GiB, 13 layers, 220 s, manifest
-  digest `sha256:10b923ba168c6ab2…`, 188/188 constraint pins matched. Earlier
-  job `2452`/`2453` figures are superseded; see `OPEN_ITEMS.md` for the full
-  record and for why. The earlier "never built anywhere" claim was wrong. No
+  `2733`, 2026-08-21: 2,357,747,514 B / 2.196 GiB, 13 layers, 221 s, manifest
+  digest `sha256:7b2ffee9e78a7f05…`, 188/188 constraint pins matched. It
+  supersedes job `2457` (2026-08-19), which superseded `2452`/`2453`; see
+  `OPEN_ITEMS.md` for the full record and for why. The earlier "never built anywhere" claim was wrong. No
   measurement on this page used the image.)
 * **Nothing was deployed through `main.bicep`.** The template compiles cleanly
   (`az bicep build`, no warnings), and its cloud-init core-selector was verified

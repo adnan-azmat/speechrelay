@@ -92,6 +92,8 @@ dicon_serve/
 ├── cli.py                   argument parsing, wav I/O, human-readable report
 ├── pipeline.py              model loading + whole-file feeder over the live core
 ├── service/
+│   ├── entrypoint.py        console script: pin whole cores BEFORE torch loads
+│   ├── cpuset.py            torch-free whole-core selection from the allowance
 │   ├── app.py               versioned HTTP/WebSocket transport
 │   ├── scheduler.py         lifecycle, fairness, queues, model-owner thread
 │   ├── real_engine.py       incremental clocks and enrollment-prefilled TS slot

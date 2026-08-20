@@ -250,11 +250,26 @@ third failure appeared**: the diarizer restore, RNNT decoder/joint,
 that it cannot create `/root/.lhotse/tools`, which remains non-fatal.
 
 **SR-085 closing does NOT mean `cloud-init.yaml` works.** Only its `docker run`
-FLAGS are now proven. The surrounding script has never been executed on any
-host, and it has a **third, independent defect that is deliberately left open**:
-`cloud-init.yaml:49` is `test "$(awk -F, '{print NF}' <<<"$cpuset")" -eq 16`,
-which demands **exactly 16 whole cores** and so cannot start on the 4-core dev
-VM `sr-mt-01` at all; `16` is hard-coded again at `:74` (`DICON_THREADS=16`). Making the worker width configurable is **SR-014**, not SR-085.
+FLAGS are proven. The surrounding script has still never been executed on any
+host.
+
+Its third defect — the hard-coded worker width — **is now closed (SR-014,
+2026-08-21).** `test ... -eq 16` demanded exactly 16 whole cores and so could
+not start on the 4-core dev VM `sr-mt-01` at all, and `16` was hard-coded again
+in `DICON_THREADS=16`. Both now come from one `__WORKER_CORES__` substitution
+driven by `main.bicep`'s `workerCores` parameter (`@minValue(2)`), the
+fail-closed `test` is kept against it, and a `>= 2` floor was added. The
+selector's host-side `awk` deliberately stays on the host: inside a container
+`lscpu` reports host topology and ignores the cgroup cpuset (job 2725). The
+container does its own selection from `sched_getaffinity` in
+`dicon_serve/service/entrypoint.py`.
+
+**Two related defects in `cloud-init.yaml` remain open** and are filed as
+follow-ups in `BACKLOG.md`: the file still applies the **16-core admission set**
+(`DICON_MAX_SESSIONS=4`, `DICON_MAX_ASR_ROWS=16`) unchanged to whatever
+`workerCores` says, and the 2x2-core layout that a 4-core VM actually wants
+cannot be expressed at all because `main.bicep` hard-codes port 8000 and gives
+one health signal per VM.
 
 **Security finding for SR-020, latent not live.** `deploy/azure/main.bicep:24,75,78`
 opens TCP/8000 from `ingressSourcePrefix` (default `10.42.2.0/24`, a private

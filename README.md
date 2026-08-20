@@ -165,9 +165,16 @@ Mount the prequantized ASR artifact and fp32 Sortformer, then pin the worker to
 ```bash
 export DICON_PREQUANT_ARTIFACT=/srv/models/se_dicon_int8
 export DICON_SORTFORMER_NEMO=/srv/models/sortformer.nemo
-export DICON_THREADS=16
+export DICON_THREADS=16          # worker width in WHOLE PHYSICAL cores
 taskset -c 0-15 dicon-serve-api
 ```
+
+`dicon-serve-api` selects `DICON_THREADS` whole physical cores out of whatever
+`taskset`/cgroup allowance it was given, pins itself to them, and sets
+`OMP_NUM_THREADS`/`MKL_NUM_THREADS` to match — all before torch is imported,
+because `OMP_PROC_BIND=close` makes `import torch` collapse the affinity mask.
+It aborts rather than running narrow. Leave `DICON_THREADS` unset to derive the
+width from the allowance, or set `DICON_CPU_PIN=off` to skip pinning.
 
 `GET /health` checks the process; `GET /ready` becomes successful only after
 the worker is loaded and warmed. `GET /metrics` is Prometheus text format and

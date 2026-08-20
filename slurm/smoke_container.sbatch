@@ -85,9 +85,14 @@ export OMP_NUM_THREADS="$THREADS" MKL_NUM_THREADS="$THREADS"
 export OMP_PROC_BIND=close OMP_PLACES=cores
 export TOKENIZERS_PARALLELISM=false
 
-ARCHIVE=${DICON_SMOKE_ARCHIVE:-/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/image_build/sr004a-final-20260819/dicon-serve-2457.oci.tar}
+# Defaults track the AUTHORITATIVE build. That is job 2733 (2026-08-21), which
+# superseded 2457 when SR-014 repointed the console script and SR-086 added the
+# cache ENV. Job 2457's archive is still on disk and can be run by overriding
+# both variables, but its image predates both changes and its SR-014 gates
+# would fail by design.
+ARCHIVE=${DICON_SMOKE_ARCHIVE:-/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/image_build/sr014-20260821/dicon-serve-2733.oci.tar}
 # The tag is baked into the archive's index.json; `podman load` restores it.
-IMAGE_REF=${DICON_SMOKE_IMAGE:-localhost/dicon-serve:validation-2457}
+IMAGE_REF=${DICON_SMOKE_IMAGE:-localhost/dicon-serve:validation-2733}
 
 # The INTEL artifact, deliberately. CLAUDE.md invariant 7: the int8 artifact is
 # build-architecture-specific, and this cluster is Intel. The published Azure

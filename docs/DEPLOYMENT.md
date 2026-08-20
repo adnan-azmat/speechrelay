@@ -229,13 +229,27 @@ The default also makes a TS session exclusive on its worker: one TS plus MT
 traffic has not been measured, so `max_sessions_with_enrollment=1` prevents an
 unsupported mixed-mode extrapolation.
 
-**One thread budget per process.** `threads`, `OMP_NUM_THREADS` and
-`MKL_NUM_THREADS` must agree, and the process should be pinned
-(`--cpuset-cpus`, `taskset`, or the container's CPU set) so two workers on the
-same host do not fight over cores.
+**One thread budget per process, and the worker enforces it.** `threads`,
+`OMP_NUM_THREADS` and `MKL_NUM_THREADS` must agree. As of SR-014 they cannot
+disagree: set `DICON_THREADS` to the worker width in **whole physical cores**
+and `dicon_serve.service.entrypoint` pins exactly that many whole cores out of
+its allowance, then writes the same number into all three. Unset it and the
+width is derived from the allowance and logged. It aborts rather than running
+narrow — asking for more whole cores than the allowance holds, or for fewer
+than 2, is fatal. `DICON_CPU_PIN=off` is the escape hatch.
+
+**Still give each worker a CPU set.** `--cpuset-cpus` (or `taskset`, or the
+orchestrator's cpuset) remains required: the entrypoint can narrow *within* its
+allowance but cannot partition a host, so without a cpuset two co-located
+workers would both select cores `0..W-1` and collide. Inside a container the
+selection must come from `sched_getaffinity`, never `lscpu`, which reports host
+topology and ignores the cgroup cpuset (measured, Slurm job 2725).
 
 **NUMA is not controlled.** On a 2-socket box, pinning a worker to one socket
-would likely help. Untested — measure before assuming.
+would likely help. Untested — measure before assuming. The core selector
+deliberately introduces no NUMA policy: it orders cores by
+`(package_id, core_id, cpu)` and takes the first W, which fills the first
+package first only because it sorts first.
 
 **Drain before replacement.** `POST /v1/admin/drain` removes readiness first,
 stops new admission, waits up to `DICON_DRAIN_TIMEOUT_SECONDS`, then cancels

@@ -86,7 +86,7 @@ defaults.
 
 | setting | default | notes |
 |---|---|---|
-| `threads` | node's `OMP_NUM_THREADS` | **physical** cores. 16 saturates this model; 32 measured no faster. A cloud "16 vCPU" with SMT is 8 physical cores |
+| `threads` | in the service, the whole physical cores the entrypoint pinned; elsewhere the node's `OMP_NUM_THREADS` | **physical** cores. 16 saturates this model; 32 measured no faster. A cloud "16 vCPU" with SMT is 8 physical cores. `service/server.py`'s own fallback is 16, which is reached only when `server:main` is called directly or `DICON_CPU_PIN=off` |
 | `interop` | `1` | we never run independent graph branches; torch's default just adds scheduling overhead |
 | `device` | `"cpu"` | this is a CPU build; anything else raises |
 
@@ -97,15 +97,16 @@ process yourself, set them — they are worth several percent of RTF.
 
 | variable | value | why |
 |---|---|---|
-| `OMP_NUM_THREADS`, `MKL_NUM_THREADS` | same as `--threads` | otherwise the OpenMP pool and torch disagree about how many workers exist |
-| `OMP_PROC_BIND` | `close` | pin workers to cores |
-| `OMP_PLACES` | `cores` | |
+| `OMP_NUM_THREADS`, `MKL_NUM_THREADS` | same as `--threads` | otherwise the OpenMP pool and torch disagree about how many workers exist. **In the service these are outputs, not inputs**: `dicon_serve.service.entrypoint` overwrites both (and `DICON_THREADS`) with the number of whole cores it pinned, before torch is imported. Whatever you set is a fallback for the unpinned paths |
+| `OMP_PROC_BIND` | `close` | pin workers to cores. **Warning:** under this setting `import torch` collapses the *process* affinity mask to a single CPU, unrecoverably — measured, `DECISIONS.md` "Pin whole cores in the process". Anything that reads `sched_getaffinity` must do so before the first torch import; anything that *reports* core count must not read process-level affinity after it |
+| `OMP_PLACES` | `cores` | same collapse applies; the two are set together |
 | `KMP_BLOCKTIME` | `1` | keep workers spinning. Streaming is a long chain of small ops, so thread wake-up latency lands directly in RTF |
 | `HF_HOME` | your hub cache | where the diarizer checkpoint is found |
 | `HF_HUB_OFFLINE` | `1` | a serving host should never phone home |
 | `TOKENIZERS_PARALLELISM` | `false` | silences a warning; the tokenizer is not a bottleneck |
 | `DICON_NEMO_PATH` | path to `se_dicon.nemo` | fallback when no `--nemo-path` is given |
-| `DICON_THREADS` | thread count | read by `scripts/env.sh` |
+| `DICON_THREADS` | worker width in **whole physical cores** | read by `scripts/env.sh`. For the service it is the single width knob: the entrypoint pins exactly this many whole cores out of its cgroup/`taskset` allowance and then sets `threads`, `OMP_NUM_THREADS` and `MKL_NUM_THREADS` to it. Unset → derived from the allowance and logged. Asking for more whole cores than the allowance holds **aborts**, as does anything below 2 (a 1-core worker measured 28.36 s lag p99 with dropped connections) |
+| `DICON_CPU_PIN` | `auto` (default) or `off` | `auto` selects and pins whole cores before torch loads. `off` skips pinning entirely and reproduces the pre-SR-014 behaviour exactly — the documented, non-silent bypass for a host whose `/sys/devices/system/cpu/*/topology/` is unreadable. Any other value is rejected |
 
 Service variables:
 

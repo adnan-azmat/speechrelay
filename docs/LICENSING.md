@@ -109,9 +109,13 @@ corpora as cleared.
    attribute NOTSOFAR-1 wherever the fine-tuned model is distributed. `NOTICE`
    §4 now carries it (Microsoft's NOTSOFAR-1 Meeting Transcription dataset,
    CC BY 4.0, <https://creativecommons.org/licenses/by/4.0/>). It ships in the
-   repository now; the image copy at `/usr/share/doc/dicon-serve/NOTICE` picks
-   it up on the **next** build — the job-2457 image predates this edit and does
-   not contain §4. **Still outstanding: the Hugging Face
+   repository now, and **build job `2733` (2026-08-21) is that next build** —
+   the image copy at `/usr/share/doc/dicon-serve/NOTICE` now carries §4. (The
+   superseded job-2457 image predates the edit and does not.) Verified in the
+   artefact, not asserted: layer `baee3af592f3…` of `dicon-serve-2733.oci.tar`
+   holds `usr/share/doc/dicon-serve/{LICENSE,NOTICE}` and that `NOTICE` names
+   NOTSOFAR-1. **Still
+   outstanding: the Hugging Face
    model card for `Adnan256/SE-DiCoN-en` does not carry the attribution.** That
    is where a downstream user of the weights actually looks, and it is a real
    obligation, not a formality — ticket **SR-084**.

@@ -2,9 +2,11 @@
 
 Current state, for a session starting with no prior context. **Not a diary** —
 chronology is in [`JOURNAL.md`](JOURNAL.md), settled reasoning in
-[`DECISIONS.md`](DECISIONS.md). Read [`BACKLOG.md`](BACKLOG.md) first (the ticket
-system and single source of truth for what to work on), then this, then say which
-ticket you are taking and why before writing anything.
+[`DECISIONS.md`](DECISIONS.md). The ticket queue is **GitHub Issues**
+(<https://github.com/adnan-azmat/speechrelay/issues> — `gh issue list --label P0
+--state open`); [`BACKLOG.md`](BACKLOG.md) is now only an SR-number-to-issue
+index. Read the queue first, then this, then say which issue you are taking and
+why before writing anything.
 
 ---
 

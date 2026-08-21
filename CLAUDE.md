@@ -113,7 +113,8 @@ made.
 
 | doc | role |
 |---|---|
-| `docs/BACKLOG.md` | **the ticket system and single source of truth for what to work on.** Read it first. Work top-down within priority, one ticket at a time. Say which ticket you are taking before writing code. |
+| **GitHub Issues** | **the ticket queue and single source of truth for what to work on** — <https://github.com/adnan-azmat/speechrelay/issues>. `gh issue list --label P0 --state open`. Work top-down within priority, one ticket at a time. Say which issue you are taking before writing code, and close it as part of the work. |
+| `docs/BACKLOG.md` | **no longer the queue** — an SR-number-to-issue index, kept so existing `BACKLOG.md SR-xxx` references still resolve. Migrated 2026-08-21 (SR-083). |
 | `docs/DECISIONS.md` | what was tried and rejected, with evidence. Read before changing a default; add an entry when you settle one. |
 | `docs/HANDOFF.md` | compact CURRENT-state snapshot for a new session. Keep it current, not chronological. |
 | `docs/OPEN_ITEMS.md` | known limits and honest edges |

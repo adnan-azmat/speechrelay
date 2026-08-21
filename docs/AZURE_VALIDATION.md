@@ -182,6 +182,19 @@ Close to the Xeon component table (0.313 / 0.355 / 0.484 / 0.619 / 0.748) —
 
 ## 7. Genuine service concurrency
 
+> ## ⚠️ SUPERSEDED by §16 (2026-08-21) — 12-second arms
+>
+> **Every sessions-per-host figure in this section is measured on 12-second
+> sessions and is optimistic.** Lag accumulates whenever a worker runs below
+> realtime, so a short clip can end before the deficit appears. Re-measured at
+> 120 s on the same CPU family, one 16-core worker sustains **4 MT** (marginal,
+> 91% CPU) and **diverges at 5** — where the table below reports 5 as the best
+> arm and 8 as merely degraded. TS re-measures to **3 clean / 4 marginal** on one
+> worker.
+>
+> The numbers are kept because the mistake is part of the record. **Do not quote
+> them.** Use §16.
+
 Real WebSocket sessions through the real scheduler, 12 s each,
 `max_asr_batch_rows=2`. Service readiness ~15 s; warm+load ~11.5 s.
 
@@ -483,6 +496,26 @@ end; regional vCPU usage returned to 0/20, confirmed.
 
 ## 13. Second campaign — worker density and the real ceilings
 
+> ## ⚠️ SUPERSEDED by §16 (2026-08-21) — 12-second arms
+>
+> **This section's headline MT number is wrong by 3x.** It concludes "four 4-core
+> workers carry 12 MT sessions"; re-measured at 120 s on the same SKU, `4x4`
+> **diverges at 8** and **collapses entirely at 12**. Its true MT ceiling is
+> **4**. The best layout found at 120 s is `8x2` at **8 MT sessions**, still
+> below the 12 claimed here.
+>
+> What survives: the **TS `4x4` = 4 sessions** figure reproduces exactly (1.97 s
+> p99, flat), the **wide 12 s prefill** result reproduces (0.244 s vs 0.251 s),
+> and the qualitative "small workers win" thesis holds — but the winner is
+> **2-core** workers, not 4-core.
+>
+> What does not: the cost table below ($0.052/MT-session-hour on 12 per VM) is
+> superseded by **$0.078** on 8 per VM. TS improves instead, from $0.157 to
+> $0.078. And "12 s sessions only" in its own caveats is exactly why.
+>
+> The numbers are kept because the mistake is part of the record. **Do not quote
+> them.** Use §16.
+
 A follow-up ran on **`Standard_F16als_v6` in `centralindia`** ($0.626/h, 32 GB),
 which reported the **identical CPU** — AMD EPYC 9V74, 16 physical cores,
 1 thread/core, 64 MiB L3, 1 NUMA node. Same silicon, 35% cheaper, so these
@@ -608,6 +641,11 @@ for real traffic**, where sessions run for minutes. Their relative conclusions
 (region, family, small-workers-win) stand; their absolute sessions-per-VM
 figures need the long-session re-run tracked as SR-008.
 
+> **SR-008 status, 2026-08-21: COMPLETE — see §16.** The re-measurement below
+> landed on `sr-bench-16`. Headline: **8 MT sessions per 16-core host as 8x2-core
+> workers, $0.078/MT-session-hour**, scaling **linearly** from the 4-core host's
+> 2 sessions. The historical scoping note is kept below.
+>
 > **SR-008 status, 2026-08-20: UN-DEFERRED and scoped** (it had been deferred on
 > 2026-08-19 on an operations rationale that was misframed — it is a pricing
 > question). Its scope is now **one 16-core host** (`F16als_v6`, `centralindia`),
@@ -692,6 +730,245 @@ Caveats: one run per arm, no confidence intervals, two-speaker audio only
 and the two workers need independent health-checking behind a load balancer.
 `sr-mt-01` now runs `dicon@0` and `dicon@1` as a templated systemd unit,
 `DICON_THREADS=2`, `DICON_MAX_SESSIONS=1` each, pinned to cores 0-1 and 2-3.
+
+## 16. Fourth campaign, 2026-08-21 — SR-008, long sessions on 16 cores
+
+**This is the measurement the quote-freeze was waiting for.** It re-runs the
+§7/§13 capacity question with sessions of **120 s** instead of 12 s, on a
+dedicated 16-core host, sweeping worker width from 16 cores down to 2, MT and
+TS, with lag judged **flat or not flat** rather than by a percentile.
+
+It answers the question SR-008 existed to ask — *does density improve with
+worker width?* — with a clear **no**, and it **contradicts §13's headline MT
+figure by 3x**.
+
+### The host and the setup
+
+| | |
+|---|---|
+| host | `sr-bench-16`, `Standard_F16als_v6`, centralindia, **$0.6260/hr** (confirmed against the Azure retail price API, 2026-08-21) |
+| CPU | AMD EPYC 9V74, **16 physical cores, SMT off** (1 thread/core), 31 GB RAM |
+| software | **venv, not the container** — matching §13's method (python 3.10.12, torch 2.6.0+cpu, `dicon_serve` 1.1.0, x86_64) |
+| artifact | published `dicon-serve/2026-08-19-amd64`, pulled by managed identity; **`sha256sum -c SHA256SUMS` exit 0**, all 7 files OK, `model_int8.pt` = `32e7ef59…` (the AMD bytes, correct for this AMD host — invariant 7) |
+| audio | `mt_150s.wav`, **150.00 s** 16 kHz mono, driven with `--seconds 120` |
+| raw output | `sr008-20260821/` (per-worker JSON per arm, `RESULTS.md`, `summary.json`) |
+
+**The truncation trap was live and was checked.** `benchmark_service.py`
+`_load_pcm` does `audio[:int(seconds * rate)]` — it truncates and never loops or
+pads, so `--seconds 120` against a 32.79 s clip yields a 32.79 s session while
+the label still claims 120. A 150 s source file was built for this reason, and
+**every arm below was verified to report `audio_seconds_per_session = 120.0`**
+before its numbers were believed. This is precisely how the original
+12-second-arm error would have recurred.
+
+`--max-batch-rows 2` on every arm (invariant 2). TS enrollment was the full 12 s
+(invariant 6) and took the wide 192-frame prefill: **0.244 s** setup at one
+session against §13's 0.251 s. `target_not_found` was false in **every** TS
+session, so the TS arms transcribed a genuinely enrolled target.
+
+### How flatness was decided, and why arms are tiered
+
+Lag was recorded against **stream position**, not merely as a percentile: each
+`transcript.partial` now carries its `audio_end_s` alongside its lag
+(`partial_audio_end_s`, added to `scripts/benchmark_service.py` for this
+campaign). Flatness is the linear fit of lag against stream position, plus the
+rise from the first to the last quartile of the stream.
+
+A single pass/fail threshold would overclaim, so arms are **tiered**. 120 s is
+long enough to expose a deficit but far shorter than a real call, and a rise
+that looks negligible over 120 s is not negligible over an hour — the
+`drift/hour` column below is the slope extrapolated to a 3600 s session:
+
+| tier | rise across the stream | meaning |
+|---|---|---|
+| **FLAT** | ≤ 0.15 s | holding realtime; safe to quote |
+| **MARGINAL** | 0.15–0.35 s | at the ceiling. Real but **not proven** beyond 120 s |
+| **DIVERGING** | > 1.0 s, or slope ≥ 0.01 s/s | below realtime; a failure |
+| **COLLAPSED** | — | every worker dropped every connection |
+| **PARTIAL-FAIL** | — | some workers collapsed, others survived |
+
+This tiering matters. Two arms would have passed a percentile-only reading and
+are failures: `mt_4x4` at 8 sessions rises **15.69 s** across the stream, and
+`mt_1x16` at 5 rises **13.02 s**.
+
+### MT — the four layouts
+
+Sessions are per host. Workers are pinned to disjoint physical cores with
+`taskset` and run concurrently, so LLC and memory-bandwidth contention are
+inside the measurement.
+
+| layout | sessions | lag p50 | lag p99 | slope (s/s) | rise | rise/hour | host CPU | tier |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 1x16 | 1 | 1.18 | 1.60 | 0.00034 | 0.04 | 1.2 s | 28.6% | FLAT |
+| 1x16 | 2 | 1.41 | 1.91 | 0.00069 | 0.07 | 2.5 s | 50.9% | FLAT |
+| 1x16 | **4** | 1.99 | 2.44 | 0.00274 | 0.26 | 9.8 s | 91.3% | **MARGINAL — ceiling** |
+| 1x16 | 5 | 8.52 | 17.60 | 0.14652 | 13.02 | 528 s | 95.5% | **DIVERGING** |
+| 1x16 | 6 | — | — | — | — | — | — | **COLLAPSED** |
+| 2x8 | 4 | 1.50 | 2.00 | 0.00141 | 0.14 | 5.1 s | 59.1% | FLAT |
+| 2x8 | **6** | 1.90 | 2.44 | 0.00346 | 0.32 | 12.5 s | 86.7% | **MARGINAL — ceiling** |
+| 2x8 | 8 | — | — | — | — | — | — | **COLLAPSED** |
+| 2x8 | 10 | — | — | — | — | — | — | **COLLAPSED** |
+| 4x4 | **4** | 1.43 | 1.94 | 0.00155 | 0.15 | 5.6 s | 53.9% | **FLAT — ceiling** |
+| 4x4 | 8 | 9.54 | 20.63 | 0.17724 | 15.69 | 638 s | 93.8% | **DIVERGING** |
+| 4x4 | 12 | — | — | — | — | — | — | **COLLAPSED** |
+| **8x2** | **8** | **1.75** | **2.34** | 0.00346 | 0.32 | 12.5 s | **81.0%** | **MARGINAL — BEST** |
+| 8x2 | 8 *(repeat)* | 1.72 | 2.31 | 0.00355 | 0.34 | 12.8 s | 79.5% | MARGINAL |
+| 8x2 | 10 | — | — | — | — | — | — | **PARTIAL-FAIL** |
+| 8x2 | 12 | — | — | — | — | — | — | **PARTIAL-FAIL** |
+| 8x2 | 16 | — | — | — | — | — | — | **COLLAPSED** |
+
+**`8x2` carries 8 concurrent MT sessions at 2.34 s lag p99 and 81% CPU — the
+most of any layout — and 8 is a genuine ceiling, not a floor: 10 already
+fails.** The two 8-session runs are independent repeats and agree to 0.03 s on
+p99, so this operating point is reproducible, not a single lucky run.
+
+### The ceiling is a per-worker limit, not host contention
+
+The 10- and 12-session arms are the most informative in the campaign. Because
+12 is not divisible by 8, they were run **unevenly**: some 2-core workers
+carried 2 sessions, the rest carried 1.
+
+**Exactly the 2-session workers collapsed. Every 1-session worker survived
+untouched** — 6 of 8 completed at 10 sessions, 4 of 8 at 12 — and the survivors
+posted p99 2.30 and 2.32 s with the same 0.32–0.34 s rise as the healthy
+8-session arm, i.e. **no degradation at all from having neighbours die beside
+them.**
+
+So the host limit is not aggregate contention. It is the flat per-worker rule:
+**a 2-core worker sustains exactly 1 MT session and cannot sustain 2.** Eight
+such workers is 8 sessions, and that is the whole story. It also means worker
+isolation genuinely works — a worker that goes down does not take its
+co-tenants with it.
+
+### TS — full 12 s enrollment, same host
+
+| layout | sessions | enroll p99 | lag p50 | lag p99 | rise | rise/hour | host CPU | tier |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 1x16 | 1 | 0.244 | 1.18 | 1.61 | -0.02 | -0.8 s | 30.9% | FLAT |
+| 1x16 | 2 | 0.451 | 1.30 | 1.90 | -0.01 | -0.3 s | 61.2% | FLAT |
+| 1x16 | **3** | 0.648 | 1.44 | 2.13 | 0.01 | -0.1 s | 75.0% | **FLAT** |
+| 1x16 | 4 | 0.834 | 1.83 | 2.51 | 0.17 | 5.1 s | 96.0% | **MARGINAL — ceiling** |
+| 4x4 | **4** | 0.452 | 1.48 | 1.97 | 0.02 | 0.8 s | 59.6% | **FLAT — ceiling** |
+| 4x4 | 8 | 0.849 | 13.00 | 25.62 | 19.13 | 771 s | 98.1% | **PARTIAL-FAIL** (3 of 4 workers collapsed) |
+| **8x2** | **8** | 0.746 | **1.86** | **2.43** | **0.14** | **5.4 s** | **90.3%** | **FLAT — BEST** |
+| 8x2 | 8 *(repeat)* | 0.748 | 1.88 | 2.41 | 0.14 | 5.7 s | 90.2% | FLAT |
+
+Enrollment setup still scales linearly with concurrent TS sessions *per worker*
+(0.244 → 0.451 → 0.648 → 0.834 s for 1–4 on one worker), reconfirming that it
+is serialized by the sole model owner.
+
+**TS at `8x2` is the single best-behaved arm in the campaign**: 8 sessions,
+2.43 s p99, and a 0.14 s rise that is *cleanly* flat — better than MT at the
+same session count, despite 90.3% CPU against MT's 81.0%. Both repeats agree.
+
+### The finding: density is LINEAR in cores. A bigger host buys no discount.
+
+Read the ceilings as sessions per worker and the campaign reduces to one number:
+
+| worker width | MT sessions that worker sustains | sessions per core |
+|---|---:|---:|
+| 16 cores | 4 | 0.25 |
+| 8 cores | 3 | 0.375 |
+| 4 cores | 1 | 0.25 |
+| **2 cores** | **1** | **0.50** |
+
+The best layout is the **narrowest viable worker** — 2 cores, one session each —
+at **one MT session per two physical cores**. That is *exactly* what the 4-core
+host measured in §15: 2 sessions on 4 cores as 2x2-core workers.
+
+**16 cores does 8. The 4-core host does 2. 8 = 4 x 2. The scaling is linear, and
+buying a bigger host buys no density discount whatsoever** — unit cost is flat
+with host size. This is the direct answer to SR-008's question, and it is the
+unfavourable one: **density is not a lever.**
+
+Two honest qualifications. Sessions-per-worker is integer-quantised, so a layout
+whose next integer failed has a ceiling that is a *lower* bound — a 4-core
+worker sustains 1 and fails at 2, so its true capacity is somewhere between, and
+the `4x4` row understates that layout. The non-monotonicity (8-core workers beat
+4-core ones per core) is that same quantisation artefact, not a real reversal.
+
+### Overload is a cliff, not a slope
+
+Every failed worker failed the same way: it **dropped every connection it held**
+with WebSocket `1011 (internal error) keepalive ping timeout`. The progression is
+flat → diverging → total connection loss, and the last step is abrupt.
+
+**The service has no graceful-degradation behaviour at the overload boundary**,
+so admission control is the only thing standing between an over-subscribed
+worker and a mass disconnect. That is a production-relevant finding this
+campaign did not go looking for, and it is not tracked anywhere yet. (The
+proximate signal is a server-side keepalive going unanswered; the benchmark
+client is co-located on the same cores per §15's method, so client and server
+starvation cannot be fully separated here.)
+
+### Memory: "cores bind, RAM never does" SURVIVES — but only when measured right
+
+Summed per-worker RSS at `8x2` reads **25.91 GB (MT) / 27.18 GB (TS)** on a
+31 GB host, which looks like RAM is about to bind and would argue that §15's
+"cores bind; RAM never does" fails at 8 workers.
+
+**It does not, and summed RSS is the wrong instrument** — the same trap §15
+already documented. Measured directly from `/proc/*/smaps_rollup` while the
+8-session arms were at full load:
+
+| | summed RSS | **true Pss** | per worker | headroom on 31 GB |
+|---|---:|---:|---:|---:|
+| MT, 8x2, 8 sessions | 25.91 GB | **16.22 GB** | 2.03 GB | 14.8 GB |
+| TS, 8x2, 8 sessions | 27.18 GB | **17.65 GB** | 2.21 GB | 13.3 GB |
+
+RSS over-counts by ~9.6 GB because all eight workers share the same mmapped
+artifact (`prequant.py` loads with `mmap=True`); only ~63% of summed RSS is real
+physical memory. **The host still had ~13–15 GB free at its CPU ceiling, and the
+10-session arm failed with memory nowhere near exhausted.** Cores bind. RAM does
+not — at 4 cores (§15) *and* at 16 with eight workers.
+
+The per-worker figure is the durable one: **~2.0–2.2 GB of true physical memory
+per 2-core worker.** That does constrain SKU choice even though it never binds
+here: `F16als_v6`'s 32 GB is ample, but a 16 GB 16-core SKU **could not run TS
+`8x2` at all** (17.65 GB needed).
+
+### What this does to cost, at the measured $0.6260/hr
+
+| workload | layout | sessions | tier | $/session-hour |
+|---|---|---:|---|---:|
+| **MT** | **8x2** | **8** | MARGINAL | **$0.078** |
+| MT | 2x8 | 6 | MARGINAL | $0.104 |
+| MT | 4x4 | 4 | FLAT | $0.157 |
+| **TS** | **8x2** | **8** | **FLAT** | **$0.078** |
+| TS | 4x4 | 4 | FLAT | $0.157 |
+
+**MT costs $0.078 per session-hour — statistically identical to the 4-core
+host's measured $0.079** (§15). The bigger machine is the same price per
+session. There is no economy of scale here.
+
+**TS is NOT 3x MT.** At the winning layout TS carries the same 8 sessions at the
+same $0.078, and does so on a *cleanly flat* curve where MT is only marginal.
+The ~3x TS premium implied by §13 was an artefact of comparing MT at a
+12-second-inflated 12 sessions against TS at 4. §15 already explained the
+mechanism: the Sortformer diarizer runs on every frame regardless of who is
+speaking, so most of a session's cost is fixed, and TS merely transcribes fewer
+ASR rows than MT.
+
+**Caveat on the MT figure.** $0.078 rests on a **MARGINAL** arm rising ~12.5 s
+per hour of session. It is honest for 120 s sessions; it is **not** established
+for hour-long calls. The clearly-flat MT operating point measured here is 4
+sessions at `4x4`, i.e. **$0.157**. The TS figure sits on a FLAT arm and is the
+sturdier of the two.
+
+### What this campaign does NOT cover
+
+- **One host type, one region.** Two arms (MT and TS at `8x2` × 8) were run
+  twice and agree closely; every other arm is a single run with no confidence
+  interval.
+- **Two-speaker synthetic tiled audio.** `mt_150s.wav` is one 32.79 s mixture
+  tiled 5x, so sessions consume ~2 ASR rows. Genuine 4-speaker MT is still
+  unmeasured and will cost more.
+- **120 s is still not a real call.** The MARGINAL tier exists because of this.
+  Nothing here establishes behaviour at 10-minute or hour-long sessions.
+- **No accuracy claim of any kind.** SR-070 remains open on the AMD bytes.
+- **No autoscaling, no load balancer, no container.** `8x2` means **eight**
+  backends per VM for a load balancer to health-check independently.
+- The 2-core worker floor is inherited from §15, not re-established here.
 
 ## 14. What to do next
 

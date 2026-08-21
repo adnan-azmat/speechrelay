@@ -145,15 +145,49 @@ Measure, do not extrapolate.
 
 ## 4. Sizing a machine
 
-> ⚠️ **Every sessions-per-host figure in this section descends from 12-second
-> benchmark arms**, which hide the lag a below-realtime worker accumulates. The
-> only long-session measurement that exists is the 4-core dev VM: **2 MT
-> sessions as 2x2-core workers, 2.29 s lag p99, flat** (`AZURE_VALIDATION.md`
-> §15). Use this section to size a machine internally; **quote none of it to
-> anyone.** The re-measurement is **SR-008**, which was **un-deferred and scoped
-> on 2026-08-20** (one 16-core `F16als_v6`, MT and TS, sessions ≥ 120 s, worker
-> widths down to 2 cores, lag flat). Un-deferring did not lift the freeze —
-> completing SR-008 will.
+> ✅ **SR-008 landed 2026-08-21. Size from the table immediately below**, which
+> is measured on **120 s** sessions. The 16-thread row table and the Xeon
+> profile table further down descend from **12-second arms** and are retained
+> for history only — **do not size from them and do not quote them.**
+
+### Measured long-session capacity (`AZURE_VALIDATION.md` §16)
+
+`Standard_F16als_v6`, AMD EPYC 9V74, **16 physical cores, SMT off**, 31 GB RAM,
+$0.6260/hr, sessions of 120 s, `max_asr_batch_rows=2`, full 12 s TS enrollment.
+
+| workload | layout | **sessions/host** | lag p99 | rise over stream | host CPU | true Pss | $/session-hr |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **MT** | **8 x 2 cores** | **8** | 2.34 s | 0.32 s (marginal) | 81.0% | 16.22 GB | **$0.078** |
+| MT, clearly flat | 4 x 4 cores | 4 | 1.94 s | 0.15 s (flat) | 53.9% | — | $0.157 |
+| **TS** | **8 x 2 cores** | **8** | 2.43 s | 0.14 s (flat) | 90.3% | 17.65 GB | **$0.078** |
+| TS, single worker | 1 x 16 cores | 3 | 2.13 s | 0.01 s (flat) | 75.0% | — | $0.209 |
+
+**The rule this replaces every earlier estimate with: one session per two
+physical cores.** It holds identically at 4 cores (2 sessions, §15) and at 16
+(8 sessions), so **capacity scales linearly with cores and a larger host buys no
+unit-cost discount.** MT and TS cost the same at the winning layout — TS is not
+3x MT.
+
+**A 2-core worker sustains exactly 1 session and collapses at 2.** Load 8x2
+above one session per worker and precisely the over-loaded workers drop every
+connection they hold (WebSocket 1011); their co-tenants are unaffected. Set
+`DICON_MAX_SESSIONS=1` per 2-core worker and let admission control reject —
+**the service has no graceful degradation at the overload boundary.**
+
+Configure each worker `DICON_THREADS=2`, `DICON_MAX_SESSIONS=1`,
+`DICON_MAX_SORTFORMER_SESSIONS=1`, `DICON_MAX_ASR_BATCH_ROWS=2`, pinned to a
+disjoint core pair. That is **eight backends per 16-core VM** for the load
+balancer to health-check independently.
+
+**Caveat on the MT price.** $0.078 rests on a *marginal* arm rising ~12.5 s per
+hour of session — honest for 120 s calls, **not established for hour-long
+ones**. The clearly-flat MT point is 4 sessions at $0.157. The TS figure sits on
+a flat curve and is the sturdier of the two. Two-speaker audio throughout;
+4-speaker MT is unmeasured and will cost more.
+
+---
+
+**Historical (12-second arms — do not size from these):**
 
 | physical cores | workers @16 threads | default sessions | MT / TS row budgets | RAM needed |
 |---|---|---|---|---|
@@ -196,6 +230,14 @@ deployment's privacy and deletion policy.
 
 **Cores bind; RAM never does.** Buy compute-optimized instances, not
 memory-optimized. A 503 GB node is nowhere near memory-limited.
+
+Re-confirmed at 16 cores with **eight** workers (`AZURE_VALIDATION.md` §16), where
+it looked briefly false: summed RSS reads 25.9 GB (MT) / 27.2 GB (TS) on a 31 GB
+host, but **true Pss is 16.22 / 17.65 GB** — summed RSS double-counts the shared
+mmapped artifact and only ~63% of it is real. The host still had 13–15 GB free at
+its CPU ceiling. Budget **~2.0–2.2 GB of true physical memory per 2-core
+worker**. RAM never binds, but it does constrain SKU choice: a 16 GB 16-core SKU
+could not run the TS `8x2` layout at all.
 
 **Cloud caveat: these are *physical* cores.** A cloud "16 vCPU" instance with
 SMT is 8 physical cores and is not covered by this capacity result. Re-benchmark

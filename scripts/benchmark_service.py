@@ -108,6 +108,11 @@ async def _one_session(base: str, pcm: bytes, index: int, *, mode: str,
                       if event["type"] == "session.state" and event.get("state") == "ready"]
     partial_lag = [received - (start + float(event["audio_end_s"]))
                    for event, received in partial_receipts]
+    # Stream position of each partial, so lag can be judged as a *curve* against
+    # where in the session it was measured. A p99 alone cannot distinguish a
+    # worker holding realtime from one falling steadily behind (SR-008).
+    partial_audio_end_s = [float(event["audio_end_s"])
+                           for event, _ in partial_receipts]
     completed_at = receipts[-1]
     return {
         "index": index, "accepted": True, "expected_num_speakers": expected,
@@ -118,6 +123,7 @@ async def _one_session(base: str, pcm: bytes, index: int, *, mode: str,
         "time_to_first_partial_s": (partial_receipts[0][1] - start
                                      if partial_receipts else None),
         "partial_lag_s": partial_lag,
+        "partial_audio_end_s": partial_audio_end_s,
         "finalization_s": completed_at - end_sent,
         "wall_s": completed_at - start,
         "final_rows": sum(event["type"] == "transcript.final" for event in events),

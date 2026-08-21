@@ -563,6 +563,76 @@ download on that VM using only that identity verified all 7 `SHA256SUMS`
 entries, exit 0. Operational detail, including what "immutable" does and does
 not mean here, is `DEPLOYMENT.md` §9.
 
+### SR-008 capacity re-measurement: COMPLETE (2026-08-21) — and what the freeze lifts for
+
+**The measurement landed.** `sr-bench-16` (`Standard_F16als_v6`, centralindia,
+AMD EPYC 9V74, 16 physical cores, SMT off, $0.6260/hr), venv not container,
+published AMD artifact verified (`sha256sum -c SHA256SUMS` exit 0), 120 s
+sessions verified per arm, `max_asr_batch_rows=2` throughout, TS enrolled on the
+full 12 s. Full record: `AZURE_VALIDATION.md` §16; raw JSON in
+`sr008-20260821/`.
+
+**What it found.**
+
+* **8 MT sessions per 16-core host**, as **eight 2-core workers**, 2.34 s lag
+  p99 at 81% CPU. Two independent runs agree to 0.03 s.
+* **8 TS sessions** at the same layout, 2.43 s p99, on a *cleanly flat* curve.
+  **TS is not 3x MT** — same capacity, same price, at the winning layout.
+* **The answer to the ticket's question is NO.** Density does **not** improve
+  with worker width. The rule is **one session per two physical cores**, and it
+  holds identically at 4 cores (2 sessions, §15) and 16 (8 sessions). **Scaling
+  is linear; a bigger host buys no unit-cost discount.**
+* **$0.078 per MT session-hour**, against the 4-core host's measured $0.079.
+  Unit cost is **flat with host size**. Density is not a lever, and §13's hope
+  of better economics at scale was an artefact of 12-second arms.
+* **§13's headline "12 MT per host" is wrong by 3x** — that layout (`4x4`)
+  diverges at 8 and collapses at 12; its real ceiling is 4. §13's TS `4x4` = 4
+  figure and its wide-prefill result both reproduce.
+* **A 2-core worker sustains exactly 1 session and collapses at 2**, dropping
+  every connection it holds (WebSocket 1011). Co-tenant workers are unaffected,
+  so isolation works — but **the service has no graceful degradation at the
+  overload boundary.** Not tracked anywhere yet.
+* **"Cores bind, RAM never does" survives**, and nearly failed to a measurement
+  error: summed RSS at `8x2` reads 25.9 GB of 31 GB, but **true Pss is
+  16.22 GB** — summed RSS double-counts the shared mmapped artifact. Budget
+  ~2.0–2.2 GB true physical per 2-core worker.
+
+**THE QUOTE-FREEZE LIFTS — but only for what was actually measured.**
+
+**Cleared to quote**, with the SKU and session length stated alongside:
+
+* MT: **8 sessions / 16-core `F16als_v6`**, **$0.078 per MT session-hour** at
+  the measured $0.6260/hr pay-go rate — **stating the caveat** that this arm is
+  *marginal*, rising ~12.5 s of lag per hour of session, and is honest for 120 s
+  sessions only.
+* MT, clearly flat: **4 sessions at `4x4`, $0.157**.
+* TS: **8 sessions / host, $0.078**, on a flat curve. TS single-worker: 3
+  sessions at `1x16`.
+* The **linear-scaling rule** (one session per two physical cores) across the
+  4-core and 16-core hosts.
+* The 4-core host's **$0.079 / 2 MT sessions** (§15), now corroborated.
+
+**Still frozen — do NOT quote:**
+
+* **Everything in §7 and §13.** 12-second arms. Superseded, kept only as record.
+* **Any hour-long-session capacity or price.** 120 s is the longest measured.
+  The MT figure is explicitly not established beyond it.
+* **Any 4-speaker MT figure.** All audio was two-speaker; sessions consumed
+  ~2 ASR rows. 4-speaker will cost more and is unmeasured.
+* **Any accuracy or quality claim on the AMD bytes.** SR-070 is still open. This
+  campaign measured throughput and latency only; it scored nothing.
+* **Reserved-instance pricing.** Only the $0.6260/hr pay-go rate was confirmed
+  today. §13's 1-yr $0.388 / 3-yr $0.250 rates were not re-checked, and its
+  per-session figures built on them are void because the session count changed.
+* **Any other SKU, region, host size or CPU vendor**, and any **fleet or
+  autoscaled** figure. One host, one region, one run per arm except the two
+  repeated operating points.
+
+**Why the freeze can lift at all:** the thing it existed to prevent was quoting
+numbers derived from 12-second arms that hide accumulated lag. The arms above
+were verified at 120.0 s each, lag was judged by its *slope across the stream*
+rather than a percentile, and the two headline operating points were run twice.
+
 ### SR-008 capacity re-measurement: UN-DEFERRED and scoped (2026-08-20) — and still no number may be quoted
 
 **The 2026-08-19 deferral is reversed.** Its reasoning is preserved here because
@@ -592,7 +662,9 @@ a few hours of arms is a few dollars, but that rate must be confirmed against
 actual Azure pricing before anyone quotes it. `az vm deallocate` stops billing;
 `az vm stop` does not.
 
-**The quote-freeze STANDS, unchanged, until the measurement lands.** No capacity
+**[HISTORICAL — the measurement landed 2026-08-21; see the entry above for what
+the freeze now lifts for.]** **The quote-freeze STANDS, unchanged, until the
+measurement lands.** No capacity
 figure and no price figure may be quoted to anyone — customer, investor, landing
 page or README. Every sessions-per-host and cost-per-session-hour figure in this
 repository descends from **12-second benchmark arms**, and lag accumulates

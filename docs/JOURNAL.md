@@ -10,6 +10,57 @@ wrong, the correction goes in the later entry.
 
 ---
 
+## 2026-08-21 (later) — SR-008, and the VM is gone
+
+**The capacity measurement landed, and the answer is "no".** `sr-bench-16`
+(`Standard_F16als_v6`, centralindia, AMD EPYC 9V74, 16 cores, SMT off,
+**$0.6260/hr** confirmed against the Azure retail price API), venv not
+container, published AMD artifact verified `sha256sum -c` exit 0, 25 arms, every
+one verified at **120.0 s**. Full record `AZURE_VALIDATION.md` §16; raw JSON in
+`sr008-20260821/`. **VM created, used and deleted the same day** — VM, disk,
+NIC, public IP and NSG all removed, quota back to 4/20, `sr-mt-01` untouched and
+still deallocated. Total spend ~**$1.10**.
+
+**Density is not a lever.** 8 MT sessions per 16-core host as eight 2-core
+workers, against 2 on the 4-core host: **one session per two physical cores**,
+identical at both sizes. **$0.078/MT-session-hour vs the 4-core $0.079** — unit
+cost is flat with host size. §13's "12 MT per host" is wrong by 3x; that layout
+diverges at 8 and collapses at 12.
+
+**TS is not 3x MT.** Same 8 sessions at the same layout, same $0.078, on a
+*cleaner* lag curve than MT (slope 0.0015 vs 0.0035). A product assumption that
+had been driving pricing plans is now contradicted by measurement.
+
+**Two process notes worth keeping.**
+
+*The truncation trap was live.* `benchmark_service.py:_load_pcm` truncates
+(`audio[:int(seconds*rate)]`) and does not loop, so `--seconds 120` against the
+32.79 s clip would have silently produced a 33 s session reported as a long one
+— reproducing the exact 12-second-arm error inside the ticket created to fix it.
+A 150 s stream was built specifically to avoid it, and every arm now carries its
+own `audio_seconds_per_session` as proof.
+
+*RSS nearly produced a false finding.* Summed RSS at `8x2` read 25.9 GB of
+31 GB, which looks like RAM about to bind and would have overturned the recorded
+"cores bind, RAM never does". True `Pss` from `/proc/*/smaps_rollup` is
+**16.22 GB** — RSS double-counts the shared mmap'd artifact across workers. The
+invariant survives. `AZURE_VALIDATION.md:681` already documented this trap; it
+was still nearly walked into.
+
+**Also found, unlooked-for: there is no graceful degradation.** At the overload
+boundary a worker drops every session it holds (WebSocket 1011) rather than
+slowing. `rejected = 0` on every collapsed arm — sessions were admitted and then
+failed, not refused. Co-tenants are unaffected, so isolation works. Filed as
+**SR-090** (`P1`).
+
+**The quote-freeze partially lifts.** Publishable: the 8-session MT and TS
+figures at `8x2`, the $0.078 rate, the linear-scaling rule. Still frozen: §7/§13
+entirely, anything beyond 120 s, any 4-speaker figure (all audio was
+two-speaker), any accuracy claim on the AMD bytes (SR-070 open), reserved
+pricing, and any other SKU, region or fleet number. Detail in `DECISIONS.md`.
+
+---
+
 ## 2026-08-21
 
 **SR-014 and SR-086 — CPU pinning moved into the image, cache redirections baked

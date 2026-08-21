@@ -10,7 +10,7 @@ why before writing anything.
 
 ---
 
-## Take this ticket next: SR-070, then SR-020
+## Take this ticket next: SR-020 — SR-070's last arm is already running
 
 **SR-008 is DONE (2026-08-21) — the capacity question is answered and the answer
 is "density is not a lever".** `sr-bench-16` (`Standard_F16als_v6`,
@@ -33,12 +33,33 @@ beyond 120 s, any **4-speaker** figure (all audio was two-speaker), any accuracy
 claim on the AMD bytes, reserved pricing, any other SKU/region/fleet number.
 `DECISIONS.md` states the split precisely — read it before quoting anything.
 
-**Take SR-070 first** (`P0`, issue #50) — the paired accuracy gate has **never
-been run on the AMD bytes that are published and now costed**. We know what they
-cost to serve; we do not know they are correct. A quality problem is cheaper to
-find before building a gateway in front of it. **Then SR-020** (`P0`, #20) —
-authentication. `_authorize()` is a complete no-op without `DICON_AUTH_HEADER`,
-and nothing is a product until the door has a lock.
+**SR-070 (`P0`, issue #50) is half-done and its remaining arm is already in
+flight — do not restart it.** Two things have landed. (1) Its founding premise
+was **withdrawn** (commit `8bad75a`): `AZURE_VALIDATION.md` §5's "AMD is
+materially worse" compared the AMD run against the README's *runtime
+`--quantize`* output, not an artifact run; artifact-to-artifact on the same
+32.8 s clip, AMD reads 80/47 words against Intel's 81/42 and both open
+speaker_1 at the same words. That removed a false alarm — it measured nothing.
+(2) The **Intel reference arm is done and passed**: Slurm job `2794`, the full
+2,620-cut paired non-inferiority gate at `batch_rows 2` run for the first time
+against the **published `+cpu` lineage** (`60b2ea76…`), baseline **2.6621%
+cpWER**, all three schedules pass (deltas −0.0019 / −0.0094 / −0.0094 pp, worst
+95% upper bound +0.0587 pp). Record: `ACCURACY.md` §8.
+
+**The arm that actually closes #50 — the same gate on the AMD bytes on an AMD
+host — is running now on an Azure `Standard_F16als_v6` and its result is not yet
+known.** So: **#50 stays open**, the SR-008 freeze on accuracy claims for the
+AMD artifact (`32e7ef59…`) stands, and a billable VM is live until that arm
+lands. Note what this gate can never cover either: it hard-codes an all-target
+STNO and rejects multi-speaker cuts, so it **bypasses the diarizer** and
+measures single-speaker cpWER through the int8 ASR only — MT, TS and
+overlapped-speech accuracy are unmeasured on **both** vendors. It also ran at 16
+threads while production serves at 2; whether cpWER moves with thread count is
+unmeasured.
+
+**Take SR-020** (`P0`, #20) — authentication. `_authorize()` is a complete no-op
+without `DICON_AUTH_HEADER`, and nothing is a product until the door has a
+lock.
 
 **Owner directions, 2026-08-21 — do not re-litigate:** stay on **VS Enterprise**
 for now (SR-002 deferred); **no regional vCPU quota raise** (SR-003 deferred);

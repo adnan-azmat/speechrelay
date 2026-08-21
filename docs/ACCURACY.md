@@ -320,6 +320,67 @@ network benchmark, not the old 16-row-forward result.
 Raw JSON and logs are under
 `/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/{asr_diagnostic,asr_diagnostic_fp32,diar_diagnostic,asr_batch_accuracy_full8h_v6,asr_batch_accuracy_rows2,asr_batch_accuracy_rows4,asr_batch_accuracy_rows8}`.
 
+### The published `+cpu` lineage, corpus-scored at last (SR-070 Tier-1)
+
+All four gate jobs above (`617802`, `617821`, `617822`, `617823`) scored the
+**historic `+cu124`** artifact `prequant_current`. The lineage that was actually
+published — the hash-complete `2.6.0+cpu` build — had **never been corpus-scored
+at all**. Slurm job `2794` (2026-08-21, `node02`, Xeon Gold 6238R,
+`avx512_bf16 false`, torch `2.6.0+cpu`, 2.078 h wall) closed that gap for the
+**Intel** member of that lineage: `model_int8.pt` SHA-256 `60b2ea76…` at
+`/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/cpu_artifact/run-617810/prequant_cpu`,
+scored on the same complete protocol — 2,620 LibriSpeechMix test-clean 1-mix
+cuts (cutset SHA-256 `a7f8fc81…`), 5.403 audio-hours, 53,116 reference words,
+`batch_rows 2`, 16 threads, shuffle seed `20260805`, blank bias `0.5`, attention
+`[70,13]`, greedy RNNT, 10,000 bootstrap samples, margin +0.10 pp. The
+independent baseline (rows = 1) scored **2.6621% cpWER micro**, 1,414 errors
+over 53,116 words.
+
+| 2-row schedule | cpWER | paired delta | session-bootstrap 95% CI | +0.10 pp gate |
+|---|---:|---:|---:|---|
+| aligned | 2.6602% | −0.0019 pp | [−0.0621, +0.0587] | pass |
+| stagger-4 | 2.6527% | −0.0094 pp | [−0.0686, +0.0459] | pass |
+| stagger-8 | 2.6527% | −0.0094 pp | [−0.0702, +0.0466] | pass |
+
+Overall `status: passed`, 2,620 / 2,620 cuts completed. The rule is on the
+**upper** bound — `ci95_pp[1] < 0.10` (`scripts/diagnose_asr_batch.py:658`) — not
+on the observed delta, which is why the four failures in the table above failed
+despite small deltas.
+
+**These are essentially the same numbers as job `617823`**, the rows = 2 arm on
+`+cu124` (aligned delta −0.0019 pp, 95% upper +0.0587 pp). That corroborates job
+`617810`'s separate finding at corpus scale: the `+cu124` vs `+cpu` torch build
+is **not an accuracy variable**. `617810` had shown byte-identical transcripts
+between the two artifacts on one 32.8 s clip on the same Intel host; cpWER over
+5.4 hours of audio now agrees. It also re-confirms invariant 2
+(`max_asr_batch_rows = 2`) on the lineage that ships rather than only on the
+historic one.
+
+**What this run does NOT cover — read this before quoting it.**
+
+* **It bypasses the diarizer entirely.** The gate hard-codes an all-target STNO
+  mask (`scripts/diagnose_asr_batch.py:74-75`) and rejects multi-speaker cuts
+  (`:168`). What is measured is **single-speaker cpWER through the int8 ASR
+  encoder + RNNT**. It says nothing about MT accuracy, nothing about TS
+  accuracy, nothing about overlapped speech, and nothing about Sortformer slot
+  assignment — which is precisely where the Intel/AMD transcript divergence in
+  `AZURE_VALIDATION.md` §5 sits.
+* **It says nothing about AMD.** These are the Intel bytes on an Intel host. The
+  published AMD artifact (`32e7ef59…`) still has **no reference-scored accuracy
+  evidence of any kind**, and the SR-008 quote-freeze on accuracy claims for the
+  AMD bytes stands unchanged.
+* **Thread count was 16; production serves at 2** (eight 2-core workers,
+  SR-008). Whether cpWER moves with thread count is **unmeasured** — do not
+  assume it does not.
+
+Result JSON:
+`/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/asr_batch_accuracy/result-2794.json`.
+The arm was only possible because `slurm/asr_batch_accuracy.sbatch` gained
+`DICON_ASR_BATCH_ARTIFACT` and `DICON_ASR_BATCH_THREADS` (commit `217c2ce`);
+before that it hard-coded the `+cu124` artifact and 16 threads, which is why the
+published lineage had gone unscored. SR-070 (issue #50) **stays open** — the AMD
+arm is what closes it.
+
 ### Expected-speaker-count behavior
 
 The setting is downstream admission, not a constraint inside Sortformer. Two

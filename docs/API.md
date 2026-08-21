@@ -2,22 +2,62 @@
 
 The service exposes `/health`, `/ready`, `/metrics`, `/v1/metadata`, session
 creation, a bidirectional WebSocket, and a whole-file compatibility endpoint.
-Public TLS and user authentication normally terminate at a gateway. Setting
-`DICON_AUTH_HEADER` enables the built-in integration check; no token or audio is
-logged.
-The example client reads its credential from `DICON_AUTHORIZATION` so a secret
-does not appear in process arguments or shell history.
-When configured, session, transcription, metadata, metrics, and remote-drain
-HTTP calls require that exact `Authorization` value; health/readiness remain
-unauthenticated for platform probes. Public gateways should normally block the
-admin and metrics routes regardless.
+Public TLS and user identity normally terminate at a gateway. There is no
+gateway today, so the worker is the edge and enforces the check in-process.
+
+## Authentication
+
+`DICON_AUTH_HEADER` configures one shared credential, compared in constant time
+against the whole `Authorization` header value. When it is set, session,
+transcription, metadata, metrics, drain and **both** WebSocket routes require
+that exact value; `/health` and `/ready` stay unauthenticated so platform probes
+keep working. No token or audio is logged. The example client reads its
+credential from `DICON_AUTHORIZATION` so a secret does not appear in process
+arguments or shell history.
+
+The credential is validated at startup: at least 16 characters after an optional
+scheme word such as `Bearer ` (nothing rate-limits a failed authorization), and
+ASCII, without control characters or surrounding whitespace — a value outside
+that set could never be presented, and the worker would reject every caller
+while looking correctly configured. It is a length floor, not an entropy check.
+
+The bind default is `127.0.0.1`, and a worker **refuses to start** when
+`DICON_HOST` is not a loopback address while `DICON_AUTH_HEADER` is unset.
+`DICON_AUTH_DISABLED=1` opts out of that check deliberately, for local
+development; a worker started that way logs an `error`-level
+`auth.disabled_on_routable_bind` event every start. This is one shared static
+credential: issuance, rotation, revocation and per-project scoping are SR-021
+and do not exist yet, and neither does any supported way to deliver the value to
+a deployed host.
+
+`/v1/metadata` reports the posture as a boolean `auth_configured`, and `/metrics`
+exports the same fact as the `dicon_auth_configured` gauge (`1` configured, `0`
+open). Both are protected by the credential when one is set, so the informative
+case — `false`/`0`, meaning `_authorize()` is a no-op and every route is open —
+is always readable by whoever can reach the worker at all.
+
+An unauthorized HTTP request returns `401` with the usual error envelope. An
+unauthorized **WebSocket handshake is refused at the HTTP level**: the server
+answers the upgrade request with `401` and the same JSON envelope instead of
+upgrading, so the connection never opens. That is a handshake response, not a
+WebSocket close code — closing before `accept()` would be rewritten by the ASGI
+server into a bare `403` with the code and reason discarded, which is what
+earlier builds did. Treat a `401` (or a `403` from an older build) on the
+upgrade as an auth failure.
+
+`/docs`, `/redoc`, `/openapi.json` and `/docs/oauth2-redirect` are **not served**
+(`404`). FastAPI serves them unauthenticated by construction and they publish the
+whole route surface, the admin route included.
 
 `POST /v1/admin/drain` is the process-local shutdown hook. It immediately
 removes the worker from readiness, rejects new sessions, waits up to
 `DICON_DRAIN_TIMEOUT_SECONDS` for active sessions, and then cancels any that
-remain. Loopback callers are trusted for the systemd/container stop hook;
-remote callers must supply the configured `DICON_AUTH_HEADER`. Do not expose
-this endpoint directly to the public Internet.
+remain. When a credential is configured it is required from **every** origin,
+loopback included; with none configured, only a genuine loopback peer may drain,
+for the systemd/container stop hook. The server ignores `X-Forwarded-For` unless
+`DICON_FORWARDED_ALLOW_IPS` names who may set it, so a proxy on the same host
+cannot make a remote caller look local. Do not expose this endpoint directly to
+the public Internet.
 
 ## Create and stream (production path)
 

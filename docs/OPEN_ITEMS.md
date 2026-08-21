@@ -333,20 +333,62 @@ follow-ups in `BACKLOG.md`: the file still applies the **16-core admission set**
 cannot be expressed at all because `main.bicep` hard-codes port 8000 and gives
 one health signal per VM.
 
-**Security finding for SR-020, latent not live.** `deploy/azure/main.bicep:24,75,78`
-opens TCP/8000 from `ingressSourcePrefix` (default `10.42.2.0/24`, a private
-range), while `server.py:66` binds `0.0.0.0` and `_authorize()` is a complete
-no-op with `DICON_AUTH_HEADER` unset. As written, the template would therefore
-place an **unauthenticated** transcription service in front of a peer subnet.
-This template has **never been deployed** — `sr-mt-01` runs pinned systemd
-workers, not cloud-init — so it is a latent defect in an unused template, not a
-live exposure. SR-085 deliberately did **not** paper over it by adding
-`DICON_HOST=127.0.0.1` to the run command: the template's opened port says the
-intended topology is a peer subnet reaching the worker, and changing that is an
-architecture decision belonging to SR-020. `slurm/smoke_container.sbatch` keeps
-`DICON_HOST=127.0.0.1` for its own arms, because a shared compute node must not
-carry an unauthenticated listener, and records that as a divergence from
-production in `does_not_prove`.
+**Security finding for SR-020 — closed by the bind default, replaced by a
+different open edge.** `deploy/azure/main.bicep:24,75,78` opens TCP/8000 from
+`ingressSourcePrefix` (default `10.42.2.0/24`, a private range). When that was
+written, `server.py` bound `0.0.0.0` and `_authorize()` was a no-op with
+`DICON_AUTH_HEADER` unset, so the template would have placed an
+**unauthenticated** transcription service in front of a peer subnet. SR-085
+deliberately did not paper over that by adding `DICON_HOST=127.0.0.1` to the run
+command, on the grounds that the opened port stated the intended topology.
+
+**That rationale is now moot.** SR-020 made `127.0.0.1` the *default* bind and
+made a non-loopback bind without a credential refuse to start, so
+`cloud-init.yaml` no longer needs a corrective flag — it inherits the safe
+behaviour by omission. The template has still **never been deployed**
+(`sr-mt-01` runs pinned systemd workers, not cloud-init).
+
+What replaced it is a *functional* defect in the same unused template, in the
+safe direction: `main.bicep:129,136-143` probes and routes port 8000 at each
+VM's private IP, where nothing now listens, so the backend pool would empty —
+while `main.bicep:213`'s `ApplicationHealthLinux` extension probes over the VM's
+own loopback and keeps reporting the fleet healthy. A silent split brain.
+Deliberately left unfixed here, because fixing it means opening the listener,
+which is SR-020's decision to make. Both `deploy/azure/cloud-init.yaml` (at the
+`docker run` command) and `deploy/azure/README.md` now spell out that
+`DICON_HOST=0.0.0.0` and `DICON_AUTH_HEADER` must be added together.
+
+`slurm/smoke_container.sbatch` still sets `DICON_HOST=127.0.0.1` for its arms
+and records the divergence in `does_not_prove`; that line is now explicit rather
+than corrective.
+
+**SR-021 precondition, unmet: there is no supported way to deliver a
+credential.** The docs now instruct operators to set `DICON_AUTH_HEADER` before
+opening a port, and nothing in the deployment path lets them.
+`deploy/azure/main.bicep` has no parameter for a credential and
+`cloud-init.yaml`'s `docker run` has no `-e DICON_AUTH_HEADER`. The two
+improvisations an operator will reach for are both bad: putting it in ARM
+`customData` writes it into Azure's deployment history, where it is readable by
+anyone with `Microsoft.Resources/deployments/read` long after rotation; putting
+it in a `docker run -e` flag exposes it through `docker inspect` and
+`/proc/<pid>/environ` to any local user. Naming it here so it is not discovered
+during an incident. The shape a fix should take: Key Vault, fetched by the VMSS
+managed identity at boot into a root-only file, with the container reading it
+from a mounted file rather than an environment variable, and rotation defined.
+Until then, `/usr/local/sbin/drain-dicon` reads `/etc/dicon/auth-header` if an
+operator has placed one by hand — that file is a *hook*, not a provisioning
+mechanism, and nothing creates it. This is a precondition for SR-021 (issuance,
+rotation, revocation, per-project scoping), all of which remain unbuilt.
+
+**Credential strength is checked; credential entropy is not.**
+`ServiceConfig.__post_init__` rejects a credential whose secret is shorter than
+16 characters after an optional scheme word, and rejects non-ASCII, control
+characters and surrounding whitespace (all of which fail closed — such a value
+can never be presented, because request headers arrive latin-1-decoded, so the
+worker would 401 100% of callers while looking correctly configured). That is a
+**length floor only**. `DICON_AUTH_HEADER="Bearer correcthorse"` passes. Nothing
+generates credentials, nothing measures their entropy, and nothing rate-limits a
+failed authorization — all SR-021.
 
 **Follow-up filed as `SR-086`, `P2`:** bake `NUMBA_CACHE_DIR` and `MPLCONFIGDIR`
 into `docker/Dockerfile` on the next legitimate rebuild. That is the more

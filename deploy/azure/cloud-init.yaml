@@ -76,6 +76,32 @@ write_files:
       #   a reservation, so the headroom costs nothing until it is used.
       # Do not shrink --memory 6g: peak cgroup charge during the diarizer
       #   restore is ~3.94 GB with this tmpfs live.
+      #
+      # DICON_HOST AND DICON_AUTH_HEADER ARE A PAIR. Neither is set below, and
+      # that is deliberate: the server binds 127.0.0.1 by default, so as written
+      # this worker is reachable only from the VM itself and NOTHING here is
+      # open. The consequence, which must not be discovered in production: the
+      # load balancer in main.bicep probes and routes to the VM's PRIVATE IP on
+      # port 8000, so every instance fails that probe and the backend pool
+      # empties -- while the ApplicationHealthLinux extension in the same
+      # template probes over loopback and keeps reporting the VM healthy. A
+      # silent split brain, in the SAFE direction.
+      #
+      # Whoever fixes that must add BOTH, in the same change:
+      #   -e DICON_HOST=0.0.0.0
+      #   -e DICON_AUTH_HEADER="$credential"
+      # Adding only the first is refused at startup (server.py's
+      # resolve_bind_host), because _authorize() is a complete no-op while
+      # DICON_AUTH_HEADER is unset and an unauthenticated listener on the
+      # private IP is an open transcription service for that subnet. That is
+      # ticket SR-020, and it is never a side effect of another change.
+      #
+      # There is NO SUPPORTED WAY TO DELIVER $credential to this host yet:
+      # main.bicep has no parameter for it, and the obvious improvisations put
+      # it in ARM customData (kept in deployment history) or in `docker
+      # inspect`. Provisioning it -- Key Vault plus a managed-identity fetch,
+      # into a root-only file -- is the named SR-021 precondition in
+      # docs/OPEN_ITEMS.md. Do not improvise it here.
       exec docker run --rm --name dicon-serve --network host \
         --cpuset-cpus "$cpuset" --memory 6g --read-only \
         --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m \
@@ -88,6 +114,45 @@ write_files:
         -e DICON_MAX_ENROLLED_ASR_ROWS=1 -e DICON_MAX_PENDING_SESSIONS=8 \
         -e DICON_MAX_SESSIONS_WITH_ENROLLMENT=1 \
         -e DICON_DRAIN_TIMEOUT_SECONDS=45 "$container_image"
+  - path: /usr/local/sbin/drain-dicon
+    permissions: '0750'
+    content: |
+      #!/bin/bash
+      # Drain this worker before docker stop, so readiness drops FIRST and the
+      # load balancer stops handing it new WebSocket handshakes. `docker stop`
+      # alone does not do that: it kills live sessions with no readiness
+      # withdrawal, which is exactly the failure the LB depends on us avoiding.
+      #
+      # The credential. /v1/admin/drain accepts an unauthenticated call only
+      # while NO credential is configured, and then only from a genuine loopback
+      # peer. Once DICON_AUTH_HEADER is set, every caller must present it --
+      # loopback included, because a same-host reverse proxy makes every peer
+      # address look like 127.0.0.1. So the moment an operator sets a credential
+      # on the run command above, an unauthenticated call here 401s and the
+      # drain silently stops happening. Hence the header file.
+      #
+      # /etc/dicon/auth-header, if present, holds ONE line, exactly:
+      #     Authorization: <the same value as DICON_AUTH_HEADER>
+      # curl reads it with -H @file (curl >= 7.55), which keeps the secret out
+      # of argv and therefore out of `ps`. Nothing in this template creates that
+      # file -- provisioning it is the SR-021 precondition named in
+      # docs/OPEN_ITEMS.md. Never echo its contents.
+      set -u
+      umask 077
+      args=(-fsS --max-time 47 -X POST)
+      if [ -r /etc/dicon/auth-header ]; then
+        args+=(-H @/etc/dicon/auth-header)
+      fi
+      if ! /usr/bin/curl "${args[@]}" http://127.0.0.1:8000/v1/admin/drain; then
+        # Loud, not swallowed: without the drain the LB keeps routing new
+        # handshakes to a worker that is about to die. A 401 here means a
+        # credential is configured and /etc/dicon/auth-header is missing or
+        # stale. Still fall through to docker stop -- a failed drain must not
+        # block shutdown.
+        echo "dicon-serve: local drain call FAILED; sessions will be cut by" \
+             "docker stop without a readiness withdrawal. If DICON_AUTH_HEADER" \
+             "is set, check /etc/dicon/auth-header." >&2
+      fi
   - path: /etc/systemd/system/dicon-serve.service
     permissions: '0644'
     content: |
@@ -101,7 +166,7 @@ write_files:
       Type=simple
       ExecStartPre=-/usr/bin/docker rm -f dicon-serve
       ExecStart=/usr/local/sbin/start-dicon
-      ExecStop=/bin/bash -c '/usr/bin/curl -fsS --max-time 47 -X POST http://127.0.0.1:8000/v1/admin/drain || true; /usr/bin/docker stop --time 50 dicon-serve'
+      ExecStop=/bin/bash -c '/usr/local/sbin/drain-dicon; /usr/bin/docker stop --time 50 dicon-serve'
       Restart=always
       RestartSec=5
       TimeoutStopSec=100

@@ -14,17 +14,36 @@ and keep secrets and customer audio out of places they do not belong.
 
 ## The one you must always check first
 
-**`_authorize()` in `dicon_serve/service/app.py` is a complete no-op when
+**`_authorize()` in `dicon_serve/service/app.py` is still a complete no-op when
 `DICON_AUTH_HEADER` is unset.** It returns without raising, so every route that
-calls it — `/v1/metadata`, `/metrics`, session creation, the WebSocket — is
-fully open. The service is safe today only because it binds `127.0.0.1` and the
-Azure NSG opens only SSH. Any change that binds a non-loopback address, opens a
-port, adds an ingress rule, or fronts the service with a proxy **must** set an
-auth token in the same change, or it is blocking. That work is ticket SR-020 and
-is never a side effect of something else.
+calls it — `/v1/metadata`, `/metrics`, session creation, both WebSocket routes —
+is fully open whenever no credential is configured.
 
-Also check: `/v1/admin/drain` allows unauthenticated drain from loopback — verify
-no proxy can make a remote caller look like `127.0.0.1`.
+Since SR-020 that hazard is fenced, not removed. `server.py` binds `127.0.0.1`
+by **default** and `resolve_bind_host()` refuses to start on any non-loopback
+`DICON_HOST` unless `DICON_AUTH_HEADER` is set — with `DICON_AUTH_DISABLED=1` as
+the deliberate, per-process escape hatch for local development and the container
+smoke arms. So the questions to ask of a diff are: does it set or default
+`DICON_HOST` to a reachable address; does it set `DICON_AUTH_DISABLED`; does it
+weaken `resolve_bind_host()`; does it open a port or add an ingress rule; does
+it front the service with a proxy. Any of those **must** carry a credential in
+the same change, or it is blocking. The Azure NSG still opens only SSH, and
+`deploy/azure/main.bicep`'s TCP/8000 rule is restricted to a private peer subnet
+and has never been deployed — opening it is an owner decision, never a side
+effect. Key issuance, rotation and revocation are SR-021 and do not exist: there
+is exactly one shared static credential.
+
+Also check: `/v1/admin/drain` is unauthenticated from loopback **only when no
+credential is configured**; when one is set it is required from every origin.
+`server.py` passes `proxy_headers=bool(DICON_FORWARDED_ALLOW_IPS)`, so uvicorn's
+default of trusting `X-Forwarded-For` from `127.0.0.1` is off unless the operator
+names the trusted peers — verify no change re-enables it and lets a same-host
+proxy make a remote caller look like `127.0.0.1`.
+
+And check the WebSocket rejection path stays a real one: an unauthorized
+handshake must be answered with an HTTP 401 denial response, not a
+close-before-`accept()`, which uvicorn rewrites into a bare 403 while Starlette's
+TestClient shows a 4401 close code that no real client ever sees.
 
 ## Review checklist
 

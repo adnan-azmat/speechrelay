@@ -5,6 +5,59 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+# The credential is a shared secret presented verbatim as the `Authorization`
+# header, and the worker rate-limits nothing: a rejected guess costs an attacker
+# one TCP connection. So the *secret* — the header value minus an optional
+# scheme word such as `Bearer ` — has to be long enough that online guessing is
+# hopeless. Sixteen characters is the floor: drawn from a mixed 62-character
+# alphabet that is ~95 bits, which is past any online-guessing horizon, while
+# still being short enough to paste into a systemd unit by hand. It is a LENGTH
+# floor and nothing more; a sixteen-character English phrase still makes a bad
+# credential, and issuance that guarantees entropy is SR-021.
+_MIN_AUTH_SECRET_CHARS = 16
+
+
+def validate_auth_credential(value: str) -> None:
+    """Reject a credential the worker could never accept, or one too weak to hold.
+
+    Two failure modes, both cheap to catch at configuration time and expensive
+    to diagnose against a running worker:
+
+    * **Unpresentable.** Starlette decodes request headers as latin-1 while the
+      configured value arrives from the environment already decoded as a
+      ``str``. The two maps differ above 0x7F, so a credential containing any
+      non-ASCII character can never be presented: the worker would reject 100%
+      of callers while looking correctly configured. Control characters and
+      surrounding whitespace are unpresentable for the same reason — HTTP
+      forbids CR/LF inside a field value and strips the optional whitespace
+      around it. All of these fail *closed*, so they are availability bugs
+      rather than holes, but there is no reason to ship one.
+    * **Too weak.** See ``_MIN_AUTH_SECRET_CHARS`` above.
+
+    Raises ``ValueError`` naming the problem and never the value.
+    """
+    if value != value.strip():
+        raise ValueError("auth_header must not begin or end with whitespace: "
+                         "HTTP strips it around a field value, so such a "
+                         "credential can never be presented (DICON_AUTH_HEADER)")
+    if not value.isascii():
+        raise ValueError("auth_header must be ASCII: a non-ASCII credential can "
+                         "never be presented, because request headers arrive "
+                         "latin-1-decoded (DICON_AUTH_HEADER)")
+    if any(character < " " or character == "\x7f" for character in value):
+        raise ValueError("auth_header must not contain control characters "
+                         "(DICON_AUTH_HEADER)")
+    # "Bearer <token>" carries no secrecy in the scheme word, so measure only
+    # what follows it. A value with no space is entirely secret.
+    secret = value.rsplit(" ", 1)[-1]
+    if len(secret) < _MIN_AUTH_SECRET_CHARS:
+        raise ValueError(
+            f"auth_header is too weak: the secret must be at least "
+            f"{_MIN_AUTH_SECRET_CHARS} characters after any scheme prefix such "
+            f'as "Bearer ". Nothing rate-limits a failed authorization '
+            f"(DICON_AUTH_HEADER)")
+
+
 @dataclass(frozen=True)
 class ServiceConfig:
     protocol_version: str = "1.0"
@@ -57,6 +110,8 @@ class ServiceConfig:
             raise ValueError("max_enrolled_asr_rows cannot exceed max_asr_rows")
         if self.max_asr_batch_rows > self.max_asr_rows:
             raise ValueError("max_asr_batch_rows cannot exceed max_asr_rows")
+        if self.auth_header is not None:
+            validate_auth_credential(self.auth_header)
 
     @property
     def max_chunk_samples(self) -> int:

@@ -3,14 +3,28 @@
 # Build with an OCI runtime that supports user namespaces on its build host:
 #   podman build -t dicon-serve:1.1.0 -f docker/Dockerfile .
 #
-# Run:
+# Run. Two flags are load-bearing and easy to leave off:
+#   * -e DICON_HOST=0.0.0.0 — the server binds 127.0.0.1 by default, which
+#     inside a bridge netns is the CONTAINER's loopback, so a published port
+#     maps to nothing and every client gets "connection refused".
+#   * -e DICON_AUTH_HEADER — a non-loopback bind refuses to start without one,
+#     because _authorize() is a no-op while it is unset. Publish -p on the
+#     host's loopback too unless the network in front of the port is trusted.
+#
+#   token="Bearer $(openssl rand -hex 16)"      # keep it; the client presents it
 #   podman run --rm \
 #       -v /srv/models:/models:ro -v "$PWD/audio":/audio:ro \
 #       --cpuset-cpus 0-15 \
-#       -p 8000:8000 -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
+#       -p 127.0.0.1:8000:8000 \
+#       -e DICON_HOST=0.0.0.0 -e DICON_AUTH_HEADER="$token" \
+#       -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
 #       -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo dicon-serve:1.1.0
 #
-# See docker/README.md for volumes, CPU pinning and rootless notes.
+# Without a published port, leave both off: the defaults bind the container's
+# own loopback and nothing outside the netns can reach it.
+#
+# See docker/README.md for volumes, CPU pinning, rootless notes, and where the
+# credential ends up (it is visible in `docker inspect`).
 
 # bullseye, not bookworm, on purpose. Bookworm ships glibc 2.36, whose thread
 # creation uses the clone3 syscall; seccomp profiles shipped with older

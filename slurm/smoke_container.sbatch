@@ -378,12 +378,12 @@ wait_for_ready() {
     echo "$label: ready=$READY_RESULT elapsed=${READY_ELAPSED}s ${READY_ABORT_REASON}"
 }
 
-# The env both arms share. `--network=host` is what production uses, but
-# production leaves DICON_HOST unset and server.py:66 defaults it to 0.0.0.0.
-# Pinning it to 127.0.0.1 here confines the listener to this compute node's own
-# loopback, which matters because _authorize() is a complete no-op with
-# DICON_AUTH_HEADER unset (SR-020). This is deliberately STRICTER than what
-# cloud-init.yaml does today.
+# The env both arms share. `--network=host` is what production uses, and
+# DICON_HOST is pinned to 127.0.0.1 here so the listener is confined to this
+# compute node's own loopback — _authorize() is a complete no-op with
+# DICON_AUTH_HEADER unset. Since SR-020 that is also server.py's default, and a
+# non-loopback DICON_HOST without a credential refuses to start outright, so
+# this line is now explicit rather than corrective.
 COMMON_ENV=(
     -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8
     -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo
@@ -519,7 +519,7 @@ run_arm arm1 "$CONTAINER_A1" "$PORT"
 # and uvicorn exited before /ready. Now that a fix exists, the arm gates.
 #
 # What the flags below are, and why:
-#   --read-only + --tmpfs /tmp   deploy/azure/cloud-init.yaml:51-52. Kept: it
+#   --read-only + --tmpfs /tmp   deploy/azure/cloud-init.yaml:106-107. Kept: it
 #       is defence-in-depth and, with the two cache env vars, it costs nothing.
 #   mode=1777                    insurance for the production USER 1000 path,
 #       which no host has ever run. Harmless under this job's --user 0.
@@ -553,8 +553,8 @@ run_arm arm1 "$CONTAINER_A1" "$PORT"
 #   * --cpuset-cpus / --memory 6g are not passed — RHEL 8 cgroup v1 rootless
 #     cannot enforce them and would silently ignore them.
 #   * DICON_HOST stays 127.0.0.1 (COMMON_ENV): a compute node must not carry an
-#     unauthenticated listener on a routable address. Production leaves it unset
-#     and server.py:66 binds 0.0.0.0.
+#     unauthenticated listener on a routable address. Since SR-020 that is also
+#     the default when production leaves it unset.
 # ---------------------------------------------------------------------------
 PROD_FLAGS=(
     --read-only
@@ -801,9 +801,10 @@ result = {
         "confirm the latency profile is intact (CLAUDE.md invariant 4 — "
         "isolated and short measurements lie). That belongs to SR-008's "
         ">= 120 s arms, run with this entrypoint in place",
-        "nothing about production's listener address: both arms set "
-        "DICON_HOST=127.0.0.1, whereas production leaves it unset and "
-        "server.py:66 binds 0.0.0.0 (SR-020)",
+        "nothing about a non-loopback listener: both arms set "
+        "DICON_HOST=127.0.0.1, which is also server.py's default since "
+        "SR-020, so no arm exercises an externally reachable bind or the "
+        "credential such a bind now requires",
         "nothing about deploy/azure/cloud-init.yaml as a whole: the prod arm "
         "reproduces its docker run FLAGS only. The surrounding script is still "
         "unexecuted on any host",

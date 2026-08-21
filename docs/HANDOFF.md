@@ -313,25 +313,30 @@ deploy — and is now closed.
   must be **flat**, not merely small; **never extrapolate**, and measure the
   worker layout too; **never quote a number from a 12-second arm**; always say
   where a number came from and what it does not cover.
-- **Never expose the service publicly before SR-020.** `_authorize()` in
-  `dicon_serve/service/app.py` is a **complete no-op when `DICON_AUTH_HEADER` is
-  unset**. It is safe today **only because the NSG opens nothing but SSH** — and
-  that is the whole mechanism. It does **not** bind loopback, whatever this file
-  used to say: `server.py:66` defaults `DICON_HOST` to **`0.0.0.0`**, and
-  `deploy/azure/cloud-init.yaml:79` runs `--network host` without setting
-  `DICON_HOST`, so on `sr-mt-01` the service listens on `0.0.0.0:8000` with a
-  single packet-filter rule between it and the internet. Opening the port would
-  publish an open, unauthenticated transcription service. Reach it with
-  `ssh -L 8000:127.0.0.1:8000`. (`slurm/smoke_container.sbatch` sets
-  `DICON_HOST=127.0.0.1` explicitly — deliberately stricter than production.)
+- **Never expose the service publicly without a credential.** `_authorize()` in
+  `dicon_serve/service/app.py` is **still a complete no-op when
+  `DICON_AUTH_HEADER` is unset**. SR-020 fenced that hazard rather than removing
+  it: `server.py`'s `resolve_bind_host()` now defaults `DICON_HOST` to
+  **`127.0.0.1`** and **refuses to start** on any non-loopback address while no
+  credential is set. So on `sr-mt-01` the service listens on `127.0.0.1:8000`
+  with the NSG as a second layer, not the only one. Reach it with
+  `ssh -L 8000:127.0.0.1:8000`. `DICON_AUTH_DISABLED=1` is the deliberate escape
+  hatch and logs an `error`-level `auth.disabled_on_routable_bind` event every
+  start; `auth_configured` in `/v1/metadata` and the `dicon_auth_configured`
+  gauge on `/metrics` make the posture externally readable. Opening a port still
+  means setting `DICON_AUTH_HEADER` in the same change — and **nothing delivers
+  a credential to a deployed host yet** (`main.bicep` has no parameter for it),
+  which is the named SR-021 precondition in `OPEN_ITEMS.md`.
+  (`slurm/smoke_container.sbatch` sets `DICON_HOST=127.0.0.1` explicitly; that is
+  now the default rather than a correction.)
 - **Never print the HF token or any Azure subscription/tenant ID.** Ask before
   creating billable cloud resources or exposing anything publicly.
 - **Podman's default NFS graphroot under `/home3` hangs** on compute nodes. Use a
   node-local `--root`/`--runroot` under `$TMPDIR`; `/run/user/$UID` does not exist
   there. Never run checkpoint tests or benchmarks on a login node — use `slurm/`.
 - **Test tier:** `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`
-  → **195 passed / 13 skipped = 208 collected**, 63 s on a cluster login node
-  (`CLAUDE.md`, 2026-08-21; not re-run while writing this line). Login-node
+  → **277 passed / 13 skipped = 290 collected**, 113 s on a cluster login node
+  (measured 2026-08-21, on the SR-020 working tree). Login-node
   runtime is variable — 65 s and 169 s were both seen on a 153-test tier the
   same day. That interpreter, not the base conda python (3.9, cannot import the
   stack). It must pass on every commit.

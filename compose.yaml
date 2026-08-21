@@ -5,10 +5,23 @@ services:
       dockerfile: docker/Dockerfile
     image: dicon-serve:1.1.0
     ports:
-      - "8000:8000"
+      # The HOST's loopback only. This stack carries one shared static secret
+      # in an environment variable; widening the publish without a real gateway
+      # in front of it is not a change to make casually (SR-020/SR-021).
+      - "127.0.0.1:8000:8000"
     volumes:
       - ${DICON_MODEL_ROOT:?set DICON_MODEL_ROOT}:/models:ro
     environment:
+      # DICON_HOST and DICON_AUTH_HEADER are a pair, and the published port
+      # above is why. The server binds 127.0.0.1 by default; under bridge
+      # networking that is the CONTAINER's own loopback, so the published port
+      # would map to nothing and every client would get "connection refused".
+      # Binding wider requires a credential: _authorize() is a complete no-op
+      # while DICON_AUTH_HEADER is unset, so a reachable bind without one
+      # refuses to start. Clients present this value verbatim as the
+      # Authorization header. It is visible in `docker inspect`.
+      DICON_HOST: 0.0.0.0
+      DICON_AUTH_HEADER: ${DICON_AUTH_HEADER:?set DICON_AUTH_HEADER to a random secret of at least 16 characters, e.g. Bearer plus 32 hex digits}
       DICON_PREQUANT_ARTIFACT: /models/se_dicon_int8
       DICON_SORTFORMER_NEMO: /models/sortformer.nemo
       # NUMBA_CACHE_DIR and MPLCONFIGDIR are NOT set here: the image bakes them

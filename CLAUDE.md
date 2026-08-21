@@ -27,10 +27,10 @@ chunks behind a FastAPI/WebSocket service. The fine-tuned checkpoint is
 
 ## Tests
 
-The fast tier is pure unit/integration, no model, no audio — **208 tests**
-(195 passed, 13 skipped), measured 63 s on a cluster login node
-(2026-08-21). The older "~12 s on an unloaded host" figure predates the tier's
-growth and has not been re-verified. This is the one check that is safe to run
+The fast tier is pure unit/integration, no model, no audio — **290 tests**
+(277 passed, 13 skipped), measured 113 s on a cluster login node
+(2026-08-21, after SR-020). The older "~12 s on an unloaded host" figure
+predates the tier's growth and has not been re-verified. This is the one check that is safe to run
 on a login node; everything heavier goes through `slurm/`:
 
 ```bash
@@ -136,16 +136,23 @@ not measured.
 - **Never print the HF token** (`~/.cache/huggingface/token`) or any Azure
   subscription/tenant ID — not in logs, output, commits, or docs. Use the token;
   never echo it.
-- **`_authorize()` in `dicon_serve/service/app.py` is a complete no-op when
-  `DICON_AUTH_HEADER` is unset.** The service is safe today **only because the
-  NSG opens nothing but SSH** — that is the entire mechanism. It does **not**
-  bind loopback: `server.py:66` defaults `DICON_HOST` to `0.0.0.0` and
-  `deploy/azure/cloud-init.yaml:79` runs `--network host` without setting it, so
-  on `sr-mt-01` it listens on `0.0.0.0:8000`. Exposing the port without first
-  setting a token would publish an open, unauthenticated transcription service.
-  Enforcing auth before traffic reaches a worker, and opening the port, is
-  ticket **SR-020** (SR-021 is key issuance on top of it) — never a side effect
-  of other work.
+- **`_authorize()` in `dicon_serve/service/app.py` is still a complete no-op
+  when `DICON_AUTH_HEADER` is unset.** Since SR-020 that hazard is *fenced*, not
+  removed. `server.py`'s `resolve_bind_host()` defaults `DICON_HOST` to
+  `127.0.0.1` and **refuses to start** on any non-loopback address while
+  `DICON_AUTH_HEADER` is unset, so an unauthenticated worker can no longer end
+  up on a routable address by omission. `DICON_AUTH_DISABLED=1` is the
+  deliberate per-process escape hatch; it logs an `error`-level
+  `auth.disabled_on_routable_bind` event on every start, and the posture is
+  readable as `auth_configured` in `/v1/metadata` and as the
+  `dicon_auth_configured` gauge on `/metrics`. Two layers therefore stand
+  between the service and the internet — the bind default and the NSG, which
+  opens nothing but SSH — where before there was only the NSG. Neither is a
+  substitute for a credential: opening a port still requires setting
+  `DICON_AUTH_HEADER` in the same change, ticket **SR-020**. **SR-021 (key
+  issuance) is still missing its precondition: there is no supported way to
+  deliver a credential to a deployed host** — `main.bicep` has no parameter for
+  it. See `docs/OPEN_ITEMS.md`. Never a side effect of other work.
 - **Ask the owner before creating billable cloud resources or exposing anything
   publicly.** The dev VM `sr-mt-01` costs $0.157/hr; `az vm deallocate` stops
   billing, `az vm stop` does **not**.

@@ -4,6 +4,8 @@ import asyncio
 import base64
 import concurrent.futures
 import io
+import json
+import logging
 import threading
 from collections import OrderedDict
 from collections import deque
@@ -14,9 +16,12 @@ import pytest
 import soundfile as sf
 import torch
 from fastapi.testclient import TestClient
+from starlette.testclient import WebSocketDenialResponse
+from starlette.websockets import WebSocketDisconnect
 
 from dicon_serve.service.app import create_app
 from dicon_serve.service.config import ServiceConfig
+from dicon_serve.service.logging import JsonFormatter
 from dicon_serve.service.engine import AudioWork, EchoEngine
 from dicon_serve.service.errors import InvalidRequest, NotReady, Overloaded
 from dicon_serve.service.metrics import Metrics
@@ -33,6 +38,7 @@ from dicon_serve.service.scheduler import (
     _OutboundMailbox,
     decode_audio_b64,
 )
+from dicon_serve.service.server import resolve_bind_host
 from dicon_serve.service.session import Session, SessionState
 from dicon_serve.service.speaker import SpeakerCountSelector, TargetSlotMatcher
 from dicon_serve.streaming.asr_batch import RowRef
@@ -1014,27 +1020,33 @@ def test_single_connection_create_and_stream_needs_no_worker_affinity():
             assert any(event["type"] == "transcript.final" for event in events)
 
 
+# The secret is 16 characters because ServiceConfig enforces that floor; it is
+# not a real credential and appears nowhere outside this file.
+_CREDENTIAL = "Bearer F4c1A8d0E2b6947c"
+_SECRET = _CREDENTIAL.split(" ", 1)[1]
+
+
 def test_authenticated_admin_drain_removes_readiness():
     engine = EchoEngine()
     app = create_app(lambda: engine, ServiceConfig(
-        auth_header="Bearer test", batch_wait_ms=1, drain_timeout_seconds=.01))
+        auth_header=_CREDENTIAL, batch_wait_ms=1, drain_timeout_seconds=.01))
     with TestClient(app) as client:
         accepted = client.post(
             "/v1/sessions", json={"mode": "mt_asr"},
-            headers={"Authorization": "Bearer test"}).json()
+            headers={"Authorization": _CREDENTIAL}).json()
         response = client.post(
-            "/v1/admin/drain", headers={"Authorization": "Bearer test"})
+            "/v1/admin/drain", headers={"Authorization": _CREDENTIAL})
         assert response.json() == {"draining": True, "active_sessions": 0}
         assert client.get("/ready").status_code == 503
         assert accepted["session_id"] in engine.cancelled
 
 
 def test_configured_auth_protects_metadata_and_metrics():
-    app = create_app(EchoEngine, ServiceConfig(auth_header="Bearer test"))
+    app = create_app(EchoEngine, ServiceConfig(auth_header=_CREDENTIAL))
     with TestClient(app) as client:
         assert client.get("/v1/metadata").status_code == 401
         assert client.get("/metrics").status_code == 401
-        headers = {"Authorization": "Bearer test"}
+        headers = {"Authorization": _CREDENTIAL}
         assert client.get("/v1/metadata", headers=headers).status_code == 200
         assert client.get("/metrics", headers=headers).status_code == 200
 
@@ -1093,3 +1105,282 @@ def test_websocket_does_not_drop_rapid_enrollment_start_and_audio_frames():
             assert [event["state"] for event in events
                     if event["type"] == "session.state"] == ["ready", "streaming"]
             assert any(event["type"] == "transcript.final" for event in events)
+
+
+# --- SR-020: authentication enforcement -------------------------------------
+#
+# The WebSocket assertions below deliberately check an HTTP denial response and
+# not a 4401 close code. Closing before accept() is not a WebSocket close:
+# uvicorn (both implementations) turns it into an HTTP handshake rejection and
+# discards the code and reason, so 4401 was only ever visible to this TestClient.
+# `WebSocketDenialResponse` is raised exactly when the app answers the handshake
+# with a real HTTP response, which is what a real client reads off the wire.
+
+_AUTH = ServiceConfig(auth_header=_CREDENTIAL, batch_wait_ms=1)
+_WS_ROUTES = ("/v1/stream", "/v1/sessions/whatever/stream")
+_BAD_CREDENTIALS = (
+    None,                                  # no header at all
+    "",                                    # empty header
+    "Bearer wrong-but-the-right-length",   # wrong value
+    _CREDENTIAL + "-and-more",             # correct prefix, wrong suffix
+    _CREDENTIAL[:-1],                      # prefix of the credential
+    _CREDENTIAL.lower(),                   # case differs
+)
+
+
+@pytest.mark.parametrize("route", _WS_ROUTES)
+@pytest.mark.parametrize("credential", _BAD_CREDENTIALS)
+def test_websocket_auth_failure_is_a_real_http_401_handshake(route, credential):
+    app = create_app(EchoEngine, _AUTH)
+    headers = {} if credential is None else {"Authorization": credential}
+    with TestClient(app) as client:
+        with pytest.raises(WebSocketDenialResponse) as excinfo:
+            with client.websocket_connect(route, subprotocols=["dicon.v1"],
+                                          headers=headers):
+                pass
+        assert excinfo.value.status_code == 401
+        assert excinfo.value.json()["error"]["code"] == "unauthorized"
+        assert _SECRET not in excinfo.value.text   # never echo the credential
+
+
+@pytest.mark.parametrize("route", _WS_ROUTES)
+def test_websocket_accepts_the_configured_credential(route):
+    app = create_app(EchoEngine, _AUTH)
+    with TestClient(app) as client:
+        headers = {"Authorization": _CREDENTIAL}
+        if route == "/v1/stream":
+            with client.websocket_connect(route, subprotocols=["dicon.v1"],
+                                          headers=headers) as ws:
+                ws.send_json({"type": "session.create", "mode": "mt_asr"})
+                assert ws.receive_json()["type"] == "session.accepted"
+        else:
+            # An authorized but unknown session is a 4409, not an auth failure.
+            with pytest.raises(WebSocketDisconnect) as excinfo:
+                with client.websocket_connect(route, subprotocols=["dicon.v1"],
+                                              headers=headers):
+                    pass
+            assert not isinstance(excinfo.value, WebSocketDenialResponse)
+            assert excinfo.value.code == 4409
+
+
+def test_configured_auth_protects_sessions_and_transcriptions():
+    app = create_app(EchoEngine, _AUTH)
+    with TestClient(app) as client:
+        assert client.post("/v1/sessions", json={"mode": "mt_asr"}).status_code == 401
+        assert client.post("/v1/transcriptions", content=b"not-a-wav").status_code == 401
+        # 401 precedes body parsing, so an unauthorized caller cannot probe the
+        # audio decoder either.
+        response = client.post("/v1/sessions", json={"mode": "mt_asr"},
+                               headers={"Authorization": _CREDENTIAL})
+        assert response.status_code == 200
+
+
+def test_probes_stay_reachable_when_auth_is_configured():
+    """Nobody may break the platform liveness/readiness probes with a token."""
+    app = create_app(EchoEngine, _AUTH)
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+        assert client.get("/ready").status_code in (200, 503)
+        client.post("/v1/admin/drain", headers={"Authorization": _CREDENTIAL})
+        assert client.get("/ready").status_code == 503
+
+
+@pytest.mark.parametrize("config", [ServiceConfig(), _AUTH])
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json",
+                                  "/docs/oauth2-redirect"])
+def test_interactive_docs_routes_are_not_served(config, path):
+    """They are unauthenticated by construction and publish /v1/admin/drain."""
+    app = create_app(EchoEngine, config)
+    with TestClient(app) as client:
+        assert client.get(path).status_code == 404
+
+
+def test_remote_drain_is_rejected_without_a_presented_credential():
+    for config in (ServiceConfig(batch_wait_ms=1), _AUTH):
+        app = create_app(EchoEngine, config)
+        with TestClient(app, client=("203.0.113.7", 4242)) as client:
+            response = client.post("/v1/admin/drain")
+            assert response.status_code == 401
+            assert client.get("/ready").status_code == 200
+
+
+def test_configured_credential_is_required_even_from_loopback():
+    """A same-host reverse proxy makes every caller's peer address 127.0.0.1."""
+    app = create_app(EchoEngine, _AUTH)
+    with TestClient(app, client=("127.0.0.1", 4242)) as client:
+        assert client.post("/v1/admin/drain").status_code == 401
+        assert client.get("/ready").status_code == 200
+    app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1,
+                                               drain_timeout_seconds=.01))
+    with TestClient(app, client=("127.0.0.1", 4242)) as client:
+        assert client.post("/v1/admin/drain").status_code == 200
+
+
+@pytest.mark.parametrize("route", _WS_ROUTES)
+def test_non_ascii_authorization_is_unauthorized_not_a_traceback(route):
+    """Starlette decodes headers latin-1; compare_digest on such a str raises."""
+    headers = {b"Authorization": b"Bearer \xff"}
+    app = create_app(EchoEngine, _AUTH)
+    with TestClient(app) as client:
+        assert client.get("/v1/metadata", headers=headers).status_code == 401
+        assert client.post("/v1/sessions", json={"mode": "mt_asr"},
+                           headers=headers).status_code == 401
+        with pytest.raises(WebSocketDenialResponse) as excinfo:
+            with client.websocket_connect(route, subprotocols=["dicon.v1"],
+                                          headers=headers):
+                pass
+        assert excinfo.value.status_code == 401
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "10.42.2.4", "example.net", ""])
+def test_a_reachable_bind_without_a_credential_refuses_to_start(host):
+    with pytest.raises(RuntimeError) as excinfo:
+        resolve_bind_host({"DICON_HOST": host})
+    assert "DICON_AUTH_HEADER" in str(excinfo.value)
+    assert resolve_bind_host({"DICON_HOST": host, "DICON_AUTH_HEADER": _SECRET}) == host
+    assert resolve_bind_host({"DICON_HOST": host, "DICON_AUTH_DISABLED": "1"}) == host
+    assert _SECRET not in str(excinfo.value)   # the value never reaches an error
+
+
+@pytest.mark.parametrize("host", [None, "127.0.0.1", "::1", "localhost", "127.5.5.5"])
+def test_loopback_binds_need_no_credential_and_are_the_default(host):
+    env = {} if host is None else {"DICON_HOST": host}
+    assert resolve_bind_host(env) == (host or "127.0.0.1")
+
+
+# --- F2: the escape hatch must not be advertised, and must not be silent -----
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "10.42.2.4", "example.net", ""])
+def test_the_startup_refusal_does_not_teach_its_own_bypass(host):
+    """The realistic path to an open service is an error message that offers one."""
+    with pytest.raises(RuntimeError) as excinfo:
+        resolve_bind_host({"DICON_HOST": host})
+    message = str(excinfo.value)
+    assert "DICON_AUTH_DISABLED" not in message
+    assert "disable" not in message.lower()
+    assert "opt out" not in message.lower()
+    # It still has to say what to do instead.
+    assert "DICON_AUTH_HEADER" in message and "127.0.0.1" in message
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "10.42.2.4", "example.net"])
+@pytest.mark.parametrize("flag", ["1", "true", "YES", " on "])
+def test_the_escape_hatch_logs_an_error_event_every_time(host, flag, caplog):
+    with caplog.at_level(logging.ERROR, logger="dicon_serve.server"):
+        assert resolve_bind_host({"DICON_HOST": host,
+                                  "DICON_AUTH_DISABLED": flag}) == host
+    records = [record for record in caplog.records
+               if record.getMessage() == "auth.disabled_on_routable_bind"]
+    assert len(records) == 1
+    assert records[0].levelno == logging.ERROR
+    fields = records[0].fields
+    assert fields["auth_configured"] is False
+    assert fields["bind_host"] == host
+    assert "UNAUTHENTICATED" in fields["detail"]
+
+
+@pytest.mark.parametrize("env", [
+    {"DICON_HOST": "127.0.0.1", "DICON_AUTH_DISABLED": "1"},   # not routable
+    {"DICON_HOST": "0.0.0.0", "DICON_AUTH_HEADER": _SECRET,
+     "DICON_AUTH_DISABLED": "1"},                              # authenticated
+    {"DICON_HOST": "0.0.0.0", "DICON_AUTH_DISABLED": "no"},    # not honoured
+])
+def test_no_hatch_event_when_the_hatch_did_not_open(env, caplog):
+    with caplog.at_level(logging.ERROR, logger="dicon_serve.server"):
+        try:
+            resolve_bind_host(env)
+        except RuntimeError:
+            pass
+    assert not [record for record in caplog.records
+                if record.getMessage() == "auth.disabled_on_routable_bind"]
+
+
+def test_the_hatch_event_renders_as_one_json_line_without_the_credential(caplog):
+    """The JSON formatter is what an operator's log aggregator actually reads."""
+    with caplog.at_level(logging.ERROR, logger="dicon_serve.server"):
+        resolve_bind_host({"DICON_HOST": "0.0.0.0", "DICON_AUTH_DISABLED": "1"})
+    record, = [r for r in caplog.records
+               if r.getMessage() == "auth.disabled_on_routable_bind"]
+    payload = json.loads(JsonFormatter().format(record))
+    assert payload["level"] == "error"
+    assert payload["event"] == "auth.disabled_on_routable_bind"
+    assert payload["auth_configured"] is False
+    assert _SECRET not in json.dumps(payload)
+
+
+# --- F2: the posture is externally observable -------------------------------
+
+
+@pytest.mark.parametrize("config, expected", [(ServiceConfig(), False),
+                                              (_AUTH, True)])
+def test_metrics_carry_an_auth_configured_gauge(config, expected):
+    app = create_app(EchoEngine, config)
+    headers = {"Authorization": _CREDENTIAL} if expected else {}
+    with TestClient(app) as client:
+        body = client.get("/metrics", headers=headers).text
+        assert "# TYPE dicon_auth_configured gauge" in body
+        assert f"dicon_auth_configured {1.0 if expected else 0.0}" in body
+
+
+def test_metadata_reports_that_the_worker_is_serving_unauthenticated():
+    """The open case is the one that matters, and it needs no credential to see."""
+    app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1))
+    with TestClient(app) as client:
+        assert client.get("/v1/metadata").json()["auth_configured"] is False
+    app = create_app(EchoEngine, _AUTH)
+    with TestClient(app) as client:
+        metadata = client.get("/v1/metadata",
+                              headers={"Authorization": _CREDENTIAL}).json()
+        assert metadata["auth_configured"] is True
+        # An added field must not disturb what the smoke job gates on.
+        assert metadata["protocol_version"] == "1.0"
+        assert set(metadata) >= {"service", "service_version", "protocol_version",
+                                 "ready", "draining", "model", "limits"}
+
+
+# --- F3/F6: a credential that is too weak, or unpresentable, is rejected -----
+
+
+@pytest.mark.parametrize("credential", [
+    "zq9",                                 # three characters
+    "",                                    # empty
+    "Bearer zq9",                          # the scheme word carries no secrecy
+    "Bearer zq9456789abcde",               # fifteen characters, one short
+    "zq9456789abcde",                      # fifteen, no scheme word
+])
+def test_a_trivially_short_credential_is_rejected_at_config_time(credential):
+    with pytest.raises(ValueError) as excinfo:
+        ServiceConfig(auth_header=credential)
+    assert "auth_header" in str(excinfo.value)
+    assert "zq9" not in str(excinfo.value)   # the value never reaches an error
+
+
+@pytest.mark.parametrize("credential", [
+    "Bearer f4c1a8d0e2b6947ç",        # a byte >= 0x80 after utf-8
+    "Bearer €0123456789abcdef",       # euro sign
+    "Bearer 0123456789abcdef ",            # trailing whitespace HTTP strips
+    " Bearer 0123456789abcdef",            # leading whitespace HTTP strips
+    "Bearer 0123456789abcdef\n",           # CR/LF is forbidden in a value
+])
+def test_an_unpresentable_credential_is_rejected_at_config_time(credential):
+    """It would 401 every caller while looking correctly configured."""
+    with pytest.raises(ValueError):
+        ServiceConfig(auth_header=credential)
+
+
+@pytest.mark.parametrize("credential", [
+    "Bearer 0123456789abcdef",             # exactly at the floor
+    "0123456789abcdef",                    # no scheme word
+    "Basic " + "a" * 40,
+])
+def test_a_credential_at_or_above_the_floor_is_accepted(credential):
+    assert ServiceConfig(auth_header=credential).auth_header == credential
+
+
+@pytest.mark.parametrize("credential", ["zq9", "Bearer zq9", "zq9é0123456789abc"])
+def test_the_fence_rejects_a_weak_credential_before_anything_loads(credential):
+    """A fence that accepts a one-character credential has no lock behind it."""
+    with pytest.raises(ValueError) as excinfo:
+        resolve_bind_host({"DICON_HOST": "0.0.0.0", "DICON_AUTH_HEADER": credential})
+    assert "zq9" not in str(excinfo.value)

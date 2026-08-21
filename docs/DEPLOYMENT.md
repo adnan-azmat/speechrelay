@@ -295,8 +295,14 @@ package first only because it sorts first.
 
 **Drain before replacement.** `POST /v1/admin/drain` removes readiness first,
 stops new admission, waits up to `DICON_DRAIN_TIMEOUT_SECONDS`, then cancels
-remaining sessions. It accepts loopback calls from the local service manager;
-remote calls require `DICON_AUTH_HEADER`. A load balancer must stop routing new
+remaining sessions. It accepts unauthenticated loopback calls from the local
+service manager only while no `DICON_AUTH_HEADER` is configured; once one is,
+every caller must present it, loopback included, because a same-host proxy makes
+every peer address look like `127.0.0.1`. **A stop hook that does not carry the
+credential silently stops draining** the moment one is configured; give it a
+root-only header file and `curl -H @file`, as
+`deploy/azure/cloud-init.yaml`'s `/usr/local/sbin/drain-dicon` does, and make it
+log the failure rather than `|| true`. A load balancer must stop routing new
 WebSocket handshakes when readiness fails; existing connections remain pinned
 to their worker. The service manager's total stop timeout must exceed the drain
 timeout plus its final container-stop grace.

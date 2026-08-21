@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import ipaddress
+import logging
 import os
+from collections.abc import Mapping
 
 import uvicorn
 
 from dicon_serve.pipeline import PipelineConfig
 from dicon_serve.service.app import create_app
-from dicon_serve.service.config import ServiceConfig
+from dicon_serve.service.config import ServiceConfig, validate_auth_credential
 from dicon_serve.service.logging import configure_logging
 from dicon_serve.service.real_engine import (
     RealEngineConfig,
@@ -33,7 +36,9 @@ def build_app_from_env():
         max_queued_audio_seconds=_float("DICON_MAX_QUEUED_AUDIO_SECONDS", 8),
         idle_timeout_seconds=_float("DICON_IDLE_TIMEOUT_SECONDS", 30),
         drain_timeout_seconds=_float("DICON_DRAIN_TIMEOUT_SECONDS", 45),
-        auth_header=os.environ.get("DICON_AUTH_HEADER"),
+        # Blank means unset, so this agrees with resolve_bind_host() below
+        # rather than configuring an empty credential nobody can present.
+        auth_header=os.environ.get("DICON_AUTH_HEADER") or None,
     )
     pipeline = PipelineConfig(
         prequant_artifact=artifact,
@@ -58,14 +63,78 @@ def build_app_from_env():
     return create_app(lambda: RealStreamingEngine(engine), service)
 
 
+def resolve_bind_host(env: Mapping[str, str]) -> str:
+    """Return the bind address, refusing a reachable one without a credential.
+
+    ``_authorize()`` is a no-op while ``DICON_AUTH_HEADER`` is unset, so binding
+    anything but loopback without it publishes an open transcription service.
+    The default is loopback; anything wider has to say so *and* carry a
+    credential the worker could actually accept.
+
+    The error text names the two remedies that keep the worker closed and does
+    **not** name the escape hatch. An error message that teaches its own bypass
+    is the shortest path from "connection refused" to an open service; the hatch
+    is documented for the people who need it, in ``docs/CONFIGURATION.md``.
+    """
+    host = env.get("DICON_HOST", "127.0.0.1")
+    credential = env.get("DICON_AUTH_HEADER")
+    if credential:
+        # A credential too short or unpresentable is not a credential. Checked
+        # here so the fence, not a traceback three imports later, is what an
+        # operator sees. ServiceConfig re-checks it at build time.
+        validate_auth_credential(credential)
+    if _is_loopback(host) or credential:
+        return host
+    if _is_truthy(env.get("DICON_AUTH_DISABLED", "")):
+        # An error-level event, on every start, for the one condition nothing
+        # else in the system records. Names the condition; never the value.
+        logging.getLogger("dicon_serve.server").error(
+            "auth.disabled_on_routable_bind", extra={"fields": {
+                "auth_configured": False,
+                "bind_host": host,
+                "detail": "DICON_AUTH_DISABLED overrode the startup check: this "
+                          "worker is serving UNAUTHENTICATED on a non-loopback "
+                          "address. Every route except /health and /ready, "
+                          "/v1/admin/drain included, is open to anyone who can "
+                          "reach this address. Set DICON_AUTH_HEADER or bind "
+                          "127.0.0.1.",
+            }})
+        return host
+    raise RuntimeError(                    # names only; never the value itself
+        f"refusing to serve unauthenticated on DICON_HOST={host!r}: it is not a "
+        "loopback address and DICON_AUTH_HEADER is unset. Set DICON_AUTH_HEADER, "
+        "or bind 127.0.0.1.")
+
+
+def _is_truthy(value: str) -> bool:
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _is_loopback(host: str) -> bool:
+    """Fail closed: anything unparseable counts as reachable."""
+    if host in {"localhost", "localhost."}:
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
 def main() -> None:
     configure_logging(os.environ.get("DICON_LOG_LEVEL", "INFO"))
+    host = resolve_bind_host(os.environ)   # before any model load
     app = build_app_from_env()
+    # uvicorn defaults to trusting X-Forwarded-For from 127.0.0.1. No proxy runs
+    # in front of this worker, and a same-host proxy would otherwise let any
+    # caller present a loopback peer address. Trust nobody unless named.
+    forwarded = os.environ.get("DICON_FORWARDED_ALLOW_IPS", "")
     uvicorn.run(
         app,
-        host=os.environ.get("DICON_HOST", "0.0.0.0"),
+        host=host,
         port=_int("DICON_PORT", 8000),
         workers=1,                         # one mutable model owner per process
+        proxy_headers=bool(forwarded),
+        forwarded_allow_ips=forwarded or None,
         ws_max_size=_int("DICON_WS_MAX_BYTES", 1_048_576),
         ws_max_queue=_int("DICON_WS_MAX_QUEUE", 16),
         ws_ping_interval=_float("DICON_WS_PING_SECONDS", 20),

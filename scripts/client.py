@@ -11,6 +11,7 @@ import time
 
 import numpy as np
 import soundfile as sf
+from websockets.exceptions import InvalidStatus
 from websockets.sync.client import connect
 
 
@@ -59,6 +60,24 @@ class TranscriptView:
         return f"[gap] {text}" if speaker in self.gaps else text
 
 
+def _connect(ws_url: str, ws_headers: dict[str, str] | None):
+    """Report an auth rejection as one, not as a generic connection error.
+
+    The worker rejects an unauthorized handshake with an HTTP 401 response
+    (older builds sent a bare 403), which surfaces here as ``InvalidStatus``.
+    """
+    try:
+        return connect(ws_url, subprotocols=["dicon.v1"], additional_headers=ws_headers)
+    except InvalidStatus as exc:
+        status = exc.response.status_code
+        if status in (401, 403):
+            raise SystemExit(
+                f"authorization failed: the server rejected the handshake with HTTP {status}. "
+                "Set DICON_AUTHORIZATION to the value the worker's DICON_AUTH_HEADER expects."
+            ) from None
+        raise SystemExit(f"the server rejected the handshake with HTTP {status}") from None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("wav")
@@ -79,7 +98,7 @@ def main() -> None:
     audio = read_pcm(args.wav)
     authorization = os.environ.get("DICON_AUTHORIZATION")
     ws_headers = {"Authorization": authorization} if authorization else None
-    with connect(ws_url, subprotocols=["dicon.v1"], additional_headers=ws_headers) as websocket:
+    with _connect(ws_url, ws_headers) as websocket:
         websocket.send(json.dumps({"type": "session.create", "mode": args.mode,
                                    "expected_num_speakers": expected}))
         accepted = json.loads(websocket.recv())

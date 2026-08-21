@@ -95,13 +95,55 @@ because live model state is intentionally not migrated. Validate this exact
 sequence with an active WebSocket before production rollout; gateway draining
 of the shared LB VIP cannot substitute for it.
 
-The systemd stop hook calls the loopback-only administrative drain endpoint,
-waits up to 47 seconds, and then asks Docker to stop with a 50-second fallback
-grace. Normally the endpoint has already cancelled deadline-expired sessions,
-so process shutdown is immediate; the longer fallback covers a failed local
-drain call. Readiness falls before the wait. If invoking `/v1/admin/drain`
-remotely, configure and supply `DICON_AUTH_HEADER`; never publish that endpoint
-through the public listener.
+## `DICON_HOST` and `DICON_AUTH_HEADER` are a pair — read this before opening 8000
+
+`cloud-init.yaml` sets **neither**, and the worker binds `127.0.0.1` by default.
+As written, therefore, this template deploys a service reachable only from the
+VM itself. Nothing here is open, and that is the safe direction — but it is not
+a working topology, and the failure is silent in both halves:
+
+* `main.bicep`'s load balancer probes `/ready` on **port 8000 at each VM's
+  private IP** and routes 8000 → 8000 to the same place. Every instance fails
+  that probe, so the backend pool empties and the VIP serves nothing.
+* The `ApplicationHealthLinux` extension in the same template probes `/ready`
+  over the VM's **own loopback**, where the worker *is* listening, and keeps
+  reporting every instance healthy. Split brain: VMSS sees a healthy fleet, the
+  load balancer sees an empty one.
+
+Fixing it means adding **both** environment variables to the `docker run` line
+in `cloud-init.yaml`, in the same change:
+
+```
+-e DICON_HOST=0.0.0.0
+-e DICON_AUTH_HEADER="$credential"
+```
+
+Adding only the first does not start: `resolve_bind_host()` refuses a
+non-loopback bind while `DICON_AUTH_HEADER` is unset, because `_authorize()` is
+a complete no-op without it and the result would be an open, unauthenticated
+transcription service on the peer subnet that `ingressSourcePrefix` admits.
+That work is ticket **SR-020** and is never a side effect of another change.
+
+**There is no supported way to deliver `$credential` to these hosts yet.**
+`main.bicep` has no parameter for it, and improvising one puts the secret in
+ARM `customData` — which Azure retains in deployment history — or in `docker
+inspect` and `/proc/<pid>/environ`. Provisioning it properly (Key Vault, fetched
+by the VM's managed identity into a root-only file) is a named **SR-021**
+precondition; see `docs/OPEN_ITEMS.md`. Do not improvise it in `customData`.
+
+The systemd stop hook runs `/usr/local/sbin/drain-dicon`, which calls the
+administrative drain endpoint over loopback, waits up to 47 seconds, and then
+asks Docker to stop with a 50-second fallback grace. Normally the endpoint has
+already cancelled deadline-expired sessions, so process shutdown is immediate;
+the longer fallback covers a failed local drain call. Readiness falls before the
+wait. **Once `DICON_AUTH_HEADER` is set, that local call needs the credential
+too** — `/v1/admin/drain` requires it from every origin, loopback included,
+because a same-host reverse proxy makes every peer address look like
+`127.0.0.1`. `drain-dicon` therefore reads `/etc/dicon/auth-header` (one line,
+`Authorization: <value>`, root-only) with `curl -H @file` when that file exists,
+and logs loudly to the journal when the drain call fails instead of swallowing
+it. Nothing in this template creates that file — see the SR-021 precondition
+above. Never publish `/v1/admin/drain` through the public listener.
 
 This module intentionally supplies the private worker foundation, not the
 organization-specific public gateway. The gateway configuration is a required

@@ -55,6 +55,10 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
                config: ServiceConfig | None = None) -> FastAPI:
     cfg = config or ServiceConfig()
     scheduler = Scheduler(engine_factory, cfg)
+    # Externally observable security posture. 0 means `_authorize()` is a no-op
+    # and every route below is open. It is a constant for the life of the
+    # process; scraping it is how a fleet notices one worker running open.
+    scheduler.metrics.set("auth_configured", 1.0 if cfg.auth_header else 0.0)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -65,7 +69,12 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
             await scheduler.begin_drain()
             await scheduler.shutdown()
 
-    app = FastAPI(title="dicon-serve", version=__version__, lifespan=lifespan)
+    # The interactive docs and the OpenAPI schema are unauthenticated by
+    # construction in FastAPI, and they publish the whole route surface
+    # including /v1/admin/drain. This worker faces the NIC directly, so they
+    # are off: /docs, /redoc, /openapi.json and /docs/oauth2-redirect all 404.
+    app = FastAPI(title="dicon-serve", version=__version__, lifespan=lifespan,
+                  docs_url=None, redoc_url=None, openapi_url=None)
     app.state.scheduler = scheduler
 
     @app.exception_handler(ServiceError)
@@ -102,7 +111,9 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         return MetadataResponse(
             service="dicon-serve", service_version=__version__,
             protocol_version=cfg.protocol_version, ready=scheduler.ready,
-            draining=scheduler.draining, model=scheduler.metadata,
+            draining=scheduler.draining,
+            auth_configured=cfg.auth_header is not None,
+            model=scheduler.metadata,
             limits={
                 "max_sessions": cfg.max_sessions,
                 "max_sortformer_sessions": cfg.max_sortformer_sessions,
@@ -125,11 +136,16 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     async def drain(request: Request,
                     authorization: str | None = Header(default=None)) -> dict:
         """Stop admission, then wait a bounded time for active streams."""
+        # A configured credential is required from every origin, loopback
+        # included: with a reverse proxy on the same host the peer address of
+        # the whole Internet is 127.0.0.1. Without a credential, only a genuine
+        # loopback peer may drain, and server.py does not enable proxy headers
+        # unless DICON_FORWARDED_ALLOW_IPS names who may set them.
         peer = request.client.host if request.client is not None else ""
-        if peer not in {"127.0.0.1", "::1"}:
-            if cfg.auth_header is None:
-                raise Unauthorized("remote drain is disabled")
+        if cfg.auth_header is not None:
             _authorize(cfg, authorization)
+        elif peer not in {"127.0.0.1", "::1"}:
+            raise Unauthorized("remote drain is disabled")
         await scheduler.begin_drain()
         deadline = asyncio.get_running_loop().time() + cfg.drain_timeout_seconds
         stats = await scheduler.stats()
@@ -153,8 +169,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     async def stream(websocket: WebSocket, session_id: str) -> None:
         try:
             _authorize(cfg, websocket.headers.get("authorization"))
-        except ServiceError:
-            await websocket.close(code=4401, reason="unauthorized")
+        except ServiceError as exc:
+            await _deny_websocket(websocket, exc)
             return
         if not scheduler.claim(session_id):
             await websocket.close(code=4409, reason="unknown or already connected session")
@@ -166,8 +182,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         """Create and stream on one connection; horizontal affinity is unnecessary."""
         try:
             _authorize(cfg, websocket.headers.get("authorization"))
-        except ServiceError:
-            await websocket.close(code=4401, reason="unauthorized")
+        except ServiceError as exc:
+            await _deny_websocket(websocket, exc)
             return
         await websocket.accept(subprotocol="dicon.v1")
         session_id = None
@@ -386,10 +402,37 @@ async def _cancel_quietly(scheduler: Scheduler, session_id: str, reason: str) ->
         pass
 
 
+async def _deny_websocket(websocket: WebSocket, exc: ServiceError) -> None:
+    """Reject the handshake so a real client sees the rejection.
+
+    Closing before ``accept()`` is not a WebSocket close at all: uvicorn turns
+    it into a bare HTTP 403 handshake response and discards the code and
+    reason, so a 4401 close code never reaches any real client (only Starlette's
+    in-process TestClient ever saw it). The denial-response ASGI extension is
+    carried verbatim by both uvicorn WebSocket implementations, so the status
+    and body below are what the client actually reads.
+    """
+    response = JSONResponse(status_code=401, content={
+        "error": {"code": exc.code, "message": str(exc), "retryable": exc.retryable}})
+    try:
+        await websocket.send_denial_response(response)
+    except RuntimeError:                   # server without the extension
+        await websocket.close(code=4401, reason="unauthorized")
+
+
 def _authorize(config: ServiceConfig, authorization: str | None) -> None:
-    if (config.auth_header is not None
-            and (authorization is None
-                 or not secrets.compare_digest(authorization, config.auth_header))):
+    """Compare the whole header value in constant time.
+
+    Starlette decodes request headers as latin-1, so a single byte >= 0x80
+    yields a `str` that ``compare_digest`` rejects with ``TypeError``. Comparing
+    the encoded forms keeps every input on the 401 path.
+    """
+    expected = config.auth_header
+    if expected is None:
+        return
+    if authorization is None or not secrets.compare_digest(
+            authorization.encode("utf-8", "surrogateescape"),
+            expected.encode("utf-8", "surrogateescape")):
         raise Unauthorized("authorization failed")
 
 

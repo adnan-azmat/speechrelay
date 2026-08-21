@@ -113,16 +113,46 @@ gate. Job `617810` passed that gate; its versioned, hash-verified result is unde
 ## Run the network service
 
 ```bash
+token="Bearer $(openssl rand -hex 16)"      # keep it; clients present it verbatim
 podman run --rm \
     --userns=keep-id \
     -v /srv/models:/models:ro \
     --cpuset-cpus 0-15 \
-    -p 8000:8000 \
+    -p 127.0.0.1:8000:8000 \
+    -e DICON_HOST=0.0.0.0 \
+    -e DICON_AUTH_HEADER="$token" \
     -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
     -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo \
     -e DICON_THREADS=16 \
     dicon-serve:1.1.0
 ```
+
+```bash
+DICON_AUTHORIZATION="$token" python scripts/client.py sample.wav --mode mt_asr
+```
+
+**`DICON_HOST` and `DICON_AUTH_HEADER` are a pair, and `-p` is why.** The server
+binds `127.0.0.1` by default. Under bridge networking that is the *container's*
+own loopback, not the host's, so a published port maps to nothing: the client
+gets `connection refused`, and there is no error and no log line to explain it.
+`DICON_HOST=0.0.0.0` puts the listener on the container's external interface —
+and a non-loopback bind **refuses to start** without `DICON_AUTH_HEADER`,
+because `_authorize()` is a complete no-op while that is unset. Publishing on
+`127.0.0.1:8000:8000` keeps the port off the host's other interfaces as well;
+widen it only behind a gateway that terminates TLS and enforces identity.
+
+Drop both flags if you do not publish a port at all — with `--network=none` or
+no `-p`, the defaults already confine the listener to the container's netns.
+`DICON_AUTH_DISABLED=1` skips the startup refusal for a throwaway local
+container on a routable bind; it does not disable a credential that *is* set,
+and it makes the worker log an `error`-level `auth.disabled_on_routable_bind`
+event on every start. Do not use it on anything a second machine can reach.
+
+**Where the credential ends up.** `-e` puts it in the container's environment,
+so it is readable through `docker inspect`, `podman inspect` and
+`/proc/<pid>/environ` for anyone who can run those. That is acceptable for a
+developer box and is *not* a production issuance story — see
+`docs/OPEN_ITEMS.md` for the SR-021 precondition.
 
 `--userns=keep-id` maps your host UID straight through, so bind-mounted files
 are readable without chowning anything. Without it, rootless podman maps the
@@ -140,16 +170,21 @@ number of **whole physical cores** in that range; the entrypoint then sets
 starting narrow if the range cannot supply the width. `DICON_CPU_PIN=off`
 disables the selection entirely.
 
-Or use Compose after arranging the two model paths shown above:
+Or use Compose after arranging the two model paths shown above. `compose.yaml`
+sets `DICON_HOST=0.0.0.0` itself and publishes on the host's loopback, so the
+only thing it needs from you is the credential — it fails fast with a message
+rather than starting open:
 
 ```bash
-DICON_MODEL_ROOT=/srv/models DICON_CPUSET=0-15 docker compose up --build
+token="Bearer $(openssl rand -hex 16)"      # keep it; clients present it verbatim
+DICON_MODEL_ROOT=/srv/models DICON_CPUSET=0-15 \
+  DICON_AUTH_HEADER="$token" docker compose up --build
 ```
 
 ### Running with `--read-only`
 
 `--read-only` works, but only with two cache redirections and a `/tmp` tmpfs
-big enough for the checkpoint. This is what `deploy/azure/cloud-init.yaml:67-71`
+big enough for the checkpoint. This is what `deploy/azure/cloud-init.yaml:106-107`
 now passes, and what `slurm/smoke_container.sbatch`'s production arm gates on:
 
 ```bash
@@ -220,10 +255,11 @@ Three things about it are deliberate and easy to get wrong:
   narrowed mask, just one imposed by Slurm rather than by `--cpuset-cpus`. The
   identical code path runs either way (`sched_getaffinity` plus sysfs
   topology), but `docker --cpuset-cpus` on cgroup v2 stays unproven.
-- **`-e DICON_HOST=127.0.0.1` on top of `--network=host`.** `server.py:66`
-  defaults to `0.0.0.0`, and `_authorize()` is a no-op without
-  `DICON_AUTH_HEADER` (SR-020), so the listener is pinned to the compute node's
-  loopback. This is stricter than production.
+- **`-e DICON_HOST=127.0.0.1` on top of `--network=host`.** `_authorize()` is a
+  no-op without `DICON_AUTH_HEADER`, so the listener is pinned to the compute
+  node's loopback. Since SR-020 that is also `server.py`'s default, and a
+  non-loopback `DICON_HOST` without a credential refuses to start, so the flag
+  is now explicit rather than corrective.
 
 Both models are staged onto node-local disk first: `prequant.py` loads the
 1.1 GB state with `mmap=True`, and `/home3` is NFS from the compute nodes.

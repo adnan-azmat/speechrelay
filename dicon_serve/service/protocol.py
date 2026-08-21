@@ -190,6 +190,10 @@ class MetadataResponse(StrictModel):
     protocol_version: str
     ready: bool
     draining: bool
+    # Security posture, not an engine internal: false means `_authorize()` is a
+    # no-op and every route here is open to whoever can reach this address.
+    # The `dicon_auth_configured` gauge on /metrics carries the same fact.
+    auth_configured: bool
     model: dict
     limits: dict
 

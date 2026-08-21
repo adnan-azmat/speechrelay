@@ -117,7 +117,17 @@ Existing sessions may finish for `DICON_DRAIN_TIMEOUT_SECONDS`; remaining
 sessions are then cancelled and model state is released. The outer orchestrator
 termination grace period must exceed this timeout. Live state is never migrated
 between workers. Local service managers trigger this with
-`POST /v1/admin/drain`; remote callers must present `DICON_AUTH_HEADER`.
+`POST /v1/admin/drain`.
+
+**Who must present a credential:** everyone, once `DICON_AUTH_HEADER` is set —
+loopback included, because a same-host reverse proxy makes every peer address
+look like `127.0.0.1`. The unauthenticated loopback path exists only while no
+credential is configured. A local stop hook that omits the header therefore
+starts returning `401` the moment a credential is set, and if it swallows the
+error the worker loses its readiness-drops-first drain and gets only a hard
+container stop. `deploy/azure/cloud-init.yaml`'s `/usr/local/sbin/drain-dicon`
+is the worked example: it sends `curl -H @/etc/dicon/auth-header` when that
+root-only file exists, and logs loudly to the journal when the drain call fails.
 
 ## Privacy and incident handling
 

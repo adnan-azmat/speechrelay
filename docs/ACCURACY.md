@@ -365,10 +365,8 @@ historic one.
   accuracy, nothing about overlapped speech, and nothing about Sortformer slot
   assignment — which is precisely where the Intel/AMD transcript divergence in
   `AZURE_VALIDATION.md` §5 sits.
-* **It says nothing about AMD.** These are the Intel bytes on an Intel host. The
-  published AMD artifact (`32e7ef59…`) still has **no reference-scored accuracy
-  evidence of any kind**, and the SR-008 quote-freeze on accuracy claims for the
-  AMD bytes stands unchanged.
+* **It says nothing about AMD on its own.** These are the Intel bytes on an
+  Intel host. The AMD arm below is what pairs against it.
 * **Thread count was 16; production serves at 2** (eight 2-core workers,
   SR-008). Whether cpWER moves with thread count is **unmeasured** — do not
   assume it does not.
@@ -378,8 +376,99 @@ Result JSON:
 The arm was only possible because `slurm/asr_batch_accuracy.sbatch` gained
 `DICON_ASR_BATCH_ARTIFACT` and `DICON_ASR_BATCH_THREADS` (commit `217c2ce`);
 before that it hard-coded the `+cu124` artifact and 16 threads, which is why the
-published lineage had gone unscored. SR-070 (issue #50) **stays open** — the AMD
-arm is what closes it.
+published lineage had gone unscored. This is the **baseline arm** of SR-070; the
+AMD arm below is the candidate, and together they close it.
+
+### The AMD arm — the published artifact on the CPU that serves it (SR-070, DONE)
+
+**The published AMD artifact is non-inferior to the Intel one on the
+single-speaker ASR path, and SR-070 (issue #50) is closed.** The candidate run
+scored the **published** bytes — `model_int8.pt` SHA-256 `32e7ef59…`, the
+`dicon-serve/2026-08-19-amd64` prefix — on `sr-amd-01`
+(`Standard_F16als_v6`, `centralindia`, AMD EPYC 9V74 Genoa, **16 physical cores,
+SMT off**), `environment.cpu_features.avx512_bf16` **true**, torch `2.6.0+cpu`,
+16 threads, 2.074 h wall, peak RSS 3.34 GB. `sha256sum -c SHA256SUMS` returned
+**exit 0 on all 7 files** before the run started. Full 2,620 cuts, no
+`--max-cuts`; identical protocol to job `2794` on every knob the pairing tool
+checks — cutset SHA-256 `a7f8fc81…`, `batch_rows 2`, shuffle seed `20260805`,
+blank bias `0.5`, attention `[70,13]`, greedy RNNT, 10,000 bootstrap samples,
+margin +0.10 pp. Its own in-run baseline (rows = 1) scored **2.6828% cpWER
+micro**, 1,425 errors over 53,116 words, against Intel's 2.6621% / 1,414.
+
+The in-run batching gate passed on AMD too, re-confirming invariant 2 on the
+silicon that serves: aligned 2.6696% (−0.0132 pp vs its own rows = 1, 95% CI
+[−0.0812, +0.0577]), stagger-4 and stagger-8 both 2.6640% (−0.0188 pp, upper
+bounds +0.0298 and +0.0306).
+
+**The cross-run paired verdict** — Intel job `2794` as baseline A, AMD as
+candidate B, positive means AMD worse — from `scripts/pair_accuracy_runs.py`
+(commit `ee18251`), per-arm seeds, 10,000 bootstrap samples, margin +0.10 pp:
+
+| arm | delta | session-bootstrap 95% CI | gate |
+|---|---:|---:|---|
+| independent (rows = 1) | **+0.0207 pp** | [−0.0449, **+0.0823**] | pass |
+| aligned (production, rows = 2) | +0.0094 pp | [−0.0516, +0.0727] | pass |
+| stagger-4 | +0.0113 pp | [−0.0466, +0.0707] | pass |
+| stagger-8 | +0.0113 pp | [−0.0470, +0.0702] | pass |
+
+Overall `status: passed`, 2,620 / 2,620 cuts on both sides. The composed serving
+configuration — the Intel **rows = 1** reference against the AMD **rows = 2
+aligned** production schedule, i.e. vendor change and batching change together —
+was computed during review with the same tool at seed `20260805` and also
+passes: **+0.0075 pp, 95% CI [−0.0566, +0.0726]**.
+
+**It passes with 0.018 pp of margin — not comfortably.** The headline upper
+bound is **+0.0823 pp against a +0.10 pp margin, 82% of the budget**. For
+calibration, `DECISIONS.md` records ceiling 2 *passing* at +0.059 and ceiling 8
+*rejected* at +0.110; this sits between them, on a variable — silicon — that was
+never in that margin's original scope. Do not describe it as comfortable, and do
+not spend the remaining margin on a second unvalidated change.
+
+**Divergence — the direct answer to `AZURE_VALIDATION.md` §5.** The two vendors
+do produce different transcripts, and the difference is **symmetric**:
+
+| arm | differing texts | discordant sessions | words worse (AMD) | words better (AMD) | net | worst single session |
+|---|---:|---:|---:|---:|---:|---|
+| independent | 160 / 2620 (6.1%) | **120** | 84 | 73 | +11 | **−9, in AMD's favour** (`test-clean-1mix-1922`) |
+| aligned | 163 | 119 | 83 | 78 | +5 | +7 AMD worse (`test-clean-1mix-2202`) |
+| stagger-4 / -8 | 180 | 136 | 87 | 81 | +6 | +5 AMD worse |
+
+For scale, the **within-host** divergence the project already accepted is
+larger: on Intel alone, rows = 2 aligned against rows = 1 differs on **196
+texts / 2,228 word events** (146 discordant sessions, 90 worse / 91 better, net
+−1). Cross-vendor divergence is the same order as an effect already shipped.
+
+**The honest N is 120, not 2,620.** Only 120 sessions are discordant in error
+count in the headline arm, so the difference distribution rests on 120 nonzero
+clusters; the other 2,500 contribute exact zeros. Quote 120.
+
+**What the AMD arm does NOT cover — the same three limits as the Intel arm.**
+
+* **It bypasses the diarizer.** Same hard-coded all-target STNO mask
+  (`scripts/diagnose_asr_batch.py:74-75`) and same rejection of multi-speaker
+  cuts (`:168`). This certifies **the int8 ASR path on AMD** and nothing else:
+  **MT accuracy, TS accuracy, overlapped speech and Sortformer slot assignment
+  on AMD remain ungated** — which is exactly where the §5 divergence sat.
+  **SR-070 closing does not mean MT/TS accuracy on AMD is validated.** That needs
+  a different corpus (genuine multi-speaker, with references) and a harness that
+  runs the diarizer; it is tracked as its own ticket (`OPEN_ITEMS.md`).
+* **Threads were 16; production serves at 2** (eight 2-core workers, SR-008).
+  Whether cpWER moves with thread count is **unmeasured** on either vendor.
+* **One host, one region, one run per arm.** No repeat run, no second AMD SKU.
+
+**Cost and cleanup.** Resource group `sr-amd-gate-rg` existed 2.484 h,
+≈**$1.55** at the measured $0.6260/hr, inside the $5 the owner approved. The VM
+and the resource group were **deleted and independently verified gone** —
+`az group list` no longer shows the group, and the only VM left in the
+subscription is the pre-existing, deallocated `sr-mt-01`. The role assignment
+created for the VM's identity was removed too, leaving no orphan.
+
+Artifacts:
+`/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/asr_batch_accuracy/result-sr070-amd.json`
+(the AMD run) and `.../pair-2794-vs-sr070-amd.json` (the verdict, regenerated
+byte-reproducibly by committed code). Tool and its tests:
+`scripts/pair_accuracy_runs.py`, `tests/test_pair_accuracy_runs.py`, commit
+`ee18251`.
 
 ### Expected-speaker-count behavior
 

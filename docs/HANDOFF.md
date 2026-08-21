@@ -10,7 +10,7 @@ why before writing anything.
 
 ---
 
-## Take this ticket next: SR-020 — SR-070's last arm is already running
+## Take this ticket next: SR-020 — authentication
 
 **SR-008 is DONE (2026-08-21) — the capacity question is answered and the answer
 is "density is not a lever".** `sr-bench-16` (`Standard_F16als_v6`,
@@ -28,34 +28,42 @@ and **deleted the same day**; ~$1.10 total, quota released, `sr-mt-01` untouched
   capacity, same price. Full record: `AZURE_VALIDATION.md` §16.
 
 **The quote-freeze PARTIALLY lifts.** Publishable: the 8-session MT/TS figures
-at `8x2`, $0.078, the linear rule. **Still frozen:** §7/§13 entirely, anything
-beyond 120 s, any **4-speaker** figure (all audio was two-speaker), any accuracy
-claim on the AMD bytes, reserved pricing, any other SKU/region/fleet number.
-`DECISIONS.md` states the split precisely — read it before quoting anything.
+at `8x2`, $0.078, the linear rule — plus, since SR-070, the **single-speaker ASR
+accuracy** result on the AMD bytes, with its diarizer-bypass caveat attached.
+**Still frozen:** §7/§13 entirely, anything beyond 120 s, any **4-speaker**
+figure (all audio was two-speaker), any **MT/TS** accuracy claim on AMD,
+reserved pricing, any other SKU/region/fleet number. `DECISIONS.md` states the
+split precisely — read it before quoting anything.
 
-**SR-070 (`P0`, issue #50) is half-done and its remaining arm is already in
-flight — do not restart it.** Two things have landed. (1) Its founding premise
-was **withdrawn** (commit `8bad75a`): `AZURE_VALIDATION.md` §5's "AMD is
-materially worse" compared the AMD run against the README's *runtime
-`--quantize`* output, not an artifact run; artifact-to-artifact on the same
-32.8 s clip, AMD reads 80/47 words against Intel's 81/42 and both open
-speaker_1 at the same words. That removed a false alarm — it measured nothing.
-(2) The **Intel reference arm is done and passed**: Slurm job `2794`, the full
-2,620-cut paired non-inferiority gate at `batch_rows 2` run for the first time
-against the **published `+cpu` lineage** (`60b2ea76…`), baseline **2.6621%
-cpWER**, all three schedules pass (deltas −0.0019 / −0.0094 / −0.0094 pp, worst
-95% upper bound +0.0587 pp). Record: `ACCURACY.md` §8.
+**SR-070 is DONE (2026-08-21, issue #50 closed) — the published AMD artifact is
+gated, and it passed.** Its founding premise was withdrawn first (commit
+`8bad75a`): `AZURE_VALIDATION.md` §5's "AMD is materially worse" compared the
+AMD run against the README's *runtime `--quantize`* output, not an artifact run.
+Then both arms were run on one protocol — full 2,620-cut LibriSpeechMix
+test-clean 1-mix, `batch_rows 2`, 16 threads, margin +0.10 pp:
 
-**The arm that actually closes #50 — the same gate on the AMD bytes on an AMD
-host — is running now on an Azure `Standard_F16als_v6` and its result is not yet
-known.** So: **#50 stays open**, the SR-008 freeze on accuracy claims for the
-AMD artifact (`32e7ef59…`) stands, and a billable VM is live until that arm
-lands. Note what this gate can never cover either: it hard-codes an all-target
-STNO and rejects multi-speaker cuts, so it **bypasses the diarizer** and
-measures single-speaker cpWER through the int8 ASR only — MT, TS and
-overlapped-speech accuracy are unmeasured on **both** vendors. It also ran at 16
-threads while production serves at 2; whether cpWER moves with thread count is
-unmeasured.
+* **Intel baseline** — Slurm job `2794`, `60b2ea76…`, **2.6621% cpWER**.
+* **AMD candidate** — the **published** bytes `32e7ef59…` on `sr-amd-01`
+  (`F16als_v6`, EPYC 9V74, `avx512_bf16 true`), `SHA256SUMS` verified exit 0 on
+  all 7 files first, **2.6828% cpWER**.
+* **Paired verdict: every arm passes.** Independent **+0.0207 pp, 95% CI
+  [−0.0449, +0.0823]**; aligned (production rows = 2) +0.0094; stagger-4/-8
+  +0.0113. Intel rows = 1 vs AMD rows = 2 — the composed serving config —
+  +0.0075 pp, CI [−0.0566, +0.0726].
+* **The §5 divergence is real and symmetric:** 160 / 2,620 texts differ, **120**
+  discordant sessions, 84 words worse and 73 better on AMD, worst session −9
+  **in AMD's favour**. Within-host batching divergence on Intel alone is larger
+  (196 texts / 2,228 word events). Cost ≈**$1.55**; VM, RG and role assignment
+  deleted and verified gone. Record: `ACCURACY.md` §8.
+
+**Three caveats, and they are load-bearing.** (1) The gate **bypasses the
+diarizer** — it hard-codes an all-target STNO and rejects multi-speaker cuts, so
+it certifies **single-speaker cpWER through the int8 ASR** on AMD. **MT and TS
+accuracy on AMD remain ungated — SR-091, issue #59** (`P1`); closing #50 did not
+validate them, and MT/TS on Intel is likewise unscored by this harness.
+(2) It passes with **0.018 pp of margin** — +0.0823 against +0.10 — never write
+"comfortably". (3) The honest N is **120**, not 2,620, and threads were 16 while
+production serves 2, where cpWER is unmeasured.
 
 **Take SR-020** (`P0`, #20) — authentication. `_authorize()` is a complete no-op
 without `DICON_AUTH_HEADER`, and nothing is a product until the door has a
@@ -95,9 +103,9 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
 ## Repository state
 
 - `/home3/adnan/repos/SpeechRelay/dicon_serve`, branch
-  **`perf/engine-efficiency`**, working tree clean, **HEAD `89b786d`**, and
-  **everything is pushed**. Verify with `git log --oneline -5` rather than
-  trusting this line.
+  **`perf/engine-efficiency`**, **HEAD `ee18251`**. Docs changes for SR-070 are
+  **uncommitted in the working tree** at handoff. Verify with `git status` and
+  `git log --oneline -5` rather than trusting this line.
 - **Remote: `origin` → `https://github.com/adnan-azmat/speechrelay`** (private,
   created 2026-08-21, default branch `perf/engine-efficiency`). Only that branch
   is pushed; `se_dicon_en`, `spike/cow-lanes` and `spike/per-token-quant` are
@@ -139,10 +147,17 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
   download on `sr-mt-01` using only that identity verified **all 7 `SHA256SUMS`
   entries, exit 0**. The Intel job-`617810` build (`60b2ea76…`) was deliberately
   **not** published — every target host is AMD EPYC. Full record
-  `DEPLOYMENT.md` §9, which also carries the caveats: these bytes are **not**
-  accuracy-validated on AMD (**SR-070**, P0, open), the prefix predates
+  `DEPLOYMENT.md` §9, which also carries the caveats: these bytes are
+  accuracy-gated on AMD for the **single-speaker ASR path only** (SR-070; MT/TS
+  still ungated, **SR-091**, #59), the prefix predates
   `fe5884c` so 2 of its 7 `SHA256SUMS` lines can no longer be reproduced by
   rebuild, and "immutable" is convention, not a storage policy.
+
+- **SR-070 — the published AMD artifact is accuracy-gated, for the
+  single-speaker ASR path.** Issue #50 closed 2026-08-21. Numbers, divergence
+  counts and the three caveats are in the section at the top of this file;
+  full record `ACCURACY.md` §8 and the adopted entry in `DECISIONS.md`. The
+  ungated half — **MT and TS on AMD** — is **SR-091** (#59).
 
 **Any doc claiming the Dockerfile "has never built" is stale and wrong.** The
 failures were on *compute nodes*, not everywhere; the "cluster denied rootless
@@ -195,7 +210,8 @@ The build and smoke-test halves of SR-004 are done. The rest is not:
   > the **one-session-per-two-physical-cores** rule. **Still frozen — quote
   > none of these:** anything in §7/§13 (12-second arms, superseded), any figure
   > beyond a **120 s** session, any **4-speaker** figure (all audio was
-  > two-speaker), any **accuracy** claim on the AMD bytes (SR-070 open),
+  > two-speaker), any **MT/TS** accuracy claim on the AMD bytes (SR-091 open —
+  > the SR-070 gate covers the single-speaker ASR path only),
   > **reserved** pricing, and any other SKU, region, host size or fleet number.
   > `DECISIONS.md` carries the exact split — read it before quoting anything.
 
@@ -262,7 +278,8 @@ markers, clean SIGTERM exit 0. The client runs on the **host**, because
 
 Read that narrowly. It is a **functional** proof: the clip is 32.79 s, so the
 job records no RTF, lag or capacity number at all, and it says nothing about
-**accuracy** (no reference, no cpWER — **SR-070**, P0, open). It ran
+**accuracy** — no reference, no cpWER in that job (corpus accuracy is gated
+separately under SR-070, `ACCURACY.md` §8). It ran
 **`--user 0`**, because this cluster has no `/etc/subuid` range, so the image's
 `USER 1000` is still unexercised.
 
@@ -313,11 +330,11 @@ deploy — and is now closed.
   node-local `--root`/`--runroot` under `$TMPDIR`; `/run/user/$UID` does not exist
   there. Never run checkpoint tests or benchmarks on a login node — use `slurm/`.
 - **Test tier:** `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`
-  → **140 passed / 13 skipped = 153 collected** (re-run 2026-08-21). Runtime on
-  a cluster login node measured 65 s and 169 s in two runs that day; the old
-  "~12 s on an unloaded host" figure predates the tier's growth and has **not**
-  been re-verified. That interpreter, not the base conda python (3.9, cannot
-  import the stack). It must pass on every commit.
+  → **195 passed / 13 skipped = 208 collected**, 63 s on a cluster login node
+  (`CLAUDE.md`, 2026-08-21; not re-run while writing this line). Login-node
+  runtime is variable — 65 s and 169 s were both seen on a 153-test tier the
+  same day. That interpreter, not the base conda python (3.9, cannot import the
+  stack). It must pass on every commit.
 - Engine invariants, all measured, detail in `CLAUDE.md`: 4 speaker slots;
   `max_asr_batch_rows = 2`; int8 per-channel on the ASR only and **never quantize
   the diarizer**; `att_context [70, 13]`; TS enrollment the full 12 s; the int8

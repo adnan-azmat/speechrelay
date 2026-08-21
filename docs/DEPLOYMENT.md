@@ -389,22 +389,37 @@ historical row table.
 
 ## 9. The published model artifact
 
-> **These bytes are not accuracy-validated on the CPU that serves them
-> (SR-070, P0, open).** "Canonical" below means *this is the artifact the fleet
-> pulls*, decided on rebuild-verifiability grounds. It does not mean the output
-> has been checked. This warning used to say that `AZURE_VALIDATION.md` §5 had
-> found speaker_1 materially worse on this build (`32e7ef59…`, AMD Genoa) and
-> losing its opening entirely; that comparison used the README block, which is a
-> different code path at an older commit, and the claim is **withdrawn**
-> (corrected 2026-08-21). Like-for-like against the Intel *artifact* run (job
-> `617810`) on the same clip, AMD is one word shorter on speaker_0 (81→80) and
-> five words longer on speaker_1 (42→47), and both open speaker_1 at the same
-> words. None of that is validation: one clip is not a corpus, neither transcript
-> was scored against a reference, and **the AMD bytes still have no
-> reference-scored accuracy evidence of any kind** — the paired corpus accuracy
-> gate has not been run on AMD. The Intel build (`60b2ea76…`) is the one that
-> actually went through the real network service (`OPEN_ITEMS.md`:302-303, job
-> `617815`). **Do not sell output from an unvalidated CPU** until SR-070 closes.
+> **These bytes are accuracy-gated on the CPU that serves them — for the
+> single-speaker ASR path only (SR-070, DONE 2026-08-21).** What was proven:
+> the published artifact `32e7ef59…`, scored on `sr-amd-01` (`F16als_v6`, EPYC
+> 9V74 Genoa, `avx512_bf16 true`, 16 threads) over the full 2,620-cut
+> LibriSpeechMix test-clean 1-mix corpus and paired against the Intel arm
+> (`60b2ea76…`, Slurm job `2794`), **passes the +0.10 pp non-inferiority rule on
+> every arm** — independent **+0.0207 pp, 95% CI [−0.0449, +0.0823]**; aligned
+> (the production rows = 2 schedule) +0.0094 pp; stagger-4/-8 +0.0113 pp.
+> Baseline cpWER 2.6828% (AMD) against 2.6621% (Intel). Verdict JSON
+> `.../asr_batch_accuracy/pair-2794-vs-sr070-amd.json`; full record and caveats
+> `ACCURACY.md` §8.
+>
+> **What that does NOT license.** The gate hard-codes an all-target STNO mask
+> and rejects multi-speaker cuts (`scripts/diagnose_asr_batch.py:74-75`, `:168`),
+> so it **bypasses the diarizer**: it certifies the int8 **ASR** path on AMD for
+> **single-speaker** audio. **MT accuracy, TS accuracy, overlapped speech and
+> Sortformer slot assignment on AMD remain ungated** — do not present an MT or TS
+> transcript from this artifact as accuracy-validated. It passed with **0.018 pp
+> of margin**, not comfortably, on **120** discordant sessions; and it ran at 16
+> threads while production serves at 2, where cpWER is unmeasured.
+>
+> **The operational rule that replaces "do not sell output from an unvalidated
+> CPU":** single-speaker ASR output from this artifact on AMD may be sold and
+> its accuracy quoted, at the numbers above and with the diarizer-bypass caveat
+> stated. **MT and TS output may not be advertised as accuracy-validated on AMD
+> until SR-091 (issue #59) closes.**
+>
+> "Canonical" below still means *this is the artifact the fleet pulls*, decided
+> on rebuild-verifiability grounds. The Intel build (`60b2ea76…`) is the one that
+> went through the real network service (`OPEN_ITEMS.md` §"Known limits", job
+> `617815`).
 
 The canonical int8 artifact is published **once**, to a versioned prefix that
 is treated as write-once by convention. Built on AMD, published as-is.

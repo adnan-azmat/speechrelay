@@ -19,6 +19,22 @@ non-leaky Libri2Mix sessions (job `617791`) it produced
 absent false accepts. The absent sample is small (zero of eight is not proof of
 zero population FAR), and far-field external-enrollment validation remains.
 
+**MT and TS accuracy on AMD are ungated (SR-091, issue #59).** SR-070 closed
+2026-08-21: the published AMD artifact (`32e7ef59…`) is non-inferior to the
+Intel build over the full 2,620-cut corpus — worst arm +0.0207 pp, 95% CI
+[−0.0449, **+0.0823**] against a +0.10 pp margin, every arm `passed`
+(`ACCURACY.md` §8). **That gate bypasses the diarizer**:
+`scripts/diagnose_asr_batch.py:74-75` hard-codes an all-target STNO mask and
+`:168` rejects multi-speaker cuts, so what is certified is **single-speaker
+cpWER through the int8 ASR encoder + RNNT** on AMD. **MT accuracy, TS accuracy,
+overlapped speech and Sortformer slot assignment on AMD have never been scored**
+— which is precisely where the `AZURE_VALIDATION.md` §5 Intel/AMD transcript
+divergence sat. Closing SR-070 does not validate them. It also passed with only
+**0.018 pp of margin** on **120** discordant sessions (not 2,620 — the rest
+contribute exact zeros), at **16 threads while production serves 2**, where
+cpWER is unmeasured. Answering it needs a multi-speaker reference corpus and a
+harness that actually runs the diarizer; filed as **SR-091** (#59).
+
 **English only.** A multilingual backbone (`nemotron-3.5-asr-streaming-0.6b`)
 and a matching model line exist in the research repo. `load_dicon_model` rejects
 a prompt-conditioned checkpoint rather than silently loading it into the English
@@ -234,8 +250,10 @@ The clip is **32.79 s**, far below the ≥ 120 s that CLAUDE.md's measurement
 discipline requires, so the job records **no** RTF, lag, capacity or
 sessions-per-host figure and `result.json` labels every timing it does carry as
 a diagnostic. It also says nothing about **accuracy** — there is no reference
-transcript and no cpWER (SR-070), and these are the Intel bytes, not the
-published AMD ones. And it ran **`--user 0`**, because this cluster has no
+transcript and no cpWER in that job at all, and these are the Intel bytes, not
+the published AMD ones. (Corpus accuracy for both builds is now gated separately
+under SR-070 — `ACCURACY.md` §8 — but that is a different harness, and it does
+not make a smoke run an accuracy measurement.) And it ran **`--user 0`**, because this cluster has no
 `/etc/subuid` range for the user and rootless podman falls back to single
 mapping, which cannot start a container as the image's unmapped UID 1000. The
 "never run as UID 1000" gap under SR-004 is therefore still open.

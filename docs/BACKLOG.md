@@ -73,7 +73,7 @@ evidence survive with full text. Nothing was dropped.
 | `SR-061` | [#47](https://github.com/adnan-azmat/speechrelay/issues/47) | `P0` | EPIC F | Data retention and deletion |
 | `SR-062` | [#48](https://github.com/adnan-azmat/speechrelay/issues/48) | `P1` | EPIC F | Regional data residency |
 | `SR-063` | [#49](https://github.com/adnan-azmat/speechrelay/issues/49) | `P1` | EPIC F | Consent for recording |
-| `SR-070` | [#50](https://github.com/adnan-azmat/speechrelay/issues/50) | `P0` | EPIC G | Paired accuracy gate on the serving CPU |
+| `SR-070` | [#50](https://github.com/adnan-azmat/speechrelay/issues/50) | `P0` | EPIC G | ~~Paired accuracy gate on the serving CPU~~ (closed 2026-08-21, passed — ASR path only) |
 | `SR-071` | [#51](https://github.com/adnan-azmat/speechrelay/issues/51) | `P1` | EPIC G | Measure 4-speaker MT concurrency |
 | `SR-072` | [#52](https://github.com/adnan-azmat/speechrelay/issues/52) | `P2` | EPIC G | Confidence intervals on capacity |
 | `SR-073` | [#53](https://github.com/adnan-azmat/speechrelay/issues/53) | `P2` | EPIC G | Long-session soak |
@@ -87,8 +87,11 @@ evidence survive with full text. Nothing was dropped.
 | `SR-087` | [#38](https://github.com/adnan-azmat/speechrelay/issues/38) | `P2` | EPIC E | Express a 2x2-core worker layout in the Azure template |
 | `SR-088` | [#39](https://github.com/adnan-azmat/speechrelay/issues/39) | `P2` | EPIC E | Scale the admission set with the worker width |
 | `SR-089` | [#40](https://github.com/adnan-azmat/speechrelay/issues/40) | `P3` | EPIC E | `README.md`'s container transcription example is wrong |
+| `SR-090` | [#58](https://github.com/adnan-azmat/speechrelay/issues/58) | `P1` | EPIC E | No graceful degradation at the overload boundary |
+| `SR-091` | [#59](https://github.com/adnan-azmat/speechrelay/issues/59) | `P1` | EPIC G | MT and TS accuracy on AMD are still ungated |
 
-*Struck-through rows were `DONE` at migration and are closed issues.*
+*Struck-through rows are closed issues — `DONE` at migration, or closed since
+(SR-070). Rows added after the migration carry the issue they were filed as.*
 
 ## Epics
 

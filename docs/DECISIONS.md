@@ -296,6 +296,86 @@ performance question is not answered here**: a 32.79 s smoke clip cannot confirm
 the latency profile is intact (invariant 4 — short and isolated measurements
 lie). That belongs to SR-008's >= 120 s arms, run with this entrypoint in place.
 
+### Ship the published AMD artifact — gated against Intel, not assumed equivalent
+**The question (SR-070, issue #50): is the published AMD artifact
+(`32e7ef59…`) non-inferior to the Intel one (`60b2ea76…`), on the CPU that
+actually serves?** It was asked because `AZURE_VALIDATION.md` §5 saw the two
+vendors produce different transcripts on one clip. **Verdict: yes, for the
+single-speaker ASR path. Adopted; the artifact ships.**
+
+The premise had to be repaired first. §5's original "AMD is materially worse"
+compared the AMD run against the README block, which is a **runtime
+`--nemo-path … --quantize`** run at commit `fc78e1a` — a different code path at
+an older commit, not an artifact run. That comparison was **withdrawn**
+(2026-08-21); it was a false alarm, and withdrawing it measured nothing. The
+gate below is the measurement.
+
+Both arms ran the identical protocol on the full 2,620-cut LibriSpeechMix
+test-clean 1-mix corpus (cutset SHA-256 `a7f8fc81…`, 5.403 audio-hours, 53,116
+reference words), `batch_rows 2`, 16 threads, shuffle seed `20260805`, blank
+bias `0.5`, attention `[70,13]`, greedy RNNT, 10,000 bootstrap samples, margin
++0.10 pp.
+
+* **A (baseline)** — Intel, Slurm job `2794`, `node02` Xeon Gold 6238R,
+  `avx512_bf16 false`, baseline cpWER **2.6621%** (1,414 / 53,116).
+* **B (candidate)** — AMD, `sr-amd-01` (`F16als_v6`, `centralindia`, EPYC 9V74
+  Genoa, 16 physical cores SMT off), `avx512_bf16 true`, torch `2.6.0+cpu`,
+  2.074 h wall, peak RSS 3.34 GB, **the published bytes**, `sha256sum -c
+  SHA256SUMS` exit 0 on all 7 files before the run. Baseline cpWER **2.6828%**
+  (1,425 / 53,116).
+
+Paired across runs by `scripts/pair_accuracy_runs.py` (positive = AMD worse):
+
+| arm | delta | 95% CI | gate |
+|---|---:|---:|---|
+| independent (rows = 1) | **+0.0207 pp** | [−0.0449, **+0.0823**] | pass |
+| aligned (production, rows = 2) | +0.0094 pp | [−0.0516, +0.0727] | pass |
+| stagger-4 | +0.0113 pp | [−0.0466, +0.0707] | pass |
+| stagger-8 | +0.0113 pp | [−0.0470, +0.0702] | pass |
+
+The composed serving configuration — Intel rows = 1 against AMD rows = 2 aligned,
+both changes at once — was computed during review with the same tool and also
+passes: **+0.0075 pp, CI [−0.0566, +0.0726]**.
+
+**The divergence is real and symmetric.** In the headline arm, 160 of 2,620
+texts differ (6.1%), 120 sessions are discordant in error count, AMD is 84 words
+worse and 73 words better, net +11, and the **worst single session (−9 errors)
+goes AMD's way**. On Intel alone, the batching divergence this project already
+accepted is *larger*: 196 texts / 2,228 word events. So cross-vendor divergence
+is the same order as an effect already shipped — which is the answer §5 was
+missing.
+
+**Three caveats travel with this verdict; quote none of the numbers without
+them.**
+
+1. **The gate bypasses the diarizer.** `scripts/diagnose_asr_batch.py:74-75`
+   hard-codes an all-target STNO mask and `:168` rejects multi-speaker cuts.
+   This is **single-speaker cpWER through the int8 ASR encoder + RNNT**. It says
+   nothing about MT accuracy, TS accuracy, overlapped speech or Sortformer slot
+   assignment on AMD — which is exactly where the §5 divergence sat. **SR-070
+   closing does not mean MT/TS accuracy on AMD is validated.** That needs a
+   multi-speaker reference corpus and a harness that runs the diarizer.
+2. **It passes with 0.018 pp of margin — never write "comfortably".** The
+   headline upper bound is +0.0823 against +0.10, 82% of the budget. Ceiling 2
+   *passed* at +0.059 and ceiling 8 was *rejected* at +0.110 (see the batching
+   entry above); this sits between them, on a variable — silicon — that was never
+   in the margin's original scope.
+3. **The honest N is 120, not 2,620**, and threads were **16 while production
+   serves 2** (eight 2-core workers, SR-008). Whether cpWER moves with thread
+   count is unmeasured.
+
+Cost: RG `sr-amd-gate-rg` lived 2.484 h, ≈**$1.55** at the measured $0.6260/hr,
+inside the approved $5; VM, resource group and the identity's role assignment
+were deleted and independently verified gone. Evidence:
+`.../asr_batch_accuracy/result-sr070-amd.json` and
+`.../pair-2794-vs-sr070-amd.json`; tool and tests at commit `ee18251`; full
+record `ACCURACY.md` §8.
+
+**The standing rule is unchanged for the next change.** Dynamic-int8 activation
+scales are cohort- and host-dependent, so a new CPU vendor, SKU or thread count
+still needs this gate before it carries traffic. What changed is that *this*
+artifact on *this* silicon has now been through it.
+
 ## Rejected
 
 ### ❌ Replacing Sortformer with the streaming target-STNO checkpoint
@@ -619,8 +699,17 @@ full 12 s. Full record: `AZURE_VALIDATION.md` §16; raw JSON in
   The MT figure is explicitly not established beyond it.
 * **Any 4-speaker MT figure.** All audio was two-speaker; sessions consumed
   ~2 ASR rows. 4-speaker will cost more and is unmeasured.
-* **Any accuracy or quality claim on the AMD bytes.** SR-070 is still open. This
-  campaign measured throughput and latency only; it scored nothing.
+* **Any MT, TS, overlapped-speech or 4-speaker accuracy claim on the AMD
+  bytes** — and any accuracy claim derived from *this* campaign, which measured
+  throughput and latency only and scored nothing.
+  > **Partially lifted 2026-08-21 (SR-070).** An accuracy claim on the AMD
+  > artifact `32e7ef59…` is now permitted **for the single-speaker ASR path
+  > only**, at the gated numbers — non-inferior to the Intel build on the full
+  > 2,620-cut corpus, worst arm **+0.0207 pp, 95% CI upper +0.0823 pp**, margin
+  > +0.10 pp — and **only with the diarizer-bypass caveat attached**, because
+  > the gate hard-codes an all-target STNO and rejects multi-speaker cuts. Say
+  > "passes with 0.018 pp of margin", never "comfortably". See the adopted entry
+  > above and `ACCURACY.md` §8. Every other item in this list stays frozen.
 * **Reserved-instance pricing.** Only the $0.6260/hr pay-go rate was confirmed
   today. §13's 1-yr $0.388 / 3-yr $0.250 rates were not re-checked, and its
   per-session figures built on them are void because the session count changed.

@@ -121,7 +121,7 @@ deployment rule: build the artifact **once**, publish it to the versioned Blob
 prefix with `SHA256SUMS`, and ship that one everywhere. Do not let each host
 rebuild and expect hashes to agree.
 
-## 5. Correctness — a real difference, not yet a verdict
+## 5. Correctness — a real difference, and now a verdict (SR-070)
 
 `pytest tests/`: **111 passed, 13 skipped** as the tier stood on that date (the
 skips are the weight-dependent tier, which the later real runs covered). The
@@ -181,13 +181,35 @@ Two facts this comparison surfaced:
 Sources: `/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/cpu_artifact/run-617810/cpu.json`
 and `/home3/adnan/dicon_azure_validation_20260818/lotr.json`.
 
-Every caution that stood before still stands. Do **not** read the corrected
-numbers as "AMD is fine". One clip is not a corpus; divergence from another
-system is not accuracy; **neither transcript was scored against a reference**, so
-**the AMD bytes still have no reference-scored accuracy evidence of any kind**.
-Dynamic-int8 activation scales remain cohort- and host-dependent. **A CPU-vendor
-change needs the paired corpus accuracy gate before it carries traffic**, the
-same gate that forced `max_asr_batch_rows=2`. **SR-070 stays open and P0.**
+Do **not** read the one-clip numbers above as evidence either — one clip is not
+a corpus and neither transcript was scored against a reference. **The question
+this section opened is now answered, by corpus, elsewhere: SR-070 (issue #50) is
+DONE and it passed.**
+
+> **Resolved 2026-08-21 (SR-070).** The published AMD artifact (`32e7ef59…`) was
+> scored on `sr-amd-01` (`F16als_v6`, EPYC 9V74, `avx512_bf16 true`) over the
+> full 2,620-cut LibriSpeechMix test-clean 1-mix corpus and paired against the
+> Intel arm (Slurm job `2794`, `60b2ea76…`) with `scripts/pair_accuracy_runs.py`.
+> **Every arm passes the +0.10 pp non-inferiority rule**: independent
+> **+0.0207 pp, 95% CI [−0.0449, +0.0823]**; aligned +0.0094; stagger-4/-8
+> +0.0113. Baselines 2.6828% (AMD) vs 2.6621% (Intel) cpWER micro.
+> **The divergence is real and symmetric** — 160 of 2,620 texts differ, 120
+> sessions discordant, 84 words worse and 73 better on AMD, and the single worst
+> session (−9 errors) goes **AMD's way**. That is the same order as the
+> within-host batching divergence already accepted on Intel (196 texts / 2,228
+> word events). Full record and caveats: `ACCURACY.md` §8.
+>
+> Read the scope narrowly. The gate **bypasses the diarizer**
+> (`scripts/diagnose_asr_batch.py:74-75` hard-codes an all-target STNO,
+> `:168` rejects multi-speaker cuts), so what is certified is the **int8 ASR
+> path on AMD** for single-speaker audio. **MT and TS accuracy on AMD are still
+> ungated** — precisely the case this section's clip was about. It passes with
+> **0.018 pp of margin**, not comfortably, and it ran at 16 threads while
+> production serves at 2.
+
+Dynamic-int8 activation scales remain cohort- and host-dependent, so the
+standing rule is unchanged for **any further** vendor, SKU or thread-count
+change: run the paired corpus gate before it carries traffic.
 
 ## 6. Speed, memory, capacity
 
@@ -1006,7 +1028,9 @@ sturdier of the two.
   unmeasured and will cost more.
 - **120 s is still not a real call.** The MARGINAL tier exists because of this.
   Nothing here establishes behaviour at 10-minute or hour-long sessions.
-- **No accuracy claim of any kind.** SR-070 remains open on the AMD bytes.
+- **No accuracy claim of any kind.** This campaign scored nothing. (SR-070 has
+  since gated the AMD bytes for the **single-speaker ASR path** — `ACCURACY.md`
+  §8 — but that is a different run, and MT/TS accuracy on AMD stays ungated.)
 - **No autoscaling, no load balancer, no container.** `8x2` means **eight**
   backends per VM for a load balancer to health-check independently.
 - The 2-core worker floor is inherited from §15, not re-established here.
@@ -1015,8 +1039,9 @@ sturdier of the two.
 
 1. **Re-point `main.bicep` at a 1-vCPU-per-core SKU** (`Standard_F16as_v6` or
    `_v7`) or raise the quota. As written it cannot deploy on this subscription.
-2. **Run the paired corpus accuracy gate on AMD** before any AMD host takes
-   traffic. §5 is the reason.
+2. ~~**Run the paired corpus accuracy gate on AMD**~~ — **DONE 2026-08-21
+   (SR-070)**, passed on every arm; see §5 and `ACCURACY.md` §8. What remains is
+   an **MT/TS** accuracy gate on AMD, which this harness cannot provide.
 3. **Build and publish the artifact once**, to the versioned Blob prefix with
    `SHA256SUMS`; §4 shows per-host rebuilds do not agree byte-wise.
 4. **Build the container image in CI** — still the top blocker.

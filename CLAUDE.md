@@ -27,8 +27,8 @@ chunks behind a FastAPI/WebSocket service. The fine-tuned checkpoint is
 
 ## Tests
 
-The fast tier is pure unit/integration, no model, no audio — **153 tests**
-(140 passed, 13 skipped), measured 65 s and 169 s on a cluster login node
+The fast tier is pure unit/integration, no model, no audio — **208 tests**
+(195 passed, 13 skipped), measured 63 s on a cluster login node
 (2026-08-21). The older "~12 s on an unloaded host" figure predates the tier's
 growth and has not been re-verified. This is the one check that is safe to run
 on a login node; everything heavier goes through `slurm/`:

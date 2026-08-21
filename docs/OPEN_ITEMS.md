@@ -362,9 +362,11 @@ which is SR-020's decision to make. Both `deploy/azure/cloud-init.yaml` (at the
 and records the divergence in `does_not_prove`; that line is now explicit rather
 than corrective.
 
-**SR-021 precondition, unmet: there is no supported way to deliver a
-credential.** The docs now instruct operators to set `DICON_AUTH_HEADER` before
-opening a port, and nothing in the deployment path lets them.
+**There is no supported way to deliver a credential — now tracked as `SR-092`,
+[issue #60](https://github.com/adnan-azmat/speechrelay/issues/60) (`P0`,
+`epic-b`), and a hard precondition for opening TCP/8000.** The docs now instruct
+operators to set `DICON_AUTH_HEADER` before opening a port, and nothing in the
+deployment path lets them.
 `deploy/azure/main.bicep` has no parameter for a credential and
 `cloud-init.yaml`'s `docker run` has no `-e DICON_AUTH_HEADER`. The two
 improvisations an operator will reach for are both bad: putting it in ARM
@@ -377,8 +379,9 @@ managed identity at boot into a root-only file, with the container reading it
 from a mounted file rather than an environment variable, and rotation defined.
 Until then, `/usr/local/sbin/drain-dicon` reads `/etc/dicon/auth-header` if an
 operator has placed one by hand — that file is a *hook*, not a provisioning
-mechanism, and nothing creates it. This is a precondition for SR-021 (issuance,
-rotation, revocation, per-project scoping), all of which remain unbuilt.
+mechanism, and nothing creates it. SR-092 (#60) is also a precondition for
+SR-021 (#21 — issuance, rotation, revocation, per-project scoping): there is no
+point issuing keys that cannot be delivered. Both remain unbuilt.
 
 **Credential strength is checked; credential entropy is not.**
 `ServiceConfig.__post_init__` rejects a credential whose secret is shorter than

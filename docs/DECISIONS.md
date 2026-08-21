@@ -376,6 +376,81 @@ scales are cohort- and host-dependent, so a new CPU vendor, SKU or thread count
 still needs this gate before it carries traffic. What changed is that *this*
 artifact on *this* silicon has now been through it.
 
+### Authentication is enforced in-process, not in a gateway (SR-020)
+
+**The question (SR-020, issue #20): where does an unauthenticated request get
+rejected?** The ticket title said "API gateway with authentication". **Verdict:
+in the worker, and the ticket closed on that basis (2026-08-21, commit
+`6970560`).**
+
+The reasoning, in order:
+
+1. **There is no proxy anywhere in this deployment.** uvicorn faces the NIC
+   directly, so the worker *is* the edge; enforcing there satisfies "rejected at
+   the edge" literally rather than by analogy.
+2. **A gateway needs SR-087 answered first.** It would have to front N=2 workers
+   on one 4-core VM, and `main.bicep` cannot yet express a two-worker layout —
+   one port, one health signal per VM (SR-087, `P2`). A `P0` lock must not block
+   on a `P2` topology question.
+3. **It would cost a core.** 2 cores is the *measured* worker floor (SR-008); a
+   gateway process on a 4-core host takes its budget out of the two workers that
+   fit, so capacity pays for the same check twice.
+4. **A managed front door is billable and blocked on SR-040.** No TLS exists yet
+   (`main.bicep:136` is plain TCP/8000), and provisioning one is a cost decision
+   the owner has not been asked for.
+
+**This is not thrown away if a gateway later arrives.** In-worker auth becomes
+defence in depth behind it: a gateway protects the fleet perimeter, the worker
+still refuses anything that reaches it by another path — a same-host process, a
+misconfigured NSG, a peer VM. The one interaction to get right at that point is
+forwarded-header trust, which is why uvicorn's default of trusting `127.0.0.1`
+for `X-Forwarded-*` is **off** unless an operator names peers explicitly.
+
+**Scope, stated so nobody over-reads the closure: this is the fence, not the
+lock.** `_authorize()` is still **one shared static secret** with no issuance,
+rotation or revocation (SR-021, #21), there is **no supported way to deliver a
+credential to a deployed host at all** (SR-092, #60 — a `P0` and a hard
+precondition for opening TCP/8000), and there is no TLS (SR-040, #31). SR-020
+closed as scoped rather than staying open pending credential delivery; that gap
+is tracked as **#60** instead. **No port was opened and no NSG was touched.**
+
+### Default bind is `127.0.0.1`, and a routable bind without a credential refuses to start
+
+**Settled default, SR-020.** `DICON_HOST` defaulted to `0.0.0.0`
+(`server.py:66`) while `_authorize()` was a complete no-op with
+`DICON_AUTH_HEADER` unset. That combination fails **open**: every improvised
+`docker run`, every new host, every forgotten flag published an unauthenticated
+transcription service the moment a port reached it. The only thing standing
+between the repo and that outcome was an NSG.
+
+The default is now `127.0.0.1`, and `resolve_bind_host()` **raises before
+`build_app_from_env()`** on any non-loopback address while no credential is
+configured — so no model loads and no socket opens. Opening a port is now a
+deliberate two-part act: `DICON_HOST=0.0.0.0` **and** `DICON_AUTH_HEADER`, in
+the same change, or the worker will not start.
+
+Three details that are part of the decision, not incidental:
+
+- **The escape hatch `DICON_AUTH_DISABLED` is not named in the refusal text.**
+  An error message that teaches its own bypass is the shortest path from
+  "connection refused" to an open service. It logs an `error`-level event naming
+  the condition on every start when used.
+- **`auth_configured`** is exposed in `/v1/metadata` and as a metrics gauge, so
+  "this worker is serving unauthenticated" is externally observable rather than
+  something you infer from a config file.
+- **`/docs`, `/redoc`, `/openapi.json` and `/docs/oauth2-redirect` now 404.**
+  They had been serving the entire route surface — `/v1/admin/drain` included —
+  to anonymous callers.
+
+**Cost of the change: four in-tree recipes assumed the old default** and were
+fixed in the same commit (`docker/Dockerfile` and `docker/README.md`'s
+`-p 8000:8000`, `compose.yaml`, and `cloud-init.yaml`'s LB probe and `ExecStop`
+drain). Expect any *new* recipe that publishes a port to need `DICON_HOST` set
+explicitly — that is the intended friction, not a defect.
+
+**Do not restore `0.0.0.0` as a default.** If a deployment needs a routable
+bind, set it in that deployment together with a credential.
+
 ## Rejected
 
 ### ❌ Replacing Sortformer with the streaming target-STNO checkpoint
@@ -761,6 +836,15 @@ whenever a worker is below realtime: the same host read 3.13 s lag at 12 s of
 audio and 11.02 s at 30 s under identical load. **Un-deferring the ticket does
 not lift the freeze; only completing it does.** See `BACKLOG.md` SR-008 and
 SR-033.
+
+### MT/TS accuracy on AMD (SR-091, #59) stays `P1` — asked and answered (2026-08-22)
+
+The SR-070 gate certifies the **single-speaker ASR path** on the published AMD
+bytes and explicitly bypasses the diarizer, so MT and TS accuracy on AMD are
+ungated. The owner was asked whether that promotes to `P0` and **decided it does
+not** — it gates *quoting* an MT/TS accuracy number, not serving, and the
+quote-freeze already forbids the quote. It stays `P1`. Do not re-litigate the
+priority; do re-read the three SR-070 caveats before writing any accuracy claim.
 
 ### Subscription: stay on Visual Studio Enterprise for now — DEFERRED
 

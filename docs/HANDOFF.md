@@ -10,77 +10,70 @@ why before writing anything.
 
 ---
 
-## Take this ticket next: SR-020 — authentication
+## Take this ticket next
 
-**SR-008 is DONE (2026-08-21) — the capacity question is answered and the answer
-is "density is not a lever".** `sr-bench-16` (`Standard_F16als_v6`,
-centralindia, AMD EPYC 9V74, 16 cores SMT off, **$0.6260/hr**), venv not
-container, 25 arms, **every one verified at 120.0 s**. The VM was created, used
-and **deleted the same day**; ~$1.10 total, quota released, `sr-mt-01` untouched.
+**The open `P0` queue, 2026-08-22** (`gh issue list --label P0 --state open`):
 
-* **8 MT sessions per 16-core host**, as **eight 2-core workers** (2.34 s lag
-  p99, 81% CPU). **8 TS** at the same layout, on a flatter curve.
-* **One session per two physical cores** — identical at 4 cores (2 sessions) and
-  16 (8). **Scaling is linear.**
-* **$0.078/MT-session-hour** vs the 4-core host's $0.079. **Unit cost is flat
-  with host size; a bigger host buys no discount.**
-* **§13's "12 MT per host" was wrong by 3x.** **TS is not 3x MT** — same
-  capacity, same price. Full record: `AZURE_VALIDATION.md` §16.
+| issue | ticket | what |
+|---|---|---|
+| **#60** | SR-092 | **no supported way to deliver an auth credential** — hard precondition for opening TCP/8000 |
+| #47 | SR-061 | data retention and deletion |
+| #46 | SR-060 | privacy policy, ToS, DPA |
+| #12 | SR-004 | remnants — CI, registry push, digest-pinned deploy, byte reproducibility, hash pinning, UID 1000 |
+| #10 | SR-003 | raise regional vCPU quota — **deferred by owner** |
+| #9 | SR-002 | move off VS Enterprise — **deferred by owner** |
 
-**The quote-freeze PARTIALLY lifts.** Publishable: the 8-session MT/TS figures
-at `8x2`, $0.078, the linear rule — plus, since SR-070, the **single-speaker ASR
-accuracy** result on the AMD bytes, with its diarizer-bypass caveat attached.
-**Still frozen:** §7/§13 entirely, anything beyond 120 s, any **4-speaker**
-figure (all audio was two-speaker), any **MT/TS** accuracy claim on AMD,
-reserved pricing, any other SKU/region/fleet number. `DECISIONS.md` states the
-split precisely — read it before quoting anything.
+**Recommended: #60 (SR-092).** SR-020 built the fence; #60 is the one thing
+standing between that and a reachable, authenticated endpoint — the docs now
+tell operators to set `DICON_AUTH_HEADER` before opening a port, and nothing in
+the deployment path can deliver one. With SR-002/SR-003 deferred and #46/#47
+being legal drafting rather than engineering, it is also the only open `P0` that
+unblocks other work (SR-021 key issuance, SR-040 TLS, the rest of EPIC B).
+**A recommendation, not a decision** — say which issue you are taking before you
+write anything.
 
-**SR-070 is DONE (2026-08-21, issue #50 closed) — the published AMD artifact is
-gated, and it passed.** Its founding premise was withdrawn first (commit
-`8bad75a`): `AZURE_VALIDATION.md` §5's "AMD is materially worse" compared the
-AMD run against the README's *runtime `--quantize`* output, not an artifact run.
-Then both arms were run on one protocol — full 2,620-cut LibriSpeechMix
-test-clean 1-mix, `batch_rows 2`, 16 threads, margin +0.10 pp:
+### Security posture: the fence holds, the lock does not exist yet
 
-* **Intel baseline** — Slurm job `2794`, `60b2ea76…`, **2.6621% cpWER**.
-* **AMD candidate** — the **published** bytes `32e7ef59…` on `sr-amd-01`
-  (`F16als_v6`, EPYC 9V74, `avx512_bf16 true`), `SHA256SUMS` verified exit 0 on
-  all 7 files first, **2.6828% cpWER**.
-* **Paired verdict: every arm passes.** Independent **+0.0207 pp, 95% CI
-  [−0.0449, +0.0823]**; aligned (production rows = 2) +0.0094; stagger-4/-8
-  +0.0113. Intel rows = 1 vs AMD rows = 2 — the composed serving config —
-  +0.0075 pp, CI [−0.0566, +0.0726].
-* **The §5 divergence is real and symmetric:** 160 / 2,620 texts differ, **120**
-  discordant sessions, 84 words worse and 73 better on AMD, worst session −9
-  **in AMD's favour**. Within-host batching divergence on Intel alone is larger
-  (196 texts / 2,228 word events). Cost ≈**$1.55**; VM, RG and role assignment
-  deleted and verified gone. Record: `ACCURACY.md` §8.
+That is an adversarial security review's summary of the state after SR-020, and
+it is the sentence to carry into any conversation about exposing this service.
 
-**Three caveats, and they are load-bearing.** (1) The gate **bypasses the
-diarizer** — it hard-codes an all-target STNO and rejects multi-speaker cuts, so
-it certifies **single-speaker cpWER through the int8 ASR** on AMD. **MT and TS
-accuracy on AMD remain ungated — SR-091, issue #59** (`P1`); closing #50 did not
-validate them, and MT/TS on Intel is likewise unscored by this harness.
-(2) It passes with **0.018 pp of margin** — +0.0823 against +0.10 — never write
-"comfortably". (3) The honest N is **120**, not 2,620, and threads were 16 while
-production serves 2, where cpWER is unmeasured.
+**What holds.** A non-loopback bind with no credential **refuses to start**
+before the app is built, so no model loads and no socket opens; the review could
+not bypass that fence with 41 hostile inputs, confirmed `main()` is the only
+entry point, and confirmed the 401 reaches the wire.
 
-**Take SR-020** (`P0`, #20) — authentication. `_authorize()` is a complete no-op
-without `DICON_AUTH_HEADER`, and nothing is a product until the door has a
-lock.
+**What does not exist.** `_authorize()` is still **one shared static secret**.
+There is no issuance, rotation or revocation (**SR-021**, #21), **no supported
+way to deliver a credential to a deployed host at all** (**SR-092**, #60), and
+**no TLS** — `main.bicep:136` is plain TCP/8000 (**SR-040**, #31).
 
-**Owner directions, 2026-08-21 — do not re-litigate:** stay on **VS Enterprise**
-for now (SR-002 deferred); **no regional vCPU quota raise** (SR-003 deferred);
-autoscaling and fleet work come **last**; licensing is closed and corpus/model
-licence questions are **not to be investigated further**.
+**Nothing was exposed.** No port was opened and no NSG touched. `main.bicep`'s
+TCP/8000 rule is still restricted to `ingressSourcePrefix` (default
+`10.42.2.0/24`, private) and the template has still **never been deployed**.
+`cloud-init.yaml` sets no `DICON_HOST`, so it would now bind loopback and be
+unreachable from its peer subnet rather than silently open — the safe failure.
+Whoever opens the port needs `DICON_HOST=0.0.0.0` **and** `DICON_AUTH_HEADER`
+together, or the worker refuses to start.
 
-**`cloud-init.yaml` still has never run end to end on any host.** SR-085 fixed
-its startup defects and SR-014 its hard-coded width, but **SR-087** (a 4-core VM
-wants two 2-core workers; `main.bicep` hard-codes port 8000 and gives one health
-signal per VM) and **SR-088** (the 16-core admission set applied at any width)
-remain open. New from SR-008: **SR-090** (`P1`, #58) — **no graceful
-degradation**; at overload a worker drops every session it holds rather than
-slowing, with `rejected = 0`, so sessions were admitted and then failed.
+**Quoting rule: the quote-freeze is PARTIAL.** Publishable: the 8-session MT/TS
+figures at `8x2`, **$0.078/MT-session-hour**, the one-session-per-two-cores
+rule, and the **single-speaker ASR** accuracy result on the AMD bytes with its
+diarizer-bypass caveat attached. **Still frozen:** `AZURE_VALIDATION.md` §7/§13
+entirely, anything beyond 120 s, any **4-speaker** figure, any **MT/TS**
+accuracy claim on AMD, reserved pricing, any other SKU/region/fleet number.
+`DECISIONS.md` states the split precisely — read it before quoting anything.
+
+**Owner directions — do not re-litigate.**
+
+- **2026-08-22:** **SR-091 (#59) stays `P1`**, not `P0`. Asked and decided — MT
+  and TS accuracy on AMD being ungated blocks *quoting* an MT/TS number, which
+  the freeze already forbids, not serving.
+- **2026-08-22:** **SR-020 closes as scoped** (in-process enforcement) rather
+  than staying open pending credential delivery; that gap is **#60**.
+- **2026-08-21:** stay on **VS Enterprise** for now (SR-002 deferred); **no
+  regional vCPU quota raise** (SR-003 deferred); autoscaling and fleet work come
+  **last**; licensing is closed and corpus/model licence questions are **not to
+  be investigated further**.
 
 ## The product
 
@@ -103,9 +96,9 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
 ## Repository state
 
 - `/home3/adnan/repos/SpeechRelay/dicon_serve`, branch
-  **`perf/engine-efficiency`**, **HEAD `ee18251`**. Docs changes for SR-070 are
-  **uncommitted in the working tree** at handoff. Verify with `git status` and
-  `git log --oneline -5` rather than trusting this line.
+  **`perf/engine-efficiency`**, **HEAD `6970560`** (SR-020), **tree clean, all
+  pushed**. Verify with `git status` and `git log --oneline -5` rather than
+  trusting this line.
 - **Remote: `origin` → `https://github.com/adnan-azmat/speechrelay`** (private,
   created 2026-08-21, default branch `perf/engine-efficiency`). Only that branch
   is pushed; `se_dicon_en`, `spike/cow-lanes` and `spike/per-token-quant` are
@@ -154,10 +147,65 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
   rebuild, and "immutable" is convention, not a storage policy.
 
 - **SR-070 — the published AMD artifact is accuracy-gated, for the
-  single-speaker ASR path.** Issue #50 closed 2026-08-21. Numbers, divergence
-  counts and the three caveats are in the section at the top of this file;
-  full record `ACCURACY.md` §8 and the adopted entry in `DECISIONS.md`. The
-  ungated half — **MT and TS on AMD** — is **SR-091** (#59).
+  single-speaker ASR path.** Issue #50 closed 2026-08-21. Its founding premise
+  was withdrawn first (`8bad75a`): `AZURE_VALIDATION.md` §5's "AMD is materially
+  worse" compared the AMD run against the README's *runtime `--quantize`*
+  output, not an artifact run. Both arms then ran one protocol — full 2,620-cut
+  LibriSpeechMix test-clean 1-mix, `batch_rows 2`, 16 threads, margin +0.10 pp.
+  **Intel baseline** job `2794`, `60b2ea76…`, **2.6621% cpWER**; **AMD
+  candidate**, the **published** bytes `32e7ef59…` on `sr-amd-01` (`F16als_v6`,
+  EPYC 9V74), `SHA256SUMS` verified exit 0 on all 7 files first, **2.6828%**.
+  **Every arm passes:** independent **+0.0207 pp, 95% CI [−0.0449, +0.0823]**;
+  aligned +0.0094; stagger-4/-8 +0.0113; the composed serving config (Intel rows
+  1 vs AMD rows 2) +0.0075. The §5 divergence is real and **symmetric** — 160 /
+  2,620 texts differ, 120 discordant sessions, 84 words worse and 73 better on
+  AMD, worst session −9 *in AMD's favour*; within-host batching divergence on
+  Intel alone is larger. Cost ≈$1.55; VM, RG and role assignment deleted and
+  verified gone. Record `ACCURACY.md` §8.
+  **Three load-bearing caveats.** (1) The gate **bypasses the diarizer** — it
+  hard-codes an all-target STNO and rejects multi-speaker cuts, so it certifies
+  single-speaker cpWER through the int8 ASR only; **MT and TS on AMD remain
+  ungated, SR-091 (#59)**, and MT/TS on Intel is unscored by this harness too.
+  (2) It passes with **0.018 pp of margin** — never write "comfortably".
+  (3) The honest N is **120**, not 2,620, and threads were 16 while production
+  serves 2, where cpWER is unmeasured.
+
+- **SR-008 — capacity is measured, and density is not a lever.** Issue #5,
+  2026-08-21. `sr-bench-16` (`Standard_F16als_v6`, centralindia, AMD EPYC 9V74,
+  16 cores SMT off, **$0.6260/hr** confirmed against the retail price API), venv
+  not container, 25 arms, **every one verified at 120.0 s**. VM created, used
+  and **deleted the same day**; ~$1.10, quota released, `sr-mt-01` untouched.
+  **8 MT sessions per 16-core host** as **eight 2-core workers** (2.34 s lag
+  p99, 81% CPU), and **8 TS** at the same layout on a flatter curve.
+  **One session per two physical cores**, identical at 4 cores (2) and 16 (8) —
+  scaling is linear. **$0.078/MT-session-hour** vs the 4-core host's $0.079, so
+  a bigger host buys no discount. **§13's "12 MT per host" was wrong by 3x**,
+  and **TS is not 3x MT** — same capacity, same price. Record
+  `AZURE_VALIDATION.md` §16.
+
+- **SR-020 — the fail-open default is closed.** Issue #20, commit `6970560`,
+  2026-08-21. **Enforcement is in-process, not a gateway** — with no proxy
+  anywhere, uvicorn faces the NIC and the worker *is* the edge; the reasoning
+  and the three alternatives rejected are in `DECISIONS.md`. `DICON_HOST` now
+  defaults to **`127.0.0.1`**, and a non-loopback bind with no
+  `DICON_AUTH_HEADER` **raises before `build_app_from_env()`** — no model load,
+  no socket. The escape hatch `DICON_AUTH_DISABLED` is deliberately **not named
+  in the refusal text** and logs an `error`-level event on every start.
+  `auth_configured` is in `/v1/metadata` and on `/metrics`, so an
+  unauthenticated worker is externally readable. `/docs`, `/redoc`,
+  `/openapi.json` and `/docs/oauth2-redirect` now **404** — they had been
+  serving the whole route surface, `/v1/admin/drain` included, to anonymous
+  callers. WebSocket rejection now sends a **real HTTP 401 handshake response**;
+  the previous `close(4401)` was silently converted by uvicorn to a bare 403
+  while `TestClient` showed 4401, so a test could pass while every real client
+  saw something else. Drain requires the credential from **every** origin once
+  one is configured, and uvicorn's default trust of `127.0.0.1` for forwarded
+  headers is **off** unless peers are named. Fast tier **290 collected — 277
+  passed / 13 skipped**. Protocol, knobs and operator steps are in `API.md`,
+  `CONFIGURATION.md`, `DEPLOYMENT.md`, `TROUBLESHOOTING.md`,
+  `deploy/azure/README.md` and `docker/README.md`.
+  **This is the fence, not the lock** — see the security-posture section above
+  before treating it as permission to expose anything.
 
 **Any doc claiming the Dockerfile "has never built" is stale and wrong.** The
 failures were on *compute nodes*, not everywhere; the "cluster denied rootless
@@ -170,9 +218,14 @@ The build and smoke-test halves of SR-004 are done. The rest is not:
 
 - **`cloud-init.yaml` has never run end to end on any host.** Smoke job `2734`
   proves its `docker run` FLAGS, and SR-014 fixed its hard-coded core count, but
-  the surrounding script is still unexecuted. Open: **SR-087** (two workers per
-  VM cannot be expressed — one port, one health signal) and **SR-088** (the
-  16-core admission set is applied at any width).
+  the surrounding script is still unexecuted. Open: **SR-087** (#38, two workers
+  per VM cannot be expressed — one port, one health signal) and **SR-088** (#39,
+  the 16-core admission set is applied at any width).
+- **There is no graceful degradation at the overload boundary — SR-090** (`P1`,
+  #58, found by SR-008). Past capacity a worker drops **every** session it holds
+  rather than slowing, and `rejected = 0` while it happens: sessions were
+  admitted and then failed. Do not assume the measured 8-session ceiling
+  degrades gently if it is exceeded.
 - **Accuracy from the image is unmeasured.** The smoke jobs gate that a
   transcript comes back, not that it is right, and they served the **Intel**
   artifact.
@@ -298,9 +351,10 @@ defect behind it were fixed under SR-085** (job `2600`, 17/17 gates):
 before any read/write distinction exists. Evidence in `OPEN_ITEMS.md` and
 `DECISIONS.md`.
 
-**What is still open under SR-004:** CI, a registry push, a digest-pinned
-deploy (all needing the private GitHub repo that does not exist), byte
-reproducibility, hash-pinning, and running as UID 1000. SR-014 was on this list
+**What is still open under SR-004 (#12):** CI, a registry push, a digest-pinned
+deploy, byte reproducibility, hash-pinning, and running as UID 1000. The private
+GitHub repo those three needed now exists (see Repository state), so the
+blocker on them is work, not access. SR-014 was on this list
 as a hard precondition — a digest-pinned deploy that will not boot is not a
 deploy — and is now closed.
 
@@ -313,22 +367,18 @@ deploy — and is now closed.
   must be **flat**, not merely small; **never extrapolate**, and measure the
   worker layout too; **never quote a number from a 12-second arm**; always say
   where a number came from and what it does not cover.
-- **Never expose the service publicly without a credential.** `_authorize()` in
-  `dicon_serve/service/app.py` is **still a complete no-op when
-  `DICON_AUTH_HEADER` is unset**. SR-020 fenced that hazard rather than removing
-  it: `server.py`'s `resolve_bind_host()` now defaults `DICON_HOST` to
-  **`127.0.0.1`** and **refuses to start** on any non-loopback address while no
-  credential is set. So on `sr-mt-01` the service listens on `127.0.0.1:8000`
-  with the NSG as a second layer, not the only one. Reach it with
-  `ssh -L 8000:127.0.0.1:8000`. `DICON_AUTH_DISABLED=1` is the deliberate escape
-  hatch and logs an `error`-level `auth.disabled_on_routable_bind` event every
-  start; `auth_configured` in `/v1/metadata` and the `dicon_auth_configured`
-  gauge on `/metrics` make the posture externally readable. Opening a port still
-  means setting `DICON_AUTH_HEADER` in the same change — and **nothing delivers
-  a credential to a deployed host yet** (`main.bicep` has no parameter for it),
-  which is the named SR-021 precondition in `OPEN_ITEMS.md`.
-  (`slurm/smoke_container.sbatch` sets `DICON_HOST=127.0.0.1` explicitly; that is
-  now the default rather than a correction.)
+- **Never expose the service publicly without a credential**, and do not treat
+  SR-020 as permission to — it fenced the hazard, it did not remove it.
+  `_authorize()` is **still a complete no-op when `DICON_AUTH_HEADER` is
+  unset**; what changed is that the worker will not *bind a routable address* in
+  that state. On `sr-mt-01` the service listens on `127.0.0.1:8000` with the NSG
+  as a second layer rather than the only one — reach it with
+  `ssh -L 8000:127.0.0.1:8000`. Opening a port means setting `DICON_HOST` and
+  `DICON_AUTH_HEADER` in the same change, and **nothing delivers a credential to
+  a deployed host yet: SR-092, #60** (`OPEN_ITEMS.md`). Full posture in the
+  security section above. (`slurm/smoke_container.sbatch` sets
+  `DICON_HOST=127.0.0.1` explicitly; that is now the default rather than a
+  correction.)
 - **Never print the HF token or any Azure subscription/tenant ID.** Ask before
   creating billable cloud resources or exposing anything publicly.
 - **Podman's default NFS graphroot under `/home3` hangs** on compute nodes. Use a
@@ -336,7 +386,7 @@ deploy — and is now closed.
   there. Never run checkpoint tests or benchmarks on a login node — use `slurm/`.
 - **Test tier:** `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`
   → **277 passed / 13 skipped = 290 collected**, 113 s on a cluster login node
-  (measured 2026-08-21, on the SR-020 working tree). Login-node
+  (measured 2026-08-21 on the SR-020 tree, now committed as `6970560`). Login-node
   runtime is variable — 65 s and 169 s were both seen on a 153-test tier the
   same day. That interpreter, not the base conda python (3.9, cannot import the
   stack). It must pass on every commit.

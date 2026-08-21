@@ -10,37 +10,48 @@ why before writing anything.
 
 ---
 
-## Take this ticket next: SR-008
+## Take this ticket next: SR-070, then SR-020
 
-**SR-014 and SR-086 are DONE** (2026-08-21). Worker CPU pinning now happens
-inside the container, in `dicon_serve/service/entrypoint.py`, which the
-`dicon-serve-api` console script targets. It selects whole physical cores from
-the process's own `sched_getaffinity` allowance and pins to them **before torch
-is imported** — mandatory, because under the image's baked `OMP_PROC_BIND=close`
-`import torch` collapses the affinity mask to one CPU and it cannot be widened
-again (measured; `DECISIONS.md`). `DICON_THREADS` is the single width knob and
-now drives `OMP_NUM_THREADS`/`MKL_NUM_THREADS` too; everything fails closed,
-with `DICON_CPU_PIN=off` as the documented bypass. `cloud-init.yaml`'s
-hard-coded 16 became a `workerCores` bicep parameter, and SR-086 baked
-`NUMBA_CACHE_DIR`/`MPLCONFIGDIR` into the image.
+**SR-008 is DONE (2026-08-21) — the capacity question is answered and the answer
+is "density is not a lever".** `sr-bench-16` (`Standard_F16als_v6`,
+centralindia, AMD EPYC 9V74, 16 cores SMT off, **$0.6260/hr**), venv not
+container, 25 arms, **every one verified at 120.0 s**. The VM was created, used
+and **deleted the same day**; ~$1.10 total, quota released, `sr-mt-01` untouched.
 
-Evidence: build job **`2733`** (five gates true) — now the authoritative image,
-superseding `2457` — and smoke job **`2734`**, **21/21 gates**, re-confirmed
-with bare defaults by job **`2735`**. Fast tier **140 passed / 13 skipped**.
+* **8 MT sessions per 16-core host**, as **eight 2-core workers** (2.34 s lag
+  p99, 81% CPU). **8 TS** at the same layout, on a flatter curve.
+* **One session per two physical cores** — identical at 4 cores (2 sessions) and
+  16 (8). **Scaling is linear.**
+* **$0.078/MT-session-hour** vs the 4-core host's $0.079. **Unit cost is flat
+  with host size; a bigger host buys no discount.**
+* **§13's "12 MT per host" was wrong by 3x.** **TS is not 3x MT** — same
+  capacity, same price. Full record: `AZURE_VALIDATION.md` §16.
 
-**`cloud-init.yaml` still has never run end to end on any host**, and that has
-not changed. Two of its defects are now open as **SR-087** (a 4-core VM wants
-two 2-core workers; `main.bicep` hard-codes port 8000 and gives one health
-signal per VM) and **SR-088** (the 16-core admission set is applied unchanged to
-any width).
+**The quote-freeze PARTIALLY lifts.** Publishable: the 8-session MT/TS figures
+at `8x2`, $0.078, the linear rule. **Still frozen:** §7/§13 entirely, anything
+beyond 120 s, any **4-speaker** figure (all audio was two-speaker), any accuracy
+claim on the AMD bytes, reserved pricing, any other SKU/region/fleet number.
+`DECISIONS.md` states the split precisely — read it before quoting anything.
 
-**Next: SR-008** (`P0`) — capacity re-measurement, un-deferred and scoped
-2026-08-20 — but **do not provision the VM without asking the owner.** It is
-billable, and the quote-freeze below stays in force until the measurement lands.
-SR-008 is also where SR-014's one unanswered question belongs: **a 32.79 s smoke
-clip cannot confirm the latency profile survived pinning**, so run SR-008's
->= 120 s arms with the new entrypoint in place. **SR-070** (paired accuracy gate
-on the serving CPU) is untouched and still open.
+**Take SR-070 first** (`P0`, issue #50) — the paired accuracy gate has **never
+been run on the AMD bytes that are published and now costed**. We know what they
+cost to serve; we do not know they are correct. A quality problem is cheaper to
+find before building a gateway in front of it. **Then SR-020** (`P0`, #20) —
+authentication. `_authorize()` is a complete no-op without `DICON_AUTH_HEADER`,
+and nothing is a product until the door has a lock.
+
+**Owner directions, 2026-08-21 — do not re-litigate:** stay on **VS Enterprise**
+for now (SR-002 deferred); **no regional vCPU quota raise** (SR-003 deferred);
+autoscaling and fleet work come **last**; licensing is closed and corpus/model
+licence questions are **not to be investigated further**.
+
+**`cloud-init.yaml` still has never run end to end on any host.** SR-085 fixed
+its startup defects and SR-014 its hard-coded width, but **SR-087** (a 4-core VM
+wants two 2-core workers; `main.bicep` hard-codes port 8000 and gives one health
+signal per VM) and **SR-088** (the 16-core admission set applied at any width)
+remain open. New from SR-008: **SR-090** (`P1`, #58) — **no graceful
+degradation**; at overload a worker drops every session it holds rather than
+slowing, with `rejected = 0`, so sessions were admitted and then failed.
 
 ## The product
 
@@ -63,11 +74,9 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
 ## Repository state
 
 - `/home3/adnan/repos/SpeechRelay/dicon_serve`, branch
-  **`perf/engine-efficiency`**, working tree clean. Eight commits landed
-  2026-08-19 (`0222a80` … `4bd1a38`), eight more on 2026-08-20
-  (`6975cdb` … `2ae5112`) — artifact publication, the container service smoke
-  test, the production run command — and the SR-014/SR-086 series on
-  2026-08-21.
+  **`perf/engine-efficiency`**, working tree clean, **HEAD `d1e0073`**, and
+  **everything is pushed**. Verify with `git log --oneline -5` rather than
+  trusting this line.
 - **Remote: `origin` → `https://github.com/adnan-azmat/speechrelay`** (private,
   created 2026-08-21, default branch `perf/engine-efficiency`). Only that branch
   is pushed; `se_dicon_en`, `spike/cow-lanes` and `spike/per-token-quant` are
@@ -155,23 +164,20 @@ The build and smoke-test halves of SR-004 are done. The rest is not:
   live** (see above). The prefix is write-once **by convention only** — there is
   no immutability policy and no legal hold; versioning plus 7-day soft delete
   give recovery, not prevention. Do not overwrite it.
-- **SR-008 capacity re-measurement: UN-DEFERRED and scoped (2026-08-20).** The
-  2026-08-19 deferral framed it as an operations question ("no traffic, one VM,
-  no autoscaling"); that framing was wrong — it is a **pricing** question, and
-  pricing is upstream of EPIC C and EPIC D. Reversed because the rationale was
-  misframed, not because circumstances changed. New scope: **one 16-core host**
-  (`F16als_v6`, `centralindia`), MT and TS arms, sessions **≥ 120 s**, worker
-  widths swept down to 2 cores, **lag confirmed FLAT not merely small** — does
-  density improve with worker width, i.e. does 16 cores beat 4x the 4-core host?
-  **Un-deferring is NOT approval to provision** — an `F16als_v6` is billable and
-  the owner must be asked first (**estimate only**, unconfirmed: ~4x the
-  `F4als_v6` $0.157/hr, so on the order of ~$0.63/hr; `az vm deallocate` stops
-  billing, `az vm stop` does not).
-  > ⚠️ **The quote-freeze STANDS until the measurement lands: quote NO capacity
-  > figure and NO price figure to anyone.** Every such number here descends from
-  > **12-second benchmark arms** that hide accumulated lag. **Un-deferring the
-  > ticket does not lift the freeze; only completing it does.** Until then there
-  > is nothing publishable to say about capacity or price at all.
+- **SR-008 capacity re-measurement: COMPLETE (2026-08-21).** Deferred 08-19,
+  un-deferred 08-20 (the deferral had framed a *pricing* question as an
+  operations one), measured and closed 08-21 on a 16-core host that was created,
+  used and deleted the same day for ~$1.10. The rate **$0.6260/hr** is confirmed
+  against the Azure retail price API — no longer an estimate.
+  > ⚠️ **The quote-freeze is now PARTIAL, not lifted.** Publishable: **8 MT and
+  > 8 TS sessions per 16-core host** at `8x2`, **$0.078/MT-session-hour**, and
+  > the **one-session-per-two-physical-cores** rule. **Still frozen — quote
+  > none of these:** anything in §7/§13 (12-second arms, superseded), any figure
+  > beyond a **120 s** session, any **4-speaker** figure (all audio was
+  > two-speaker), any **accuracy** claim on the AMD bytes (SR-070 open),
+  > **reserved** pricing, and any other SKU, region, host size or fleet number.
+  > `DECISIONS.md` carries the exact split — read it before quoting anything.
+
 - **EPIC A (cloud-agnostic serving) is DEMOTED to `P3` (2026-08-20).** Helm,
   Terraform and multi-cloud abstraction are over-engineering for a product with
   no customers, one 4-core dev VM, no CI, no registry and no auth — SR-010,

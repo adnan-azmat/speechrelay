@@ -74,7 +74,7 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
 ## Repository state
 
 - `/home3/adnan/repos/SpeechRelay/dicon_serve`, branch
-  **`perf/engine-efficiency`**, working tree clean, **HEAD `d1e0073`**, and
+  **`perf/engine-efficiency`**, working tree clean, **HEAD `89b786d`**, and
   **everything is pushed**. Verify with `git log --oneline -5` rather than
   trusting this line.
 - **Remote: `origin` → `https://github.com/adnan-azmat/speechrelay`** (private,
@@ -292,8 +292,11 @@ deploy — and is now closed.
   node-local `--root`/`--runroot` under `$TMPDIR`; `/run/user/$UID` does not exist
   there. Never run checkpoint tests or benchmarks on a login node — use `slurm/`.
 - **Test tier:** `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`
-  → **115 passed / 13 skipped = 128 collected**, ~12 s. That interpreter, not the
-  base conda python (3.9, cannot import the stack). It must pass on every commit.
+  → **140 passed / 13 skipped = 153 collected** (re-run 2026-08-21). Runtime on
+  a cluster login node measured 65 s and 169 s in two runs that day; the old
+  "~12 s on an unloaded host" figure predates the tier's growth and has **not**
+  been re-verified. That interpreter, not the base conda python (3.9, cannot
+  import the stack). It must pass on every commit.
 - Engine invariants, all measured, detail in `CLAUDE.md`: 4 speaker slots;
   `max_asr_batch_rows = 2`; int8 per-channel on the ASR only and **never quantize
   the diarizer**; `att_context [70, 13]`; TS enrollment the full 12 s; the int8

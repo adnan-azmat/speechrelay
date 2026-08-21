@@ -125,28 +125,69 @@ rebuild and expect hashes to agree.
 
 `pytest tests/`: **111 passed, 13 skipped** as the tier stood on that date (the
 skips are the weight-dependent tier, which the later real runs covered). The
-fast tier has since grown to **128 collected — 115 passed / 13 skipped**; do not
-quote the 111 here as the current local count.
+fast tier has since grown to **153 collected — 140 passed / 13 skipped**
+(re-run 2026-08-21); do not quote the 111 here as the current local count.
 
-On the README's own 32.8 s two-speaker sample, against the README's Xeon output:
+> **Corrected 2026-08-21 (SR-070 Tier-1).** This section used to compare the AMD
+> run against the **README's** Xeon output and conclude that speaker_1 was
+> "materially worse" and "lost its opening entirely". The README block is not a
+> like-for-like reference: it is a runtime `--nemo-path … --quantize` run at code
+> state 2026-08-03 (commit `fc78e1a`), not an artifact run. Against the correct
+> reference — the Intel **artifact** run, Slurm job `617810`, same clip, same
+> knobs — that reading does not hold and is **withdrawn**. Nothing has been
+> *measured* for SR-070; a false alarm was removed, that is all.
 
-| | Xeon (README) | AMD Genoa |
-|---|---:|---:|
+Like-for-like, artifact against artifact, on the README's 32.8 s two-speaker
+sample:
+
+| | Intel artifact (job `617810`) | AMD Genoa (this run) |
+|---|---|---|
+| artifact SHA-256 | `60b2ea76…` | `32e7ef59…` |
+| host | Xeon 6238R, 16 threads | EPYC 9V74, 16 threads |
 | speaker_0 words | 81 | 80 |
-| speaker_1 words | 56 | **47** |
+| speaker_1 words | 42 | **47** |
+| speaker_1 opening | `she becomes a governess…` | `She becomes a governess…` |
+| speaker_0 / speaker_1 `speech_s` | 30.4 / 24.4 | 30.4 / 24.4 |
 
-speaker_0 is near-identical (`humble hobbit`→`humble habit`, `rho`→`promo`).
-**speaker_1 is materially worse** and loses its opening entirely — the Xeon run
-begins `often grown guardians growls into a strong she becomes a governess…`
-where this run begins `She becomes a governess…`.
+The configs are identical on every knob — `att_context [70, 13]`, `threads 16`,
+`blank_bias 0.0`, `batched true`, `diar_fifo_len 188` — differing only in
+`cpu.avx512_bf16` (true on AMD, false on Intel) and `n_cpus`. So on this clip
+AMD lost one word on speaker_0 and produced **five more** on speaker_1, and both
+runs open speaker_1 at the same words. "Materially worse" is not supported.
 
-Do **not** read that as "AMD is less accurate". This project's own method notes
-forbid it on two counts: one clip is not a corpus, and divergence from another
-system is not accuracy — neither transcript was scored against a reference.
-What it *is*, is a concrete instance of the documented hazard that dynamic-int8
-activation scales are cohort- and now evidently host-dependent. **A CPU-vendor
+The non-comparable run, kept because it is the reason the earlier conclusion was
+drawn:
+
+| | README block (`README.md`:11-24) |
+|---|---|
+| code path | runtime `--nemo-path … --quantize`, **not** the int8 artifact |
+| code state | 2026-08-03, commit `fc78e1a` |
+| host | Xeon 6238R |
+| speaker_0 / speaker_1 words | 81 / 56 |
+| speaker_1 opening | `often grown guardians growls into a strong she becomes a governess…` |
+
+Only that different-code-path run has the longer speaker_1 opening. Do not use
+it as an accuracy reference for any artifact run.
+
+Two facts this comparison surfaced:
+
+- **The divergence is downstream of the diarizer.** `speech_s` is 30.4 / 24.4 in
+  all three runs, so the fp32 diarizer agreed across vendors; what differs is the
+  int8 ASR path.
+- **The `+cu124` vs `+cpu` torch build is not the variable.** Job `617810`'s
+  `result.json` is `status: passed` — those two artifacts produced byte-identical
+  speaker text on the same Intel host.
+
+Sources: `/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/cpu_artifact/run-617810/cpu.json`
+and `/home3/adnan/dicon_azure_validation_20260818/lotr.json`.
+
+Every caution that stood before still stands. Do **not** read the corrected
+numbers as "AMD is fine". One clip is not a corpus; divergence from another
+system is not accuracy; **neither transcript was scored against a reference**, so
+**the AMD bytes still have no reference-scored accuracy evidence of any kind**.
+Dynamic-int8 activation scales remain cohort- and host-dependent. **A CPU-vendor
 change needs the paired corpus accuracy gate before it carries traffic**, the
-same gate that forced `max_asr_batch_rows=2`.
+same gate that forced `max_asr_batch_rows=2`. **SR-070 stays open and P0.**
 
 ## 6. Speed, memory, capacity
 

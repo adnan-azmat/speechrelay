@@ -27,9 +27,11 @@ chunks behind a FastAPI/WebSocket service. The fine-tuned checkpoint is
 
 ## Tests
 
-The fast tier is pure unit/integration, no model, no audio — **128 tests**
-(115 passed, 13 skipped), ~12 s on an unloaded host (slower on a busy cluster
-login node, where the import alone dominates):
+The fast tier is pure unit/integration, no model, no audio — **153 tests**
+(140 passed, 13 skipped), measured 65 s and 169 s on a cluster login node
+(2026-08-21). The older "~12 s on an unloaded host" figure predates the tier's
+growth and has not been re-verified. This is the one check that is safe to run
+on a login node; everything heavier goes through `slurm/`:
 
 ```bash
 /home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q

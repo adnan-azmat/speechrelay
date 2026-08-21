@@ -392,14 +392,19 @@ historical row table.
 > **These bytes are not accuracy-validated on the CPU that serves them
 > (SR-070, P0, open).** "Canonical" below means *this is the artifact the fleet
 > pulls*, decided on rebuild-verifiability grounds. It does not mean the output
-> has been checked. `AZURE_VALIDATION.md` §5 found that on this exact build
-> (`32e7ef59…`, AMD Genoa), speaker_1 came out materially worse than the Intel
-> reference on the same audio and lost its opening entirely. That is one clip,
-> not a corpus, and neither transcript was scored against a reference — but the
-> paired corpus accuracy gate has not been run on AMD. The Intel build
-> (`60b2ea76…`) is the one that actually went through the real network service
-> (`OPEN_ITEMS.md`:302-303, job `617815`). **Do not sell output from an
-> unvalidated CPU** until SR-070 closes.
+> has been checked. This warning used to say that `AZURE_VALIDATION.md` §5 had
+> found speaker_1 materially worse on this build (`32e7ef59…`, AMD Genoa) and
+> losing its opening entirely; that comparison used the README block, which is a
+> different code path at an older commit, and the claim is **withdrawn**
+> (corrected 2026-08-21). Like-for-like against the Intel *artifact* run (job
+> `617810`) on the same clip, AMD is one word shorter on speaker_0 (81→80) and
+> five words longer on speaker_1 (42→47), and both open speaker_1 at the same
+> words. None of that is validation: one clip is not a corpus, neither transcript
+> was scored against a reference, and **the AMD bytes still have no
+> reference-scored accuracy evidence of any kind** — the paired corpus accuracy
+> gate has not been run on AMD. The Intel build (`60b2ea76…`) is the one that
+> actually went through the real network service (`OPEN_ITEMS.md`:302-303, job
+> `617815`). **Do not sell output from an unvalidated CPU** until SR-070 closes.
 
 The canonical int8 artifact is published **once**, to a versioned prefix that
 is treated as write-once by convention. Built on AMD, published as-is.

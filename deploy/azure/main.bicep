@@ -277,7 +277,7 @@ resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = {
             properties: {
               publisher: 'Microsoft.ManagedServices'
               type: 'ApplicationHealthLinux'
-              typeHandlerVersion: '1.0'
+              typeHandlerVersion: '2.0'
               autoUpgradeMinorVersion: true
               settings: { protocol: 'http', port: 8000, requestPath: '/ready', intervalInSeconds: 10, numberOfProbes: 3, gracePeriod: 900 }
             }

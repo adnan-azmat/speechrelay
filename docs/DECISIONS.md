@@ -762,35 +762,76 @@ would have to hold a **stored pull secret** instead of using its managed
 identity — a regression in exactly the secrets handling SR-092 was written to
 clean up. The ~$5/month buys that back.
 
-**Still open: nothing has ever pulled from this registry.** The digest-pinned
-deploy has never been exercised, and `deploy/azure/cloud-init.yaml` has still
-never run end to end on any host — see `docs/OPEN_ITEMS.md`. #12 does not
-close on the creation and the push alone.
+**The digest-pinned pull has now been exercised.** RG `sr-deploy-proof`
+(2026-08-22, see the entry below) pulled `dicon-serve@sha256:95cc213c9a429ca5…`
+from this registry by digest, the first pull ever, and `cloud-init.yaml` ran
+end to end for the first time on that same host — see `docs/OPEN_ITEMS.md`.
+**Still open on #12**: byte reproducibility, hash pinning, and the RBAC
+ordering deadlock found during that same deployment. #12 does not close on
+the creation, the push, and one proof deployment alone.
 
 ### Phase 1 includes one real deployment, then a delete (2026-08-22)
 
 Deploy the **actual template** to one small VM and confirm, end to end: that
 `cloud-init.yaml` runs to completion, that the credential arrives from Key
 Vault, that **uid 1000 can read it**, and that `/ready` comes up. Then delete
-the VM. Estimated **$1–3**. **Not done — nothing has been deployed.**
+the VM. Estimated **$1–3**.
 
-The rationale is that the alternative is a claim nobody has tested.
-`deploy/azure/cloud-init.yaml` has **never run end to end on any host**; **uid
-1000's read of the credential via `--group-add 2000` has never been exercised
-under a real host UID mapping** (smoke jobs `2876`/`2893`, 2026-08-22, do run
-the container as uid 1000 and do read a mounted credential file, but only under
-this cluster's rootless single mapping, where the read succeeds through OWNER
-bits and never reaches supplementary group 2000 — that specific path is
-structurally unprovable here); and `sr-mt-01` runs **hand-made systemd units
-that are not in this repository**. Phase 1's goal is "provable from a clean
-host", and none of that is currently proven.
+**Executed 2026-08-22, RG `sr-deploy-proof` (`centralindia`), deleted the same
+day — PARTIALLY satisfied.** `Standard_F4als_v6 x 1`, `workerCores=4`; cost
+≈$0.20; role assignments (on scopes outside the RG) were deleted first to avoid
+orphaning them, then the RG. `sr-mt-01` was untouched. **The template never
+once succeeded as a single `az deployment group create`** — a new defect (RBAC
+ordering deadlock, below) blocked it, and the roles had to be created by hand
+before the same instance recovered unaided.
+
+**Proven for the first time: `cloud-init.yaml` ran end to end (43.91 s, 0
+module failures); the Key Vault credential arrived at `/etc/dicon/credential`
+(0640 root:dicon, GID 2000); the image was pulled by digest from ACR (first
+pull ever); the model artifact downloaded and SHA256SUMS-verified; `/ready`
+returned 200; auth was enforced (401 unauthenticated, 200 authenticated); and —
+the headline result — `uid 1000 read the credential through supplementary
+GROUP bits`: `uid=1000(serve) gid=1000(serve) groups=1000(serve),2000` against
+a `0640 root:dicon` file, so the read could only have succeeded via group
+2000. That is the one property this cluster's rootless single UID mapping is
+structurally incapable of proving (every host file appears owned by the
+container's own uid there, so a Slurm arm can only ever read through owner
+bits) — closed now by a real Azure host running rootful Docker, where uid 1000
+is a genuine host uid with no mapping involved. Full account:
+`docs/JOURNAL.md`, 2026-08-22.
+
+**A new defect emerged that the estimate above did not anticipate — an RBAC
+ordering deadlock, and it is still unfixed.** The three role assignments
+depend on `vmss.identity.principalId`, so ARM deploys them *after* the VMSS;
+but the VMSS health probe needs `/ready`, which needs the credential, which
+needs the role assignment. VMSS fails health → the deployment aborts → the
+role assignments never deploy. **The template cannot succeed on a first run as
+written.** Candidate fixes are recorded as options, not a decision, in
+`docs/JOURNAL.md` and `docs/OPEN_ITEMS.md`; it needs its own ticket, not yet
+created.
+
+**Still not proven**: the rolling-upgrade path (never observed succeeding as
+one `az deployment group create`); capacity, RTF or accuracy (nothing
+benchmarked, one instance, no load); TLS (still none); multi-instance
+behaviour (`instanceCount` was 1).
+
+**This is the strongest evidence yet for the decision below it in this
+file.** Every offline check this project has — `scripts/check_deploy_assets.py`
+(all nine PASS), `az bicep build`, `az bicep lint` — passed on every attempt,
+including the two that failed to deploy. Two of the four defects found today
+(the health-extension version, the RBAC ordering deadlock) were invisible to
+all three.
 
 **Rejected: offline proofs alone.** `scripts/check_deploy_assets.py` lints the
 template and parses the cloud-config, which is worth having, but it cannot
 observe RBAC propagation, an IMDS token audience, a rename under a directory
-mount, or a container starting as uid 1000. **Rejected: reusing `sr-mt-01`.**
-It is hand-configured, so a success there would not show that the template
-deploys from scratch — which is the actual open question.
+mount, or a container starting as uid 1000. **Confirmed correct by this
+deployment**: the RG-split defect (found 2026-08-22, fixed in `d206420`), the
+health-extension version defect, and the RBAC ordering deadlock were all
+invisible to every offline check that exists in this repo, and two of the
+three actually broke a real deployment. **Rejected: reusing `sr-mt-01`.** It is
+hand-configured, so a success there would not show that the template deploys
+from scratch — which is what this proof was for.
 
 ### SR-084 (#4): attribute NOTSOFAR-1 on the HF model card — do it (2026-08-22)
 
@@ -853,22 +894,20 @@ read the old, unlinked file forever. `-v /etc/dicon:/etc/dicon:ro`.
 **`--group-add 2000`, never `chown 1000`.** The image runs as uid 1000
 (`docker/Dockerfile:181`) and the Azure admin account is very likely uid 1000
 as well, so chowning the credential to 1000 would hand it to anyone with SSH.
-A fixed GID keeps `--group-add` stable across reimages. **Still unproven, for a
-narrower reason than before.** Job `2876` (2026-08-22) does now run this image
-as uid 1000: a plain `--user 1000` fails under rootless single mapping, but
+A fixed GID keeps `--group-add` stable across reimages. **Now PROVEN, on a real
+host.** Job `2876` (2026-08-22) first ran this image as uid 1000 on the Slurm
+cluster: a plain `--user 1000` fails under rootless single mapping, but
 `--runtime crun --uidmap 1000:0:1 --gidmap 2000:0:1 --user 1000:2000` spends the
-single mapped id on container 1000/2000 and works. What that cannot reach is
-this decision: with one mapped id every host file appears owned by the
-container's own uid, so a read there succeeds through OWNER bits and POSIX never
-consults the group. `--group-add` with an unmapped gid is refused outright
-(`crun: setgroups: Invalid argument`). **The file read itself is no longer
-untested:** the published image (`2733`) predated SR-092 and ignored
-`DICON_AUTH_HEADER_FILE`, but the image was rebuilt for #12 (job `2892`) and
-smoke job `2893` (2026-08-22) mounted a real credential file, read it as uid
-1000, and measured `auth_configured: true`, a real `401` with no credential,
-and a `200` with only the file's second line. What is still untested is
-narrower than before: specifically the `--group-add 2000` **supplementary**
-read path, which this cluster's single mapping cannot exercise.
+single mapped id on container 1000/2000 and works. What that could not reach
+was this decision: with one mapped id every host file appears owned by the
+container's own uid, so a read there succeeds through OWNER bits and POSIX
+never consults the group — this cluster cannot supply a second mapped id.
+**RG `sr-deploy-proof` (2026-08-22) closed exactly that gap**, on a real Azure
+host running rootful Docker, where uid 1000 is a genuine host uid with no
+mapping involved: `uid=1000(serve) gid=1000(serve) groups=1000(serve),2000`
+against `/etc/dicon/credential` (`0640 root:dicon`), and the read succeeded —
+the process is not the file's owner, so it can only have gone through
+supplementary group 2000. Full account: `docs/JOURNAL.md`, 2026-08-22.
 
 **The file holds MANY credentials, one per line, and all are accepted.** With a
 single static value behind an L4 load balancer, a rotation is guaranteed to

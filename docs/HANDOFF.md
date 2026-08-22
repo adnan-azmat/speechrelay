@@ -17,7 +17,7 @@ why before writing anything.
 
 | issue | ticket | what |
 |---|---|---|
-| #12 | SR-004 | remnants — digest-pinned deploy (never pulled), byte reproducibility, hash pinning, **`--group-add` under a real host UID mapping**. CI and the registry push are now DONE |
+| #12 | SR-004 | remnants — byte reproducibility, hash pinning, and a newly-found **RBAC ordering deadlock** that blocks a first-run deploy. CI, the registry push, the digest-pinned pull, and the `--group-add` proof under a real host UID mapping are now DONE |
 | #46 | SR-060 | privacy policy, ToS, DPA |
 | #47 | SR-061 | data retention and deletion |
 | #10 | SR-003 | raise regional vCPU quota — **deferred by owner** |
@@ -41,22 +41,26 @@ exists and holds the image — `speechrelayacr.azurecr.io`, repository
 `dicon-serve`, build 2892 pushed by digest
 (`sha256:95cc213c9a429ca596da77182516aae733c37adce1ebe9566d2c89f3586f57a4`, see
 `docs/DEPLOYMENT.md`) — and CI now runs the fast tier plus
-`scripts/check_deploy_assets.py` on every push. **Still open on #12**: the
-digest-pinned deploy has never been exercised — nothing has ever pulled from
-this registry, and `cloud-init.yaml` has still never run end to end on any
-host — plus byte reproducibility, hash pinning, and production's
-`--group-add 2000` read of a `0640 root:dicon` file through *supplementary*
-group bits — this cluster's rootless single mapping cannot provide a second
-mapped id, so that one specific path stays structurally unprovable here and
-needs the real deployment. #46/#47 are legal drafting and are likely the
-owner's own work; #9/#10 are deferred.
+`scripts/check_deploy_assets.py` on every push. **The one real deployment
+(below) then exercised the digest-pinned pull and the `--group-add` proof for
+the first time — both now DONE.** RG `sr-deploy-proof` (2026-08-22, deployed
+and deleted the same day) pulled this exact digest from the registry, ran
+`cloud-init.yaml` end to end, and read the Key Vault credential as uid 1000
+through supplementary group 2000 on a real host — the one property the Slurm
+cluster's single UID mapping could never exercise. **Still open on #12**: byte
+reproducibility, hash pinning, and a newly-found **RBAC ordering deadlock**
+that means the template cannot succeed on a first-run `az deployment group
+create` — the role assignments deploy after the VMSS but the VMSS health probe
+needs the credential they unlock. See `docs/OPEN_ITEMS.md` and
+`docs/JOURNAL.md`'s 2026-08-22 entry. #46/#47 are legal drafting and are likely
+the owner's own work; #9/#10 are deferred.
 
-**What closes Phase 1 (owner, 2026-08-22):** **#12** (digest-pinned deploy,
-byte reproducibility, hash pinning, the `--group-add` proof — CI and the
-registry push are now done), **one real deployment** of the template to a
-throwaway VM, and **#4** (SR-084). Nothing else. #12 has partial progress
-(above) but is not closed; the other two are not started — see the owner
-directions below.
+**What closes Phase 1 (owner, 2026-08-22):** **#12** (byte reproducibility,
+hash pinning, and now the RBAC ordering deadlock — CI, the registry push, the
+digest-pinned pull and the `--group-add` proof are now all done), **one real
+deployment** of the template to a throwaway VM (**DONE, partially — see
+below**), and **#4** (SR-084, done by the owner). #12 has substantial progress
+but is not closed; do not close it and do not push.
 
 ## Security posture: the fence holds, the key is delivered, the lock is still one shared secret
 
@@ -72,8 +76,13 @@ without ever becoming an environment value: Key Vault secret →
 `cloud-init.yaml` now sets `DICON_HOST=0.0.0.0` *and* delivers the credential in
 the same change, so SR-020's rule is satisfied and the LB/health-extension split
 brain is closed. **Whoever opens a port no longer has to hand-set anything** —
-but read the UNPROVEN section before trusting that: none of it has executed on a
-host.
+and this is no longer a claim resting only on reasoning: RG `sr-deploy-proof`
+(2026-08-22, deployed and deleted the same day) ran the whole path on a real
+host — `cloud-init.yaml` end to end, the credential delivered, uid 1000
+reading it through supplementary group 2000, `/ready` up, 401/200 enforced.
+The live gap is no longer "unexecuted"; it is that the template cannot
+currently reach that state unaided — see the RBAC ordering deadlock in the
+queue section above and `docs/OPEN_ITEMS.md`.
 
 **What still does not exist.** `_authorize()` accepts **one shared credential
 set per fleet**. No issuance, per-project scoping, hashed storage, last-used or
@@ -83,9 +92,11 @@ fronts plain TCP/8000 (`main.bicep:166-167`); that is **SR-040**, #31.
 **Nothing is exposed. `TCP/8000` is unblocked but still closed.** No NSG rule
 was opened by SR-092 or by anything else; `main.bicep`'s TCP/8000 NSG rule
 (`:112-115`) is still restricted to `ingressSourcePrefix` (`:49`, default
-`10.42.2.0/24`, private), and the template has **never been deployed**. Opening
-a port to the internet remains a deliberate, owner-approved act, not a side
-effect.
+`10.42.2.0/24`, private). The template **has now been deployed once**, to the
+throwaway RG `sr-deploy-proof` (2026-08-22, deleted the same day) — but that
+proof changed nothing about the NSG, and nothing was ever reachable from the
+internet. Opening a port to the internet remains a deliberate, owner-approved
+act, not a side effect.
 
 ## Quoting rule: the freeze is PARTIAL
 
@@ -99,8 +110,9 @@ read it before quoting anything.
 
 ## Owner directions — do not re-litigate
 
-**Nothing in the 2026-08-22 block below has been built.** They are decisions.
-Full reasoning and the rejected alternatives are in `DECISIONS.md`.
+**These are decisions, not a todo list — most of the block below is still
+unbuilt, and each entry says which.** Full reasoning and the rejected
+alternatives are in `DECISIONS.md`.
 
 - **2026-08-22:** **CI covers the fast tier only** — the 304-test fast tier plus
   `scripts/check_deploy_assets.py` on every push, on GitHub Actions. The **image
@@ -119,14 +131,22 @@ Full reasoning and the rejected alternatives are in `DECISIONS.md`.
   **stored pull secret** instead of a managed identity. Repository
   `dicon-serve` now holds build 2892 pushed by digest
   (`sha256:95cc213c…`, see `docs/DEPLOYMENT.md`); `main.bicep`'s
-  `containerRegistryName`/`containerImage` default to it. **Still open:
-  nothing has ever pulled from this registry**, and the digest-pinned deploy
-  is unexercised.
+  `containerRegistryName`/`containerImage` default to it. **The digest-pinned
+  pull is now exercised** — see the deployment bullet below.
 - **2026-08-22:** **Phase 1 includes one real deployment** — deploy the actual
   template to one small VM, confirm cloud-init runs end to end, the credential
   arrives from Key Vault, **uid 1000 can read it**, `/ready` comes up, then
   delete. ~$1–3. Offline proofs alone, and reusing hand-configured `sr-mt-01`,
-  were both rejected. **Not done; nothing has ever been deployed.**
+  were both rejected. **DONE 2026-08-22, PARTIALLY — RG `sr-deploy-proof`,
+  deployed and deleted the same day, ≈$0.20.** `cloud-init.yaml` ran end to
+  end, the credential arrived, uid 1000 read it through group 2000, `/ready`
+  came up, and auth was enforced (401/200). **But the template never once
+  succeeded as a single `az deployment group create`**: a newly-found RBAC
+  ordering deadlock (role assignments deploy after the VMSS, but the VMSS
+  health probe needs the credential the roles unlock) forced creating the
+  roles by hand before the same instance recovered unaided. That deadlock is
+  unfixed, undecided, and needs its own ticket — see `docs/OPEN_ITEMS.md` and
+  `docs/JOURNAL.md`.
 - **2026-08-22:** **SR-084 (#4) — do it.** Attribute NOTSOFAR-1 on the
   `Adnan256/SE-DiCoN-en` model card. An action, not an investigation, so it does
   not reopen the closed licensing question. **The owner is doing this himself —
@@ -165,9 +185,12 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
 ## Repository state
 
 - `/home3/adnan/repos/SpeechRelay/dicon_serve`, branch
-  **`perf/engine-efficiency`**, **HEAD `5acc778`** (SR-092), **tree clean, all
-  pushed**. Verify with `git status` and `git log --oneline -5` rather than
-  trusting this line.
+  **`perf/engine-efficiency`**. Latest commit records the first real
+  deployment (RG `sr-deploy-proof`, #12) and the health-extension version fix
+  in `main.bicep`. **Not yet pushed as of this commit — push was deliberately
+  withheld pending owner review; do not push without asking.** Verify HEAD and
+  push status with `git status` and `git log --oneline -5` rather than
+  trusting any hash recorded here.
 - **Remote: `origin` → `https://github.com/adnan-azmat/speechrelay`** (private,
   default branch `perf/engine-efficiency`). Only that branch is pushed;
   `se_dicon_en`, `spike/cow-lanes` and `spike/per-token-quant` are still
@@ -179,6 +202,42 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
 
 ## Done, with evidence
 
+- **The first real deployment — RG `sr-deploy-proof` (2026-08-22, `centralindia`,
+  `Standard_F4als_v6 x1`, `workerCores=4`), deployed and DELETED the same day,
+  ≈$0.20.** Satisfies the owner's 2026-08-22 "one real deployment, then a
+  delete" decision **partially** — the template never once succeeded as a
+  single `az deployment group create` (see the RBAC ordering deadlock below).
+  **Proven for the first time, ever:** `cloud-init.yaml` ran end to end
+  (43.91 s, 0 module failures); the Key Vault credential arrived at
+  `/etc/dicon/credential` (`0640 root:dicon`, GID 2000); the image was pulled
+  by digest from ACR (first pull ever,
+  `speechrelayacr.azurecr.io/dicon-serve@sha256:95cc213c9a429ca5…`, running
+  container image id `95cc213c9a42`); the model artifact downloaded and
+  SHA256SUMS-verified; `/ready` returned 200; and auth was enforced
+  (unauthenticated `/v1/metadata` → 401, authenticated → 200,
+  `auth_configured: True`). **The headline result: uid 1000 read the
+  credential through supplementary GROUP bits** —
+  `uid=1000(serve) gid=1000(serve) groups=1000(serve),2000` against the
+  `0640 root:dicon` file — the one property the Slurm cluster's rootless
+  single UID mapping is structurally incapable of proving. SR-092's
+  no-secret-logging discipline held under real failure too: the retry loop
+  logged the secret URL and the literal text "(the value is never logged)",
+  never a byte of content. **Four defects found, all invisible to every
+  offline check** (`scripts/check_deploy_assets.py` all nine PASS, `az bicep
+  build`/`lint` clean throughout): the RG split (already fixed in `d206420`);
+  `typeHandlerVersion: '1.0'` with `gracePeriod: 900` (`gracePeriod` needs
+  2.0 — **fixed in this same change**); the quota trap (already documented);
+  and an **RBAC ordering deadlock, still unfixed** — the three role
+  assignments deploy after the VMSS, but the VMSS health probe needs the
+  credential the roles unlock, so the template cannot succeed on a first run.
+  Roles were created by hand, after which the same instance recovered
+  unaided. Candidate fixes recorded as options, not a decision, and this
+  needs its own ticket (none created). **Not proven**: the rolling-upgrade
+  path, capacity/RTF/accuracy (nothing benchmarked), TLS (none),
+  multi-instance behaviour (`instanceCount` was 1). This is the strongest
+  evidence yet for the owner's decision that offline proofs alone do not
+  prove deployability — see `docs/DECISIONS.md`. Full account:
+  `docs/JOURNAL.md`, 2026-08-22.
 - **SR-080 — repo conventions for agents.** `ca1382f`. `CLAUDE.md` at the root
   plus six subagent definitions under `.claude/agents/`.
 - **SR-007 — LICENSE and NOTICE.** `721ed10`. Apache-2.0 `LICENSE` and a `NOTICE`
@@ -329,38 +388,33 @@ Podman six ways" framing was wrong; and the cause of jobs `617766`-`617784` is
 
 ## Explicitly UNPROVEN — do not report any of this as done
 
-- **`deploy/azure/cloud-init.yaml` has never run end to end on any host, and the
-  template has never been deployed.** Smoke job `2893` (superseding `2734`)
-  proves its `docker run` FLAGS and SR-014 fixed its hard-coded core count, but
-  the surrounding script is unexecuted. Everything SR-092 added to it — the
-  credential fetch, the IMDS audience, RBAC propagation timing, the
-  rename-under-a-directory-mount — is **reasoned, not observed**. What *is*
-  checked is offline only: `scripts/check_deploy_assets.py` compiles and lints
-  the template, asserts the compiled ARM carries the secret URL and no value,
-  parses the cloud-config, `bash -n`s every embedded script, and refuses
-  `set -x` or any secret in argv. Also open on that file: **SR-087** (#38, two
-  workers per VM cannot be expressed — one port, one health signal) and
-  **SR-088** (#39, the 16-core admission set is applied at any width).
-- **uid 1000 IS now exercised in the container, and its credential read now IS
-  too** (job `2876`, 2026-08-22, generic; job `2893`, 2026-08-22, against the
-  rebuilt SR-092-carrying image). The long-standing claim that rootless single
-  mapping "cannot start a container as an unmapped UID" was half right: a plain
-  `--user 1000` fails, but single mapping supplies one id and `--runtime crun
-  --uidmap 1000:0:1 --gidmap 2000:0:1 --user 1000:2000` spends it on container
-  1000/2000. The third smoke arm runs the production run command that way —
-  `uid=1000(serve) gid=2000(2000)`, PID 1's `CapEff`/`CapPrm` both
-  `0000000000000000` (gated), `--read-only`, real transcript, no permission
-  error — and, new in `2893` because the image now carries `auth_configured`,
-  it also mounted a real credential file and got: the credential read
-  (`auth_configured: true`), a real 401 with no credential presented, and a 200
-  with only the file's *second* line presented (rotation). **Still a live
-  startup risk, and still the single most likely thing to break a first real
-  deploy:** "the container can read `/etc/dicon/credential` via
-  `--group-add 2000`" is still unproven. Under one mapped id every host file
-  appears owned by the container's own uid, so the arm can only ever read
-  through OWNER bits, never group bits — that needs a host with a second mapped
-  id, which this cluster cannot provide, so only the real deployment can close
-  it.
+- **`deploy/azure/cloud-init.yaml` HAS now run end to end, on a real host —
+  RG `sr-deploy-proof` (2026-08-22, deployed and deleted the same day),
+  43.91 s, 0 module failures.** SR-092's credential fetch, RBAC-dependent
+  behaviour and the rename-under-a-directory-mount are no longer reasoned-only;
+  they were observed. Still open on that file: **SR-087** (#38, two workers per
+  VM cannot be expressed — one port, one health signal) and **SR-088** (#39,
+  the 16-core admission set is applied at any width) — and the newly-found
+  **RBAC ordering deadlock** (the role assignments deploy after the VMSS, but
+  the VMSS health probe needs the credential they unlock, so the template
+  cannot succeed on a first-run `az deployment group create` — the roles had
+  to be created by hand before this same proof's instance recovered unaided).
+  See `docs/OPEN_ITEMS.md` and `docs/JOURNAL.md`.
+- **uid 1000's credential read IS now proven through supplementary GROUP
+  bits, on a real host.** Smoke jobs `2876`/`2893` (2026-08-22, Slurm) had
+  already exercised uid 1000 in the container via `crun` + a one-intermediate-id
+  `--uidmap` (`--uidmap 1000:0:1 --gidmap 2000:0:1 --user 1000:2000`) and read
+  a mounted credential file — `auth_configured: true`, a real 401, a 200 on the
+  file's second line (rotation) — but only through OWNER bits: this cluster's
+  rootless single mapping makes every host file appear owned by the
+  container's own uid, so it could never reach the group check. **RG
+  `sr-deploy-proof` (2026-08-22) closed exactly that gap**, on a real Azure
+  host running rootful Docker: `uid=1000(serve) gid=1000(serve)
+  groups=1000(serve),2000` against `/etc/dicon/credential` (`0640
+  root:dicon`), and the read succeeded through group 2000, since the process
+  is not the file's owner. This is the one property the Slurm cluster was
+  structurally incapable of proving. Full account: `docs/JOURNAL.md`,
+  2026-08-22.
 - **The self-reimaging failure mode is real and erases its own evidence.** A
   permanently bad credential fetch crash-loops under `Restart=always`; after
   15 min `ApplicationHealthLinux` reports unhealthy and `automaticRepairsPolicy`
@@ -383,11 +437,11 @@ Podman six ways" framing was wrong; and the cause of jobs `617766`-`617784` is
   **`docker --cpuset-cpus` on cgroup v2 is unproven**: rootless podman here
   cannot enforce it, so the smoke run narrowed the mask via the Slurm step's own
   cgroup cpuset instead. Same code path, different imposer.
-- **CI and the registry both now exist** (fast tier + `scripts/check_deploy_assets.py`
-  on every push; `speechrelayacr.azurecr.io` holds build 2892 pushed by
-  digest). **The digest-pinned deploy is still unexercised** — nothing has
-  ever pulled from the registry, and `cloud-init.yaml` has never run end to
-  end on any host.
+- **CI and the registry both exist, and the digest-pinned deploy has now been
+  exercised.** `speechrelayacr.azurecr.io` holds build 2892 pushed by digest;
+  RG `sr-deploy-proof` (2026-08-22, deployed and deleted the same day) pulled
+  that exact digest via the VMSS managed identity's `AcrPull` role — the first
+  pull ever from this registry.
 - **Not byte-reproducible** (no `SOURCE_DATE_EPOCH`-style normalisation; a
   single-mapping build diverges from a subuid-capable one in two ownership
   places) and **nothing is hash-pinned** (`--require-hashes` unused; `==` pins
@@ -490,7 +544,7 @@ Podman six ways" framing was wrong; and the cause of jobs `617766`-`617784` is
   `sha256:95cc213c9a429ca596da77182516aae733c37adce1ebe9566d2c89f3586f57a4`
   (the REGISTRY digest; it differs from the local in-store manifest digest
   `sha256:be5086fc…` because push re-serializes the manifest). See
-  `DEPLOYMENT.md` for the push commands. **Nothing has ever pulled from it.**
+  `DEPLOYMENT.md` for the push commands. **First pulled 2026-08-22** by RG `sr-deploy-proof` (below), the first pull ever from this registry.
 - **`kv-speechrelay-dev`** — Key Vault, RG `speechrelay-dev`, `centralindia`,
   **RBAC mode**, standard tier, soft-delete 90 days, purge protection off.
   Created **by hand** on 2026-08-22 and referenced by `main.bicep` as `existing`,

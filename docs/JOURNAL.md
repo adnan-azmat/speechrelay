@@ -10,6 +10,109 @@ wrong, the correction goes in the later entry.
 
 ---
 
+## 2026-08-22 (latest) — the first real deployment: proven and disproven in the same afternoon
+
+**The owner's 2026-08-22 decision — "Phase 1 includes one real deployment, then
+a delete" — is now partially satisfied.** RG `sr-deploy-proof` (`centralindia`)
+was deployed from the actual `main.bicep` at `d206420` plus one uncommitted fix
+(below), `Standard_F4als_v6 x 1`, `workerCores=4`, and **deleted the same day**.
+Cost ≈$0.20. RG confirmed gone; the role assignments — which sit on scopes
+**outside** the RG (the artifact storage account, the ACR, the Key Vault) —
+were deleted first, or they would have orphaned. Regional vCPU usage is back to
+4/20; `sr-mt-01` was untouched and stayed deallocated throughout.
+
+**Read this narrowly: the template never once succeeded as a single `az
+deployment group create`.** Deployment `proof1` failed on the health-extension
+defect below; `proof2` failed at VMSS health for a different, unfixed reason —
+the role assignments had to be created **by hand** before the same instance
+recovered on its own. See defect 3.
+
+**Proven for the first time, ever:**
+
+- **`cloud-init.yaml` ran end to end on a real host** — 43.91 s, 0 module
+  failures: installed `docker.io`, wrote `/usr/local/sbin/start-dicon` and
+  `drain-dicon`, created and enabled `dicon-serve.service`.
+- **The Key Vault credential arrived**: `/etc/dicon/credential`, 49 bytes, 1
+  line, mode `0640 root:dicon`, directory `0750 root:dicon`, group `dicon` =
+  GID 2000.
+- **The image was pulled by digest from ACR** —
+  `speechrelayacr.azurecr.io/dicon-serve@sha256:95cc213c9a429ca5…` — and the
+  running container reported image id `95cc213c9a42`. First pull ever from this
+  registry.
+- **The model artifact downloaded and SHA256SUMS-verified** (`sortformer.nemo`:
+  OK, tokenizer: OK).
+- **The headline result: uid 1000 read the credential through the GROUP bits.**
+  In-container: `uid=1000(serve) gid=1000(serve) groups=1000(serve),2000`
+  against `/etc/dicon/credential`, `0640 root:dicon`. The process is not the
+  file's owner, so the read can only have succeeded via supplementary group
+  2000. **This is the one property the Slurm cluster is structurally incapable
+  of proving** — its rootless single UID mapping makes every host file appear
+  owned by the container's own uid, so a Slurm smoke arm can only ever read
+  through owner bits (`docs/OPEN_ITEMS.md`, the SR-092 entry, and
+  `docs/DECISIONS.md`'s credential-delivery entry both said so explicitly).
+  That gap is now closed. Every doc that called this unproven, or said it
+  needed the real deployment to close, is corrected in this pass — including
+  the "half closed" framing this repo had used for the uid-1000 item on #12.
+- **`/ready` returned 200.**
+- **Auth is enforced on a real host**: unauthenticated `/v1/metadata` → **401**,
+  authenticated → **200**, `auth_configured: True`, `service_version 1.1.0`.
+- **SR-092's no-secret-logging discipline held under real failure.** During the
+  RBAC-deadlock retries (defect 3), the fetch loop logged the secret URL and
+  the literal text `(the value is never logged)` — never a byte of the
+  credential's content.
+
+**Four defects were found, and every one was invisible to every offline
+check.** `scripts/check_deploy_assets.py` (all nine PASS), `az bicep build` and
+`az bicep lint` passed throughout, on every attempt.
+
+1. **RG split** — `existing` blocks with no `scope:` resolved storage/registry/
+   vault in the deployment RG instead of the two RGs they actually live in.
+   Already fixed in `d206420`.
+2. **Health-extension version.** `typeHandlerVersion: '1.0'` was declared with
+   `gracePeriod: 900`, but `gracePeriod` exists only in `ApplicationHealthLinux`
+   **2.0**. The first deployment (`proof1`) died immediately: "Additional
+   property gracePeriod is not allowed." **This was the uncommitted fix in the
+   working tree going into this session — `typeHandlerVersion: '2.0'` — and it
+   is committed as part of this change.**
+3. **RBAC ordering deadlock — STILL UNFIXED, and it is the important one.** The
+   three role assignments depend on `vmss.identity.principalId`, so ARM deploys
+   them **after** the VMSS. But the VMSS health probe needs `/ready`, which
+   needs the service, which needs the Key Vault credential, which needs the
+   role assignment that hasn't deployed yet. VMSS fails health → the whole
+   deployment aborts → the role assignments never deploy either. **The template
+   cannot succeed on a first run, as written.** Proven directly: the roles were
+   created by hand on the same RG, after which the *same* VMSS instance
+   recovered unaided and passed every check above. Candidate fixes, recorded as
+   **options**, not a decision — the owner decides, and this needs its own
+   ticket (none created yet): a user-assigned identity created and role-assigned
+   *before* the VMSS; a VMSS upgrade policy where a failing health probe does
+   not abort the deployment; or splitting into two deployments.
+4. **Quota trap** — `Standard_F32s_v2 x2` defaults request 64 vCPU against a
+   20-vCPU regional quota. Already documented in `d206420`.
+
+**Not proven, and not to be overstated:**
+
+- The rolling-upgrade path — the deployment was never observed succeeding as
+  one `az deployment group create`, because of defect 3.
+- Capacity, RTF, accuracy — nothing was benchmarked. One instance, no load.
+- TLS — still none; the LB fronts plain TCP/8000 (SR-040, #31).
+- Multi-instance behaviour — `instanceCount` was 1.
+
+**This is the strongest evidence on record for the owner's 2026-08-22 decision
+that offline proofs alone do not prove deployability.** Every offline check
+this project has passed, passed again today, on a template that still could not
+deploy unaided. Recorded in `docs/DECISIONS.md` next to that decision.
+
+**#12 does not close.** The digest-pinned deploy has now been exercised — that
+line item is done. **Still open**: byte reproducibility, hash pinning, and the
+newly-found RBAC ordering deadlock (defect 3), which replaces the uid-1000/
+cloud-init unproven items as the live blocker on this ticket.
+`docs/HANDOFF.md`, `docs/OPEN_ITEMS.md`, `docs/DECISIONS.md`,
+`docs/DEPLOYMENT.md`, `CLAUDE.md` and `docs/SESSION_PROMPT.md` are all updated
+in this same pass.
+
+---
+
 ## 2026-08-22 (later, again) — the container registry exists now, and build 2892 is pushed by digest
 
 Created `speechrelayacr.azurecr.io` — Basic tier, `centralindia`, resource

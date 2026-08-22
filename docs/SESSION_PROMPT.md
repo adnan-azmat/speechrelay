@@ -67,27 +67,42 @@ invocations and, more usefully, the measured failure modes. The governing rule:
   (the registry digest; it differs from the local in-store digest
   `sha256:be5086fc…` because the manifest is re-serialized on push — not
   corruption).
+- **The first real deployment happened and was deleted.** RG
+  `sr-deploy-proof` (2026-08-22, `centralindia`, `Standard_F4als_v6 x1`),
+  deployed and deleted the same day (~$0.20). It never succeeded as a single
+  `az deployment group create` — see the RBAC ordering deadlock below — but it
+  proved `cloud-init.yaml` end to end, the first pull from the registry, and
+  uid 1000 reading the credential through supplementary group 2000 on a real
+  host, closing the one gap the Slurm cluster could never close. Full account:
+  `docs/JOURNAL.md`.
+
+## What is now DONE, proven 2026-08-22 by RG `sr-deploy-proof`
+
+The digest-pinned pull, `cloud-init.yaml` end to end, and uid 1000's
+credential read through supplementary group 2000 are **all now proven on a
+real host** — deployed and deleted the same day, ~$0.20. Full account:
+`docs/JOURNAL.md`. Do not call any of these three unproven any more.
 
 ## What is NOT done — never report any of these as done
 
-- **The digest-pinned deploy has never been exercised.** Nothing has ever pulled
-  from this registry.
-- **`cloud-init.yaml` has never run end to end on any host.**
-- **The `--group-add 2000` read of a `0640 root:dicon` file is unproven** and is
-  structurally unprovable on this cluster: under rootless single mapping only one
-  host uid is mapped, so the read succeeds through OWNER bits and never reaches
-  the group. It needs the real deployment.
+- **An RBAC ordering deadlock — the live blocker, found by the same
+  deployment.** Role assignments deploy after the VMSS, but its health probe
+  needs the credential they unlock, so a first-run `az deployment group
+  create` cannot succeed; the roles had to be created by hand before the same
+  instance recovered unaided. This needs its own ticket; none exists yet.
 - **Byte reproducibility** (no `SOURCE_DATE_EPOCH` normalisation) and **hash
   pinning** (`--require-hashes` unused; `constraints-linux-py310.txt` carries no
   hashes) are both still open on #12.
 
 ## What closes Phase 1
 
-1. **#12 (SR-004)** — remaining: digest-pinned deploy, byte reproducibility,
-   hash pinning.
-2. **One real deployment** — the template to a small VM: confirm `cloud-init`
-   runs end to end, the Key Vault credential arrives, **uid 1000 reads it via
-   the group bits**, `/ready` comes up. Then DELETE it. ~$1–3, pre-approved.
+1. **#12 (SR-004)** — remaining: byte reproducibility, hash pinning, and the
+   RBAC ordering deadlock below.
+2. **One real deployment** — completed 2026-08-22 in `sr-deploy-proof`, deployed
+   and deleted the same day (~$0.20): `cloud-init` ran end to end, the Key Vault
+   credential arrived, **uid 1000 read it via the group bits**, and `/ready` came
+   up. It also found the still-unfixed RBAC ordering deadlock, so the template
+   still cannot deploy unaided on a first run; Phase 1 does not fully close.
 
 Then ask the owner before going further.
 

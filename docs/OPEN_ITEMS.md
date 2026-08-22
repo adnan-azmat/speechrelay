@@ -353,38 +353,56 @@ request with no credential got a real `401`), and
 got `200` — SR-092's rotation property, that every accepted line works, not
 just the first).
 
-One thing this still does **not** settle, and it is load-bearing:
+**One thing this still did not settle, at the time — until the real deployment
+later the same day.** The two bullets below record what closed and what
+replaced it.
 
-* **The `--group-add 2000` read path is still unproven.** Under single mapping
-  exactly one host uid is mapped, so every host file the container sees is owned
-  by the *same* container uid the process runs as. Any read the arm performs
-  succeeds through OWNER bits, and POSIX checks owner first and stops there. A
-  `0640 root:dicon` file read by a member of supplementary group 2000 is a
-  different check that needs a host with more than one mapped id. `--group-add`
-  with an unmapped gid is refused outright here (`crun: setgroups: Invalid
-  argument`). This cluster cannot provide a second mapped id, so this path is
-  **structurally unprovable here** and needs a real deployment (the real Azure
-  VM, running rootful docker where uid 1000 is a genuine host uid with no
-  mapping involved) to close. Also still unproven for the identical reason:
-  the Key Vault fetch, `install -d -m 0750 -o root -g dicon /etc/dicon`, the
-  `chown root:dicon`, the atomic `mv`, credential ROTATION at runtime (the
-  arm's own server reads the file once at startup, before any model load, so a
-  rename after that is never observed), and `deploy/azure/cloud-init.yaml` end
-  to end — nothing here has run on a real host.
+* **The `--group-add 2000` read path is now PROVEN.** RG `sr-deploy-proof`
+  (`centralindia`, `Standard_F4als_v6`, deployed and deleted the same day,
+  2026-08-22) ran the production container on a real Azure host under rootful
+  Docker, where uid 1000 is a genuine host uid with no mapping involved:
+  `uid=1000(serve) gid=1000(serve) groups=1000(serve),2000` against
+  `/etc/dicon/credential`, `0640 root:dicon`. The process is not the file's
+  owner, so the read could only have succeeded through supplementary group
+  2000, and it did. This is the property the Slurm cluster's rootless single
+  UID mapping could never exercise (every host file there appears owned by the
+  container's own uid, so a Slurm arm can only ever read through owner bits).
+  Full account: `docs/JOURNAL.md`, 2026-08-22 entry.
+  Still unproven for a different reason — the arm's own server reads the file
+  once at startup, before any model load, so credential ROTATION at runtime
+  was not observed in this proof either.
 
-* **The registry now exists, but nothing has pulled from it.**
-  `speechrelayacr.azurecr.io` (created 2026-08-22, Basic tier, RG
-  `speechrelay-artifacts`) holds build 2892, pushed by digest —
+* **The registry has now been pulled from.** `speechrelayacr.azurecr.io`
+  (created 2026-08-22, Basic tier, RG `speechrelay-artifacts`) holds build
+  2892, pushed by digest —
   `sha256:95cc213c9a429ca596da77182516aae733c37adce1ebe9566d2c89f3586f57a4`
   (the registry digest; it differs from the LOCAL in-store manifest digest
   `sha256:be5086fc…` recorded for the same build above, because `podman push`
   re-serializes the manifest — see `docs/DEPLOYMENT.md` for both numbers and
   which one to pin). `main.bicep`'s `containerImage`/`containerRegistryName`
-  parameters now default to it. A push is not a pull: no host, VM, or
-  container runtime has ever fetched an image FROM this registry, so the
-  managed-identity `AcrPull` role assignment (`main.bicep:261`) is exercised
-  only by `az bicep lint`, never by a real `docker pull`. That needs the real
-  deployment, same as the `--group-add 2000` bullet above.
+  parameters default to it. **First pull ever from this registry**: RG
+  `sr-deploy-proof` (2026-08-22) fetched this exact digest via the VMSS
+  managed identity's `AcrPull` role assignment (`main.bicep:261`), running
+  container image id `95cc213c9a42` — the first time that role assignment has
+  been exercised by a real `docker pull` rather than only `az bicep lint`.
+
+**A new, still-open defect replaces both of the above as the live blocker: an
+RBAC ordering deadlock.** The three role assignments (storage, registry, key
+vault) depend on `vmss.identity.principalId`, so ARM deploys them *after* the
+VMSS. But the VMSS health probe needs `/ready`, which needs the running
+service, which needs the Key Vault credential, which needs the role
+assignment that has not deployed yet. VMSS fails health → the whole deployment
+aborts → the role assignments never deploy either. **The template cannot
+succeed on a first run as written** — proven directly: in `sr-deploy-proof`,
+the roles were created by hand, after which the same VMSS instance recovered
+unaided and passed every check above. Candidate fixes, recorded as options and
+not a decision: a user-assigned identity created and role-assigned before the
+VMSS; a VMSS upgrade policy where a failing health probe does not abort the
+deployment; or splitting into two deployments. This needs its own ticket
+(none created yet) and a re-proof once fixed. Like the RG-split and
+health-extension defects found the same day, it was invisible to
+`scripts/check_deploy_assets.py`, `az bicep build` and `az bicep lint`, all of
+which passed on every attempt.
 
 **The production run command under `--read-only` is FIXED and now GATED
 (SR-085, job `2600`).** Job `2509` had found it broken: a non-gating arm with
@@ -502,28 +520,42 @@ container reads through `DICON_AUTH_HEADER_FILE` off a read-only mount of the
 brain described above; the NSG is unchanged and still admits 8000 only from
 `ingressSourcePrefix`.
 
-Three honest limits:
+Three honest limits, two of them closed 2026-08-22:
 
-* **None of it has run on a host.** `cloud-init.yaml` has never executed end to
-  end anywhere, so "it deploys" is not a claim this repo can make. What is
-  checked is offline only: `scripts/check_deploy_assets.py` compiles and lints
-  the template, asserts the compiled ARM carries the secret URL and no value,
+* **`cloud-init.yaml` HAS now run end to end, on a real host.** RG
+  `sr-deploy-proof` (2026-08-22, deployed and deleted the same day) ran the
+  file in full: 43.91 s, 0 module failures — installed `docker.io`, wrote
+  `/usr/local/sbin/start-dicon` and `drain-dicon`, created and enabled
+  `dicon-serve.service`. What is still checked only offline is that plus a
+  rolling upgrade: `scripts/check_deploy_assets.py` compiles and lints the
+  template, asserts the compiled ARM carries the secret URL and no value,
   parses the cloud-config, `bash -n`s every embedded script, and refuses
   `set -x` or any secret in argv.
-* **uid 1000 runs and reads the file — through owner bits, not group 2000.**
-  Smoke jobs `2876`/`2893` (2026-08-22) do run the image as uid 1000 and read a
-  mounted credential file (job `2893`, against the rebuilt image, additionally
-  confirmed `auth_configured`, a real 401 with no credential, and rotation via
-  the file's second line). But production reads the file through
-  **supplementary group 2000** (`--group-add`), and under this cluster's
-  rootless single mapping every host file the container sees is owned by the
-  *same* single mapped uid, so the arm's read succeeds through OWNER bits and
-  never reaches the group check. "The container can read the file **the way
-  production actually will**" is still untested and needs a host with more than
-  one mapped id.
+* **uid 1000 now reads the file through GROUP bits, the way production
+  actually will.** Slurm smoke jobs `2876`/`2893` (2026-08-22) had already run
+  the image as uid 1000 and read a mounted credential file — but only under
+  this cluster's rootless single mapping, where the read succeeds through
+  OWNER bits and never reaches supplementary group 2000, because single
+  mapping makes every host file appear owned by the container's own uid. RG
+  `sr-deploy-proof` (2026-08-22) closed that gap on a real Azure host running
+  rootful Docker, where uid 1000 is a genuine host uid with no mapping
+  involved: `uid=1000(serve) gid=1000(serve) groups=1000(serve),2000` against
+  `/etc/dicon/credential` (`0640 root:dicon`), and the read succeeded through
+  group 2000, since the process is not the file's owner. Full account:
+  `docs/JOURNAL.md`, 2026-08-22.
 * **One credential per fleet, not per worker.** Issuance, per-project scoping,
   hashed storage, last-used and revocation-within-seconds remain **SR-021**
   (#21), which SR-092 deliberately did not start.
+
+**What replaces the two closed limits above as the live blocker: an RBAC
+ordering deadlock, found by the same deployment.** The three role assignments
+depend on `vmss.identity.principalId`, so ARM deploys them after the VMSS —
+but the VMSS health probe needs `/ready`, which needs the credential, which
+needs the role assignment. VMSS fails health → the deployment aborts → the
+role assignments never deploy. The template cannot succeed on a first run;
+proven by having to create the roles by hand before the same instance
+recovered unaided. See the dedicated section above (the `--group-add 2000`
+paragraph) for candidate fixes, none yet decided, and no ticket yet filed.
 
 
 **Credential strength is checked; credential entropy is not.**

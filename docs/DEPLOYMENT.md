@@ -326,21 +326,37 @@ never appears in the unit file, in ARM `customData` or deployment history, in
 credential per fleet, not per worker**; per-project issuance and revocation are
 still SR-021.
 
-*Untested on a real host:* job `2876` (2026-08-22, generic) and job `2893`
-(2026-08-22, against the rebuilt image `2892`) do run this image as uid 1000 —
-`--runtime crun --uidmap 1000:0:1 --gidmap 2000:0:1 --user 1000:2000` under
-rootless single mapping — so "the image cannot run as its own USER 1000" is no
-longer true, and job `2893` went further: it mounted a real `DICON_AUTH_HEADER_FILE`
-and measured the credential read (`auth_configured: true`), a real `401` with
-no credential, and a `200` with only the file's second line (rotation) — the
-first time SR-092's file has been read inside a container at all. But "the
-container can read `/etc/dicon/credential` through group 2000" is still
-unproven: with a single mapped id every host file appears owned by the
-container's own uid, so that arm reads through owner bits and never through
-group 2000. This cluster cannot supply a second mapped id, so that one specific
-path stays structurally unprovable here. And `cloud-init.yaml` has never run
-end to end anywhere. If a worker exits at startup unable to read the file, that
-is still the first thing to check.
+*Now proven on a real host.* Job `2876` (2026-08-22, generic) and job `2893`
+(2026-08-22, against the rebuilt image `2892`) had already run this image as
+uid 1000 on the Slurm cluster — `--runtime crun --uidmap 1000:0:1 --gidmap
+2000:0:1 --user 1000:2000` under rootless single mapping — so "the image
+cannot run as its own USER 1000" was no longer true, and job `2893` mounted a
+real `DICON_AUTH_HEADER_FILE` and measured the credential read
+(`auth_configured: true`), a real `401` with no credential, and a `200` with
+only the file's second line (rotation). But because single mapping makes every
+host file appear owned by the container's own uid, that read went through
+OWNER bits, not group 2000 — the check this deployment exists to prove.
+
+**RG `sr-deploy-proof` (`centralindia`, `Standard_F4als_v6`, deployed and
+deleted the same day, 2026-08-22) closed it.** On a real Azure host running
+rootful Docker, uid 1000 is a genuine host uid with no mapping involved:
+`uid=1000(serve) gid=1000(serve) groups=1000(serve),2000` against
+`/etc/dicon/credential` (`0640 root:dicon`), and the read succeeded — since the
+process is not the file's owner, it could only have gone through supplementary
+group 2000. `cloud-init.yaml` also ran end to end for the first time (43.91 s,
+0 module failures). Full account: `docs/JOURNAL.md`, 2026-08-22 entry.
+
+**What that proof does NOT cover.** The deployment never once succeeded as a
+single `az deployment group create` — an RBAC ordering deadlock (the three
+role assignments depend on `vmss.identity.principalId` and so deploy *after*
+the VMSS, but the VMSS health probe needs the credential, which needs the role
+assignment) means the roles had to be created by hand before the instance
+recovered unaided. That defect is still unfixed and needs its own ticket; see
+`docs/OPEN_ITEMS.md`. Also unproven by this pass: credential ROTATION at
+runtime (the server reads the file once at startup, before any model load, so
+a rename afterward was not observed) and multi-instance behaviour
+(`instanceCount` was 1). If a worker exits at startup unable to read the file,
+that is still the first thing to check.
 
 **Rotating the credential — one instance at a time, at low load.** The file
 accepts every line, which is the whole point: a single static value behind an L4
@@ -679,11 +695,15 @@ identity's AcrPull role, never a stored pull secret.
 
 ### What is still open
 
-**Nothing has ever pulled from this registry.** The digest-pinned deploy is
-unexercised — no host, VM, or container runtime has fetched an image FROM
-`speechrelayacr.azurecr.io`, and `deploy/azure/cloud-init.yaml` has still
-never run end to end on any host. Byte reproducibility (no
-`SOURCE_DATE_EPOCH`-style normalisation) and hash pinning
-(`--require-hashes` unused; `constraints-linux-py310.txt` carries no hashes)
-are separately open (`OPEN_ITEMS.md`). Creating the registry and pushing the
-image by digest does **not** close #12.
+**The digest-pinned deploy has now been exercised.** RG `sr-deploy-proof`
+(2026-08-22, deployed and deleted the same day, see `docs/JOURNAL.md`) pulled
+this exact digest from `speechrelayacr.azurecr.io` via the VMSS managed
+identity's `AcrPull` role, and `deploy/azure/cloud-init.yaml` ran end to end
+for the first time. **Still open on #12**: byte reproducibility (no
+`SOURCE_DATE_EPOCH`-style normalisation), hash pinning (`--require-hashes`
+unused; `constraints-linux-py310.txt` carries no hashes), and an RBAC ordering
+deadlock found by that same deployment — the three role assignments deploy
+*after* the VMSS but the VMSS health probe needs the credential the role
+assignments unlock, so the template cannot succeed on a first run as written
+(`docs/OPEN_ITEMS.md`). Creating the registry, pushing the image by digest,
+and one proof deployment do **not** close #12.

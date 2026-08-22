@@ -95,14 +95,15 @@ var cloudInitTemplate = loadTextContent('cloud-init.yaml')
 // itself is fetched at boot by the instance's managed identity and never
 // leaves the host.
 var authSecretUrl = 'https://${keyVaultName}${environment().suffixes.keyvaultDns}/secrets/${authSecretName}?api-version=7.4'
-var cloudInit = replace(replace(replace(replace(replace(replace(
+var cloudInit = replace(replace(replace(replace(replace(replace(replace(
   cloudInitTemplate,
   '__MODEL_URL__', modelUrl),
   '__CONTAINER_IMAGE__', containerImage),
   '__REGISTRY_SERVER__', registry.properties.loginServer),
   '__TENANT_ID__', tenant().tenantId),
   '__WORKER_CORES__', string(workerCores)),
-  '__AUTH_SECRET_URL__', authSecretUrl)
+  '__AUTH_SECRET_URL__', authSecretUrl),
+  '__IDENTITY_CLIENT_ID__', workerIdentity.properties.clientId)
 
 // storageAccountName and keyVaultName are read only as strings above (the URL
 // substitutions do not need any property off the resources), so there is no
@@ -216,12 +217,40 @@ resource lb 'Microsoft.Network/loadBalancers@2024-01-01' = {
   }
 }
 
+// User-assigned so it exists (and has a principalId) BEFORE the VMSS is
+// deployed, which is what lets the three role assignments below deploy
+// before the VMSS instead of after it. A system-assigned identity's
+// principalId only exists once the VMSS itself has deployed, which is
+// exactly the ordering deadlock this resource exists to break: the roles
+// unlock the Key Vault read, ACR pull and blob read that /ready depends on,
+// so the VMSS's own health probe cannot pass until the roles are already
+// live (SR-093).
+resource workerIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: '${prefix}-worker-identity'
+  location: location
+}
+
 resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = {
   name: '${prefix}-workers'
   location: location
   zones: ['1', '2']
   sku: { name: vmSku, tier: 'Standard', capacity: instanceCount }
-  identity: { type: 'SystemAssigned' }
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: {
+      '${workerIdentity.id}': {}
+    }
+  }
+  // Roles-first: the VMSS must not deploy until all three role assignments
+  // exist, or the deadlock this resource exists to break is unfixed while
+  // looking fixed (SR-093). workerIdentity alone only makes roles-first
+  // POSSIBLE by giving ARM a principalId that doesn't depend on the VMSS;
+  // this explicit dependsOn is what makes ARM actually schedule it that way.
+  dependsOn: [
+    blobReaderAssignment
+    registryPullAssignment
+    secretsUserAssignment
+  ]
   properties: {
     orchestrationMode: 'Uniform'
     overprovision: false
@@ -292,18 +321,26 @@ resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = {
 // resource group as the deployment scope (Microsoft.Authorization/
 // roleAssignments must be deployed at the scope it applies to -- BCP139 rules
 // out doing this inline against a cross-resource-group `existing` reference),
-// so each is a module rather than an inline resource. The GUID seed
-// (target resource id + vmss.id + a literal role tag) is unchanged in intent
-// from the previous inline assignments: deterministic, so redeploying stays
-// idempotent.
+// so each is a module rather than an inline resource. The GUID seed (target
+// resource id + workerIdentity.id + a literal role tag) is seeded off the
+// user-assigned identity, NOT the vmss: seeding off vmss.id (or any other
+// vmss.* reference) would put an implicit dependsOn on the VMSS on every one
+// of these modules and silently reinstate the SR-093 deadlock while every
+// visible line looked fixed. principalId is also read off workerIdentity for
+// the same reason -- these modules must not reference `vmss` at all, so that
+// ARM is free to deploy them before it.
+//
+// Role assignment NAMES therefore changed from the pre-SR-093 template (the
+// GUID seed changed): fine, since no live deployment exists to preserve
+// (sr-deploy-proof was deleted 2026-08-22).
 
 module blobReaderAssignment 'modules/storage-blob-reader.bicep' = {
   name: 'dicon-blob-reader-assignment'
   scope: resourceGroup(storageResourceGroupName)
   params: {
     storageAccountName: storageAccountName
-    vmssId: vmss.id
-    principalId: vmss.identity.principalId
+    seedId: workerIdentity.id
+    principalId: workerIdentity.properties.principalId
   }
 }
 
@@ -312,8 +349,8 @@ module registryPullAssignment 'modules/registry-pull.bicep' = {
   scope: resourceGroup(registryResourceGroupName)
   params: {
     containerRegistryName: containerRegistryName
-    vmssId: vmss.id
-    principalId: vmss.identity.principalId
+    seedId: workerIdentity.id
+    principalId: workerIdentity.properties.principalId
   }
 }
 
@@ -322,8 +359,8 @@ module secretsUserAssignment 'modules/vault-secrets-user.bicep' = {
   scope: resourceGroup(keyVaultResourceGroupName)
   params: {
     keyVaultName: keyVaultName
-    vmssId: vmss.id
-    principalId: vmss.identity.principalId
+    seedId: workerIdentity.id
+    principalId: workerIdentity.properties.principalId
   }
 }
 

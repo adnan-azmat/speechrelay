@@ -23,7 +23,7 @@ write_files:
         rm -f "$archive"
       fi
       login_registry() {
-        identity_json=$(curl -fsS -H Metadata:true 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2019-08-01&resource=https%3A%2F%2Fmanagement.azure.com%2F')
+        identity_json=$(curl -fsS -H Metadata:true 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2019-08-01&resource=https%3A%2F%2Fmanagement.azure.com%2F&client_id=__IDENTITY_CLIENT_ID__')
         access_token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])' <<<"$identity_json")
         refresh_json=$(curl -fsS -X POST 'https://__REGISTRY_SERVER__/oauth2/exchange' \
           -d grant_type=access_token -d service=__REGISTRY_SERVER__ -d tenant=__TENANT_ID__ \
@@ -48,7 +48,7 @@ write_files:
       # unit until automaticRepairsPolicy reimaged the instance.
       fetch_credential() {
         local token_json vault_token secret_json credential tmp
-        if ! token_json=$(curl -fsS -H Metadata:true 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2019-08-01&resource=https%3A%2F%2Fvault.azure.net'); then
+        if ! token_json=$(curl -fsS -H Metadata:true 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2019-08-01&resource=https%3A%2F%2Fvault.azure.net&client_id=__IDENTITY_CLIENT_ID__'); then
           echo "auth.credential_fetch_failed step=imds_token secret_url=__AUTH_SECRET_URL__" >&2
           return 1
         fi

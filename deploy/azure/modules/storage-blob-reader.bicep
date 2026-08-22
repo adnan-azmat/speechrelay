@@ -6,10 +6,10 @@
 @description('Name of the existing storage account, resolved in the resource group this module deploys to, to grant Storage Blob Data Reader on.')
 param storageAccountName string
 
-@description('Resource ID of the VMSS whose identity is granted access. Used only to seed a deterministic role assignment name so redeploys are idempotent.')
-param vmssId string
+@description('Resource ID of the user-assigned managed identity granted access. Used only to seed a deterministic role assignment name so redeploys are idempotent.')
+param seedId string
 
-@description('Principal ID of the VMSS system-assigned managed identity.')
+@description('Principal ID of the user-assigned managed identity.')
 param principalId string
 
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' existing = {
@@ -17,7 +17,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' existing = {
 }
 
 resource blobReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(storage.id, vmssId, 'storage-blob-data-reader')
+  name: guid(storage.id, seedId, 'storage-blob-data-reader')
   scope: storage
   properties: {
     principalId: principalId

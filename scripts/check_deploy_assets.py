@@ -168,7 +168,7 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
            "cloud-init.yaml has no __AUTH_SECRET_URL__ placeholder to substitute")
     bicep_text = BICEP.read_text()
     for token in ("__AUTH_SECRET_URL__", "__MODEL_URL__", "__CONTAINER_IMAGE__",
-                  "__WORKER_CORES__"):
+                  "__WORKER_CORES__", "__IDENTITY_CLIENT_ID__"):
         _check(f"'{token}'" in bicep_text,
                f"{token} is used in cloud-init.yaml but main.bicep never "
                f"substitutes it, so the literal placeholder would reach the host")

@@ -5,10 +5,10 @@
 @description('Name of the existing Key Vault, resolved in the resource group this module deploys to, to grant Key Vault Secrets User on.')
 param keyVaultName string
 
-@description('Resource ID of the VMSS whose identity is granted access. Used only to seed a deterministic role assignment name so redeploys are idempotent.')
-param vmssId string
+@description('Resource ID of the user-assigned managed identity granted access. Used only to seed a deterministic role assignment name so redeploys are idempotent.')
+param seedId string
 
-@description('Principal ID of the VMSS system-assigned managed identity.')
+@description('Principal ID of the user-assigned managed identity.')
 param principalId string
 
 resource vault 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
@@ -16,7 +16,7 @@ resource vault 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
 }
 
 resource secretsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(vault.id, vmssId, 'key-vault-secrets-user')
+  name: guid(vault.id, seedId, 'key-vault-secrets-user')
   scope: vault
   properties: {
     principalId: principalId

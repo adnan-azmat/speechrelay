@@ -5,10 +5,10 @@
 @description('Name of the existing container registry, resolved in the resource group this module deploys to, to grant AcrPull on.')
 param containerRegistryName string
 
-@description('Resource ID of the VMSS whose identity is granted access. Used only to seed a deterministic role assignment name so redeploys are idempotent.')
-param vmssId string
+@description('Resource ID of the user-assigned managed identity granted access. Used only to seed a deterministic role assignment name so redeploys are idempotent.')
+param seedId string
 
-@description('Principal ID of the VMSS system-assigned managed identity.')
+@description('Principal ID of the user-assigned managed identity.')
 param principalId string
 
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
@@ -16,7 +16,7 @@ resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing =
 }
 
 resource registryPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(registry.id, vmssId, 'acr-pull')
+  name: guid(registry.id, seedId, 'acr-pull')
   scope: registry
   properties: {
     principalId: principalId

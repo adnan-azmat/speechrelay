@@ -372,6 +372,20 @@ One thing this still does **not** settle, and it is load-bearing:
   rename after that is never observed), and `deploy/azure/cloud-init.yaml` end
   to end — nothing here has run on a real host.
 
+* **The registry now exists, but nothing has pulled from it.**
+  `speechrelayacr.azurecr.io` (created 2026-08-22, Basic tier, RG
+  `speechrelay-artifacts`) holds build 2892, pushed by digest —
+  `sha256:95cc213c9a429ca596da77182516aae733c37adce1ebe9566d2c89f3586f57a4`
+  (the registry digest; it differs from the LOCAL in-store manifest digest
+  `sha256:be5086fc…` recorded for the same build above, because `podman push`
+  re-serializes the manifest — see `docs/DEPLOYMENT.md` for both numbers and
+  which one to pin). `main.bicep`'s `containerImage`/`containerRegistryName`
+  parameters now default to it. A push is not a pull: no host, VM, or
+  container runtime has ever fetched an image FROM this registry, so the
+  managed-identity `AcrPull` role assignment (`main.bicep:261`) is exercised
+  only by `az bicep lint`, never by a real `docker pull`. That needs the real
+  deployment, same as the `--group-add 2000` bullet above.
+
 **The production run command under `--read-only` is FIXED and now GATED
 (SR-085, job `2600`).** Job `2509` had found it broken: a non-gating arm with
 production's hardening — `--read-only --tmpfs /tmp:rw,noexec,nosuid,size=256m`

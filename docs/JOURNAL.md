@@ -10,6 +10,49 @@ wrong, the correction goes in the later entry.
 
 ---
 
+## 2026-08-22 (later, again) — the container registry exists now, and build 2892 is pushed by digest
+
+Created `speechrelayacr.azurecr.io` — Basic tier, `centralindia`, resource
+group `speechrelay-artifacts` — the first billable recurring resource in this
+project (~$5/month), pre-approved in the 2026-08-22 `DECISIONS.md` entry that,
+until now, read "the registry does NOT exist yet — approved to create, not
+created." That sentence is now false and is corrected in this same change,
+along with every other doc that repeated it (`CLAUDE.md`, `docs/HANDOFF.md`,
+`docs/DEPLOYMENT.md`, `docs/OPEN_ITEMS.md`). Admin user and anonymous pull are
+both disabled; pull is by the VMSS managed identity's AcrPull role assignment
+(`deploy/azure/main.bicep:261`), never a stored credential.
+
+Pushed build 2892 (`docs/OPEN_ITEMS.md`) into repository `dicon-serve`, tagged
+`1.1.0` and `build-2892`, after re-verifying the archive's SHA-256 against
+`dicon-serve-2892.oci.tar.sha256` immediately before `podman load`.
+Authentication used `az acr login --expose-token` piped to `podman login
+--password-stdin`; no token was printed or persisted anywhere, and the admin
+user stayed disabled throughout. The registry digest —
+`sha256:95cc213c9a429ca596da77182516aae733c37adce1ebe9566d2c89f3586f57a4` —
+differs from the local in-store manifest digest recorded for the same build
+(`sha256:be5086fc…`) because `podman push` re-serializes the manifest; the
+registry digest is the one that resolves for a real pull, and it is the one
+now pinned. `docs/DEPLOYMENT.md` §11 records both numbers and which is which,
+so a later session does not read the mismatch as corruption.
+
+`deploy/azure/main.bicep`'s `containerRegistryName` and `containerImage`
+parameters now default to `speechrelayacr` and the digest above, without
+growing the file: the descriptions stayed single-line so `resource registry`
+(`:74`) and `resource registryPull` (`:261`) kept their line numbers — the
+latter corrects a pre-existing `:262` typo repeated in `DECISIONS.md` and
+`HANDOFF.md`.
+`cloud-init.yaml` already required an `@sha256:` reference
+(`[[ "$container_image" == *@sha256:* ]]`) before this change, so defaulting
+to a digest reference breaks nothing that was consuming a tag.
+`scripts/check_deploy_assets.py` still exits 0: nine PASS lines, zero SKIP.
+
+**#12 does not close.** Genuinely done now: CI, the registry, and the push by
+digest. **Still open, and this is the load-bearing part**: nothing has ever
+pulled from this registry, `cloud-init.yaml` has still never run end to end on
+any host, byte reproducibility (`SOURCE_DATE_EPOCH`) is untouched,
+`constraints-linux-py310.txt` still carries no hashes, and production's
+`--group-add 2000` read remains structurally unprovable on this cluster.
+
 ## 2026-08-22 (later still) — the published image was security-stale; rebuilt and re-smoked for #12
 
 Found first, not inferred: the authoritative image `dicon-serve-2733.oci.tar`

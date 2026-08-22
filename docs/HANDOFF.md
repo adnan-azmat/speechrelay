@@ -17,7 +17,7 @@ why before writing anything.
 
 | issue | ticket | what |
 |---|---|---|
-| #12 | SR-004 | remnants — CI, registry push, digest-pinned deploy, byte reproducibility, hash pinning, **`--group-add` under a real host UID mapping** |
+| #12 | SR-004 | remnants — digest-pinned deploy (never pulled), byte reproducibility, hash pinning, **`--group-add` under a real host UID mapping**. CI and the registry push are now DONE |
 | #46 | SR-060 | privacy policy, ToS, DPA |
 | #47 | SR-061 | data retention and deletion |
 | #10 | SR-003 | raise regional vCPU quota — **deferred by owner** |
@@ -36,19 +36,27 @@ SR-092's credential file inside a container as uid 1000 (mounted read-only,
 `CapEff`/`CapPrm` both zero) and had a containerised service reject an
 unauthenticated request with a real 401. `2892`/`2893` are now the
 authoritative build/smoke and retire both the uid-1000-credential gap and the
-security-stale-published-artifact gap; see `OPEN_ITEMS.md`. **Still open on
-#12**: CI, registry push, digest-pinned deploy, byte reproducibility, hash
-pinning, and production's `--group-add 2000` read of a `0640 root:dicon` file
-through *supplementary* group bits — this cluster's rootless single mapping
-cannot provide a second mapped id, so that one specific path stays structurally
-unprovable here and needs the real deployment. #46/#47 are legal drafting and
-are likely the owner's own work; #9/#10 are deferred.
+security-stale-published-artifact gap; see `OPEN_ITEMS.md`. The registry now
+exists and holds the image — `speechrelayacr.azurecr.io`, repository
+`dicon-serve`, build 2892 pushed by digest
+(`sha256:95cc213c9a429ca596da77182516aae733c37adce1ebe9566d2c89f3586f57a4`, see
+`docs/DEPLOYMENT.md`) — and CI now runs the fast tier plus
+`scripts/check_deploy_assets.py` on every push. **Still open on #12**: the
+digest-pinned deploy has never been exercised — nothing has ever pulled from
+this registry, and `cloud-init.yaml` has still never run end to end on any
+host — plus byte reproducibility, hash pinning, and production's
+`--group-add 2000` read of a `0640 root:dicon` file through *supplementary*
+group bits — this cluster's rootless single mapping cannot provide a second
+mapped id, so that one specific path stays structurally unprovable here and
+needs the real deployment. #46/#47 are legal drafting and are likely the
+owner's own work; #9/#10 are deferred.
 
-**What closes Phase 1 (owner, 2026-08-22):** **#12** (CI, ACR push,
-digest-pinned deploy, byte reproducibility, hash pinning, the `--group-add`
-proof), **one real deployment** of the template to a throwaway VM, and **#4**
-(SR-084). Nothing else. #12 has partial progress (above) but is not closed; the
-other two are not started — see the owner directions below.
+**What closes Phase 1 (owner, 2026-08-22):** **#12** (digest-pinned deploy,
+byte reproducibility, hash pinning, the `--group-add` proof — CI and the
+registry push are now done), **one real deployment** of the template to a
+throwaway VM, and **#4** (SR-084). Nothing else. #12 has partial progress
+(above) but is not closed; the other two are not started — see the owner
+directions below.
 
 ## Security posture: the fence holds, the key is delivered, the lock is still one shared secret
 
@@ -103,11 +111,17 @@ Full reasoning and the rejected alternatives are in `DECISIONS.md`.
   as a direction only — **not in #12's scope**, and it wants its own ticket
   (none created).
 - **2026-08-22:** **Registry is Azure Container Registry, Basic (~$5/mo), spend
-  approved.** Matches `main.bicep:74` (`existing` ACR) and `:262` (VMSS identity
-  AcrPull), and keeps the no-credentials-on-host story SR-092 established. GHCR
-  rejected: free, but it would need `main.bicep` rework and a **stored pull
-  secret** instead of a managed identity. **The ACR does not exist yet** —
-  approved to create, not created.
+  approved — and CREATED the same day.** `speechrelayacr.azurecr.io`,
+  `centralindia`, RG `speechrelay-artifacts`, admin user and anonymous pull
+  both disabled. Matches `main.bicep:74` (`existing` ACR) and `:261` (VMSS
+  identity AcrPull), and keeps the no-credentials-on-host story SR-092
+  established. GHCR rejected: free, but it would need `main.bicep` rework and a
+  **stored pull secret** instead of a managed identity. Repository
+  `dicon-serve` now holds build 2892 pushed by digest
+  (`sha256:95cc213c…`, see `docs/DEPLOYMENT.md`); `main.bicep`'s
+  `containerRegistryName`/`containerImage` default to it. **Still open:
+  nothing has ever pulled from this registry**, and the digest-pinned deploy
+  is unexercised.
 - **2026-08-22:** **Phase 1 includes one real deployment** — deploy the actual
   template to one small VM, confirm cloud-init runs end to end, the credential
   arrives from Key Vault, **uid 1000 can read it**, `/ready` comes up, then
@@ -141,8 +155,10 @@ on Hugging Face (gated; token at `~/.cache/huggingface/token` — use it, **neve
 print it**).
 
 **Honest state: a working, heavily measured engine with no product around it.**
-No customers, no traffic, no public endpoint, no billing, no CI, no registry.
-**Current phase: Phase 1 — foundation and reproducibility** — make it buildable,
+No customers, no traffic, no public endpoint. CI and the registry both exist
+now (the registry is the project's first recurring bill, ~$5/month); nothing
+has ever pulled from the registry and nothing has been deployed through
+either. **Current phase: Phase 1 — foundation and reproducibility** — make it buildable,
 publishable and provable from a clean host. Not scaling, not selling: the
 product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
 
@@ -367,8 +383,11 @@ Podman six ways" framing was wrong; and the cause of jobs `617766`-`617784` is
   **`docker --cpuset-cpus` on cgroup v2 is unproven**: rootless podman here
   cannot enforce it, so the smoke run narrowed the mask via the Slurm step's own
   cgroup cpuset instead. Same code path, different imposer.
-- **No CI** (every build was a hand-submitted `sbatch`), **no registry push**, no
-  digest-pinned deploy.
+- **CI and the registry both now exist** (fast tier + `scripts/check_deploy_assets.py`
+  on every push; `speechrelayacr.azurecr.io` holds build 2892 pushed by
+  digest). **The digest-pinned deploy is still unexercised** — nothing has
+  ever pulled from the registry, and `cloud-init.yaml` has never run end to
+  end on any host.
 - **Not byte-reproducible** (no `SOURCE_DATE_EPOCH`-style normalisation; a
   single-mapping build diverges from a subuid-capable one in two ownership
   places) and **nothing is hash-pinned** (`--require-hashes` unused; `==` pins
@@ -389,8 +408,9 @@ Podman six ways" framing was wrong; and the cause of jobs `617766`-`617784` is
   them and an L4 LB would make them useless.
 - **EPIC A (cloud-agnostic serving) is DEMOTED to `P3` (2026-08-20).** Helm,
   Terraform and multi-cloud abstraction are over-engineering for a product with
-  no customers, one 4-core dev VM, no CI, no registry — SR-010 to SR-013 all drop
-  to `P3`. **Deferred, not rejected.** Re-entry trigger: a second host, a
+  no customers, one 4-core dev VM — SR-010 to SR-013 all drop
+  to `P3`. (CI and the registry were both added 2026-08-22; neither changes
+  this reasoning — there is still no customer and still one dev VM.) **Deferred, not rejected.** Re-entry trigger: a second host, a
   Kubernetes target, or a second cloud actually being adopted.
 - **Staying on the Visual Studio Enterprise subscription — DEFERRED** (~$150/mo
   of credit), but **still a launch blocker (SR-002)**: VS Enterprise is
@@ -460,6 +480,17 @@ Podman six ways" framing was wrong; and the cause of jobs `617766`-`617784` is
 - **`speechrelayartifacts`** — storage account, RG `speechrelay-artifacts`,
   `centralindia`; private container `models` holding the published AMD artifact.
   RBAC only, no keys, no SAS.
+- **`speechrelayacr`** (`speechrelayacr.azurecr.io`) — Container Registry, Basic
+  tier, RG `speechrelay-artifacts`, `centralindia`. Created **2026-08-22, the
+  first billable recurring resource in this project** (~$5/month). Admin user
+  and anonymous pull both disabled — RBAC only; pull is by the VMSS managed
+  identity's AcrPull role assignment (`main.bicep:261`), never a stored
+  credential. Repository `dicon-serve` holds build 2892, tagged `1.1.0` and
+  `build-2892`, pushed by digest — pin
+  `sha256:95cc213c9a429ca596da77182516aae733c37adce1ebe9566d2c89f3586f57a4`
+  (the REGISTRY digest; it differs from the local in-store manifest digest
+  `sha256:be5086fc…` because push re-serializes the manifest). See
+  `DEPLOYMENT.md` for the push commands. **Nothing has ever pulled from it.**
 - **`kv-speechrelay-dev`** — Key Vault, RG `speechrelay-dev`, `centralindia`,
   **RBAC mode**, standard tier, soft-delete 90 days, purge protection off.
   Created **by hand** on 2026-08-22 and referenced by `main.bicep` as `existing`,

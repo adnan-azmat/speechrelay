@@ -7,11 +7,11 @@ param modelContainerName string = 'models'
 @description('Immutable blob prefix, for example dicon-serve/2026-08-05.')
 param modelVersion string
 
-@description('Immutable container image reference. Startup requires an @sha256: digest.')
-param containerImage string
+@description('Immutable container image reference. Startup requires an @sha256: digest. Defaults to build 2892, the registry digest (not the local in-store one) in the one registry this project has -- see docs/DEPLOYMENT.md.')
+param containerImage string = 'speechrelayacr.azurecr.io/dicon-serve@sha256:95cc213c9a429ca596da77182516aae733c37adce1ebe9566d2c89f3586f57a4'
 
-@description('Existing private Azure Container Registry containing containerImage.')
-param containerRegistryName string
+@description('Existing private Azure Container Registry containing containerImage. Defaults to speechrelayacr, the only registry this project has (Basic, centralindia, admin user and anonymous pull both disabled).')
+param containerRegistryName string = 'speechrelayacr'
 
 @secure()
 @description('SSH public key for break-glass diagnostics; SSH is not exposed by the NSG.')

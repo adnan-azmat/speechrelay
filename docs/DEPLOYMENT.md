@@ -613,3 +613,77 @@ from these bytes — that is SR-004, and the ground is now clear for it.
   weights and compute, never caches or transcript state.
 - **RAM** stores CPU weights, caches and queues. **VRAM** is GPU memory; this
   service normally uses no GPU and therefore no VRAM.
+
+## 11. The container registry
+
+Created **2026-08-22** — the first billable recurring resource in this
+project (~$5/month, Basic tier, pre-approved by the owner and recorded in
+`DECISIONS.md`).
+
+```
+registry        speechrelayacr.azurecr.io
+name            speechrelayacr
+sku             Basic
+location        centralindia
+resource group  speechrelay-artifacts   (same RG as the model artifact storage account)
+adminUserEnabled       False
+anonymousPullEnabled   False
+publicNetworkAccess    Enabled   (Basic SKU has no private-endpoint option)
+```
+
+Pull is by the VMSS managed identity's **AcrPull** role assignment
+(`deploy/azure/main.bicep:261`), never a stored credential — the same
+no-credentials-on-host property SR-092 established for the auth header.
+
+### What is published
+
+```
+repository       dicon-serve
+tags             1.1.0, build-2892
+registry digest  sha256:95cc213c9a429ca596da77182516aae733c37adce1ebe9566d2c89f3586f57a4
+size in registry 718,819,057 B
+manifest         application/vnd.oci.image.manifest.v1+json, 13 layers, amd64
+```
+
+These are the bytes of build **2892** (`OPEN_ITEMS.md`), whose archive
+SHA-256 was verified `OK` against `dicon-serve-2892.oci.tar.sha256`
+immediately before `podman load`, then pushed.
+
+**Two digests are on record for build 2892, and the difference is expected,
+not corruption.** The LOCAL in-store manifest digest recorded at build time
+is `sha256:be5086fc…`; the REGISTRY digest above, `sha256:95cc213c…`, differs
+because `podman push` re-serializes the manifest. **The digest to pin in a
+deployment is the registry one** — it is the one a real pull resolves against
+— and `deploy/azure/main.bicep`'s `containerImage` parameter now defaults to
+it.
+
+### How it was pushed
+
+Authentication used the registry's short-lived token exchange, piped
+straight into `podman login` so no token was ever printed or persisted on
+disk:
+
+```
+az acr login --name speechrelayacr --expose-token --query accessToken -o tsv \
+  | podman login speechrelayacr.azurecr.io \
+      -u 00000000-0000-0000-0000-000000000000 --password-stdin
+podman push <local-build-2892-image> speechrelayacr.azurecr.io/dicon-serve:1.1.0
+podman push <local-build-2892-image> speechrelayacr.azurecr.io/dicon-serve:build-2892
+```
+
+Admin user stayed **disabled** throughout the push — authentication used a
+short-lived token, not a stored password, so nothing on the build host now
+holds an ACR credential. This preserves the no-credentials-on-host property
+SR-092 established for the worker auth header: the VMSS pulls via its managed
+identity's AcrPull role, never a stored pull secret.
+
+### What is still open
+
+**Nothing has ever pulled from this registry.** The digest-pinned deploy is
+unexercised — no host, VM, or container runtime has fetched an image FROM
+`speechrelayacr.azurecr.io`, and `deploy/azure/cloud-init.yaml` has still
+never run end to end on any host. Byte reproducibility (no
+`SOURCE_DATE_EPOCH`-style normalisation) and hash pinning
+(`--require-hashes` unused; `constraints-linux-py310.txt` carries no hashes)
+are separately open (`OPEN_ITEMS.md`). Creating the registry and pushing the
+image by digest does **not** close #12.

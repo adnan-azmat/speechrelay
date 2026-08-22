@@ -732,20 +732,40 @@ NOT in #12's scope.** It wants its own ticket; none has been created.
 
 ### Registry: Azure Container Registry, Basic tier (2026-08-22)
 
-**Approved by the owner, ~$5/month. The registry does NOT exist yet** — approved
-to create, not created.
+**Approved by the owner, ~$5/month. Created 2026-08-22** — the first billable
+recurring resource in this project. `speechrelayacr.azurecr.io`, Basic tier,
+`centralindia`, resource group `speechrelay-artifacts` (the same RG as the
+model artifact storage account). Admin user and anonymous pull are both
+**disabled** — RBAC only. Repository `dicon-serve` holds build 2892, pushed by
+digest and tagged `1.1.0` and `build-2892`; the registry digest to pin is
+`sha256:95cc213c9a429ca596da77182516aae733c37adce1ebe9566d2c89f3586f57a4` (this
+differs from the LOCAL in-store manifest digest recorded for the same build in
+`docs/OPEN_ITEMS.md`, `sha256:be5086fc…` — the manifest is re-serialized on
+push, and the **registry** digest is the one that resolves for a real pull).
+`deploy/azure/main.bicep`'s `containerRegistryName` and `containerImage`
+parameters now default to this registry and this digest. See
+`docs/DEPLOYMENT.md` for the exact push commands and the full operational
+record.
 
-It matches what the template already assumes: `deploy/azure/main.bicep:74`
-references an ACR as an `existing` resource, and `:262` grants the VMSS
-managed identity **AcrPull** scoped to it. It also keeps the managed-identity
-story whole — **no registry credentials on the host**, the same property SR-092
-just established for the auth credential.
+It matches what the template already assumed: `deploy/azure/main.bicep:74`
+references it as an `existing` resource, and `:261` grants the VMSS managed
+identity **AcrPull** scoped to it (an earlier revision of this entry said
+`:262`; the correct line is `261`). It also keeps the managed-identity story
+whole — **no registry credentials on the host**, the same property SR-092
+just established for the auth credential. Authentication for the push used
+`az acr login --expose-token` piped to `podman login --password-stdin`, so no
+token was printed or persisted anywhere, and the admin user stayed disabled.
 
 **Rejected: GHCR.** It is free, and `gh` already carries `write:packages`, so it
 is credential-ready today. But `main.bicep` would need rework, and the VMSS
 would have to hold a **stored pull secret** instead of using its managed
 identity — a regression in exactly the secrets handling SR-092 was written to
 clean up. The ~$5/month buys that back.
+
+**Still open: nothing has ever pulled from this registry.** The digest-pinned
+deploy has never been exercised, and `deploy/azure/cloud-init.yaml` has still
+never run end to end on any host — see `docs/OPEN_ITEMS.md`. #12 does not
+close on the creation and the push alone.
 
 ### Phase 1 includes one real deployment, then a delete (2026-08-22)
 
@@ -1086,7 +1106,10 @@ attribution in SR-084 and nothing else.
 ### EPIC A (cloud-agnostic serving) is premature — demoted to `P3` (2026-08-20)
 
 **Helm, Terraform and multi-cloud abstraction are over-engineering for a product
-with no customers, one 4-core dev VM, no CI, no registry and no authentication.**
+with no customers, one 4-core dev VM, and no authentication exercised on any
+live deployment.** (CI and the registry were both added 2026-08-22, after this
+decision; neither changes the reasoning — there is still no customer, still
+one dev VM, and nothing has ever been deployed through either.)
 Nothing in EPIC A is reachable until there is a second host or a paying customer.
 SR-010 (storage-interface abstraction), SR-011 (Helm chart), SR-012 (Terraform
 replacing Bicep) and SR-013 (workload identity abstraction) all drop to `P3`.

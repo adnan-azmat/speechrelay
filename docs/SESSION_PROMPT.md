@@ -28,20 +28,80 @@ work, not after.
 registry choice and the deployment-proof decision are settled there, with their
 rejected alternatives. Do not re-litigate them.
 
-## Your role is coordination
+## Your role is coordination, and the work is delegated
 
-Delegate substantive work to the subagents in `.claude/agents/` (all
-`model: sonnet`; override per call only when being wrong is expensive). Keep
-investigation, implementation and review in separate contexts. One bounded
-ticket at a time: investigate → implement → review → verify → update docs →
-commit. **Commit in stages as you go**, so a stopped agent never loses work —
-this has already been needed once. Push when green.
+You orchestrate. You do the judging, the reviewing and the deciding; almost
+everything else is delegated. There are **three tiers**, and using the wrong
+one is the most common way to waste this project's budget:
 
-**Subagents should themselves delegate to `codex` (`gpt-5.6-terra`) and
-`opencode` (`deepseek-v4-flash`)** for mechanical writing, and run in parallel
-where the file sets are disjoint. `docs/DELEGATION.md` has the exact
-invocations and, more usefully, the measured failure modes. The governing rule:
-**the expensive model thinks and reviews; the cheap models type.**
+| tier | who | what it does |
+|---|---|---|
+| 1 | **you**, the orchestrator | investigation briefs, judging evidence, reviewing diffs, deciding, talking to the owner, anything billable or irreversible |
+| 2 | **`.claude/agents/` subagents** (all `model: sonnet`) | bounded tickets: investigate, implement, review, docs. They own a task end to end and report back |
+| 3 | **`codex` / `opencode` CLIs** | mechanical writing. Called *by* tier 2, from inside a subagent |
+
+**The governing rule: the expensive model thinks and reviews; the cheap models
+type.** Hand them the answer to type, not the problem to solve.
+
+### Cost — this has already bitten
+
+Every agent was `model: inherit` until 2026-08-22, which silently ran all six
+on the orchestrator's Opus and **exhausted a monthly spend limit mid-ticket**,
+killing an agent with a 900-line bash script and six doc files uncommitted. All
+six are now `model: sonnet`. The `Agent` tool's `model` parameter still
+overrides per call — spend that deliberately, on investigation where being
+wrong is expensive, not on routine work.
+
+For calibration: the investigation that found the `crun` + one-intermediate-id
+`--uidmap` route to uid 1000, overturning six documents that called it
+impossible, was worth a large model. Writing a workflow YAML was not.
+
+### Tell subagents to delegate downward
+
+A subagent brief should name `docs/DELEGATION.md` and say which CLI to use:
+
+- **`codex` (`gpt-5.6-terra`)** — multi-file implementation from a written spec.
+- **`opencode` (`deepseek-v4-flash`)** — single-file writes, config, boilerplate.
+
+`docs/DELEGATION.md` carries the exact invocations, how to iterate *inside* an
+existing session rather than paying to rebuild context, and the measured
+failure modes. Two rules there are load-bearing and belong in every brief:
+**verify every `file:line` before handing it over** (these models copy bad
+citations straight through — they cannot audit), and **read the final file,
+never the model's summary of it**. For anything where a half-applied edit is
+dangerous — a `bash -euo pipefail` script with a `trap`, say — have the CLI
+produce the blocks and let the subagent apply them.
+
+### Parallelism — the rule is disjoint file sets
+
+Run agents in parallel whenever their **file sets do not overlap**; serialize
+them otherwise. This is a correctness constraint, not a speed preference:
+
+- Two agents editing `docs/` will corrupt the record. The docs are
+  authoritative here, so this matters more than it would elsewhere.
+- **Only one agent commits at a time.** A second agent running `git add -A`
+  will sweep another's half-finished work into its commit. If you must commit
+  while an agent is live, `git add <explicit paths>` and never `-A`.
+- Before reading a file an agent is editing, check `git status` — you may
+  otherwise read a half-written file and reason from it.
+
+Worked examples from 2026-08-22: CI (`.github/`, `tests/`) ran in parallel with
+the uid-1000 investigation (`slurm/`, `docker/`) with no contention. The
+registry docs work and the session-prompt write were made parallel-safe by
+sending the second to a brand-new file. The RG-scoping fix had to wait for the
+registry agent, because both wanted `main.bicep`.
+
+### Verify what agents report
+
+Agents are not reliably obedient. On 2026-08-22 one **silently closed #12**
+against an explicit instruction not to, with no comment; it was caught only
+because the P0 list looked short. Another died mid-edit and left the tree
+dirty. So: check `git status` and `git log` after an agent returns, read the
+actual diff rather than the summary, and re-check the issue queue with `gh`
+rather than trusting a report that a ticket was or was not touched.
+
+**Commit in stages as you go**, so a stopped agent never loses work — this has
+been needed twice. Push when green.
 
 ## State as of 2026-08-22 — what is DONE, with evidence
 

@@ -90,7 +90,7 @@ evidence survive with full text. Nothing was dropped.
 | `SR-090` | [#58](https://github.com/adnan-azmat/speechrelay/issues/58) | `P1` | EPIC E | No graceful degradation at the overload boundary |
 | `SR-091` | [#59](https://github.com/adnan-azmat/speechrelay/issues/59) | `P1` | EPIC G | MT and TS accuracy on AMD are still ungated |
 | `SR-092` | [#60](https://github.com/adnan-azmat/speechrelay/issues/60) | `P0` | EPIC B | ~~No supported way to deliver an auth credential~~ (closed 2026-08-22 — Key Vault secret → `/etc/dicon/credential` → `DICON_AUTH_HEADER_FILE`; proven on a real host 2026-08-22, uid 1000 reading it via group 2000) |
-| `SR-093` | [#61](https://github.com/adnan-azmat/speechrelay/issues/61) | `P0` | EPIC 0 | The deployment template cannot succeed on a first run (RBAC ordering deadlock) |
+| `SR-093` | [#61](https://github.com/adnan-azmat/speechrelay/issues/61) | `P0` | EPIC 0 | The deployment template cannot succeed on a first run (RBAC ordering deadlock) — **fixed**, commit `cff138f`, re-proven on a second real deployment 2026-08-22; committed on `perf/engine-efficiency`, **not pushed**; issue not yet closed |
 | `SR-094` | [#62](https://github.com/adnan-azmat/speechrelay/issues/62) | `P1` | EPIC E | Nothing owns building the container image in Azure |
 
 *Struck-through rows are closed issues — `DONE` at migration, or closed since

@@ -346,17 +346,65 @@ process is not the file's owner, it could only have gone through supplementary
 group 2000. `cloud-init.yaml` also ran end to end for the first time (43.91 s,
 0 module failures). Full account: `docs/JOURNAL.md`, 2026-08-22 entry.
 
-**What that proof does NOT cover.** The deployment never once succeeded as a
-single `az deployment group create` — an RBAC ordering deadlock (the three
-role assignments depend on `vmss.identity.principalId` and so deploy *after*
-the VMSS, but the VMSS health probe needs the credential, which needs the role
-assignment) means the roles had to be created by hand before the instance
-recovered unaided. That defect is still unfixed and needs its own ticket; see
-`docs/OPEN_ITEMS.md`. Also unproven by this pass: credential ROTATION at
+**What that proof did NOT cover, and what closed the gap two days later.** The
+deployment never once succeeded as a single `az deployment group create` — an
+RBAC ordering deadlock (the three role assignments depended on
+`vmss.identity.principalId` and so deployed *after* the VMSS, but the VMSS
+health probe needs the credential, which needs the role assignment) meant the
+roles had to be created by hand before the instance recovered unaided.
+Ticketed **SR-093, #61** (`P0`).
+
+**SR-093 is fixed.** Commit `cff138f` (committed on `perf/engine-efficiency`,
+**not pushed**) adds a user-assigned managed identity that deploys before the
+VMSS and seeds all three role assignments, plus an explicit `dependsOn` on the
+VMSS forcing that ordering. Re-proven on a second real deployment, RG
+`sr-deploy-proof2` (`centralindia`, `Standard_F4als_v6 x1`, `workerCores=4`,
+deployed and deleted the same day, 2026-08-22 17:54 UTC, deployment name
+`proof-uami-1`): **`az deployment group create` into a clean RG succeeded end
+to end, exit 0, with no manual role assignment** —
+`provisioningState: Succeeded` in `PT1M1.936451S`; roles deployed
+17:54:26–30, the VMSS 17:54:46. Full account and the two-part lesson (Bicep's
+implicit `dependsOn` on any `.id` reference; a user-assigned identity alone
+only makes roles-first deployment *possible*, the explicit `dependsOn` is what
+makes it *scheduled*): `docs/DECISIONS.md`, `docs/JOURNAL.md` 2026-08-22/23.
+
+**A hard caveat from that same proof: ARM's `Succeeded` came back in 62
+seconds, before instance health was ever waited on.** The template's own
+success signal does not by itself prove the service converged — `/ready` was
+verified separately, by a follow-up `az vmss run-command`, about 15 minutes
+later. Treat a green `az deployment group create` as proof the ARM graph
+resolved, not as proof of a working fleet; check readiness separately.
+
+**Access method, since workers have no inbound public IP.** The worker subnet
+has an outbound-only NAT gateway and no SSH path from outside; instance
+verification (cloud-init status, credential file mode/owner, in-container
+uid/gid/groups and capabilities, image digest, `/ready`/auth checks) was done
+via `az vmss run-command invoke`, not SSH. Use that path for any future
+verification of a worker instance that has no public IP.
+
+**Teardown ordering, load-bearing.** The three role assignments were deleted
+**first** — they sit on scopes *outside* the deployment RG (the ACR, the
+storage account, the vault), so `az group delete` alone orphans them — then
+the RG. Verified after deletion: RG absent, 0 role assignments left for the
+identity, no VMSS anywhere, regional vCPU usage back to 4/20, `sr-mt-01`
+untouched and still deallocated.
+
+**Still not exercised by either proof deployment**: credential ROTATION at
 runtime (the server reads the file once at startup, before any model load, so
-a rename afterward was not observed) and multi-instance behaviour
-(`instanceCount` was 1). If a worker exits at startup unable to read the file,
-that is still the first thing to check.
+a rename afterward was not observed in either pass), multi-instance behaviour
+(`instanceCount` was 1 both times), and any capacity, RTF or accuracy figure
+(nothing was benchmarked; no audio was sent; the only MT-transcript evidence
+on record remains Slurm smoke job `2893`). If a worker exits at startup unable
+to read the file, that is still the first thing to check.
+
+**The proven-good parameter pair for a real deployment is `Standard_F4als_v6
+x1` with `workerCores=4`.** `main.bicep`'s own defaults — `vmSku`
+`Standard_F32s_v2`, `instanceCount` 2 — request 64 vCPU against this
+subscription's 20-vCPU regional quota (`centralindia`) and will not deploy
+unmodified; see `docs/OPEN_ITEMS.md` and `docs/AZURE_VALIDATION.md` §16 for
+why those defaults were deliberately left as-is rather than silently
+changed. Always override both `vmSku` and `instanceCount` (or `workerCores`)
+explicitly.
 
 **Rotating the credential — one instance at a time, at low load.** The file
 accepts every line, which is the whole point: a single static value behind an L4
@@ -695,15 +743,23 @@ identity's AcrPull role, never a stored pull secret.
 
 ### What is still open
 
-**The digest-pinned deploy has now been exercised.** RG `sr-deploy-proof`
+**The digest-pinned deploy has now been exercised twice.** RG `sr-deploy-proof`
 (2026-08-22, deployed and deleted the same day, see `docs/JOURNAL.md`) pulled
 this exact digest from `speechrelayacr.azurecr.io` via the VMSS managed
 identity's `AcrPull` role, and `deploy/azure/cloud-init.yaml` ran end to end
-for the first time. **Still open on #12**: byte reproducibility (no
-`SOURCE_DATE_EPOCH`-style normalisation), hash pinning (`--require-hashes`
-unused; `constraints-linux-py310.txt` carries no hashes), and an RBAC ordering
-deadlock found by that same deployment — the three role assignments deploy
-*after* the VMSS but the VMSS health probe needs the credential the role
-assignments unlock, so the template cannot succeed on a first run as written
-(`docs/OPEN_ITEMS.md`). Creating the registry, pushing the image by digest,
-and one proof deployment do **not** close #12.
+for the first time. That same deployment found an RBAC ordering deadlock — the
+three role assignments deployed *after* the VMSS but the VMSS health probe
+needed the credential they unlocked, so the template could not succeed on a
+first run as written (SR-093, #61). **That deadlock is now fixed**, commit
+`cff138f` (committed on `perf/engine-efficiency`, not pushed), and re-proven
+by a second deployment, RG `sr-deploy-proof2` (2026-08-22, deployed and
+deleted the same day): `az deployment group create` into a clean RG succeeded
+end to end with no manual role assignment. See above and
+`docs/OPEN_ITEMS.md`/`docs/DECISIONS.md` for the fix and its two-part lesson.
+
+**Still open on #12**: byte reproducibility (no `SOURCE_DATE_EPOCH`-style
+normalisation) and hash pinning (`--require-hashes` unused;
+`constraints-linux-py310.txt` — repo root, not `docker/` — carries 188 `==`
+pins and 0 `sha256:` hashes). Creating the registry, pushing the image by
+digest, two proof deployments, and fixing the RBAC deadlock do **not** close
+#12.

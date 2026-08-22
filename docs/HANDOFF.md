@@ -17,7 +17,7 @@ why before writing anything.
 
 | issue | ticket | what |
 |---|---|---|
-| #12 | SR-004 | remnants — byte reproducibility, hash pinning, and a newly-found **RBAC ordering deadlock** that blocks a first-run deploy. CI, the registry push, the digest-pinned pull, and the `--group-add` proof under a real host UID mapping are now DONE |
+| #12 | SR-004 | remnants — byte reproducibility and hash pinning. The **RBAC ordering deadlock** (SR-093, #61) that blocked a first-run deploy is now **fixed** (commit `cff138f`, not pushed) and re-proven on a second real deployment. CI, the registry push, the digest-pinned pull, the `--group-add` proof under a real host UID mapping, and the RBAC fix are all DONE |
 | #46 | SR-060 | privacy policy, ToS, DPA |
 | #47 | SR-061 | data retention and deletion |
 | #10 | SR-003 | raise regional vCPU quota — **deferred by owner** |
@@ -41,24 +41,31 @@ exists and holds the image — `speechrelayacr.azurecr.io`, repository
 `dicon-serve`, build 2892 pushed by digest
 (`sha256:95cc213c9a429ca596da77182516aae733c37adce1ebe9566d2c89f3586f57a4`, see
 `docs/DEPLOYMENT.md`) — and CI now runs the fast tier plus
-`scripts/check_deploy_assets.py` on every push. **The one real deployment
-(below) then exercised the digest-pinned pull and the `--group-add` proof for
-the first time — both now DONE.** RG `sr-deploy-proof` (2026-08-22, deployed
-and deleted the same day) pulled this exact digest from the registry, ran
+`scripts/check_deploy_assets.py` on every push. **The first real deployment
+then exercised the digest-pinned pull and the `--group-add` proof for the
+first time — both now DONE.** RG `sr-deploy-proof` (2026-08-22, deployed and
+deleted the same day) pulled this exact digest from the registry, ran
 `cloud-init.yaml` end to end, and read the Key Vault credential as uid 1000
 through supplementary group 2000 on a real host — the one property the Slurm
-cluster's single UID mapping could never exercise. **Still open on #12**: byte
-reproducibility, hash pinning, and a newly-found **RBAC ordering deadlock**
-that means the template cannot succeed on a first-run `az deployment group
-create` — the role assignments deploy after the VMSS but the VMSS health probe
-needs the credential they unlock. See `docs/OPEN_ITEMS.md` and
-`docs/JOURNAL.md`'s 2026-08-22 entry. #46/#47 are legal drafting and are likely
-the owner's own work; #9/#10 are deferred.
+cluster's single UID mapping could never exercise. That same deployment found
+an **RBAC ordering deadlock** (SR-093, #61) that meant the template could not
+succeed on a first-run `az deployment group create`. **That deadlock is now
+FIXED** — commit `cff138f`, committed on `perf/engine-efficiency`, **not
+pushed** — and re-proven by a **second** real deployment, RG
+`sr-deploy-proof2` (2026-08-22): a clean `az deployment group create`
+succeeded end to end with no manual role assignment. **Still open on #12**:
+byte reproducibility and hash pinning only. See `docs/OPEN_ITEMS.md` and
+`docs/JOURNAL.md`'s 2026-08-22/23 entry. **#12 was closed twice on 2026-08-22
+and reopened both times by the owner** (once against an explicit "do not
+close it"); it is open now with byte reproducibility and hash pinning as its
+only remaining scope — do not close it. #46/#47 are legal drafting and are
+likely the owner's own work; #9/#10 are deferred.
 
-**What closes Phase 1 (owner, 2026-08-22):** **#12** (byte reproducibility,
-hash pinning, and now the RBAC ordering deadlock — CI, the registry push, the
-digest-pinned pull and the `--group-add` proof are now all done), **one real
-deployment** of the template to a throwaway VM (**DONE, partially — see
+**What closes Phase 1 (owner, 2026-08-22):** **#12** (now down to byte
+reproducibility and hash pinning only — CI, the registry push, the
+digest-pinned pull, the `--group-add` proof, and the RBAC-deadlock fix are all
+done), **one real deployment** of the template to a throwaway VM (**DONE, and
+then re-proven clean by a second deployment after the RBAC fix — see
 below**), and **#4** (SR-084, done by the owner). #12 has substantial progress
 but is not closed; do not close it and do not push.
 
@@ -80,9 +87,16 @@ and this is no longer a claim resting only on reasoning: RG `sr-deploy-proof`
 (2026-08-22, deployed and deleted the same day) ran the whole path on a real
 host — `cloud-init.yaml` end to end, the credential delivered, uid 1000
 reading it through supplementary group 2000, `/ready` up, 401/200 enforced.
-The live gap is no longer "unexecuted"; it is that the template cannot
-currently reach that state unaided — see the RBAC ordering deadlock in the
-queue section above and `docs/OPEN_ITEMS.md`.
+That deployment also found an RBAC ordering deadlock that meant the template
+could not reach that state **unaided** on a first run. **That is now fixed**
+(commit `cff138f`, not pushed) and re-proven on a second real deployment, RG
+`sr-deploy-proof2` (2026-08-22): a clean `az deployment group create`
+succeeded end to end, exit 0, with no manual role assignment. See
+`docs/OPEN_ITEMS.md` and `docs/DECISIONS.md`. **Caveat carried forward: ARM's
+`Succeeded` on that second deployment came back in 62 seconds, before instance
+health was waited on — `/ready` was confirmed separately, ~15 minutes later.**
+A green `az deployment group create` is not by itself proof of a working
+fleet.
 
 **What still does not exist.** `_authorize()` accepts **one shared credential
 set per fleet**. No issuance, per-project scoping, hashed storage, last-used or
@@ -137,16 +151,27 @@ alternatives are in `DECISIONS.md`.
   template to one small VM, confirm cloud-init runs end to end, the credential
   arrives from Key Vault, **uid 1000 can read it**, `/ready` comes up, then
   delete. ~$1–3. Offline proofs alone, and reusing hand-configured `sr-mt-01`,
-  were both rejected. **DONE 2026-08-22, PARTIALLY — RG `sr-deploy-proof`,
-  deployed and deleted the same day, ≈$0.20.** `cloud-init.yaml` ran end to
-  end, the credential arrived, uid 1000 read it through group 2000, `/ready`
-  came up, and auth was enforced (401/200). **But the template never once
-  succeeded as a single `az deployment group create`**: a newly-found RBAC
-  ordering deadlock (role assignments deploy after the VMSS, but the VMSS
-  health probe needs the credential the roles unlock) forced creating the
-  roles by hand before the same instance recovered unaided. That deadlock is
-  unfixed, undecided, and ticketed as **SR-093, [#61](https://github.com/adnan-azmat/speechrelay/issues/61)** (`P0`) — see `docs/OPEN_ITEMS.md` and
-  `docs/JOURNAL.md`.
+  were both rejected. **DONE 2026-08-22, across TWO deployments — RG
+  `sr-deploy-proof`, then RG `sr-deploy-proof2`, each deployed and deleted the
+  same day, ≈$0.20 each.** The first ran `cloud-init.yaml` end to end, the
+  credential arrived, uid 1000 read it through group 2000, `/ready` came up,
+  and auth was enforced (401/200) — **but never succeeded as a single `az
+  deployment group create`**: an RBAC ordering deadlock (role assignments
+  deploy after the VMSS, but the VMSS health probe needs the credential the
+  roles unlock) forced creating the roles by hand before the same instance
+  recovered unaided. Ticketed **SR-093, [#61](https://github.com/adnan-azmat/speechrelay/issues/61)** (`P0`).
+  **That deadlock is now FIXED** — commit `cff138f` (a user-assigned managed
+  identity deploys before the VMSS and seeds the role assignments, with an
+  explicit `dependsOn` forcing that order), committed on
+  `perf/engine-efficiency`, **not pushed**. The second deployment,
+  `sr-deploy-proof2` (2026-08-22 17:54 UTC), re-proved everything the first
+  did AND, for the first time, **`az deployment group create` succeeded end
+  to end into a clean RG with no manual role assignment**
+  (`provisioningState: Succeeded`, `PT1M1.936451S`). **Caveat: that success
+  came back in 62 seconds, before instance health was waited on — `/ready` was
+  confirmed separately, ~15 minutes later, via `az vmss run-command`** (workers
+  have no inbound public IP, so this is the access method, not SSH). See
+  `docs/OPEN_ITEMS.md`, `docs/DECISIONS.md` and `docs/JOURNAL.md`.
 - **2026-08-22:** **SR-084 (#4) — do it.** Attribute NOTSOFAR-1 on the
   `Adnan256/SE-DiCoN-en` model card. An action, not an investigation, so it does
   not reopen the closed licensing question. **The owner is doing this himself —
@@ -185,12 +210,12 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
 ## Repository state
 
 - `/home3/adnan/repos/SpeechRelay/dicon_serve`, branch
-  **`perf/engine-efficiency`**. Latest commit records the first real
-  deployment (RG `sr-deploy-proof`, #12) and the health-extension version fix
-  in `main.bicep`. **Not yet pushed as of this commit — push was deliberately
-  withheld pending owner review; do not push without asking.** Verify HEAD and
-  push status with `git status` and `git log --oneline -5` rather than
-  trusting any hash recorded here.
+  **`perf/engine-efficiency`**. Latest commit is `cff138f`, "Deploy the worker
+  identity before the VMSS that needs it (#61)" — the SR-093 RBAC-deadlock
+  fix, re-proven on RG `sr-deploy-proof2`. **Not yet pushed — push was
+  deliberately withheld pending owner review; do not push without asking.**
+  Verify HEAD and push status with `git status` and `git log --oneline -5`
+  rather than trusting any hash recorded here.
 - **Remote: `origin` → `https://github.com/adnan-azmat/speechrelay`** (private,
   default branch `perf/engine-efficiency`). Only that branch is pushed;
   `se_dicon_en`, `spike/cow-lanes` and `spike/per-token-quant` are still
@@ -202,15 +227,17 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
 
 ## Done, with evidence
 
-- **The first real deployment — RG `sr-deploy-proof` (2026-08-22, `centralindia`,
-  `Standard_F4als_v6 x1`, `workerCores=4`), deployed and DELETED the same day,
-  ≈$0.20.** Satisfies the owner's 2026-08-22 "one real deployment, then a
-  delete" decision **partially** — the template never once succeeded as a
-  single `az deployment group create` (see the RBAC ordering deadlock below).
-  **Proven for the first time, ever:** `cloud-init.yaml` ran end to end
-  (43.91 s, 0 module failures); the Key Vault credential arrived at
-  `/etc/dicon/credential` (`0640 root:dicon`, GID 2000); the image was pulled
-  by digest from ACR (first pull ever,
+- **Two real deployments — RG `sr-deploy-proof` then RG `sr-deploy-proof2`
+  (both 2026-08-22, `centralindia`, `Standard_F4als_v6 x1`, `workerCores=4`),
+  each deployed and DELETED the same day, ≈$0.20 each.** Together they
+  **fully satisfy** the owner's 2026-08-22 "one real deployment, then a
+  delete" decision — the first found a defect that blocked a clean
+  `az deployment group create`; the second, after the fix, succeeded as
+  exactly that.
+  **Proven for the first time, ever, by `sr-deploy-proof`:** `cloud-init.yaml`
+  ran end to end (43.91 s, 0 module failures); the Key Vault credential
+  arrived at `/etc/dicon/credential` (`0640 root:dicon`, GID 2000); the image
+  was pulled by digest from ACR (first pull ever,
   `speechrelayacr.azurecr.io/dicon-serve@sha256:95cc213c9a429ca5…`, running
   container image id `95cc213c9a42`); the model artifact downloaded and
   SHA256SUMS-verified; `/ready` returned 200; and auth was enforced
@@ -226,18 +253,33 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
   offline check** (`scripts/check_deploy_assets.py` all nine PASS, `az bicep
   build`/`lint` clean throughout): the RG split (already fixed in `d206420`);
   `typeHandlerVersion: '1.0'` with `gracePeriod: 900` (`gracePeriod` needs
-  2.0 — **fixed in this same change**); the quota trap (already documented);
-  and an **RBAC ordering deadlock, still unfixed** — the three role
-  assignments deploy after the VMSS, but the VMSS health probe needs the
-  credential the roles unlock, so the template cannot succeed on a first run.
-  Roles were created by hand, after which the same instance recovered
-  unaided. Candidate fixes recorded as options, not a decision, and this
-  is ticketed as **SR-093, [#61](https://github.com/adnan-azmat/speechrelay/issues/61)** (`P0`). **Not proven**: the rolling-upgrade
-  path, capacity/RTF/accuracy (nothing benchmarked), TLS (none),
-  multi-instance behaviour (`instanceCount` was 1). This is the strongest
-  evidence yet for the owner's decision that offline proofs alone do not
-  prove deployability — see `docs/DECISIONS.md`. Full account:
-  `docs/JOURNAL.md`, 2026-08-22.
+  2.0 — fixed in the same change as the RG split); the quota trap (already
+  documented); and an **RBAC ordering deadlock** — the three role assignments
+  deployed after the VMSS, but the VMSS health probe needed the credential the
+  roles unlock, so the template could not succeed on a first run. Roles were
+  created by hand, after which the same instance recovered unaided. Ticketed
+  **SR-093, [#61](https://github.com/adnan-azmat/speechrelay/issues/61)**
+  (`P0`).
+  **The RBAC deadlock is now FIXED** — commit `cff138f` (a user-assigned
+  managed identity deploys before the VMSS and seeds the three role
+  assignments, with an explicit `dependsOn` forcing that order), committed on
+  `perf/engine-efficiency`, **not pushed** — **and re-proven by
+  `sr-deploy-proof2`**: `az deployment group create` into a clean RG succeeded
+  end to end, exit 0, with **no manual role assignment**
+  (`provisioningState: Succeeded`, `PT1M1.936451S`; roles deployed
+  17:54:26–30, the VMSS 17:54:46), and every check from the first deployment
+  re-passed on the new host. **Caveat: that `Succeeded` came back in 62
+  seconds, before instance health was waited on — `/ready` was confirmed
+  separately, ~15 minutes later, via `az vmss run-command`** (workers have no
+  inbound public IP; that is the access method here, not SSH). Teardown
+  deleted the three role assignments (outside the RG's scope) before the RG
+  itself, to avoid orphaning them. **Still not proven, by either
+  deployment**: the rolling-upgrade path, capacity/RTF/accuracy (nothing
+  benchmarked), TLS (none), multi-instance behaviour (`instanceCount` was 1
+  both times), credential rotation at runtime. This is the strongest evidence
+  yet for the owner's decision that offline proofs alone do not prove
+  deployability — see `docs/DECISIONS.md`. Full account: `docs/JOURNAL.md`,
+  2026-08-22/23.
 - **SR-080 — repo conventions for agents.** `ca1382f`. `CLAUDE.md` at the root
   plus six subagent definitions under `.claude/agents/`.
 - **SR-007 — LICENSE and NOTICE.** `721ed10`. Apache-2.0 `LICENSE` and a `NOTICE`
@@ -388,18 +430,21 @@ Podman six ways" framing was wrong; and the cause of jobs `617766`-`617784` is
 
 ## Explicitly UNPROVEN — do not report any of this as done
 
-- **`deploy/azure/cloud-init.yaml` HAS now run end to end, on a real host —
-  RG `sr-deploy-proof` (2026-08-22, deployed and deleted the same day),
-  43.91 s, 0 module failures.** SR-092's credential fetch, RBAC-dependent
-  behaviour and the rename-under-a-directory-mount are no longer reasoned-only;
-  they were observed. Still open on that file: **SR-087** (#38, two workers per
-  VM cannot be expressed — one port, one health signal) and **SR-088** (#39,
-  the 16-core admission set is applied at any width) — and the newly-found
-  **RBAC ordering deadlock** (the role assignments deploy after the VMSS, but
-  the VMSS health probe needs the credential they unlock, so the template
-  cannot succeed on a first-run `az deployment group create` — the roles had
-  to be created by hand before this same proof's instance recovered unaided).
-  See `docs/OPEN_ITEMS.md` and `docs/JOURNAL.md`.
+- **`deploy/azure/cloud-init.yaml` HAS now run end to end, on real hosts —
+  RG `sr-deploy-proof` (2026-08-22, 43.91 s, 0 module failures) and again on RG
+  `sr-deploy-proof2` (2026-08-22, after the RBAC fix), each deployed and
+  deleted the same day.** SR-092's credential fetch, RBAC-dependent behaviour
+  and the rename-under-a-directory-mount are no longer reasoned-only; they
+  were observed twice. Still open on that file: **SR-087** (#38, two workers
+  per VM cannot be expressed — one port, one health signal) and **SR-088**
+  (#39, the 16-core admission set is applied at any width). The **RBAC
+  ordering deadlock** that `sr-deploy-proof` found (role assignments deployed
+  after the VMSS, but the VMSS health probe needs the credential they unlock,
+  so the template could not succeed on a first-run `az deployment group
+  create`) is **now FIXED** (commit `cff138f`, not pushed) — `sr-deploy-proof2`
+  is a clean single `az deployment group create` succeeding with no manual
+  role assignment. See `docs/OPEN_ITEMS.md`, `docs/DECISIONS.md` and
+  `docs/JOURNAL.md`.
 - **uid 1000's credential read IS now proven through supplementary GROUP
   bits, on a real host.** Smoke jobs `2876`/`2893` (2026-08-22, Slurm) had
   already exercised uid 1000 in the container via `crun` + a one-intermediate-id
@@ -415,6 +460,21 @@ Podman six ways" framing was wrong; and the cause of jobs `617766`-`617784` is
   is not the file's owner. This is the one property the Slurm cluster was
   structurally incapable of proving. Full account: `docs/JOURNAL.md`,
   2026-08-22.
+- **A clean, unaided, single `az deployment group create` IS now proven —
+  RG `sr-deploy-proof2` (2026-08-22).** This was the property `sr-deploy-proof`
+  could not achieve (the RBAC ordering deadlock). Fixed by commit `cff138f`
+  (**not pushed**): a user-assigned managed identity deploys before the VMSS
+  and seeds all three role assignments, with an explicit `dependsOn` forcing
+  that order. `provisioningState: Succeeded` in `PT1M1.936451S`, roles
+  deployed 17:54:26–30, the VMSS at 17:54:46, no manual role assignment.
+  **What this does NOT prove: ARM's `Succeeded` came back before instance
+  health was ever waited on** — `/ready` was confirmed separately, ~15 minutes
+  later, by `az vmss run-command` (the access method, since workers have no
+  inbound public IP). Teardown deleted the three role assignments — on scopes
+  outside the RG — before the RG itself, or they would have orphaned.
+  Credential rotation at runtime, multi-instance behaviour and
+  capacity/RTF/accuracy remain as unproven as after the first deployment. Full
+  account: `docs/JOURNAL.md`, `docs/DECISIONS.md`, 2026-08-22/23.
 - **The self-reimaging failure mode is real and erases its own evidence.** A
   permanently bad credential fetch crash-loops under `Restart=always`; after
   15 min `ApplicationHealthLinux` reports unhealthy and `automaticRepairsPolicy`

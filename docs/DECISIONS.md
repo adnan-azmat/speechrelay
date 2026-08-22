@@ -451,6 +451,66 @@ explicitly — that is the intended friction, not a defect.
 **Do not restore `0.0.0.0` as a default.** If a deployment needs a routable
 bind, set it in that deployment together with a credential.
 
+### Fix the RBAC ordering deadlock with a user-assigned identity deployed before the VMSS (SR-093, #61)
+
+**The question: how does a role assignment exist before the resource it is
+assigned to, when the assignment's own GUID and `principalId` are seeded from
+that resource?** The deadlock, found 2026-08-22 by `sr-deploy-proof` (see the
+2026-08-22 entry below): the three role assignments (blob reader, ACR pull,
+Key Vault secrets user) took the VMSS's system-assigned `principalId` as
+input, so ARM had to deploy them *after* the VMSS — but the VMSS health probe
+cannot pass until `start-dicon` reads the Key Vault credential those roles
+unlock. A clean-RG deploy could not succeed unaided.
+
+**Verdict: a user-assigned managed identity, created before the VMSS, seeds
+the role assignments; the VMSS takes that identity instead of a
+system-assigned one; and an explicit `dependsOn` on the VMSS makes ARM
+schedule roles-first.** Fixed 2026-08-22/23, commit `cff138f` (committed on
+`perf/engine-efficiency`, **not pushed**). Proven on a second real
+deployment, RG `sr-deploy-proof2` (2026-08-22, `centralindia`,
+`Standard_F4als_v6 x1`, deployed and deleted the same day): `az deployment
+group create` into a clean RG succeeded end to end, exit 0, with no manual
+role assignment — `provisioningState: Succeeded` in `PT1M1.936451S`, roles
+observably deployed (17:54:26–30) before the VMSS (17:54:46). Full account:
+`docs/JOURNAL.md`, 2026-08-22/23.
+
+**The lesson, and it generalises past this ticket: Bicep adds an implicit
+`dependsOn` for ANY reference to a resource symbol, including `.id` used
+only to seed a `guid()` call.** The three role-assignment modules seeded
+their assignment name with `vmssId: vmss.id`. Changing only `principalId`
+to the new identity, while leaving that seed reference in place, would have
+left every module still implicitly ordered after the VMSS — the deadlock
+fully intact while every line an author would think to check looked fixed.
+The fix had to rename the param (`vmssId` → `seedId`) and remove every
+reference to the `vmss` symbol from all three modules, not just repoint
+`principalId`. A stray `vmss.id` anywhere in those files silently
+reinstates this deadlock. **A second, independent half of the fix: a
+user-assigned identity alone only makes roles-first deployment *possible* —
+ARM is still free to interleave however dependency inference allows. The
+explicit `dependsOn: [blobReaderAssignment, registryPullAssignment,
+secretsUserAssignment]` on the VMSS is what makes ARM actually *schedule*
+it that way.** Neither half fixes this without the other.
+
+**Rejected: weakening the health gate or upgrade policy.** Cheapest possible
+diff — stop the VMSS `ApplicationHealthLinux` probe (or its upgrade policy)
+from aborting the deployment on an unhealthy instance. Rejected because it
+destroys the deployment's own signal that the service actually came up: a
+green `az deployment group create` would then be compatible with a dead
+fleet, and if RBAC propagation ever exceeded `start-dicon`'s 60x10s retry
+budget, the operator would see success with nothing running behind it.
+
+**Rejected: a two-stage deployment** (roles in one `az deployment group
+create`, the VMSS in a second). Ordering would be trivially correct, but
+issue #61's own Done-when criterion requires a **single**
+`az deployment group create` to succeed — two stages cannot satisfy that
+criterion regardless of whether it would work.
+
+**What this does not touch:** #12's remaining scope (byte reproducibility,
+hash pinning), credential rotation at runtime (still unexercised),
+multi-instance/rolling-upgrade behaviour (`instanceCount` was 1 in the
+proof), and capacity/RTF/accuracy (nothing was benchmarked in either
+deployment). See `docs/OPEN_ITEMS.md`.
+
 ## Rejected
 
 ### ❌ Replacing Sortformer with the streaming target-STNO checkpoint
@@ -766,9 +826,10 @@ clean up. The ~$5/month buys that back.
 (2026-08-22, see the entry below) pulled `dicon-serve@sha256:95cc213c9a429ca5…`
 from this registry by digest, the first pull ever, and `cloud-init.yaml` ran
 end to end for the first time on that same host — see `docs/OPEN_ITEMS.md`.
-**Still open on #12**: byte reproducibility, hash pinning, and the RBAC
-ordering deadlock found during that same deployment. #12 does not close on
-the creation, the push, and one proof deployment alone.
+**Still open on #12**: byte reproducibility and hash pinning. (The RBAC
+ordering deadlock found during that same deployment is fixed — see the
+dedicated entry above — but its fix does not close #12 either; #12 does not
+close on the creation, the push, and two proof deployments alone.)
 
 ### Phase 1 includes one real deployment, then a delete (2026-08-22)
 
@@ -801,14 +862,16 @@ is a genuine host uid with no mapping involved. Full account:
 `docs/JOURNAL.md`, 2026-08-22.
 
 **A new defect emerged that the estimate above did not anticipate — an RBAC
-ordering deadlock, and it is still unfixed.** The three role assignments
-depend on `vmss.identity.principalId`, so ARM deploys them *after* the VMSS;
-but the VMSS health probe needs `/ready`, which needs the credential, which
-needs the role assignment. VMSS fails health → the deployment aborts → the
-role assignments never deploy. **The template cannot succeed on a first run as
-written.** Candidate fixes are recorded as options, not a decision, in
-`docs/JOURNAL.md` and `docs/OPEN_ITEMS.md`; ticketed as **SR-093, #61** (`P0`), not yet
-created.
+ordering deadlock.** The three role assignments depend on
+`vmss.identity.principalId`, so ARM deploys them *after* the VMSS; but the
+VMSS health probe needs `/ready`, which needs the credential, which needs the
+role assignment. VMSS fails health → the deployment aborts → the role
+assignments never deploy. **The template could not succeed on a first run as
+written.** Ticketed **SR-093, #61** (`P0`). **Fixed 2026-08-22/23** — see the
+dedicated entry above ("Fix the RBAC ordering deadlock…") for the fix, the
+rejected alternatives, and the second deployment (`sr-deploy-proof2`) that
+proved it. Fix is commit `cff138f`, committed on `perf/engine-efficiency`,
+**not pushed**.
 
 **Still not proven**: the rolling-upgrade path (never observed succeeding as
 one `az deployment group create`); capacity, RTF or accuracy (nothing

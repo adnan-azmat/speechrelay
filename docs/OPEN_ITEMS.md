@@ -386,24 +386,40 @@ replaced it.
   container image id `95cc213c9a42` — the first time that role assignment has
   been exercised by a real `docker pull` rather than only `az bicep lint`.
 
-**A new, still-open defect replaces both of the above as the live blocker: an
-RBAC ordering deadlock.** The three role assignments (storage, registry, key
-vault) depend on `vmss.identity.principalId`, so ARM deploys them *after* the
-VMSS. But the VMSS health probe needs `/ready`, which needs the running
-service, which needs the Key Vault credential, which needs the role
-assignment that has not deployed yet. VMSS fails health → the whole deployment
-aborts → the role assignments never deploy either. **The template cannot
+**The RBAC ordering deadlock that replaced both of the above as the live
+blocker is now FIXED.** The three role assignments (storage, registry, key
+vault) used to depend on `vmss.identity.principalId`, so ARM deployed them
+*after* the VMSS — but the VMSS health probe needs `/ready`, which needs the
+running service, which needs the Key Vault credential, which needs the role
+assignment that had not deployed yet. VMSS fails health → the whole deployment
+aborts → the role assignments never deploy either. **The template could not
 succeed on a first run as written** — proven directly: in `sr-deploy-proof`,
 the roles were created by hand, after which the same VMSS instance recovered
-unaided and passed every check above. Candidate fixes, recorded as options and
-not a decision: a user-assigned identity created and role-assigned before the
-VMSS; a VMSS upgrade policy where a failing health probe does not abort the
-deployment; or splitting into two deployments. Ticketed as **SR-093,
-[#61](https://github.com/adnan-azmat/speechrelay/issues/61)** (`P0`); a
-re-proof is owed once it is fixed. Like the RG-split and
-health-extension defects found the same day, it was invisible to
-`scripts/check_deploy_assets.py`, `az bicep build` and `az bicep lint`, all of
-which passed on every attempt.
+unaided and passed every check above.
+
+**Fixed 2026-08-22/23, commit `cff138f` (committed on `perf/engine-efficiency`,
+not pushed).** A user-assigned managed identity (`dicon-worker-identity`) is
+now created before the VMSS and seeds all three role assignments; the VMSS
+takes that identity instead of a system-assigned one; and an explicit
+`dependsOn` on all three assignments makes ARM actually schedule them first.
+**Re-proven on a second real deployment**, RG `sr-deploy-proof2` (2026-08-22,
+`centralindia`, `Standard_F4als_v6 x1`, deployed and deleted the same day): `az
+deployment group create` into a clean RG succeeded end to end, exit 0, **with
+no manual role assignment** — roles deployed 17:54:26–30, VMSS 17:54:46,
+`provisioningState: Succeeded` in `PT1M1.936451S`. Ticketed as **SR-093,
+[#61](https://github.com/adnan-azmat/speechrelay/issues/61)** (`P0`) — issue
+still open (not mine to close in a docs pass), but its own Done-when criterion
+is met. Full account and the two-part lesson (Bicep's implicit `dependsOn` on
+any `.id` reference; a user-assigned identity alone only makes roles-first
+*possible*, the explicit `dependsOn` is what makes it *scheduled*):
+`docs/DECISIONS.md`, `docs/JOURNAL.md` 2026-08-22/23. Like the RG-split and
+health-extension defects found the same day, the original deadlock was
+invisible to `scripts/check_deploy_assets.py`, `az bicep build` and
+`az bicep lint`, all of which passed on every attempt including the two that
+failed to deploy — a fact that stands regardless of the fix.
+
+**This does not close #12.** Byte reproducibility and hash pinning remain
+open — see below and `docs/DECISIONS.md`.
 
 **The production run command under `--read-only` is FIXED and now GATED
 (SR-085, job `2600`).** Job `2509` had found it broken: a non-gating arm with
@@ -548,15 +564,16 @@ Three honest limits, two of them closed 2026-08-22:
   hashed storage, last-used and revocation-within-seconds remain **SR-021**
   (#21), which SR-092 deliberately did not start.
 
-**What replaces the two closed limits above as the live blocker: an RBAC
-ordering deadlock, found by the same deployment.** The three role assignments
-depend on `vmss.identity.principalId`, so ARM deploys them after the VMSS —
-but the VMSS health probe needs `/ready`, which needs the credential, which
-needs the role assignment. VMSS fails health → the deployment aborts → the
-role assignments never deploy. The template cannot succeed on a first run;
-proven by having to create the roles by hand before the same instance
-recovered unaided. See the dedicated section above (the `--group-add 2000`
-paragraph) for candidate fixes, none yet decided, and no ticket yet filed.
+**The RBAC ordering deadlock that replaced the two closed limits above as the
+live blocker is now FIXED — see the dedicated section above (the
+`--group-add 2000` paragraph) for the fix, the lesson, and the second proof
+deployment (`sr-deploy-proof2`).** In short: a user-assigned identity now
+deploys before the VMSS and seeds all three role assignments, with an
+explicit `dependsOn` forcing roles-first scheduling; commit `cff138f`,
+committed on `perf/engine-efficiency`, **not pushed**; re-proven end to end
+with no manual role assignment. SR-093/#61 remains open as an issue but its
+Done-when criterion is met. This does not close #12 — byte reproducibility
+and hash pinning remain.
 
 
 **Credential strength is checked; credential entropy is not.**

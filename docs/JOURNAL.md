@@ -10,7 +10,153 @@ wrong, the correction goes in the later entry.
 
 ---
 
-## 2026-08-22 (latest) — the first real deployment: proven and disproven in the same afternoon
+## 2026-08-22/23 (latest) — SR-093 fixed: the worker identity now deploys before the VMSS, and a second real deployment proves it
+
+**The RBAC ordering deadlock recorded in the entry below is FIXED.** Commit
+`cff138f`, "Deploy the worker identity before the VMSS that needs it (#61)".
+**Committed on `perf/engine-efficiency`, not pushed** — verify with `git log`
+and `git status` rather than trusting this file.
+
+**The fix, six files.** `deploy/azure/main.bicep` gained a
+`Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31` resource
+`workerIdentity` (`dicon-worker-identity`); the VMSS identity changed
+`SystemAssigned` → `UserAssigned`; the VMSS gained an explicit
+`dependsOn: [blobReaderAssignment, registryPullAssignment,
+secretsUserAssignment]`; and a seventh `replace()` substitutes
+`__IDENTITY_CLIENT_ID__` from `workerIdentity.properties.clientId`. The three
+role-assignment modules
+(`deploy/azure/modules/{storage-blob-reader,registry-pull,vault-secrets-user}.bicep`)
+had their `vmssId` param renamed to `seedId`, now seeded off the identity, with
+`principalId` also read off it — **no module references `vmss` at all any
+more.** `deploy/azure/cloud-init.yaml`'s two IMDS token requests gained
+`&client_id=__IDENTITY_CLIENT_ID__` (required for a user-assigned identity —
+IMDS is not unambiguous without it). `scripts/check_deploy_assets.py`'s
+placeholder-coverage tuple gained the new token.
+
+**The lesson worth keeping, for `DECISIONS.md`: Bicep adds an implicit
+`dependsOn` for ANY reference to a resource symbol, including `.id` used only
+to seed a GUID.** The three modules seeded their role-assignment name with
+`vmssId: vmss.id`. Changing only `principalId` to the user-assigned identity
+would have left all three modules still ordered after the VMSS by that stray
+seed reference — the deadlock fully intact while every visible line looked
+fixed. The seed had to move too. Also: a user-assigned identity alone only
+makes roles-first deployment *possible* — the explicit `dependsOn` on the VMSS
+is what makes ARM actually *schedule* it that way. Neither half fixes this
+without the other.
+
+**Rejected alternatives** (recorded here and in `DECISIONS.md`): weakening the
+health gate or upgrade policy — cheapest diff, but it destroys the deployment's
+own signal that the service came up; a green deployment over a dead fleet
+becomes possible, and if RBAC propagation ever exceeded `start-dicon`'s 60x10s
+retry budget the operator would see success with nothing running. A two-stage
+deployment — ruled out because issue #61's Done-when criterion requires a
+**single** `az deployment group create` to succeed, which two stages cannot
+satisfy.
+
+### The proof: RG `sr-deploy-proof2`
+
+`centralindia`, deployment name `proof-uami-1`, 2026-08-22 17:54 UTC,
+`Standard_F4als_v6 x 1`, `workerCores=4`,
+`modelVersion=dicon-serve/2026-08-19-amd64`. **Deployed and deleted the same
+day, ≈$0.20.**
+
+**`az deployment group create` into a CLEAN resource group succeeded end to
+end, exit 0, with NO manual role assignment** — the property that failed twice
+in the entry below. `provisioningState: Succeeded`, duration
+`PT1M1.936451S`. Outputs: `privateLoadBalancerIp 10.42.1.10`,
+`workerScaleSetName dicon-workers`.
+
+Wall-clock operation timeline — the required inversion, measured, not merely
+declared:
+
+```
+17:54:26  dicon-worker-identity, dicon-secrets-user-assignment
+17:54:30  dicon-blob-reader-assignment, dicon-registry-pull-assignment
+17:54:46  dicon-workers (VMSS)
+```
+
+Roles first, VMSS after, exactly as designed.
+
+**Instance verification, via `az vmss run-command`** — workers have no inbound
+public IP (the worker subnet's NAT gateway is outbound-only), so there is no
+SSH path from the login node; this is the access method for this template, not
+a one-off workaround:
+
+```
+cloud-init : status done
+service    : dicon-serve.service active
+credential : /etc/dicon/credential mode=640 root:dicon size=49, 1 line
+             /etc/dicon mode=750 root:dicon ; dicon:x:2000
+container  : uid=1000(serve) gid=1000(serve) groups=1000(serve),2000
+             CapPrm=0 CapEff=0 ; read the credential OK (49 bytes)
+image      : speechrelayacr.azurecr.io/dicon-serve@sha256:95cc213c9a429ca596da77182516aae733c37adce1ebe9566d2c89f3586f57a4, pulled BY DIGEST
+ready = 200 ; metadata_noauth = 401 ; metadata_auth = 200 ; auth_configured = True
+```
+
+This re-proves, on a second real host, everything `sr-deploy-proof` proved on
+the first (group-2000 credential read, digest-pinned pull, auth enforcement) —
+the new fact this deployment adds is that the template now reaches this state
+**unaided**.
+
+Pre-flight, unchanged from the entry below: fast tier 291 passed / 13 skipped;
+`scripts/check_deploy_assets.py` all nine PASS; `az bicep build` and
+`az bicep lint` clean.
+
+**Teardown ordering, and it is load-bearing.** The three role assignments were
+deleted **first** — they sit on scopes *outside* the deployment RG (the ACR,
+the storage account, the vault), so `az group delete` alone would orphan them
+— then the RG itself. Verified after: RG absent, 0 role assignments remaining
+for the identity, no VMSS anywhere, regional vCPU usage back to 4/20,
+`sr-mt-01` untouched and still deallocated.
+
+### Hard limits — explicit non-claims from this pass
+
+- **ARM returned `Succeeded` in 62 seconds WITHOUT waiting for instance
+  health.** The template's own success signal does not prove the service
+  converged; `/ready` was verified separately, by a follow-up
+  `run-command`, roughly 15 minutes later. A green `az deployment group
+  create` is evidence the ARM graph resolved, not evidence of a working
+  fleet — check `/ready` (or its equivalent) separately, every time.
+- **No capacity, RTF, or accuracy number came from this pass.** Nothing was
+  benchmarked, no audio was sent, no WebSocket transcript was taken. The only
+  MT-transcript evidence on record remains Slurm smoke job `2893`.
+- `instanceCount=1` — no multi-instance or rolling-upgrade behaviour was
+  exercised.
+- Credential rotation at runtime was not exercised in this pass either — same
+  gap as the first proof.
+- Still no TLS (#31, SR-040).
+
+### #12 does not close
+
+**SR-093 (#61) is fixed and its own Done-when criterion (a single
+`az deployment group create` succeeding unaided) is met.** But issue **#12**
+does not close on this: byte reproducibility and hash pinning are
+**verifiably untouched at HEAD** — `--require-hashes` and
+`SOURCE_DATE_EPOCH` appear nowhere in `docker/` (every occurrence in the tree
+is a doc sentence saying the work is not done), and
+`constraints-linux-py310.txt` (repo root, not `docker/`) still carries 188
+`==` pins and 0 `sha256:` hashes.
+
+**Separately: issue #12 was closed twice and reopened once more today, by the
+owner, with evidence, and an explicit instruction not to close it again.** It
+had been closed at 13:02 UTC 2026-08-22 by an agent (`docs/SESSION_PROMPT.md`
+already records this as a caught failure), reopened by the owner at 14:15 UTC
+with "do not close it", and closed again at 16:35 UTC. The owner reopened it a
+second time today with the evidence above. **Any doc that lists #12 as closed,
+or its scope as done, is wrong.**
+
+**Fix commit `cff138f` is local-only.** `git log --oneline -1` on this branch
+shows it as HEAD; `git status`/`git log origin/perf/engine-efficiency..HEAD`
+will show it unpushed. Do not report SR-093 as merged or deployed to any
+persistent environment — only proven, and only locally.
+
+`docs/HANDOFF.md`, `docs/OPEN_ITEMS.md`, `docs/DECISIONS.md`,
+`docs/DEPLOYMENT.md`, `docs/SESSION_PROMPT.md` and `docs/BACKLOG.md` are all
+updated in this same pass.
+
+---
+
+## 2026-08-22 — the first real deployment: proven and disproven in the same afternoon
 
 **The owner's 2026-08-22 decision — "Phase 1 includes one real deployment, then
 a delete" — is now partially satisfied.** RG `sr-deploy-proof` (`centralindia`)

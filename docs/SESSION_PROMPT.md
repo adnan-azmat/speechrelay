@@ -2,7 +2,7 @@
 
 Paste this at the start of a new orchestrator session. Keep it CURRENT: when
 something here becomes false, fix it in the same change that made it false.
-Last updated **2026-08-22**.
+Last updated **2026-08-23**.
 
 ---
 
@@ -130,42 +130,68 @@ been needed twice. Push when green.
 - **The first real deployment happened and was deleted.** RG
   `sr-deploy-proof` (2026-08-22, `centralindia`, `Standard_F4als_v6 x1`),
   deployed and deleted the same day (~$0.20). It never succeeded as a single
-  `az deployment group create` — see the RBAC ordering deadlock below — but it
-  proved `cloud-init.yaml` end to end, the first pull from the registry, and
-  uid 1000 reading the credential through supplementary group 2000 on a real
-  host, closing the one gap the Slurm cluster could never close. Full account:
-  `docs/JOURNAL.md`.
+  `az deployment group create` — it found the RBAC ordering deadlock, below —
+  but it proved `cloud-init.yaml` end to end, the first pull from the registry,
+  and uid 1000 reading the credential through supplementary group 2000 on a
+  real host, closing the one gap the Slurm cluster could never close. Full
+  account: `docs/JOURNAL.md`.
+- **The RBAC ordering deadlock is fixed, and a SECOND real deployment proved
+  it.** Commit `cff138f` (committed on `perf/engine-efficiency`, **not
+  pushed**): a user-assigned managed identity now deploys before the VMSS and
+  seeds all three role assignments, with an explicit `dependsOn` forcing that
+  order. RG `sr-deploy-proof2` (2026-08-22, `centralindia`,
+  `Standard_F4als_v6 x1`), deployed and deleted the same day (~$0.20): `az
+  deployment group create` into a clean RG succeeded end to end, exit 0, with
+  **no manual role assignment**. Full account: `docs/JOURNAL.md`,
+  `docs/DECISIONS.md`.
 
-## What is now DONE, proven 2026-08-22 by RG `sr-deploy-proof`
+## What is now DONE, proven 2026-08-22 across two real deployments
 
-The digest-pinned pull, `cloud-init.yaml` end to end, and uid 1000's
-credential read through supplementary group 2000 are **all now proven on a
-real host** — deployed and deleted the same day, ~$0.20. Full account:
-`docs/JOURNAL.md`. Do not call any of these three unproven any more.
+The digest-pinned pull, `cloud-init.yaml` end to end, uid 1000's credential
+read through supplementary group 2000, and — as of the second deployment — a
+single `az deployment group create` succeeding unaided with no manual role
+assignment are **all now proven on real hosts**. Both RGs deployed and deleted
+the same day, ~$0.20 each. Full account: `docs/JOURNAL.md`. Do not call any of
+these unproven any more.
+
+**Hard caveat carried forward: ARM's `Succeeded` on the second deployment came
+back in 62 seconds, before instance health was waited on.** `/ready` was
+confirmed separately, ~15 minutes later, via `az vmss run-command` (workers
+have no inbound public IP — that is the access method, not SSH). A green `az
+deployment group create` is not by itself proof of a working fleet.
 
 ## What is NOT done — never report any of these as done
 
-- **An RBAC ordering deadlock — the live blocker, found by the same
-  deployment.** Role assignments deploy after the VMSS, but its health probe
-  needs the credential they unlock, so a first-run `az deployment group
-  create` cannot succeed; the roles had to be created by hand before the same
-  instance recovered unaided. **Ticket: SR-093, #61 (`P0`).**
 - **Byte reproducibility** (no `SOURCE_DATE_EPOCH` normalisation) and **hash
-  pinning** (`--require-hashes` unused; `constraints-linux-py310.txt` carries no
-  hashes) are both still open on #12.
+  pinning** (`--require-hashes` unused; `constraints-linux-py310.txt` — repo
+  root, not `docker/` — carries 188 `==` pins and 0 `sha256:` hashes) are both
+  still open on #12. This is #12's entire remaining scope.
+- Credential ROTATION at runtime, multi-instance/rolling-upgrade behaviour
+  (`instanceCount` was 1 in both proofs), and any capacity/RTF/accuracy figure
+  (nothing benchmarked in either proof deployment).
+- Fix commit `cff138f` is **local-only** — not pushed. Verify with `git log`
+  and `git status` before telling anyone it is merged or deployed anywhere
+  persistent.
 
 ## What closes Phase 1
 
-1. **#12 (SR-004)** — remaining: byte reproducibility and hash pinning.
-2. **SR-093 (#61)** — the RBAC ordering deadlock. Until it is fixed the
-   template cannot deploy unaided, and a re-proof of the deployment is owed.
-3. **One real deployment** — completed 2026-08-22 in `sr-deploy-proof`, deployed
-   and deleted the same day (~$0.20): `cloud-init` ran end to end, the Key Vault
-   credential arrived, **uid 1000 read it via the group bits**, and `/ready` came
-   up. It also found the still-unfixed RBAC ordering deadlock (**SR-093, #61**),
-   so the template still cannot deploy unaided on a first run and Phase 1 does
-   **not** fully close. **A clean single-command deployment has never been
-   observed** — re-prove it once #61 lands.
+1. **#12 (SR-004)** — remaining: byte reproducibility and hash pinning. Not
+   yet closed; do not close it (see below).
+2. **SR-093 (#61)** — the RBAC ordering deadlock. **Fixed** (commit `cff138f`,
+   not pushed) and re-proven by a clean, single, unaided `az deployment group
+   create`. Issue not yet closed — that is not a docs-pass action.
+3. **One real deployment** — now **two**. `sr-deploy-proof` (2026-08-22)
+   proved `cloud-init` end to end, the Key Vault credential arriving, uid 1000
+   reading it via group bits, and `/ready` coming up, but found the RBAC
+   deadlock. `sr-deploy-proof2` (2026-08-22, after the fix) is the first time
+   this project has observed a clean, single-command `az deployment group
+   create` succeed unaided into an empty RG.
+
+**#12 does not close on any of this.** Issue #12 was closed twice on
+2026-08-22 (once by an agent against an explicit instruction, once again
+later) and reopened both times by the owner, most recently with the
+byte-reproducibility/hash-pinning evidence above. Treat it as open and do not
+close it in a docs pass.
 
 Then ask the owner before going further.
 

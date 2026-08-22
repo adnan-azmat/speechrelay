@@ -78,7 +78,7 @@ the replacement becomes ready, subject to regional SKU quota.
 az deployment group create --resource-group "$RESOURCE_GROUP" \
   --template-file deploy/azure/main.bicep \
   --parameters storageAccountName="$MODEL_STORAGE" \
-    modelVersion=dicon-serve/2026-08-05 \
+    modelVersion=dicon-serve/2026-08-19-amd64 \
     containerRegistryName=myregistry \
     containerImage='myregistry.azurecr.io/dicon-serve@sha256:...' \
     ingressSourcePrefix=10.42.2.0/24 \

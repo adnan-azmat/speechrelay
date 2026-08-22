@@ -89,11 +89,11 @@ evidence survive with full text. Nothing was dropped.
 | `SR-089` | [#40](https://github.com/adnan-azmat/speechrelay/issues/40) | `P3` | EPIC E | `README.md`'s container transcription example is wrong |
 | `SR-090` | [#58](https://github.com/adnan-azmat/speechrelay/issues/58) | `P1` | EPIC E | No graceful degradation at the overload boundary |
 | `SR-091` | [#59](https://github.com/adnan-azmat/speechrelay/issues/59) | `P1` | EPIC G | MT and TS accuracy on AMD are still ungated |
-| `SR-092` | [#60](https://github.com/adnan-azmat/speechrelay/issues/60) | `P0` | EPIC B | No supported way to deliver an auth credential — precondition for opening TCP/8000 |
+| `SR-092` | [#60](https://github.com/adnan-azmat/speechrelay/issues/60) | `P0` | EPIC B | ~~No supported way to deliver an auth credential~~ (closed 2026-08-22 — Key Vault secret → `/etc/dicon/credential` → `DICON_AUTH_HEADER_FILE`; never run on a host) |
 
 *Struck-through rows are closed issues — `DONE` at migration, or closed since
-(SR-070, SR-020). Rows added after the migration carry the issue they were filed
-as.*
+(SR-070, SR-020, SR-092). Rows added after the migration carry the issue they
+were filed as.*
 
 ## Epics
 

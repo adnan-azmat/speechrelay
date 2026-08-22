@@ -10,6 +10,129 @@ wrong, the correction goes in the later entry.
 
 ---
 
+## 2026-08-22 — three `P0`s closed: the accuracy gate, the fence, and the key
+
+One session, three tickets. GitHub closed #50 and #20 late on 2026-08-21 UTC and
+#60 on 2026-08-22; they are recorded together here because they are one line of
+work — gate the bytes, close the fence, deliver the key.
+
+**SR-070 (#50) — the published AMD artifact is accuracy-gated, for the
+single-speaker ASR path.** The ticket's founding premise was withdrawn first
+(`8bad75a`): `AZURE_VALIDATION.md` §5's "AMD is materially worse" had compared
+the AMD run against the README's *runtime `--quantize`* output, not an artifact
+run — different bytes, not different silicon. Both arms then ran one protocol:
+full 2,620-cut LibriSpeechMix test-clean 1-mix, `batch_rows 2`, 16 threads,
+non-inferiority margin +0.10 pp. Intel baseline job `2794` (`60b2ea76…`)
+**2.6621% cpWER**; AMD candidate, the *published* bytes `32e7ef59…` on
+`sr-amd-01`, `SHA256SUMS` verified exit 0 first, **2.6828%**. Independent
+**+0.0207 pp, 95% CI [−0.0449, +0.0823]** — every arm passes, including aligned,
+stagger-4/-8 and the composed serving config. The §5 divergence is real and
+**symmetric**: 160/2,620 texts differ, 84 words worse and 73 better on AMD, worst
+session −9 in AMD's favour. ≈$1.55; VM, RG and role assignment deleted and
+verified gone. `ACCURACY.md` §8.
+
+*What it does not cover, and this matters.* The gate **bypasses the diarizer** —
+all-target STNO, multi-speaker cuts rejected — so it certifies single-speaker
+cpWER through the int8 ASR only. **MT and TS on AMD stay ungated (SR-091, #59)**,
+which the owner decided the same day stays `P1`, not `P0`: it blocks *quoting* an
+MT/TS number, which the freeze already forbids, not serving. It passes with
+**0.018 pp of margin** — never "comfortably" — and the honest N is **120**, not
+2,620.
+
+**SR-020 (#20) — the fail-open default is closed** (`6970560`, recorded in
+`ac6b7ec`). Enforcement is **in-process, not a gateway**: with no proxy anywhere,
+uvicorn faces the NIC and the worker *is* the edge. `DICON_HOST` now defaults to
+`127.0.0.1`, and a non-loopback bind with no credential raises before
+`build_app_from_env()` — no model load, no socket. `/docs`, `/redoc`,
+`/openapi.json` now 404; they had been serving the whole route surface,
+`/v1/admin/drain` included, to anonymous callers. WebSocket rejection now sends a
+**real HTTP 401 handshake**: the previous `close(4401)` was silently converted by
+uvicorn to a bare 403 while `TestClient` showed 4401, so a test could pass while
+every real client saw something else — a second instance of this project's
+recurring lesson that the harness is not the wire. An adversarial review's
+verdict on the result: *the fence holds, the lock does not exist yet.* The owner
+decided SR-020 closes as scoped rather than waiting on credential delivery, and
+that gap was filed as #60.
+
+**SR-092 (#60) — the credential can now be delivered without becoming an
+environment value** (`5acc778`). SR-020 had made a worker refuse to bind a
+reachable address without a credential, and nothing in the deployment path could
+supply one; the docs instructed operators to set something they had no way to
+set.
+
+*A code change was unavoidable*, and worth stating because the instinct is to
+solve delivery entirely in the deployment layer: `docker run` has **no runtime
+secret mount** (`--secret` is BuildKit/Swarm only) and `server.py` had exactly
+one credential sink, `os.environ`. So `-e` was the only available path — which is
+precisely the leak the ticket existed to close. Hence `DICON_AUTH_HEADER_FILE`:
+only the *path* is an environment variable.
+
+*The file holds many credentials, one per line, and every line is accepted.* A
+single static value behind an L4 load balancer cannot be rotated without
+client-visible 401s for the whole window — mid-roll, half the fleet accepts only
+the old value and half only the new, and the LB hashes each client to an
+arbitrary worker. Multi-value makes rotation add-line → roll → move clients →
+remove-line → roll, at zero 401s. `_authorize` compares every entry without
+short-circuiting so timing does not reveal which matched. **This is not SR-021**
+— no issuance, no scoping, no hashed storage, no last-used.
+
+*The vault was created by hand and is referenced as `existing`.*
+`kv-speechrelay-dev` (RG `speechrelay-dev`, centralindia, RBAC mode, standard,
+soft-delete 90 d, purge protection off) holds `worker-auth-header`. A template
+that *owns* a vault cannot redeploy after any deletion, because soft-delete
+reserves the name for 90 days — the failure would arrive at the worst possible
+moment, during a recovery. `main.bicep` gains `keyVaultName`/`authSecretName` as
+**plain** parameters, deliberately not `@secure()`: neither is a secret, only the
+URL is templated, and marking them secure would blank the two facts an operator
+needs to diagnose a failing fetch out of deployment history. Cost is
+operations-only ($0.03/10k), a boot fetch on two instances being well under a
+cent a month. **The vault is the only billable resource created today**;
+`sr-mt-01` stayed deallocated and untouched.
+
+*Two smaller choices with production-only failure modes.* The **directory** is
+mounted, not the file — a single-file bind mount is inode-bound and the atomic
+temp-write-then-rename that publishes the credential would strand the container
+on a stale inode forever. And access is **`--group-add 2000`, never
+`chown 1000`** — the image runs as uid 1000 and the Azure admin account very
+likely is uid 1000 too, so chowning would hand the credential to anyone with SSH.
+
+*`scripts/check_deploy_assets.py` is new*, 9 offline checks, because **no test in
+this repo had ever read `main.bicep` or `cloud-init.yaml`** — the entire delivery
+path was unverified. It compiles and lints the template, asserts the compiled ARM
+carries the secret URL and no value, parses the cloud-config, `bash -n`s every
+embedded script, and refuses `set -x` or any secret in argv. Fast tier 290 → 304
+collected (291 passed, 13 skipped).
+
+*`DICON_HOST=0.0.0.0` landed in the same change*, ending the LB/health-extension
+split brain (the LB probes each VM's private IP while `ApplicationHealthLinux`
+probes loopback, so the backend pool would empty while the fleet reported
+healthy). SR-020's rule is satisfied because the credential arrives with it.
+**No NSG rule was opened.**
+
+**A correction on the record.** Issue #60's original body claimed `customData` is
+readable via IMDS and exposed in ARM deployment history. Both were checked and
+are **wrong**: `az vm show` returns `null` for it, and ARM stores request bodies
+only with `debugSetting` enabled, which is off by default. The real disqualifier
+is duller and decisive — `customData` is written once at instance creation and
+cannot change without recreating the instance, failing the rotation criterion
+outright. The issue was corrected rather than quietly closed on a bad premise.
+
+**What today did NOT prove, and the next session should not assume.**
+`cloud-init.yaml` has still **never run end to end on any host**: the credential
+fetch, the IMDS audience, RBAC propagation timing and the rename-under-a-mount
+are reasoned, not observed. **uid 1000 has never been exercised in the
+container** — smoke job `2734` ran `--user 0` — so "the container can read
+`/etc/dicon/credential` through group 2000" is a live startup risk and the most
+likely thing to break a first real deploy. Auth is still **one shared credential
+set**; issuance and revocation are SR-021 (#21) and TLS is SR-040 (#31).
+TCP/8000 is now unblocked but **still closed** — opening it stays a deliberate
+act. And a permanently bad credential fetch **erases its own evidence**: it
+crash-loops under `Restart=always` until `automaticRepairsPolicy` deletes and
+recreates the instance, destroying the journal that held the explanation. Fifteen
+minutes to SSH in and read it.
+
+---
+
 ## 2026-08-21 (later) — SR-008, and the VM is gone
 
 **The capacity measurement landed, and the answer is "no".** `sr-bench-16`

@@ -19,8 +19,11 @@ What it proves:
 5. Every embedded ``#!/bin/bash`` script parses (``bash -n``), no script enables
    ``set -x``, and no secret is passed through argv.
 
-What it does NOT prove: that any of it works on a host. ``cloud-init.yaml`` has
-never run end to end anywhere — see ``docs/OPEN_ITEMS.md``.
+What it does NOT prove: that any of it works on a host. ``cloud-init.yaml`` did
+run end to end on a real VM on 2026-08-22, but these checks did not establish
+that and could not have — all nine passed while three deployment-blocking
+defects were live (resource-group scope, health-extension version, and an
+RBAC ordering deadlock that is still open). See ``docs/OPEN_ITEMS.md``.
 
     python3 scripts/check_deploy_assets.py       # needs PyYAML, bash, az bicep
 
@@ -184,8 +187,8 @@ def main() -> int:
         return 1
     for status, message in results:
         print(f"{status}: {message}")
-    print("deployment assets OK (offline checks only; cloud-init.yaml has never "
-          "run end to end on any host)")
+    print("deployment assets OK (offline checks only; these nine checks all "
+          "passed while three deployment-blocking defects were live, 2026-08-22)")
     return 0
 
 

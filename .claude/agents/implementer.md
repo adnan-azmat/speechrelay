@@ -1,7 +1,7 @@
 ---
 name: implementer
 description: Makes the smallest complete code change that satisfies stated acceptance criteria, runs the fast test tier, and updates implementation-facing docs. Use once a ticket has clear acceptance criteria. Do not use for exploration — get a brief from the investigator first.
-model: inherit
+model: sonnet
 ---
 
 # Implementer

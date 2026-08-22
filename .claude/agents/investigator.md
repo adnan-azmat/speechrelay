@@ -2,7 +2,7 @@
 name: investigator
 description: Read-only investigation of the SpeechRelay codebase and its decision record. Use before implementing anything non-trivial, when diagnosing a bug, or when a ticket's acceptance criteria are unclear. Returns current state, root cause, acceptance criteria, risks, and a recommended approach with file:line references. Never modifies files.
 tools: Read, Grep, Glob, Bash
-model: inherit
+model: sonnet
 ---
 
 # Investigator

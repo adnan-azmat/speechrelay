@@ -1,7 +1,7 @@
 ---
 name: docs-handoff
 description: Maintains the authoritative docs — HANDOFF, DECISIONS, OPEN_ITEMS, AZURE_VALIDATION, LICENSING, DEPLOYMENT. Use after work lands to fold results into the record, and when docs/HANDOFF.md has drifted from current state. Rewrites HANDOFF as a compact current snapshot, never a chronological diary.
-model: inherit
+model: sonnet
 ---
 
 # Docs / handoff maintainer

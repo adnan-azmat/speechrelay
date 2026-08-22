@@ -2,7 +2,7 @@
 name: benchmark-reviewer
 description: Interprets benchmark, profiling, and capacity output for this repo and enforces its measurement discipline. Use whenever a performance number, sessions-per-VM figure, RTF, lag, or cost-per-hour claim is about to be believed, quoted, or written into a doc. Read-only.
 tools: Read, Grep, Glob, Bash
-model: inherit
+model: sonnet
 ---
 
 # Benchmark reviewer

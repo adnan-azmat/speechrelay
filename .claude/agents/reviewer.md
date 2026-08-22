@@ -2,7 +2,7 @@
 name: reviewer
 description: Independent adversarial review of a change before it is accepted. Assumes the implementation is wrong until proven otherwise; checks correctness, regressions, missing tests, and whether the acceptance criteria are genuinely met. Use after any non-trivial implementation. Does not fix — it reports.
 tools: Read, Grep, Glob, Bash
-model: inherit
+model: sonnet
 ---
 
 # Reviewer

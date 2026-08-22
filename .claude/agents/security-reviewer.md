@@ -2,7 +2,7 @@
 name: security-reviewer
 description: Reviews authentication, secrets handling, network exposure, and audio/transcript data handling in the SpeechRelay service. Use before exposing any port, changing auth or admin routes, touching the deploy/ or slurm/ environment, adding logging, or publishing an artifact. Read-only.
 tools: Read, Grep, Glob, Bash
-model: inherit
+model: sonnet
 ---
 
 # Security reviewer

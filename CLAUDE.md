@@ -126,7 +126,8 @@ made.
 | `docs/LICENSING.md` | what the model and code licences permit (commercial serving: permitted; attribution owed) |
 | `docs/DEPLOYMENT.md` | production config, capacity, VM sizing, operational rules |
 
-Supporting reference: `docs/CONFIGURATION.md` (every knob), `docs/API.md`
+Supporting reference: `docs/DELEGATION.md` (other CLI models, and what
+they get wrong), `docs/CONFIGURATION.md` (every knob), `docs/API.md`
 (protocol), `docs/DESIGN.md` (code arrangement), `docs/PERFORMANCE.md`,
 `docs/ACCURACY.md`, `docs/TROUBLESHOOTING.md`, `docs/HISTORY.md`.
 
@@ -163,6 +164,21 @@ not measured.
   billing, `az vm stop` does **not**.
 - Do not run checkpoint tests or benchmarks on a shared login node — submit them
   through `slurm/`.
+
+## Delegating to other CLI models
+
+`codex` (`gpt-5.6-terra`) and `opencode` (`opencode-go/deepseek-v4-flash`) are
+installed on the login node and verified working. Use them for mechanical work
+so a large model is not spent on typing; use **Sonnet** rather than Opus for
+routine `.claude/agents/` subagent work. **The expensive model does the thinking
+and the reviewing; the cheap models do the typing** — hand them the answer to
+type, not the problem to solve.
+
+Invocations, measured failure modes, and the facts you must paste in (these
+models cannot know this repo's invariants) are in
+[`docs/DELEGATION.md`](docs/DELEGATION.md). Two rules from it are load-bearing:
+**verify every `file:line` you hand them** — they copy bad citations straight
+through — and **read the final file, never the model's summary of it.**
 
 ## How to work here
 

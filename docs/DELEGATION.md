@@ -1,0 +1,132 @@
+# Delegating work to other CLI models
+
+Verified working on the cluster login node **2026-08-22**. This exists so a
+later session does not re-derive the invocations, and does not over-spend a
+large model on mechanical work.
+
+Everything here is a **local CLI on this login node**. None of it needs a
+billable cloud resource. Running these is not compute-heavy — they call a
+hosted API — so they are safe on a login node, but **anything they RUN**
+(tests, builds, containers) obeys the usual rule: fast tier only, everything
+heavier through `slurm/`.
+
+---
+
+## Which model for what
+
+| work | send it to |
+|---|---|
+| Investigation, architecture, judging evidence, anything where being wrong is expensive | the orchestrating Claude session, or a `.claude/agents/` subagent |
+| Multi-file implementation from a written spec; refactors that must not break behaviour | **codex** (`gpt-5.6-terra`) |
+| Single-file writes, mechanical edits, boilerplate, YAML/JSON/config, test scaffolding | **opencode** (`deepseek-v4-flash`) |
+| Routine subagent work in this repo | a `.claude/agents/` agent on **Sonnet** (`model: sonnet`), not Opus |
+
+The rule that matters: **the expensive model does the thinking and the
+reviewing; the cheap models do the typing.** Hand them the answer to type, not
+the problem to solve.
+
+---
+
+## opencode — `opencode-go/deepseek-v4-flash`
+
+```bash
+REPO=/home3/adnan/repos/SpeechRelay/dicon_serve
+timeout 900 opencode run \
+  -m opencode-go/deepseek-v4-flash \
+  --variant max \
+  --auto \
+  --dir "$REPO" \
+  --title "sr0xx-<stage>" \
+  "<the full spec>" 2>&1 | tail -40
+```
+
+- `--variant max` = maximum reasoning effort. `--auto` auto-approves tools.
+- `--dir` always explicit. `--title` must be unique and greppable.
+- **Iterate in the SAME session** — this is the point, it keeps context:
+
+```bash
+SID=$(opencode session list | awk '/sr0xx-<stage>/{print $1; exit}')
+timeout 900 opencode run --session "$SID" \
+  -m opencode-go/deepseek-v4-flash --variant max --auto --dir "$REPO" \
+  "Your X has these problems: ... Fix only those." 2>&1 | tail -40
+```
+
+`opencode session list` shows ids; `opencode session delete <id>` cleans up.
+
+## codex — `gpt-5.6-terra`
+
+```bash
+timeout 1800 codex exec \
+  -m gpt-5.6-terra \
+  --sandbox danger-full-access \
+  --skip-git-repo-check \
+  -C /home3/adnan/repos/SpeechRelay/dicon_serve \
+  "<the full spec>" 2>&1 | tail -60
+```
+
+- `--sandbox danger-full-access` gives it real tool access; drop to
+  `workspace-write` if it only needs to edit files.
+- `codex exec resume --last` continues the previous session.
+- `-o <file>` writes the last message to a file, useful for long reports.
+
+---
+
+## Measured behaviour — trust accordingly
+
+**opencode / deepseek-v4-flash**, over two real tasks:
+
+- Follows a detailed spec faithfully and **invents nothing** when the spec is
+  complete. Good at "write this file with these contents".
+- **Cannot audit.** It copied three wrong `file:line` citations straight out of
+  a brief without noticing, because it has no way to check them. It catches
+  none of your errors — only its own.
+- **Mangled a comment mid-edit** and self-repaired only because the round
+  happened to finish. A timeout would have left the tree broken.
+- Dropped a trailing newline. Timed out once at 10 min with zero changes
+  applied and needed re-invocation.
+- **It correctly refused a wrong instruction once** — when a spec block did not
+  match the file, it stopped rather than forcing the edit. That is worth
+  something: a refusal from it usually means your brief is wrong.
+
+**Therefore:**
+
+1. **Verify every line number you hand it** against the real file first.
+2. **Read the final file, never the model's summary of it.**
+3. For a large `bash -euo pipefail` script with a `trap`, or anything where a
+   half-applied edit is dangerous, have it produce the BLOCKS and apply them
+   yourself.
+4. Budget for a retry.
+5. Forbid drive-by edits explicitly: "do not reformat, refactor or improve
+   anything you were not asked to change; no new dependencies."
+
+---
+
+## Facts to paste in, because these models cannot know them
+
+- Fast tier: `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`
+  → **291 passed / 13 skipped** on a login node. On a 2-vCPU GitHub runner it is
+  **289 / 15** — both correct; the runner exposes two SMT siblings of one core,
+  so two `tests/test_cpuset.py` tests self-skip.
+- **Never print** the HF token, any Azure subscription or tenant ID, or any
+  credential value.
+- Sortformer has exactly **4** speaker slots. `max_asr_batch_rows = 2`. Keep
+  int8; never quantize the diarizer. `att_context` stays `[70, 13]`.
+- Read `docs/DECISIONS.md` before changing any configuration default.
+- **Do not run models, benchmarks or containers on the login node.** Use
+  `slurm/`.
+- Commit only when asked; the working tree is the deliverable.
+
+---
+
+## Subagent models
+
+All six agents in `.claude/agents/` are `model: sonnet` as of 2026-08-22
+(previously `inherit`, which silently ran every one of them on the
+orchestrator's Opus and is what exhausted a spend limit mid-ticket).
+
+The orchestrator can still override per call — the `Agent` tool takes a `model`
+parameter that beats the frontmatter. Spend the upgrade deliberately, on
+investigation where being wrong is expensive, not on routine work. For
+reference, the investigation that found the `crun` + one-intermediate-id
+`--uidmap` route to uid 1000 — overturning six files that called it impossible —
+was worth a large model. Writing a workflow file was not.

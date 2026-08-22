@@ -111,13 +111,22 @@ jobs:
               sys.exit(1)
           "
 
+      # -rs prints the reason for every skip. Without it the skip SET is
+      # invisible and a newly-skipping test reads as a pass: the GitHub runner
+      # reports nproc 2, but both CPUs carry core_id 0 / physical_package_id 0
+      # (two SMT siblings of ONE core), so available_cores() sees 1 whole core
+      # against MIN_WHOLE_CORES=2 and two tests in tests/test_cpuset.py
+      # self-skip. The tier is therefore 289 passed / 15 skipped HERE and
+      # 291 passed / 13 skipped on a login node -- both correct. That is why
+      # nothing asserts an exact count; -rs is what keeps the difference
+      # auditable rather than assumed.
       # No -x (we want the full failure picture); no -n auto / xdist, because
       # tests/test_cpuset.py:256-285,292-311 mutate the live process CPU
       # affinity and restore in a finally block, which xdist would break; and
       # no `container:` job, because running as root would invert the skip at
       # tests/test_service_units.py:1504-1506.
       - name: Fast tier
-        run: python -m pytest tests -q
+        run: python -m pytest tests -q -rs
 
   deploy-assets:
     name: Deploy asset checks

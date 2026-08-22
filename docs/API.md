@@ -7,8 +7,14 @@ gateway today, so the worker is the edge and enforces the check in-process.
 
 ## Authentication
 
-`DICON_AUTH_HEADER` configures one shared credential, compared in constant time
-against the whole `Authorization` header value. When it is set, session,
+`DICON_AUTH_HEADER_FILE` (deployed) or `DICON_AUTH_HEADER` (development)
+configures the accepted credentials, compared in constant time against the whole
+`Authorization` header value. Setting both is refused. The file holds **one
+credential per line and every line is accepted**, so a credential can be rotated
+with no 401s; each entry is validated exactly as the single value is, and every
+entry is compared on every request without short-circuiting, so response time
+does not reveal which one matched. An empty or all-blank file is *no credential*.
+When a credential is configured, session,
 transcription, metadata, metrics, drain and **both** WebSocket routes require
 that exact value; `/health` and `/ready` stay unauthenticated so platform probes
 keep working. No token or audio is logged. The example client reads its
@@ -22,13 +28,13 @@ that set could never be presented, and the worker would reject every caller
 while looking correctly configured. It is a length floor, not an entropy check.
 
 The bind default is `127.0.0.1`, and a worker **refuses to start** when
-`DICON_HOST` is not a loopback address while `DICON_AUTH_HEADER` is unset.
+`DICON_HOST` is not a loopback address while no credential is configured.
 `DICON_AUTH_DISABLED=1` opts out of that check deliberately, for local
 development; a worker started that way logs an `error`-level
-`auth.disabled_on_routable_bind` event every start. This is one shared static
-credential: issuance, rotation, revocation and per-project scoping are SR-021
-and do not exist yet, and neither does any supported way to deliver the value to
-a deployed host.
+`auth.disabled_on_routable_bind` event every start. This is one shared
+credential **per fleet**: SR-092 delivers it (Key Vault → `/etc/dicon/credential`
+→ `DICON_AUTH_HEADER_FILE`) and defines rotation, but issuance, per-project
+scoping and revocation are SR-021 and do not exist yet.
 
 `/v1/metadata` reports the posture as a boolean `auth_configured`, and `/metrics`
 exports the same fact as the `dicon_auth_configured` gauge (`1` configured, `0`

@@ -6,10 +6,13 @@ import concurrent.futures
 import io
 import json
 import logging
+import os
+import secrets
 import threading
 from collections import OrderedDict
 from collections import deque
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -19,11 +22,17 @@ from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketDenialResponse
 from starlette.websockets import WebSocketDisconnect
 
+from dicon_serve.service import app as app_module
 from dicon_serve.service.app import create_app
 from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.logging import JsonFormatter
 from dicon_serve.service.engine import AudioWork, EchoEngine
-from dicon_serve.service.errors import InvalidRequest, NotReady, Overloaded
+from dicon_serve.service.errors import (
+    InvalidRequest,
+    NotReady,
+    Overloaded,
+    Unauthorized,
+)
 from dicon_serve.service.metrics import Metrics
 from dicon_serve.service.protocol import Mode, SessionCreate
 from dicon_serve.service.real_engine import (
@@ -38,7 +47,10 @@ from dicon_serve.service.scheduler import (
     _OutboundMailbox,
     decode_audio_b64,
 )
-from dicon_serve.service.server import resolve_bind_host
+from dicon_serve.service.server import (
+    resolve_auth_credentials,
+    resolve_bind_host,
+)
 from dicon_serve.service.session import Session, SessionState
 from dicon_serve.service.speaker import SpeakerCountSelector, TargetSlotMatcher
 from dicon_serve.streaming.asr_batch import RowRef
@@ -1384,3 +1396,150 @@ def test_the_fence_rejects_a_weak_credential_before_anything_loads(credential):
     with pytest.raises(ValueError) as excinfo:
         resolve_bind_host({"DICON_HOST": "0.0.0.0", "DICON_AUTH_HEADER": credential})
     assert "zq9" not in str(excinfo.value)
+
+
+# --- SR-092: the credential arrives in a FILE, and holds more than one -------
+
+_SECOND = "Bearer 9d4B7e2A0c6F5183"          # the "new" value during a rotation
+
+
+def _credential_file(tmp_path, body):
+    path = tmp_path / "credential"
+    path.write_text(body)
+    return str(path)
+
+
+def test_a_credential_file_is_read_and_is_the_deployed_form(tmp_path):
+    """The value must never have to appear in an env var a host can leak."""
+    path = _credential_file(tmp_path, _CREDENTIAL)
+    assert resolve_auth_credentials({"DICON_AUTH_HEADER_FILE": path}) == (_CREDENTIAL,)
+    assert resolve_bind_host({"DICON_HOST": "0.0.0.0",
+                              "DICON_AUTH_HEADER_FILE": path}) == "0.0.0.0"
+
+
+@pytest.mark.parametrize("body", [
+    _CREDENTIAL,                                    # no trailing newline
+    _CREDENTIAL + "\n",                             # exactly one, the `echo` case
+    _CREDENTIAL + "\n\n\n",                         # trailing blank lines
+    "\n" + _CREDENTIAL + "\n",                      # a leading blank line
+])
+def test_exactly_one_newline_per_line_is_stripped_and_blank_lines_ignored(
+        tmp_path, body):
+    """`echo value > file` must not produce a refusal about whitespace.
+
+    config.py rejects surrounding whitespace, so a newline left on the value
+    would 401 every caller behind an error message that never says "newline".
+    Nothing else is stripped: see the leading-space case below.
+    """
+    path = _credential_file(tmp_path, body)
+    assert resolve_auth_credentials({"DICON_AUTH_HEADER_FILE": path}) == (_CREDENTIAL,)
+
+
+def test_every_line_of_the_file_is_accepted_so_a_rotation_costs_no_401s(tmp_path):
+    """Add the new value, roll, move clients, remove the old value, roll again.
+
+    A worker that accepted only one value would 401 every client that had
+    already moved on, for the whole rotation window, because an L4 load
+    balancer sends them to whichever half of the fleet it likes.
+    """
+    path = _credential_file(tmp_path, f"{_CREDENTIAL}\n{_SECOND}\n")
+    assert resolve_auth_credentials(
+        {"DICON_AUTH_HEADER_FILE": path}) == (_CREDENTIAL, _SECOND)
+    config = ServiceConfig(auth_headers=(_CREDENTIAL, _SECOND), batch_wait_ms=1)
+    app = create_app(EchoEngine, config)
+    with TestClient(app) as client:
+        for credential in (_CREDENTIAL, _SECOND):      # the LATER entry too
+            response = client.get("/v1/metadata",
+                                  headers={"Authorization": credential})
+            assert response.status_code == 200
+            assert response.json()["auth_configured"] is True
+        assert client.get("/v1/metadata",
+                          headers={"Authorization": "Bearer " + "z" * 20}
+                          ).status_code == 401
+        body = client.get("/metrics", headers={"Authorization": _SECOND}).text
+        assert "dicon_auth_configured 1.0" in body
+
+
+def test_an_empty_credential_file_is_no_credential_and_still_fences_the_bind(
+        tmp_path):
+    """The dangerous reading of an empty file is "auth configured, value empty"."""
+    for body in ("", "\n", "   \n\n\t\n"):
+        path = _credential_file(tmp_path, body)
+        assert resolve_auth_credentials({"DICON_AUTH_HEADER_FILE": path}) == ()
+        assert ServiceConfig(auth_headers=()).accepted_auth_headers == ()
+        with pytest.raises(RuntimeError) as excinfo:
+            resolve_bind_host({"DICON_HOST": "0.0.0.0",
+                               "DICON_AUTH_HEADER_FILE": path})
+        message = str(excinfo.value)
+        assert "DICON_AUTH_HEADER" in message and "127.0.0.1" in message
+        assert "DICON_AUTH_DISABLED" not in message   # never teaches its bypass
+
+
+@pytest.mark.parametrize("entry", [
+    " " + _CREDENTIAL,                     # a leading space HTTP would strip
+    _CREDENTIAL + " ",                     # a trailing space, same
+    "Bearer zq9é0123456789abc",            # non-ASCII: unpresentable
+    "Bearer zq9456789abcde",               # fifteen characters, one short
+])
+def test_every_entry_is_validated_and_the_value_never_reaches_the_error(
+        tmp_path, entry):
+    """One bad line refuses the whole file: a half-loaded fleet is worse."""
+    path = _credential_file(tmp_path, f"{_CREDENTIAL}\n{entry}\n")
+    with pytest.raises(ValueError) as excinfo:
+        resolve_auth_credentials({"DICON_AUTH_HEADER_FILE": path})
+    message = str(excinfo.value)
+    assert "line 2" in message and path in message
+    assert entry.strip() not in message and "zq9" not in message
+
+
+def test_a_missing_or_unreadable_file_names_the_path_and_nothing_else(tmp_path):
+    missing = str(tmp_path / "absent")
+    with pytest.raises(RuntimeError) as excinfo:
+        resolve_auth_credentials({"DICON_AUTH_HEADER_FILE": missing})
+    assert missing in str(excinfo.value)
+
+    unreadable = tmp_path / "unreadable"
+    unreadable.write_text(_CREDENTIAL)
+    unreadable.chmod(0o000)
+    try:
+        if os.access(str(unreadable), os.R_OK):        # root ignores the mode
+            pytest.skip("running as root: the mode cannot make a file unreadable")
+        with pytest.raises(RuntimeError) as excinfo:
+            resolve_auth_credentials({"DICON_AUTH_HEADER_FILE": str(unreadable)})
+    finally:
+        unreadable.chmod(0o600)
+    message = str(excinfo.value)
+    assert str(unreadable) in message
+    assert _SECRET not in message
+
+
+def test_setting_both_the_file_and_the_variable_is_refused(tmp_path):
+    """Precedence is what an operator gets wrong mid-rotation; refuse instead."""
+    path = _credential_file(tmp_path, _CREDENTIAL)
+    with pytest.raises(RuntimeError) as excinfo:
+        resolve_auth_credentials({"DICON_AUTH_HEADER_FILE": path,
+                                  "DICON_AUTH_HEADER": _CREDENTIAL})
+    message = str(excinfo.value)
+    assert "DICON_AUTH_HEADER" in message and "DICON_AUTH_HEADER_FILE" in message
+    assert _SECRET not in message
+    with pytest.raises(ValueError):
+        ServiceConfig(auth_header=_CREDENTIAL, auth_headers=(_SECOND,))
+
+
+def test_authorize_compares_every_entry_rather_than_stopping_at_a_match():
+    """Uniform timing: an early return would leak which entry matched."""
+    compared = []
+    real = secrets.compare_digest
+
+    def counting(left, right):
+        compared.append(right)
+        return real(left, right)
+
+    config = ServiceConfig(auth_headers=(_CREDENTIAL, _SECOND))
+    with mock.patch.object(app_module.secrets, "compare_digest", counting):
+        app_module._authorize(config, _CREDENTIAL)     # the FIRST entry matches
+        assert len(compared) == 2                      # both still compared
+        compared.clear()
+        with pytest.raises(Unauthorized):
+            app_module._authorize(config, "Bearer " + "z" * 20)
+        assert len(compared) == 2

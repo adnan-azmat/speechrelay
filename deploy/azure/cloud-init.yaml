@@ -8,6 +8,13 @@ write_files:
       #!/bin/bash
       set -euo pipefail
       install -d -m 0755 /srv/dicon/models
+      # Fixed GID, so `docker run --group-add` below names the same group on
+      # every instance and after every reimage. The container runs as uid 1000
+      # (docker/Dockerfile) and reads the credential purely through this group;
+      # nothing is ever chowned to uid 1000, because the Azure admin user is
+      # very likely uid 1000 too and that would hand the credential to anyone
+      # with SSH.
+      groupadd -f -g 2000 dicon
       if ! command -v azcopy >/dev/null; then
         archive=$(mktemp)
         curl -fsSL https://github.com/Azure/azure-storage-azcopy/releases/download/v10.31.0/azcopy_linux_amd64_10.31.0.tar.gz -o "$archive"
@@ -25,9 +32,52 @@ write_files:
         printf '%s' "$refresh_token" | docker login __REGISTRY_SERVER__ \
           --username 00000000-0000-0000-0000-000000000000 --password-stdin
       }
+      # Fetch the worker auth credential from Key Vault with this instance's
+      # managed identity and write it to /etc/dicon/credential.
+      #
+      # NOTHING SECRET EVER REACHES argv. The vault bearer token goes to curl on
+      # STDIN via `-H @-` (curl >= 7.55; jammy ships 7.81), and the credential
+      # is written with the bash `printf` BUILTIN, which forks no process. So
+      # `ps`, /proc/<pid>/cmdline and the journal have nothing to show. For the
+      # same reason this script must NEVER run under `set -x`: the trace would
+      # print both.
+      #
+      # This runs INSIDE the retry loop below, not before it: a fresh instance
+      # reaches this point before its Key Vault role assignment has propagated,
+      # and an un-retried fetch would fail a normal boot and crash-loop the
+      # unit until automaticRepairsPolicy reimaged the instance.
+      fetch_credential() {
+        local token_json vault_token secret_json credential tmp
+        if ! token_json=$(curl -fsS -H Metadata:true 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2019-08-01&resource=https%3A%2F%2Fvault.azure.net'); then
+          echo "auth.credential_fetch_failed step=imds_token secret_url=__AUTH_SECRET_URL__" >&2
+          return 1
+        fi
+        vault_token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])' <<<"$token_json") || return 1
+        if ! secret_json=$(printf 'Authorization: Bearer %s\n' "$vault_token" \
+            | curl -fsS -H @- '__AUTH_SECRET_URL__'); then
+          echo "auth.credential_fetch_failed step=key_vault_get secret_url=__AUTH_SECRET_URL__ (the value is never logged)" >&2
+          return 1
+        fi
+        credential=$(python3 -c 'import json,sys; sys.stdout.write(json.load(sys.stdin)["value"])' <<<"$secret_json") || return 1
+        if [ -z "$credential" ]; then
+          echo "auth.credential_fetch_failed step=empty_secret secret_url=__AUTH_SECRET_URL__" >&2
+          return 1
+        fi
+        install -d -m 0750 -o root -g dicon /etc/dicon || return 1
+        # Write to a temp file in the SAME directory, then rename: the container
+        # holds a bind mount of the DIRECTORY, so a rename swaps the file it
+        # sees atomically and no reader ever observes a half-written value.
+        tmp=/etc/dicon/.credential.new
+        rm -f "$tmp"
+        (umask 077; : > "$tmp") || return 1
+        printf '%s\n' "$credential" > "$tmp" || return 1   # bash builtin: no argv
+        chown root:dicon "$tmp" && chmod 0640 "$tmp" || return 1
+        mv -f "$tmp" /etc/dicon/credential || return 1
+      }
       provisioned=0
       for attempt in $(seq 1 60); do
-        if login_registry \
+        if fetch_credential \
+            && login_registry \
             && AZCOPY_AUTO_LOGIN_TYPE=MSI azcopy copy '__MODEL_URL__/*' \
                /srv/dicon/models --recursive=true; then
           provisioned=1
@@ -36,7 +86,19 @@ write_files:
         echo "identity/RBAC or artifact provisioning not ready (attempt $attempt/60)" >&2
         sleep 10
       done
-      test "$provisioned" -eq 1
+      if [ "$provisioned" -ne 1 ]; then
+        # One distinct, greppable line naming the vault and the secret -- never
+        # the value. Read it while you still can: this unit restarts forever,
+        # ApplicationHealthLinux reports unhealthy after its 15-minute grace,
+        # and automaticRepairsPolicy then DELETES AND RECREATES this instance,
+        # destroying the journal that holds the only explanation. If instances
+        # reimage in a loop, SSH a fresh one inside that grace period and read
+        # `journalctl -u dicon-serve`.
+        echo "dicon.provisioning_failed attempts=60 secret_url=__AUTH_SECRET_URL__" \
+             "detail=credential, registry login or model copy never succeeded;" \
+             "this instance will be reimaged in ~15 min and its journal lost" >&2
+        exit 1
+      fi
       test -f /srv/dicon/models/se_dicon_int8/manifest.json
       test -f /srv/dicon/models/sortformer.nemo
       test -f /srv/dicon/models/SHA256SUMS
@@ -77,35 +139,45 @@ write_files:
       # Do not shrink --memory 6g: peak cgroup charge during the diarizer
       #   restore is ~3.94 GB with this tmpfs live.
       #
-      # DICON_HOST AND DICON_AUTH_HEADER ARE A PAIR. Neither is set below, and
-      # that is deliberate: the server binds 127.0.0.1 by default, so as written
-      # this worker is reachable only from the VM itself and NOTHING here is
-      # open. The consequence, which must not be discovered in production: the
-      # load balancer in main.bicep probes and routes to the VM's PRIVATE IP on
-      # port 8000, so every instance fails that probe and the backend pool
-      # empties -- while the ApplicationHealthLinux extension in the same
-      # template probes over loopback and keeps reporting the VM healthy. A
-      # silent split brain, in the SAFE direction.
+      # DICON_HOST AND THE CREDENTIAL ARE A PAIR, and both are set below.
+      # DICON_HOST=0.0.0.0 is what ends the split brain this template used to
+      # ship with: main.bicep's load balancer probes and routes to each VM's
+      # PRIVATE IP on 8000, while the ApplicationHealthLinux extension probes
+      # over loopback -- so a loopback-only worker looked healthy to VMSS and
+      # empty to the LB. server.py's resolve_bind_host() refuses a non-loopback
+      # bind unless a credential is configured, and the credential arrives in
+      # the same change (SR-092), which is the only reason widening the bind is
+      # allowed here.
       #
-      # Whoever fixes that must add BOTH, in the same change:
-      #   -e DICON_HOST=0.0.0.0
-      #   -e DICON_AUTH_HEADER="$credential"
-      # Adding only the first is refused at startup (server.py's
-      # resolve_bind_host), because _authorize() is a complete no-op while
-      # DICON_AUTH_HEADER is unset and an unauthenticated listener on the
-      # private IP is an open transcription service for that subnet. That is
-      # ticket SR-020, and it is never a side effect of another change.
+      # DICON_AUTH_HEADER_FILE, not -e DICON_AUTH_HEADER: an environment
+      # variable would be readable through `docker inspect` and
+      # /proc/<pid>/environ by any local user, and putting the value in
+      # main.bicep would write it into ARM customData, which Azure retains in
+      # deployment history long after a rotation.
       #
-      # There is NO SUPPORTED WAY TO DELIVER $credential to this host yet:
-      # main.bicep has no parameter for it, and the obvious improvisations put
-      # it in ARM customData (kept in deployment history) or in `docker
-      # inspect`. Provisioning it -- Key Vault plus a managed-identity fetch,
-      # into a root-only file -- is the named SR-021 precondition in
-      # docs/OPEN_ITEMS.md. Do not improvise it here.
+      # Mount the DIRECTORY, never /etc/dicon/credential itself. A single-file
+      # bind mount is bound to the inode, so the atomic `mv` in
+      # fetch_credential() above would leave the container reading the old,
+      # unlinked file forever.
+      #
+      # --group-add 2000, never `chown 1000`. The image runs as uid 1000 and the
+      # Azure admin account is very likely uid 1000 as well, so chowning would
+      # publish the credential to anyone with SSH. NOTE, UNPROVEN: no smoke job
+      # has ever run this image as uid 1000 (job 2734 ran --user 0), so "the
+      # container can actually read /etc/dicon/credential" is untested on a real
+      # host. If the worker exits at startup unable to read the file, that is
+      # the first thing to check.
+      #
+      # This still opens NOTHING by itself: the NSG admits 8000 only from
+      # ingressSourcePrefix.
       exec docker run --rm --name dicon-serve --network host \
         --cpuset-cpus "$cpuset" --memory 6g --read-only \
         --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m \
+        --group-add 2000 \
         -v /srv/dicon/models:/models:ro \
+        -v /etc/dicon:/etc/dicon:ro \
+        -e DICON_HOST=0.0.0.0 \
+        -e DICON_AUTH_HEADER_FILE=/etc/dicon/credential \
         -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
         -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo \
         -e DICON_THREADS="$worker_cores" -e DICON_MAX_SESSIONS=4 \
@@ -125,33 +197,42 @@ write_files:
       #
       # The credential. /v1/admin/drain accepts an unauthenticated call only
       # while NO credential is configured, and then only from a genuine loopback
-      # peer. Once DICON_AUTH_HEADER is set, every caller must present it --
-      # loopback included, because a same-host reverse proxy makes every peer
-      # address look like 127.0.0.1. So the moment an operator sets a credential
-      # on the run command above, an unauthenticated call here 401s and the
-      # drain silently stops happening. Hence the header file.
+      # peer. A credential IS configured on every instance, so this call must
+      # present it -- loopback included, because a same-host reverse proxy makes
+      # every peer address look like 127.0.0.1. Get this wrong and the failure
+      # is QUIET: the drain 401s, the echo below is the only trace, and every
+      # shutdown then cuts live sessions with no readiness withdrawal, which is
+      # the single thing this script exists to prevent.
       #
-      # /etc/dicon/auth-header, if present, holds ONE line, exactly:
-      #     Authorization: <the same value as DICON_AUTH_HEADER>
-      # curl reads it with -H @file (curl >= 7.55), which keeps the secret out
-      # of argv and therefore out of `ps`. Nothing in this template creates that
-      # file -- provisioning it is the SR-021 precondition named in
-      # docs/OPEN_ITEMS.md. Never echo its contents.
+      # /etc/dicon/credential holds BARE credential values, one per line -- not
+      # the "Authorization: <value>" header form. The header is built here
+      # instead, so the server's parser stays byte-identical to the env-var
+      # path. The value goes to curl on STDIN with -H @- (curl >= 7.55), never
+      # in argv, so `ps` cannot see it. Never echo its contents.
+      #
+      # First non-blank line only: during a rotation the file holds several
+      # accepted values and any one of them authorizes.
       set -u
       umask 077
       args=(-fsS --max-time 47 -X POST)
-      if [ -r /etc/dicon/auth-header ]; then
-        args+=(-H @/etc/dicon/auth-header)
-      fi
-      if ! /usr/bin/curl "${args[@]}" http://127.0.0.1:8000/v1/admin/drain; then
+      drain_call() {
+        if [ -r /etc/dicon/credential ]; then
+          printf 'Authorization: %s\n' \
+            "$(grep -m 1 -v '^[[:space:]]*$' /etc/dicon/credential)" \
+            | /usr/bin/curl "${args[@]}" -H @- http://127.0.0.1:8000/v1/admin/drain
+        else
+          /usr/bin/curl "${args[@]}" http://127.0.0.1:8000/v1/admin/drain
+        fi
+      }
+      if ! drain_call; then
         # Loud, not swallowed: without the drain the LB keeps routing new
-        # handshakes to a worker that is about to die. A 401 here means a
-        # credential is configured and /etc/dicon/auth-header is missing or
-        # stale. Still fall through to docker stop -- a failed drain must not
-        # block shutdown.
+        # handshakes to a worker that is about to die. A 401 here means
+        # /etc/dicon/credential is missing, unreadable or stale relative to the
+        # value the container loaded. Still fall through to docker stop -- a
+        # failed drain must not block shutdown.
         echo "dicon-serve: local drain call FAILED; sessions will be cut by" \
-             "docker stop without a readiness withdrawal. If DICON_AUTH_HEADER" \
-             "is set, check /etc/dicon/auth-header." >&2
+             "docker stop without a readiness withdrawal. Check" \
+             "/etc/dicon/credential against the value the container loaded." >&2
       fi
   - path: /etc/systemd/system/dicon-serve.service
     permissions: '0644'

@@ -17,6 +17,24 @@ param containerRegistryName string
 @description('SSH public key for break-glass diagnostics; SSH is not exposed by the NSG.')
 param sshPublicKey string
 
+// keyVaultName and authSecretName are deliberately NOT @secure(). Neither is a
+// secret: no credential VALUE ever enters this template. customData carries the
+// vault's secret URL and each instance fetches the value itself with its
+// managed identity, so the only thing @secure() would achieve is blanking the
+// vault and secret name out of the deployment history -- the exact two facts an
+// operator needs to diagnose a failing fetch on an instance that is about to be
+// reimaged.
+@description('''EXISTING Key Vault holding the worker auth credential. This
+template never creates it: soft-delete reserves a deleted vault name for 90
+days, so a template that OWNS the vault cannot redeploy after any deletion.
+Create it once, by hand, in RBAC mode.''')
+param keyVaultName string
+
+@description('''Secret in keyVaultName whose value is the body of
+/etc/dicon/credential: one accepted credential per line. Several lines are
+accepted at once so a rotation costs no 401s.''')
+param authSecretName string = 'worker-auth-header'
+
 param location string = resourceGroup().location
 param vmSku string = 'Standard_F32s_v2'
 
@@ -34,13 +52,20 @@ param loadBalancerPrivateIp string = '10.42.1.10'
 var prefix = 'dicon'
 var modelUrl = 'https://${storageAccountName}.blob.${environment().suffixes.storage}/${modelContainerName}/${modelVersion}'
 var cloudInitTemplate = loadTextContent('cloud-init.yaml')
-var cloudInit = replace(replace(replace(replace(replace(
+// A URL, not a value. customData is retained in deployment history and is
+// readable by anyone holding Microsoft.Resources/deployments/read, so the only
+// thing that may travel this way is the ADDRESS of the credential; the value
+// itself is fetched at boot by the instance's managed identity and never
+// leaves the host.
+var authSecretUrl = 'https://${keyVaultName}${environment().suffixes.keyvaultDns}/secrets/${authSecretName}?api-version=7.4'
+var cloudInit = replace(replace(replace(replace(replace(replace(
   cloudInitTemplate,
   '__MODEL_URL__', modelUrl),
   '__CONTAINER_IMAGE__', containerImage),
   '__REGISTRY_SERVER__', registry.properties.loginServer),
   '__TENANT_ID__', tenant().tenantId),
-  '__WORKER_CORES__', string(workerCores))
+  '__WORKER_CORES__', string(workerCores)),
+  '__AUTH_SECRET_URL__', authSecretUrl)
 
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' existing = {
   name: storageAccountName
@@ -48,6 +73,10 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' existing = {
 
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
   name: containerRegistryName
+}
+
+resource vault 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
+  name: keyVaultName
 }
 
 resource vnet 'Microsoft.Network/virtualNetworks@2024-01-01' = {
@@ -236,6 +265,20 @@ resource registryPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     principalId: vmss.identity.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
+  }
+}
+
+resource secretsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(vault.id, vmss.id, 'key-vault-secrets-user')
+  scope: vault
+  properties: {
+    principalId: vmss.identity.principalId
+    principalType: 'ServicePrincipal'
+    // Key Vault Secrets User: get/list secret VALUES and nothing else. The
+    // vault must be in RBAC mode for this to have any effect; an access-policy
+    // vault ignores it silently and every instance fails the fetch, retries for
+    // ten minutes, and is then reimaged with its journal.
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')
   }
 }
 

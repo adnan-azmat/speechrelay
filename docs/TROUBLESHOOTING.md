@@ -119,15 +119,46 @@ termination grace period must exceed this timeout. Live state is never migrated
 between workers. Local service managers trigger this with
 `POST /v1/admin/drain`.
 
-**Who must present a credential:** everyone, once `DICON_AUTH_HEADER` is set —
+**Who must present a credential:** everyone, once one is configured —
 loopback included, because a same-host reverse proxy makes every peer address
 look like `127.0.0.1`. The unauthenticated loopback path exists only while no
 credential is configured. A local stop hook that omits the header therefore
 starts returning `401` the moment a credential is set, and if it swallows the
 error the worker loses its readiness-drops-first drain and gets only a hard
 container stop. `deploy/azure/cloud-init.yaml`'s `/usr/local/sbin/drain-dicon`
-is the worked example: it sends `curl -H @/etc/dicon/auth-header` when that
-root-only file exists, and logs loudly to the journal when the drain call fails.
+is the worked example: it reads the first non-blank line of
+`/etc/dicon/credential` (bare values, one per line — **not** the
+`Authorization: <value>` header form), builds the header itself and pipes it to
+`curl -H @-` so the value never enters argv, and logs loudly to the journal when
+the drain call fails.
+
+## The credential file (`DICON_AUTH_HEADER_FILE`)
+
+| symptom | cause |
+|---|---|
+| startup: `refusing to serve unauthenticated on DICON_HOST=...` | the file is missing, empty, or all blank. An empty file is **no credential**, deliberately, so it cannot silently open the service |
+| startup: `DICON_AUTH_HEADER and DICON_AUTH_HEADER_FILE are both set` | pick one. The file is the deployed form; the variable is for local development |
+| startup: `... line N: auth_header must not begin or end with whitespace` | that line has a leading or trailing space. Exactly one trailing newline is stripped per line and nothing else, on purpose — HTTP strips the whitespace around a field value, so such a credential could never be presented |
+| startup: `... line N: auth_header must not contain control characters` | the file has **CRLF** line endings; each value keeps a trailing `\r`. Rewrite it with Unix endings |
+| startup: `... could not be read` / `is not valid UTF-8` | permissions or a binary file. The message names the path and never the contents |
+| every client 401s after a rotation | the new value was *replaced* rather than *appended*. Both old and new must be present as separate lines until every client has moved |
+
+**Instances reimaging in a loop.** A permanently failing credential fetch —
+vault in access-policy mode rather than RBAC, missing role assignment, renamed
+secret — exhausts `start-dicon`'s 60 × 10 s retry loop, and `Restart=always`
+repeats it forever. After the `ApplicationHealthLinux` 15-minute grace,
+`automaticRepairsPolicy` **deletes and recreates the instance, destroying the
+journal**. SSH a freshly created instance *within* that grace period and
+`journalctl -u dicon-serve | grep -e dicon.provisioning_failed -e
+auth.credential_fetch_failed`; those lines name the vault and secret and never
+the value.
+
+**The container starts but cannot read the file.** The image runs as uid 1000
+and reads `/etc/dicon/credential` (`0640 root:dicon`) purely through
+`--group-add 2000`. This has never been exercised: smoke job 2734 ran
+`--user 0`. Check with `docker exec` as the service user before assuming the
+value is wrong. Never `chown` the file to uid 1000 — the Azure admin account is
+very likely uid 1000 too.
 
 ## Privacy and incident handling
 

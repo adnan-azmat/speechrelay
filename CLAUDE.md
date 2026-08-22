@@ -148,11 +148,14 @@ not measured.
   `dicon_auth_configured` gauge on `/metrics`. Two layers therefore stand
   between the service and the internet — the bind default and the NSG, which
   opens nothing but SSH — where before there was only the NSG. Neither is a
-  substitute for a credential: opening a port still requires setting
-  `DICON_AUTH_HEADER` in the same change, ticket **SR-020**. **SR-021 (key
-  issuance) is still missing its precondition: there is no supported way to
-  deliver a credential to a deployed host** — `main.bicep` has no parameter for
-  it. See `docs/OPEN_ITEMS.md`. Never a side effect of other work.
+  substitute for a credential: opening a port still requires configuring one in
+  the same change, ticket **SR-020**. **SR-092 built the delivery path**
+  (`DICON_AUTH_HEADER_FILE`, a Key Vault secret fetched at boot into
+  `/etc/dicon/credential`, one accepted credential per line so rotation costs no
+  401s), which is why `cloud-init.yaml` may now set `DICON_HOST=0.0.0.0` — but
+  it has **never run on a host**, and it is one credential per FLEET. Issuance,
+  per-project scoping and revocation are still SR-021. See
+  `docs/OPEN_ITEMS.md`. Never a side effect of other work.
 - **Ask the owner before creating billable cloud resources or exposing anything
   publicly.** The dev VM `sr-mt-01` costs $0.157/hr; `az vm deallocate` stops
   billing, `az vm stop` does **not**.

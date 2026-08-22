@@ -58,7 +58,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     # Externally observable security posture. 0 means `_authorize()` is a no-op
     # and every route below is open. It is a constant for the life of the
     # process; scraping it is how a fleet notices one worker running open.
-    scheduler.metrics.set("auth_configured", 1.0 if cfg.auth_header else 0.0)
+    scheduler.metrics.set("auth_configured",
+                          1.0 if cfg.accepted_auth_headers else 0.0)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -112,7 +113,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
             service="dicon-serve", service_version=__version__,
             protocol_version=cfg.protocol_version, ready=scheduler.ready,
             draining=scheduler.draining,
-            auth_configured=cfg.auth_header is not None,
+            auth_configured=bool(cfg.accepted_auth_headers),
             model=scheduler.metadata,
             limits={
                 "max_sessions": cfg.max_sessions,
@@ -142,7 +143,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         # loopback peer may drain, and server.py does not enable proxy headers
         # unless DICON_FORWARDED_ALLOW_IPS names who may set them.
         peer = request.client.host if request.client is not None else ""
-        if cfg.auth_header is not None:
+        if cfg.accepted_auth_headers:
             _authorize(cfg, authorization)
         elif peer not in {"127.0.0.1", "::1"}:
             raise Unauthorized("remote drain is disabled")
@@ -421,18 +422,30 @@ async def _deny_websocket(websocket: WebSocket, exc: ServiceError) -> None:
 
 
 def _authorize(config: ServiceConfig, authorization: str | None) -> None:
-    """Compare the whole header value in constant time.
+    """Compare the whole header value in constant time, against every credential.
 
     Starlette decodes request headers as latin-1, so a single byte >= 0x80
     yields a `str` that ``compare_digest`` rejects with ``TypeError``. Comparing
     the encoded forms keeps every input on the 401 path.
+
+    More than one credential may be accepted at once (see
+    ``ServiceConfig.accepted_auth_headers``), and the loop below deliberately
+    does **not** short-circuit on the first match: an early ``return`` would
+    make the response time depend on *which* credential the caller presented,
+    handing an attacker a way to learn the ordering, and would make a match
+    measurably cheaper than a miss. Every entry is compared on every request,
+    and the results are accumulated.
     """
-    expected = config.auth_header
-    if expected is None:
+    expected = config.accepted_auth_headers
+    if not expected:
         return
-    if authorization is None or not secrets.compare_digest(
-            authorization.encode("utf-8", "surrogateescape"),
-            expected.encode("utf-8", "surrogateescape")):
+    presented = b"" if authorization is None else authorization.encode(
+        "utf-8", "surrogateescape")
+    matched = False
+    for candidate in expected:
+        matched |= secrets.compare_digest(
+            presented, candidate.encode("utf-8", "surrogateescape"))
+    if not matched:
         raise Unauthorized("authorization failed")
 
 

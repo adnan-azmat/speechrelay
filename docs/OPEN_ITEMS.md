@@ -354,34 +354,41 @@ VM's private IP, where nothing now listens, so the backend pool would empty —
 while `main.bicep:213`'s `ApplicationHealthLinux` extension probes over the VM's
 own loopback and keeps reporting the fleet healthy. A silent split brain.
 Deliberately left unfixed here, because fixing it means opening the listener,
-which is SR-020's decision to make. Both `deploy/azure/cloud-init.yaml` (at the
-`docker run` command) and `deploy/azure/README.md` now spell out that
-`DICON_HOST=0.0.0.0` and `DICON_AUTH_HEADER` must be added together.
+which is SR-020's decision to make. SR-092 has since fixed it, in the only
+way allowed: `DICON_HOST=0.0.0.0` and a delivered credential landed in the same
+change.
 
 `slurm/smoke_container.sbatch` still sets `DICON_HOST=127.0.0.1` for its arms
 and records the divergence in `does_not_prove`; that line is now explicit rather
 than corrective.
 
-**There is no supported way to deliver a credential — now tracked as `SR-092`,
-[issue #60](https://github.com/adnan-azmat/speechrelay/issues/60) (`P0`,
-`epic-b`), and a hard precondition for opening TCP/8000.** The docs now instruct
-operators to set `DICON_AUTH_HEADER` before opening a port, and nothing in the
-deployment path lets them.
-`deploy/azure/main.bicep` has no parameter for a credential and
-`cloud-init.yaml`'s `docker run` has no `-e DICON_AUTH_HEADER`. The two
-improvisations an operator will reach for are both bad: putting it in ARM
-`customData` writes it into Azure's deployment history, where it is readable by
-anyone with `Microsoft.Resources/deployments/read` long after rotation; putting
-it in a `docker run -e` flag exposes it through `docker inspect` and
-`/proc/<pid>/environ` to any local user. Naming it here so it is not discovered
-during an incident. The shape a fix should take: Key Vault, fetched by the VMSS
-managed identity at boot into a root-only file, with the container reading it
-from a mounted file rather than an environment variable, and rotation defined.
-Until then, `/usr/local/sbin/drain-dicon` reads `/etc/dicon/auth-header` if an
-operator has placed one by hand — that file is a *hook*, not a provisioning
-mechanism, and nothing creates it. SR-092 (#60) is also a precondition for
-SR-021 (#21 — issuance, rotation, revocation, per-project scoping): there is no
-point issuing keys that cannot be delivered. Both remain unbuilt.
+**Credential delivery is built (SR-092,
+[#60](https://github.com/adnan-azmat/speechrelay/issues/60)); what it does not
+cover is below.** The value lives in an existing RBAC-mode Key Vault, the VMSS
+identity holds Key Vault Secrets User scoped to it, `main.bicep` passes only the
+secret's **URL** through `customData`, and `start-dicon` fetches the value at
+boot into `/etc/dicon/credential` (`0640 root:dicon`, GID 2000) which the
+container reads through `DICON_AUTH_HEADER_FILE` off a read-only mount of the
+**directory**. The file accepts one credential per line, so a rotation costs no
+401s. `docker run` now also sets `DICON_HOST=0.0.0.0`, which ends the split
+brain described above; the NSG is unchanged and still admits 8000 only from
+`ingressSourcePrefix`.
+
+Three honest limits:
+
+* **None of it has run on a host.** `cloud-init.yaml` has never executed end to
+  end anywhere, so "it deploys" is not a claim this repo can make. What is
+  checked is offline only: `scripts/check_deploy_assets.py` compiles and lints
+  the template, asserts the compiled ARM carries the secret URL and no value,
+  parses the cloud-config, `bash -n`s every embedded script, and refuses
+  `set -x` or any secret in argv.
+* **uid 1000 is unexercised.** The image runs as uid 1000 and reads the
+  credential purely through group 2000 (`--group-add`), but smoke job 2734 ran
+  `--user 0`. "The container can read the file" is untested.
+* **One credential per fleet, not per worker.** Issuance, per-project scoping,
+  hashed storage, last-used and revocation-within-seconds remain **SR-021**
+  (#21), which SR-092 deliberately did not start.
+
 
 **Credential strength is checked; credential entropy is not.**
 `ServiceConfig.__post_init__` rejects a credential whose secret is shorter than

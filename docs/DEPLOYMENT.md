@@ -296,16 +296,74 @@ package first only because it sorts first.
 **Drain before replacement.** `POST /v1/admin/drain` removes readiness first,
 stops new admission, waits up to `DICON_DRAIN_TIMEOUT_SECONDS`, then cancels
 remaining sessions. It accepts unauthenticated loopback calls from the local
-service manager only while no `DICON_AUTH_HEADER` is configured; once one is,
+service manager only while no credential is configured; once one is,
 every caller must present it, loopback included, because a same-host proxy makes
 every peer address look like `127.0.0.1`. **A stop hook that does not carry the
-credential silently stops draining** the moment one is configured; give it a
-root-only header file and `curl -H @file`, as
-`deploy/azure/cloud-init.yaml`'s `/usr/local/sbin/drain-dicon` does, and make it
-log the failure rather than `|| true`. A load balancer must stop routing new
+credential silently stops draining** the moment one is configured; build the
+header from the credential file and hand it to `curl` on stdin with `-H @-`, as
+`deploy/azure/cloud-init.yaml`'s `/usr/local/sbin/drain-dicon` does — it reads
+the first non-blank line of `/etc/dicon/credential` (any accepted value
+authorizes, so this stays correct mid-rotation) and logs the failure rather than
+`|| true`. A load balancer must stop routing new
 WebSocket handshakes when readiness fails; existing connections remain pinned
 to their worker. The service manager's total stop timeout must exceed the drain
 timeout plus its final container-stop grace.
+
+**Delivering the credential (SR-092).** The value lives in Azure Key Vault —
+`kv-speechrelay-dev` (resource group `speechrelay-dev`, `centralindia`), RBAC
+mode, secret `worker-auth-header` — and is created by hand, once. `deploy/azure/main.bicep` references the vault as `existing` and
+never creates it: soft-delete reserves a deleted vault name for 90 days, so a
+template that owns the vault cannot redeploy after any deletion. The template
+passes only the secret's **URL** through `customData`; each instance fetches the
+value at boot with its VMSS managed identity (Key Vault Secrets User, scoped to
+the vault) and writes `/etc/dicon/credential`, mode `0640 root:dicon`, group GID
+2000. The container gets `--group-add 2000`, a **read-only bind mount of
+`/etc/dicon`** — the directory, never the file, because a single-file mount is
+inode-bound and the atomic rename would leave the container reading a stale
+inode — and `DICON_AUTH_HEADER_FILE=/etc/dicon/credential`. The value therefore
+never appears in the unit file, in ARM `customData` or deployment history, in
+`docker inspect`, in `/proc/<pid>/environ`, or in any log line. It is **one
+credential per fleet, not per worker**; per-project issuance and revocation are
+still SR-021.
+
+*Untested on a real host:* no smoke job has ever run this image as uid 1000
+(job 2734 ran `--user 0`), so "the container can read `/etc/dicon/credential`
+through group 2000" is unproven, and `cloud-init.yaml` has never run end to end
+anywhere. If a worker exits at startup unable to read the file, that is the
+first thing to check.
+
+**Rotating the credential — one instance at a time, at low load.** The file
+accepts every line, which is the whole point: a single static value behind an L4
+load balancer guarantees client-visible 401s for the entire rotation window,
+because the two halves of the fleet disagree about what is valid.
+
+1. Add the new value as a **second line** of the `worker-auth-header` secret,
+   keeping the old line first.
+2. Roll one instance. Wait for `/ready`, then for the load balancer's three
+   10-second probes to re-add it (`main.bicep`'s `probeThreshold: 3`). Then the
+   next instance.
+3. Move clients to the new value.
+4. Remove the old line from the secret.
+5. Roll the fleet again, the same way, one instance at a time.
+
+**Rotate at low load, and never in parallel.** At the overload boundary a worker
+drops *every* session it holds rather than shedding the marginal one (SR-090,
+[#58](https://github.com/adnan-azmat/speechrelay/issues/58)), so draining one
+instance can push the survivors past that boundary and cascade into dropped
+established sessions. Two instances is the deployed width; taking one out halves
+capacity for the duration.
+
+**If instances reimage in a loop, you have about 15 minutes.** A permanently
+misconfigured credential fetch — vault in access-policy mode instead of RBAC, a
+missing role assignment, a renamed secret — fails every attempt of the
+ten-minute retry loop, `start-dicon` exits, `Restart=always` restarts it
+forever, `ApplicationHealthLinux` reports unhealthy after its 15-minute grace,
+and `automaticRepairsPolicy` (`PT15M`) then **deletes and recreates the
+instance, destroying the journal that held the only explanation**. The failure
+therefore erases its own evidence on a loop. `start-dicon` emits one distinct,
+greppable line for it — `dicon.provisioning_failed ... secret_url=...`, naming
+the vault and secret and never the value. **SSH a freshly created instance
+inside that grace period and read `journalctl -u dicon-serve`.**
 
 **Verify each host before it takes traffic** by running the slow tier and the MT
 capacity probe on it — `tests` with `DICON_RUN_SLOW=1` and the mixed-service

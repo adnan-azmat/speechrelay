@@ -704,6 +704,67 @@ Not measurements. These are choices the owner made, recorded so a later session
 does not reopen them or, worse, act against them. Each entry carries its date;
 where none is given the decision was taken 2026-08-19.
 
+### Credential delivery (SR-092, #60): a Key Vault secret, a file, one per fleet (2026-08-22)
+
+Six choices, settled together. None was measured — this is a design record, not
+a benchmark — but each has a failure mode behind it, and the alternatives fail
+in ways that only show up in production.
+
+**A file, not an environment variable.** `-e DICON_AUTH_HEADER=...` is readable
+through `docker inspect` and `/proc/<pid>/environ` by any local user, and a
+credential parameter in `main.bicep` would be written into ARM `customData`,
+which Azure retains in deployment history long after a rotation. The container
+therefore reads `DICON_AUTH_HEADER_FILE=/etc/dicon/credential`. This is why a
+code change was unavoidable: `server.py` had exactly one credential sink, and it
+was an env var.
+
+**The vault is referenced as `existing`, never created by the template.**
+Key Vault soft-delete reserves a deleted vault's *name* for 90 days, so a
+template that owns the vault cannot redeploy after any deletion — the failure
+arrives at the worst moment, during a recovery. `kv-speechrelay-dev`
+(`speechrelay-dev`, centralindia, RBAC mode, standard, soft-delete 90 d, purge
+protection off) was created by hand, once, and holds `worker-auth-header`.
+
+**`keyVaultName` and `authSecretName` are plain parameters, not `@secure()`.**
+Neither is a secret: no credential value ever enters the template, only the
+secret's URL. Marking a non-secret `@secure()` blanks it out of deployment
+history, costing exactly the two facts an operator needs to diagnose a failing
+fetch on an instance that is about to be reimaged.
+
+**Mount the DIRECTORY, not the file.** A single-file bind mount is inode-bound.
+The fetch writes a temp file and renames it — the only way to publish a
+credential without a reader ever seeing a half-written value — and a rename
+gives the file a new inode, so a container with `-v .../credential:...:ro` would
+read the old, unlinked file forever. `-v /etc/dicon:/etc/dicon:ro`.
+
+**`--group-add 2000`, never `chown 1000`.** The image runs as uid 1000
+(`docker/Dockerfile:181`) and the Azure admin account is very likely uid 1000
+as well, so chowning the credential to 1000 would hand it to anyone with SSH.
+A fixed GID keeps `--group-add` stable across reimages. **Unproven:** no smoke
+job has ever run this image as uid 1000 (job 2734 ran `--user 0`), so the
+container actually reading the file is untested.
+
+**The file holds MANY credentials, one per line, and all are accepted.** With a
+single static value behind an L4 load balancer, a rotation is guaranteed to
+produce client-visible 401s for its whole window: the two halves of the fleet
+disagree about what is valid and the LB picks. Multi-value makes rotation
+add-line → roll → move clients → remove-line → roll, with zero 401s. `_authorize`
+compares every entry without short-circuiting, so response time does not reveal
+which entry matched. Blank lines are ignored; there are no comments, so no line
+can be silently discarded by a stray leading character; exactly one trailing
+newline is stripped per line and nothing else, so `echo value > file` works
+while a stray leading space still fails loudly.
+
+**SR-092 delivers ONE credential per fleet, not per worker**, and does not start
+SR-021. No issuance, no per-project scoping, no hashed storage, no last-used, no
+revocation-within-seconds. A later ticket (SR-087 included) should not reopen
+this record to argue for per-worker credentials: nothing in the design needs
+them, and the LB would make them useless anyway.
+
+Delivering the credential is also what allowed `DICON_HOST=0.0.0.0` into the run
+command, ending the LB/health-extension split brain — SR-020's rule is satisfied
+because both arrived in the same change. **No NSG rule was opened.**
+
 ### Artifact storage: Azure Blob Storage, `centralindia`
 
 Same region as the dev VM `sr-mt-01`, so intra-region egress to the VM is free;

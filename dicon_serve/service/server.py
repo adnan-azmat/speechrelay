@@ -6,6 +6,7 @@ import ipaddress
 import logging
 import os
 from collections.abc import Mapping
+from pathlib import Path
 
 import uvicorn
 
@@ -36,9 +37,11 @@ def build_app_from_env():
         max_queued_audio_seconds=_float("DICON_MAX_QUEUED_AUDIO_SECONDS", 8),
         idle_timeout_seconds=_float("DICON_IDLE_TIMEOUT_SECONDS", 30),
         drain_timeout_seconds=_float("DICON_DRAIN_TIMEOUT_SECONDS", 45),
-        # Blank means unset, so this agrees with resolve_bind_host() below
-        # rather than configuring an empty credential nobody can present.
-        auth_header=os.environ.get("DICON_AUTH_HEADER") or None,
+        # One resolver for the fence and the app, so a worker can never bind
+        # on one answer and authorize on another. Blank counts as unset, and an
+        # empty credential file yields no credential rather than one nobody
+        # can present.
+        auth_headers=resolve_auth_credentials(os.environ),
     )
     pipeline = PipelineConfig(
         prequant_artifact=artifact,
@@ -63,13 +66,91 @@ def build_app_from_env():
     return create_app(lambda: RealStreamingEngine(engine), service)
 
 
+AUTH_ENV = "DICON_AUTH_HEADER"
+AUTH_FILE_ENV = "DICON_AUTH_HEADER_FILE"
+
+
+def resolve_auth_credentials(env: Mapping[str, str]) -> tuple[str, ...]:
+    """Return every credential this worker accepts, from the file or the env var.
+
+    ``DICON_AUTH_HEADER_FILE`` is the deployed form: the value reaches the host
+    in a file the container mounts read-only, so it never appears in the unit
+    file, in ARM ``customData``, in ``docker inspect`` or in
+    ``/proc/<pid>/environ``. ``DICON_AUTH_HEADER`` stays for development, where
+    the value is typed by hand anyway.
+
+    Setting **both** is refused rather than resolved by precedence: which one
+    wins is exactly the thing an operator gets wrong during a rotation, and the
+    wrong guess is a fleet that 401s every caller.
+
+    The file holds one credential per line and *all* of them are accepted, so a
+    rotation costs no 401s: add the new value, roll the fleet, move clients,
+    remove the old value, roll again. Blank lines are skipped. There are **no
+    comments** — every non-blank line is a credential, deliberately, so that no
+    line can be silently discarded by a leading character an operator did not
+    mean to type. An empty or all-blank file is *no credential at all*, not an
+    empty one, so the startup fence in ``resolve_bind_host()`` still refuses a
+    routable bind.
+
+    Exactly one trailing newline is removed per line and nothing else, so a
+    value written with a stray leading space still fails
+    ``validate_auth_credential`` loudly instead of being silently trimmed into
+    something that would then 401 every caller.
+    """
+    inline = env.get(AUTH_ENV) or None       # blank counts as unset, as before
+    path = env.get(AUTH_FILE_ENV) or None
+    if inline and path:
+        raise RuntimeError(
+            f"{AUTH_ENV} and {AUTH_FILE_ENV} are both set; use one. The file is "
+            "the deployed form, the variable is for local development.")
+    if path is not None:
+        return _read_credential_file(path)
+    if inline is None:
+        return ()
+    # A credential too short or unpresentable is not a credential. Checked here
+    # so the fence, not a traceback three imports later, is what an operator
+    # sees. ServiceConfig re-checks it at build time.
+    validate_auth_credential(inline)
+    return (inline,)
+
+
+def _read_credential_file(path: str) -> tuple[str, ...]:
+    """Parse a credential file. Errors name the path; never a byte of content."""
+    try:
+        raw = Path(path).read_bytes()
+    except OSError as exc:
+        raise RuntimeError(f"{AUTH_FILE_ENV}={path!r} could not be read: "
+                           f"{exc.strerror}") from None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        # Never re-raise the decode error itself: its message quotes the
+        # offending bytes, which are part of the credential.
+        raise RuntimeError(f"{AUTH_FILE_ENV}={path!r} is not valid UTF-8") from None
+    credentials = []
+    for number, line in enumerate(text.split("\n"), start=1):
+        if not line.strip():
+            continue
+        try:
+            validate_auth_credential(line)
+        except ValueError as exc:
+            # `exc` is guaranteed by config.py to name the problem and not the
+            # value; the line NUMBER is safe to add and is what an operator
+            # needs. `from None` keeps the original off the traceback too.
+            raise ValueError(f"{AUTH_FILE_ENV}={path!r} line {number}: "
+                             f"{exc}") from None
+        credentials.append(line)
+    return tuple(credentials)
+
+
 def resolve_bind_host(env: Mapping[str, str]) -> str:
     """Return the bind address, refusing a reachable one without a credential.
 
-    ``_authorize()`` is a no-op while ``DICON_AUTH_HEADER`` is unset, so binding
-    anything but loopback without it publishes an open transcription service.
+    ``_authorize()`` is a no-op while no credential is configured, so binding
+    anything but loopback without one publishes an open transcription service.
     The default is loopback; anything wider has to say so *and* carry a
-    credential the worker could actually accept.
+    credential the worker could actually accept — from ``DICON_AUTH_HEADER_FILE``
+    or ``DICON_AUTH_HEADER``.
 
     The error text names the two remedies that keep the worker closed and does
     **not** name the escape hatch. An error message that teaches its own bypass
@@ -77,13 +158,8 @@ def resolve_bind_host(env: Mapping[str, str]) -> str:
     is documented for the people who need it, in ``docs/CONFIGURATION.md``.
     """
     host = env.get("DICON_HOST", "127.0.0.1")
-    credential = env.get("DICON_AUTH_HEADER")
-    if credential:
-        # A credential too short or unpresentable is not a credential. Checked
-        # here so the fence, not a traceback three imports later, is what an
-        # operator sees. ServiceConfig re-checks it at build time.
-        validate_auth_credential(credential)
-    if _is_loopback(host) or credential:
+    credentials = resolve_auth_credentials(env)   # validates, before any bind
+    if _is_loopback(host) or credentials:
         return host
     if _is_truthy(env.get("DICON_AUTH_DISABLED", "")):
         # An error-level event, on every start, for the one condition nothing
@@ -96,14 +172,14 @@ def resolve_bind_host(env: Mapping[str, str]) -> str:
                           "worker is serving UNAUTHENTICATED on a non-loopback "
                           "address. Every route except /health and /ready, "
                           "/v1/admin/drain included, is open to anyone who can "
-                          "reach this address. Set DICON_AUTH_HEADER or bind "
-                          "127.0.0.1.",
+                          "reach this address. Set DICON_AUTH_HEADER_FILE or "
+                          "DICON_AUTH_HEADER, or bind 127.0.0.1.",
             }})
         return host
     raise RuntimeError(                    # names only; never the value itself
         f"refusing to serve unauthenticated on DICON_HOST={host!r}: it is not a "
-        "loopback address and DICON_AUTH_HEADER is unset. Set DICON_AUTH_HEADER, "
-        "or bind 127.0.0.1.")
+        "loopback address and no credential is configured. Set "
+        "DICON_AUTH_HEADER_FILE (or DICON_AUTH_HEADER), or bind 127.0.0.1.")
 
 
 def _is_truthy(value: str) -> bool:

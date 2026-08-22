@@ -82,8 +82,14 @@ az deployment group create --resource-group "$RESOURCE_GROUP" \
     containerRegistryName=myregistry \
     containerImage='myregistry.azurecr.io/dicon-serve@sha256:...' \
     ingressSourcePrefix=10.42.2.0/24 \
+    keyVaultName=kv-speechrelay-dev \
     sshPublicKey="$(< ~/.ssh/id_ed25519.pub)"
 ```
+
+`keyVaultName` must name an **existing** RBAC-mode vault holding the
+`authSecretName` secret (default `worker-auth-header`); the template references
+it as `existing` and never creates it. Neither parameter is `@secure()`, because
+neither is a secret — no credential value ever enters the template.
 
 Before production traffic, verify `lscpu` reports at least 16 distinct physical
 cores for `Standard_F32s_v2` in the selected region, then rerun the network
@@ -95,55 +101,87 @@ because live model state is intentionally not migrated. Validate this exact
 sequence with an active WebSocket before production rollout; gateway draining
 of the shared LB VIP cannot substitute for it.
 
-## `DICON_HOST` and `DICON_AUTH_HEADER` are a pair — read this before opening 8000
+## How the worker gets its credential, and how to rotate it (SR-092)
 
-`cloud-init.yaml` sets **neither**, and the worker binds `127.0.0.1` by default.
-As written, therefore, this template deploys a service reachable only from the
-VM itself. Nothing here is open, and that is the safe direction — but it is not
-a working topology, and the failure is silent in both halves:
+`cloud-init.yaml` sets `DICON_HOST=0.0.0.0` **and** delivers a credential, in
+the same change. Neither is allowed without the other: `resolve_bind_host()`
+refuses a non-loopback bind while no credential is configured, because
+`_authorize()` is a complete no-op without one and the result would be an open,
+unauthenticated transcription service on the peer subnet that
+`ingressSourcePrefix` admits. Setting `DICON_HOST` alone was ticket **SR-020**
+and is still never a side effect of another change.
 
-* `main.bicep`'s load balancer probes `/ready` on **port 8000 at each VM's
-  private IP** and routes 8000 → 8000 to the same place. Every instance fails
-  that probe, so the backend pool empties and the VIP serves nothing.
-* The `ApplicationHealthLinux` extension in the same template probes `/ready`
-  over the VM's **own loopback**, where the worker *is* listening, and keeps
-  reporting every instance healthy. Split brain: VMSS sees a healthy fleet, the
-  load balancer sees an empty one.
+Widening the bind is what ends the split brain this template used to ship with:
+`main.bicep`'s load balancer probes `/ready` on **port 8000 at each VM's private
+IP** and routes 8000 → 8000 to the same place, while the
+`ApplicationHealthLinux` extension probes `/ready` over the VM's **own
+loopback**. A loopback-only worker therefore looked healthy to VMSS and empty to
+the load balancer. This change does **not** open the NSG, which still admits
+8000 only from `ingressSourcePrefix`.
 
-Fixing it means adding **both** environment variables to the `docker run` line
-in `cloud-init.yaml`, in the same change:
+The path the value takes:
 
-```
--e DICON_HOST=0.0.0.0
--e DICON_AUTH_HEADER="$credential"
-```
+1. The secret lives in an **existing** RBAC-mode Key Vault
+   (`keyVaultName`/`authSecretName`, created by hand — soft-delete reserves a
+   deleted vault name for 90 days, so a template that owned the vault could not
+   redeploy after any deletion).
+2. `main.bicep` grants the VMSS identity **Key Vault Secrets User** scoped to
+   the vault, and substitutes the secret's **URL** — never its value — into
+   `__AUTH_SECRET_URL__` in `customData`.
+3. `start-dicon`'s `fetch_credential()` runs **inside** the existing 60 × 10 s
+   retry loop, which is what absorbs identity/RBAC propagation on a fresh
+   instance. It takes an IMDS token for `https://vault.azure.net`, passes the
+   bearer to `curl` on **stdin** (`-H @-`, so it is never in argv), parses
+   `.value` with `python3` on stdin, writes a temp file in `/etc/dicon` with the
+   bash `printf` **builtin** (no `execve`, no argv), and renames it over
+   `/etc/dicon/credential` — mode `0640 root:dicon`, group GID 2000. The script
+   must never run under `set -x`.
+4. `docker run` adds `--group-add 2000`, `-v /etc/dicon:/etc/dicon:ro` and
+   `-e DICON_AUTH_HEADER_FILE=/etc/dicon/credential`. The **directory** is
+   mounted, never the single file: a single-file bind mount is inode-bound, so
+   the atomic rename above would leave the container reading the old inode
+   forever. And `--group-add`, never `chown 1000`: the image runs as uid 1000
+   and the Azure admin account is very likely uid 1000 too, so chowning would
+   hand the credential to anyone with SSH.
 
-Adding only the first does not start: `resolve_bind_host()` refuses a
-non-loopback bind while `DICON_AUTH_HEADER` is unset, because `_authorize()` is
-a complete no-op without it and the result would be an open, unauthenticated
-transcription service on the peer subnet that `ingressSourcePrefix` admits.
-That work is ticket **SR-020** and is never a side effect of another change.
+So the value never reaches ARM deployment history, `docker inspect`,
+`/proc/<pid>/environ`, the unit file, or any log line.
 
-**There is no supported way to deliver `$credential` to these hosts yet.**
-`main.bicep` has no parameter for it, and improvising one puts the secret in
-ARM `customData` — which Azure retains in deployment history — or in `docker
-inspect` and `/proc/<pid>/environ`. Provisioning it properly (Key Vault, fetched
-by the VM's managed identity into a root-only file) is a named **SR-021**
-precondition; see `docs/OPEN_ITEMS.md`. Do not improvise it in `customData`.
+**The file holds one credential per line and every line is accepted.** That is
+what lets a rotation cost zero 401s behind an L4 load balancer: add the new
+value as a second line, roll one instance at a time waiting for `/ready` plus
+the LB's 3 × 10 s re-add, move clients over, remove the old line, roll again.
+Do it at low load — at the overload boundary a worker drops *every* session it
+holds rather than shedding one (SR-090, #58), so draining one of two instances
+can cascade. The full procedure is in `docs/DEPLOYMENT.md` §5.
+
+**Two things this does not prove.** No smoke job has run this image as uid 1000
+(job 2734 ran `--user 0`), so the container actually reading the file through
+group 2000 is untested; and `cloud-init.yaml` has never run end to end on any
+host. If instances reimage in a loop, a fetch is failing permanently: SSH a
+fresh instance within the 15-minute `automaticRepairsPolicy` grace and read
+`journalctl -u dicon-serve` for the `dicon.provisioning_failed` line, because
+the repair deletes the instance and its journal.
+
+This is **one credential for the whole fleet**, not one per worker. Issuance,
+per-project scoping, hashed storage and revocation remain **SR-021**.
 
 The systemd stop hook runs `/usr/local/sbin/drain-dicon`, which calls the
 administrative drain endpoint over loopback, waits up to 47 seconds, and then
 asks Docker to stop with a 50-second fallback grace. Normally the endpoint has
 already cancelled deadline-expired sessions, so process shutdown is immediate;
 the longer fallback covers a failed local drain call. Readiness falls before the
-wait. **Once `DICON_AUTH_HEADER` is set, that local call needs the credential
-too** — `/v1/admin/drain` requires it from every origin, loopback included,
+wait. **A credential is configured on every instance, so that local call must
+carry it** — `/v1/admin/drain` requires it from every origin, loopback included,
 because a same-host reverse proxy makes every peer address look like
-`127.0.0.1`. `drain-dicon` therefore reads `/etc/dicon/auth-header` (one line,
-`Authorization: <value>`, root-only) with `curl -H @file` when that file exists,
-and logs loudly to the journal when the drain call fails instead of swallowing
-it. Nothing in this template creates that file — see the SR-021 precondition
-above. Never publish `/v1/admin/drain` through the public listener.
+`127.0.0.1`. `drain-dicon` therefore reads the first non-blank line of
+`/etc/dicon/credential` — **bare values, not the `Authorization: <value>` header
+form** — builds the header itself and hands it to `curl` on stdin with `-H @-`,
+so the value stays out of argv. Any accepted line authorizes, so this stays
+correct mid-rotation. It logs loudly to the journal when the drain call fails
+instead of swallowing it. Getting this wrong fails *quietly*: the drain 401s and
+every shutdown then cuts live sessions with no readiness withdrawal, which is
+the one thing the hook exists to prevent. Never publish `/v1/admin/drain` through the public listener.
 
 This module intentionally supplies the private worker foundation, not the
 organization-specific public gateway. The gateway configuration is a required

@@ -81,7 +81,12 @@ class ServiceConfig:
     idle_timeout_seconds: float = 30.0
     batch_wait_ms: float = 8.0
     drain_timeout_seconds: float = 45.0
+    # One credential, the historical single-value form. `auth_headers` is the
+    # multi-value form a credential FILE produces; set one or the other, never
+    # both. Read `accepted_auth_headers` — never these two fields — when
+    # deciding whether auth is configured or what a caller may present.
     auth_header: str | None = None
+    auth_headers: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         positive = {
@@ -110,8 +115,27 @@ class ServiceConfig:
             raise ValueError("max_enrolled_asr_rows cannot exceed max_asr_rows")
         if self.max_asr_batch_rows > self.max_asr_rows:
             raise ValueError("max_asr_batch_rows cannot exceed max_asr_rows")
+        if self.auth_header is not None and self.auth_headers:
+            raise ValueError("set auth_header or auth_headers, not both: two "
+                             "credential sources cannot both be authoritative")
         if self.auth_header is not None:
             validate_auth_credential(self.auth_header)
+        for credential in self.auth_headers:
+            validate_auth_credential(credential)
+
+    @property
+    def accepted_auth_headers(self) -> tuple[str, ...]:
+        """Every credential this worker accepts; empty means auth is a no-op.
+
+        Several are accepted at once so a credential can be rotated with no
+        401s: add the new value, roll the fleet, move clients over, remove the
+        old value, roll again. A single static value behind an L4 load balancer
+        guarantees client-visible failures for the whole rotation window,
+        because the two halves of the fleet disagree about what is valid.
+        """
+        if self.auth_headers:
+            return self.auth_headers
+        return () if self.auth_header is None else (self.auth_header,)
 
     @property
     def max_chunk_samples(self) -> int:

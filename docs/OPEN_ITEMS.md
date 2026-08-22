@@ -97,10 +97,18 @@ What is actually true per node, measured 2026-08-19:
   unprivileged user namespaces are permitted (`unshare -U -r id` succeeds), and
   podman 4.9.4 runs, falling back to *rootless single mapping*. In that mode a
   build needs `--storage-opt overlay.ignore_chown_errors=true` — otherwise layer
-  extraction dies on `lchown /etc/gshadow: invalid argument` — and a container
-  cannot start as the image's UID 1000 (`cannot setgid to unmapped gid 1000`),
-  so verification runs need `--user 0`. Both are handled in
-  `slurm/build_container.sbatch`.
+  extraction dies on `lchown /etc/gshadow: invalid argument` — and a plain
+  `--user 1000` fails (`cannot setgid to unmapped gid 1000`), so build and
+  verification runs use `--user 0`. Both are handled in
+  `slurm/build_container.sbatch`. **Corrected 2026-08-22:** the second of those
+  does *not* mean uid 1000 is out of reach here. Single mapping supplies exactly
+  one id and does not dictate which container id it is spent on;
+  `--runtime crun --uidmap 1000:0:1 --gidmap 2000:0:1 --user 1000:2000` spends
+  it on container 1000/2000 and works (job `2876`: `uid=1000(serve)
+  gid=2000(2000)`, and PID 1's `CapEff`/`CapPrm` both `0000000000000000`,
+  gated). `runc` refuses such a mapping;
+  `crun` accepts it. See the SR-004 entry below for what that does and does not
+  settle.
 * **`newuidmap`/`newgidmap` are unprivileged on the compute nodes.** An earlier
   revision of this file said they carried `cap_setuid=ep`/`cap_setgid=ep` "on
   either node type". That is false for compute nodes: on `node01` both are
@@ -253,10 +261,46 @@ a diagnostic. It also says nothing about **accuracy** — there is no reference
 transcript and no cpWER in that job at all, and these are the Intel bytes, not
 the published AMD ones. (Corpus accuracy for both builds is now gated separately
 under SR-070 — `ACCURACY.md` §8 — but that is a different harness, and it does
-not make a smoke run an accuracy measurement.) And it ran **`--user 0`**, because this cluster has no
-`/etc/subuid` range for the user and rootless podman falls back to single
-mapping, which cannot start a container as the image's unmapped UID 1000. The
-"never run as UID 1000" gap under SR-004 is therefore still open.
+not make a smoke run an accuracy measurement.) And it ran **`--user 0`**,
+as did job `2734` after it.
+
+**The "never run as UID 1000" gap is now HALF closed (job `2876`,
+2026-08-22).** The reason both older jobs used `--user 0` was recorded as "this
+cluster has no `/etc/subuid` range, so rootless single mapping cannot start a
+container as the image's unmapped UID 1000". The premise is right and the
+conclusion was wrong. A plain `--user 1000` does fail; single mapping supplies
+exactly **one** id, but nothing says that id must be spent on container root.
+`--runtime crun --uidmap 1000:0:1 --gidmap 2000:0:1 --user 1000:2000` spends it
+on container 1000/2000 instead, and `slurm/smoke_container.sbatch` now carries a
+third gated arm that does so: the production run command, as `uid=1000(serve)
+gid=2000(2000)`, with PID 1's `CapEff`/`CapPrm` both `0000000000000000` read
+back out of the live container and gated, under `--read-only`, returning a real
+transcript with no permission error in its log. `runc` refuses
+the mapping ("no mapping found for uid 0"); `crun` accepts it, and the arm is
+gated behind a probe so a node without `crun` records a skip rather than a red
+job.
+
+Two things it does **not** settle, and both are load-bearing:
+
+* **The `--group-add 2000` read path is still unproven.** Under single mapping
+  exactly one host uid is mapped, so every host file the container sees is owned
+  by the *same* container uid the process runs as. Any read the arm performs
+  succeeds through OWNER bits, and POSIX checks owner first and stops there. A
+  `0640 root:dicon` file read by a member of supplementary group 2000 is a
+  different check that needs a host with more than one mapped id. `--group-add`
+  with an unmapped gid is refused outright here (`crun: setgroups: Invalid
+  argument`).
+* **SR-092's credential file was not exercised at all.** The published image
+  (build `2733`, `Created 2026-08-20T18:42:37Z`) *predates* SR-020
+  (2026-08-21T13:40Z) and SR-092 (2026-08-22T03:35Z). It carries no
+  `auth_configured` key in `/v1/metadata` and ignores `DICON_AUTH_HEADER_FILE`
+  entirely — job `2874` measured an unauthenticated `/v1/metadata` returning
+  **200** from it. The arm still mounts `/etc/dicon` and passes the variable,
+  and its three credential gates arm themselves automatically against an image
+  that supports them; until the image is rebuilt they stay unarmed and
+  `result.json` says so in `uid1000_credential_gates`. Testing SR-092 end to end
+  needs a rebuilt image, which supersedes the authoritative build and is a
+  separate decision.
 
 **The production run command under `--read-only` is FIXED and now GATED
 (SR-085, job `2600`).** Job `2509` had found it broken: a non-gating arm with

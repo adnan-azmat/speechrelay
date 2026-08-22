@@ -244,10 +244,25 @@ writes `-prod` variants. Overridable inputs: `DICON_SMOKE_ARCHIVE`,
 
 Three things about it are deliberate and easy to get wrong:
 
-- **`--user 0`, not `--userns=keep-id`.** Compute nodes here have no
-  `/etc/subuid` range, so rootless podman is in single-mapping mode and cannot
-  start a container as the image's UID 1000 (`cannot setgid to unmapped gid
-  1000`). This means the job does **not** exercise `USER 1000`.
+- **`--user 0` for arms 1 and prod; an explicit id map for the third arm.**
+  Compute nodes here have no `/etc/subuid` range, so rootless podman is in
+  single-mapping mode and a plain `--user 1000` fails (`cannot setgid to
+  unmapped gid 1000`). That is *not* the same as uid 1000 being unreachable,
+  which this file claimed until 2026-08-22. Single mapping supplies exactly
+  **one** id; it does not dictate which container id that one is spent on.
+  `--runtime crun --uidmap 1000:0:1 --gidmap 2000:0:1 --user 1000:2000` spends
+  it on container 1000/2000 instead of on container root, and job `2876`
+  measured `uid=1000(serve) gid=2000(2000)` inside the real image, and reads
+  `CapEff`/`CapPrm` back out of PID 1 in the live container — both
+  `0000000000000000`, gated as `uid1000_no_capabilities`. `--user 0` can never
+  demonstrate that: container root holds `CAP_DAC_OVERRIDE` and satisfies every
+  permission check vacuously. `runc` refuses the mapping outright ("user
+  namespaces enabled, but no mapping found for uid 0"); `crun` accepts it. The
+  `uid1000` arm runs exactly this, behind a probe that records a skip where
+  `crun` is absent. **Caveat, and it matters:** with one mapped id every host
+  file the container sees is owned by the *same* container uid the process runs
+  as, so any file the arm reads succeeds through OWNER bits. It proves nothing
+  about production's `--group-add 2000` read of a `0640 root:dicon` file.
 - **No `--cpuset-cpus`, `--memory` or `--cpus`.** This is RHEL 8 with cgroup v1,
   where rootless podman cannot enforce any of them; passing them would look like
   a pinned run that it is not. The Slurm step's own cpuset confines the tree —

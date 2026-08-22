@@ -295,11 +295,19 @@ Podman six ways" framing was wrong; and the cause of jobs `617766`-`617784` is
   Also open on that file: **SR-087** (#38, two workers per VM cannot be expressed
   — one port, one health signal) and **SR-088** (#39, the 16-core admission set
   is applied at any width).
-- **uid 1000 has never been exercised in the container** (job `2734` ran
-  `--user 0`; this cluster has no `/etc/subuid` range, so rootless podman is in
-  single-mapping mode and cannot start a container as an unmapped UID). "The
-  container can read `/etc/dicon/credential` via `--group-add 2000`" is a **live
-  startup risk — the single most likely thing to break a first real deploy.**
+- **uid 1000 IS now exercised in the container** (job `2876`, 2026-08-22). The
+  long-standing claim that rootless single mapping "cannot start a container as
+  an unmapped UID" was half right: a plain `--user 1000` fails, but single
+  mapping supplies one id and `--runtime crun --uidmap 1000:0:1 --gidmap
+  2000:0:1 --user 1000:2000` spends it on container 1000/2000. The third smoke
+  arm runs the production run command that way — `uid=1000(serve)
+  gid=2000(2000)`, PID 1's `CapEff`/`CapPrm` both `0000000000000000` (gated),
+  `--read-only`, real transcript, no permission error. **Still a live startup risk, and still the single most
+  likely thing to break a first real deploy:** "the container can read
+  `/etc/dicon/credential` via `--group-add 2000`". Under one mapped id every
+  host file appears owned by the container's own uid, so the arm can only ever
+  read through OWNER bits, never group bits — and the published image predates
+  SR-092 anyway, so its credential gates are not yet armed.
 - **The self-reimaging failure mode is real and erases its own evidence.** A
   permanently bad credential fetch crash-loops under `Restart=always`; after
   15 min `ApplicationHealthLinux` reports unhealthy and `automaticRepairsPolicy`

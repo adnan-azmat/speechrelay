@@ -829,9 +829,16 @@ read the old, unlinked file forever. `-v /etc/dicon:/etc/dicon:ro`.
 **`--group-add 2000`, never `chown 1000`.** The image runs as uid 1000
 (`docker/Dockerfile:181`) and the Azure admin account is very likely uid 1000
 as well, so chowning the credential to 1000 would hand it to anyone with SSH.
-A fixed GID keeps `--group-add` stable across reimages. **Unproven:** no smoke
-job has ever run this image as uid 1000 (job 2734 ran `--user 0`), so the
-container actually reading the file is untested.
+A fixed GID keeps `--group-add` stable across reimages. **Still unproven, for a
+narrower reason than before.** Job `2876` (2026-08-22) does now run this image
+as uid 1000: a plain `--user 1000` fails under rootless single mapping, but
+`--runtime crun --uidmap 1000:0:1 --gidmap 2000:0:1 --user 1000:2000` spends the
+single mapped id on container 1000/2000 and works. What that cannot reach is
+this decision: with one mapped id every host file appears owned by the
+container's own uid, so a read there succeeds through OWNER bits and POSIX never
+consults the group. `--group-add` with an unmapped gid is refused outright
+(`crun: setgroups: Invalid argument`). The published image also predates SR-092
+and ignores `DICON_AUTH_HEADER_FILE`, so the file read itself is untested too.
 
 **The file holds MANY credentials, one per line, and all are accepted.** With a
 single static value behind an L4 load balancer, a rotation is guaranteed to

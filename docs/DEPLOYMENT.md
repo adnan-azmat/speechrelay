@@ -326,11 +326,16 @@ never appears in the unit file, in ARM `customData` or deployment history, in
 credential per fleet, not per worker**; per-project issuance and revocation are
 still SR-021.
 
-*Untested on a real host:* no smoke job has ever run this image as uid 1000
-(job 2734 ran `--user 0`), so "the container can read `/etc/dicon/credential`
-through group 2000" is unproven, and `cloud-init.yaml` has never run end to end
-anywhere. If a worker exits at startup unable to read the file, that is the
-first thing to check.
+*Untested on a real host:* job `2876` (2026-08-22) does run this image as uid
+1000 — `--runtime crun --uidmap 1000:0:1 --gidmap 2000:0:1 --user 1000:2000`
+under rootless single mapping — so "the image cannot run as its own USER 1000"
+is no longer true. But "the container can read `/etc/dicon/credential` through
+group 2000" is still unproven: with a single mapped id every host file appears
+owned by the container's own uid, so that arm reads through owner bits and never
+through group 2000. The published image also predates SR-092 and ignores
+`DICON_AUTH_HEADER_FILE`. And `cloud-init.yaml` has never run end to end
+anywhere. If a worker exits at startup unable to read the file, that is still
+the first thing to check.
 
 **Rotating the credential — one instance at a time, at low load.** The file
 accepts every line, which is the whole point: a single static value behind an L4

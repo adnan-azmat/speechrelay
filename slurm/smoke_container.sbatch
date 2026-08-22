@@ -32,8 +32,31 @@
 #            (NUMBA_CACHE_DIR, MPLCONFIGDIR) are now baked into the image, so
 #            the arm deliberately does NOT pass them. Coming up clean under
 #            --read-only without them is the proof the ENV is there.
+#   arm uid1000 — the production run command AGAIN, but as the image's real
+#            USER 1000. Answers "does this image run as a NON-ROOT user at
+#            all?" — which --user 0 can never answer, because container root
+#            holds CAP_DAC_OVERRIDE and walks straight through every
+#            permission check this arm exists to impose. It is CONDITIONAL on
+#            a cheap probe after `podman load`: on a node that cannot map the
+#            ids the arm is recorded as a skip with NO gate keys and SR-004's
+#            uid-1000 item stays open. See the preflight note below for why
+#            single mapping does not make uid 1000 unreachable, and
+#            result.json's does_not_prove for the half of production this arm
+#            still cannot reach.
+#            It also mounts a credential directory and sets
+#            DICON_AUTH_HEADER_FILE, which is what production does (SR-092) —
+#            but those three gates ARM THEMSELVES only against an image that
+#            supports it. Measured, job 2874: the authoritative image (build
+#            2733, Created 2026-08-20T18:42:37Z) PREDATES both SR-020
+#            (2026-08-21T13:40Z) and SR-092 (2026-08-22T03:35Z). Its
+#            /v1/metadata carries no `auth_configured` key and its server
+#            ignores DICON_AUTH_HEADER_FILE entirely, so an unauthenticated
+#            /v1/metadata returns 200. SR-092's file delivery therefore cannot
+#            be tested until the image is rebuilt, and this job says so in
+#            result.json rather than failing a gate over code that is not in
+#            the artefact under test.
 #
-# BOTH arms also carry SR-014: `dicon-serve-api` is now
+# ALL THREE arms also carry SR-014: `dicon-serve-api` is now
 # dicon_serve.service.entrypoint:main, which selects whole physical cores from
 # the container's OWN cgroup cpuset and pins to them BEFORE torch is imported.
 # Two gates per arm cover it — `threads_match_pinned_cores` (the worker's
@@ -117,18 +140,32 @@ done
 # for both. Derive the port from the job id so they cannot collide.
 PORT=$(( 18000 + SLURM_JOB_ID % 20000 ))
 PORT_ARM2=$(( PORT + 1 ))
+PORT_ARM3=$(( PORT + 2 ))
 BASE="http://127.0.0.1:${PORT}"
 
 # ---------------------------------------------------------------------------
 # Rootless-podman preflight, same reasoning as build_container.sbatch:17-46.
 # Compute nodes have NO /etc/subuid entry for this user, so podman runs in
-# rootless SINGLE MAPPING: only this UID is mapped, via unshare(2). That mode
-# cannot start a container as the image's UID 1000 (`cannot setgid to unmapped
-# gid 1000`), so the run below uses --user 0.
+# rootless SINGLE MAPPING: only this UID is mapped, via unshare(2). A plain
+# `--user 1000` therefore fails (`cannot setgid to unmapped gid 1000`), which
+# is why arms 1 and prod use --user 0.
 #
-# Say this plainly wherever the result is quoted: this smoke test does NOT
-# exercise the image's USER 1000, and therefore does not close the "never run
-# as UID 1000" item under SR-004.
+# What that does NOT mean — and what this file, docker/README.md,
+# OPEN_ITEMS.md, HANDOFF.md, DECISIONS.md, DEPLOYMENT.md and cloud-init.yaml
+# all asserted until 2026-08-22 — is that uid 1000 is unreachable here. Single
+# mapping supplies exactly ONE id; it does not dictate WHICH container id that
+# one gets spent on. An explicit `--uidmap 1000:0:1 --gidmap 2000:0:1 --user
+# 1000:2000` spends it on container 1000/2000 instead of on container root.
+# Measured 2026-08-22 against this image: `uid=1000(serve) gid=2000(2000)`. The
+# capability sets are read back out of PID 1 by the arm itself and gated
+# (uid1000_no_capabilities); a mode-0000 file was separately confirmed refused
+# with "Permission denied" during the 2026-08-22 investigation on the login
+# node — neither of which --user 0 can ever demonstrate.
+# It requires crun: runc refuses any mapping that leaves container
+# uid 0 unmapped ("user namespaces enabled, but no mapping found for uid 0").
+#
+# The uid1000 arm below does exactly that, behind a probe, so a node without
+# crun records a skip instead of turning a working image red.
 # ---------------------------------------------------------------------------
 echo "=== preflight on $(hostname) ==="
 RUN_AS=$(id -un)
@@ -142,8 +179,11 @@ if grep -q "^${RUN_AS}:" /etc/subuid 2>/dev/null && grep -q "^${RUN_AS}:" /etc/s
 else
     SUBID_MODE=single
     echo "  no /etc/subuid or /etc/subgid range for $RUN_AS on $(hostname):"
-    echo "  rootless SINGLE MAPPING. Needs overlay.ignore_chown_errors=true and"
-    echo "  --user 0. The image's USER 1000 is NOT exercised by this job."
+    echo "  rootless SINGLE MAPPING. Needs overlay.ignore_chown_errors=true, and"
+    echo "  a plain --user 1000 fails, so arms 1 and prod use --user 0. That does"
+    echo "  NOT put uid 1000 out of reach: the uid1000 arm spends the single"
+    echo "  mapped id on container 1000/2000 with an explicit --uidmap/--gidmap"
+    echo "  under crun. The probe after 'podman load' settles whether it works."
 fi
 
 # Test the CAPABILITY, not mere presence: getcap exits 0 while printing nothing
@@ -239,6 +279,10 @@ echo "node-local parent: $STORE_PARENT (fstype $STORE_FSTYPE, ok)"
 STORE_BASE=$(mktemp -d "$STORE_PARENT/dicon-smoke-${SLURM_JOB_ID}.XXXXXX")
 export XDG_RUNTIME_DIR="$STORE_BASE/run"
 MODELS="$STORE_BASE/models"
+# The uid1000 arm's credential fixture. Node-local, mode 0750, generated per
+# job, never echoed, never written to $OUTPUT_ROOT (which is on /home3 and
+# persists) and never near the repo. The cleanup trap removes it with the store.
+CRED_DIR="$STORE_BASE/etc-dicon"
 mkdir -p "$STORE_BASE/store" "$XDG_RUNTIME_DIR" "$MODELS"
 
 PODMAN_ARGS=(--root "$STORE_BASE/store" --runroot "$XDG_RUNTIME_DIR" --storage-driver overlay)
@@ -252,11 +296,12 @@ PODMAN=(podman "${PODMAN_ARGS[@]}")
 
 CONTAINER_A1="dicon-smoke-${SLURM_JOB_ID}-a1"
 CONTAINER_A2="dicon-smoke-${SLURM_JOB_ID}-a2"
+CONTAINER_A3="dicon-smoke-${SLURM_JOB_ID}-a3"
 
 # A leaked container keeps its rootfs busy and makes `rm -rf` fail, which would
 # leave a multi-GB store behind on the node. Tear containers down FIRST.
 cleanup() {
-    for name in "$CONTAINER_A1" "$CONTAINER_A2"; do
+    for name in "$CONTAINER_A1" "$CONTAINER_A2" "$CONTAINER_A3"; do
         "${PODMAN[@]}" rm -f -t 10 "$name" >/dev/null 2>&1 || true
     done
     chmod -R u+w "$STORE_BASE" 2>/dev/null || true
@@ -265,7 +310,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "podman store: $STORE_BASE/store  ($(df -h "$STORE_BASE" | tail -1 | awk '{print $4}') free)"
-echo "port: $PORT (arm 1), $PORT_ARM2 (arm prod)"
+echo "port: $PORT (arm 1), $PORT_ARM2 (arm prod), $PORT_ARM3 (arm uid1000)"
 
 # ---------------------------------------------------------------------------
 # 1. Verify the archive BEFORE loading it. `podman load` is not a hash check.
@@ -310,6 +355,35 @@ fi
 echo "image id=$IMAGE_ID digest=$IMAGE_DIGEST arch=$IMAGE_ARCH os=$IMAGE_OS"
 
 # ---------------------------------------------------------------------------
+# 2b. Can this node run the image as uid 1000? PROBE, do not assume.
+#
+# This runs `id` in the image and nothing else: no model, no service, seconds.
+# It exists so that a node lacking crun produces a recorded SKIP rather than a
+# red job — the cluster's id-mapping capability is not what SR-004 is asking
+# about; the IMAGE is. Two things it settles that were argued rather than
+# measured: whether podman's single-mapping fallback honours a custom --uidmap
+# at all (the login node, where the mapping was first measured, is in `mapped`
+# mode), and whether crun is even installed on this compute node.
+#
+# If it succeeds every uid1000 gate below is HARD. If it fails the arm does not
+# run, emits no gate keys, and SR-004's uid-1000 item stays open.
+# ---------------------------------------------------------------------------
+echo "=== uid 1000 capability probe ==="
+UID1000_SUPPORTED=0
+UID1000_PROBE_OUT=""
+if command -v crun >/dev/null; then
+    set +e
+    UID1000_PROBE_OUT=$("${PODMAN[@]}" run --rm --runtime crun --network=host \
+        --uidmap 1000:0:1 --gidmap 2000:0:1 --user 1000:2000 \
+        --entrypoint '["/usr/bin/id"]' "$IMAGE_REF" 2>&1)
+    set -e
+    case "$UID1000_PROBE_OUT" in *"uid=1000(serve)"*) UID1000_SUPPORTED=1 ;; esac
+else
+    UID1000_PROBE_OUT="crun not on PATH on $(hostname)"
+fi
+echo "uid1000 probe: supported=$UID1000_SUPPORTED  [$UID1000_PROBE_OUT]"
+
+# ---------------------------------------------------------------------------
 # 3. Stage the models node-local (see the mmap note above). The artifact
 #    loader (prequant.py:334-346) demands an EXACT set match between the
 #    manifest's `files` and everything under the artifact root, so this copy
@@ -340,14 +414,44 @@ sys.exit(1)
 PY
 
 cat >"$STORE_BASE/fetch_json.py" <<'PY'
-"""Fetch a JSON endpoint to a file; exit non-zero on anything but a 200."""
-import shutil, sys, urllib.request
+"""Fetch a JSON endpoint to a file; exit non-zero on anything but a 200.
 
-with urllib.request.urlopen(sys.argv[1], timeout=10) as response:
+DICON_AUTHORIZATION is sent when set. It is unset for arms 1 and prod, which
+configure no credential, so their behaviour is byte-for-byte what it was; the
+uid1000 arm sets it because /v1/metadata is an authenticated route.
+"""
+import os, shutil, sys, urllib.request
+
+request = urllib.request.Request(sys.argv[1])
+token = os.environ.get("DICON_AUTHORIZATION")
+if token:
+    request.add_header("Authorization", token)
+
+with urllib.request.urlopen(request, timeout=10) as response:
     if response.status != 200:
         raise SystemExit(f"{sys.argv[1]} returned {response.status}")
     with open(sys.argv[2], "wb") as out:
         shutil.copyfileobj(response, out)
+PY
+
+cat >"$STORE_BASE/expect_status.py" <<'PY'
+"""Print the HTTP status a URL returns. Sends DICON_AUTHORIZATION when set.
+
+Used only by the uid1000 arm, to check the two ends of _authorize() from the
+HOST against a real listener: no header must be 401, and the SECOND line of the
+credential file must be 200 (SR-092's rotation property).
+"""
+import os, sys, urllib.error, urllib.request
+
+request = urllib.request.Request(sys.argv[1])
+token = os.environ.get("DICON_AUTHORIZATION")
+if token:
+    request.add_header("Authorization", token)
+try:
+    with urllib.request.urlopen(request, timeout=10) as response:
+        print(response.status)
+except urllib.error.HTTPError as error:
+    print(error.code)
 PY
 
 # $1 = container name, $2 = base url, $3 = budget seconds, $4 = label.
@@ -571,15 +675,186 @@ PROD_FLAGS=(
 run_arm prod "$CONTAINER_A2" "$PORT_ARM2" "${PROD_FLAGS[@]}"
 
 # ---------------------------------------------------------------------------
-# 6. result.json. `complete` is DERIVED from the gates, never asserted — the
+# 6. ARM uid1000 — the production run command as the image's REAL USER 1000,
+#    reading its credential from a mounted file. GATED, but only if the probe
+#    above said this node can map the ids.
+#
+# Why --user 0 could never have proved this: container root holds
+# CAP_DAC_OVERRIDE and therefore passes every DAC check the read-only rootfs
+# and the credential mount are supposed to impose. Under this mapping CapEff
+# and CapPrm are read back out of PID 1 in the live container and gated
+# (uid1000_no_capabilities), so a failure in this arm is a real failure and not
+# a check that container root would have satisfied vacuously.
+#
+# The flags, and why each one is there:
+#   --runtime crun            runc refuses a mapping that leaves container uid
+#                             0 unmapped; crun accepts it.
+#   --uidmap/--gidmap 1:1     rootless single mapping supplies exactly ONE id.
+#                             This spends it on container 1000/2000 rather than
+#                             on container root.
+#   --user 1000:2000          podman 4.9.4 is last-wins for --user, and run_arm
+#                             appends these flags AFTER "${RUN_USER[@]}", so
+#                             this overrides the --user 0 the other two arms
+#                             carry with no change to run_arm at all.
+#   --read-only-tmpfs=false   REQUIRED, and measured. Plain --read-only makes
+#                             podman mount a rw tmpfs on /run, and crun then
+#                             chowns /run/utmp to an unmapped id and dies with
+#                             "chown run/utmp: Invalid argument". Adding
+#                             --tmpfs /run:... does NOT help. Bonus: docker's
+#                             --read-only does not auto-mount /run either, so
+#                             this moves the arm CLOSER to production, which
+#                             has never been exercised with /run read-only.
+#   --tmpfs /dev/shm          the flag above also drops podman's /dev/shm
+#                             tmpfs, which docker WOULD supply. Restore it, so
+#                             the arm is not stricter than production by
+#                             accident.
+#   -v "$CRED_DIR":/etc/dicon the DIRECTORY, never the file. Production
+#                             publishes the credential by rename and a
+#                             single-file bind mount is inode-bound
+#                             (docs/DECISIONS.md, SR-092).
+#
+# THE CREDENTIAL HALF IS IMAGE-DEPENDENT. The mount and
+# DICON_AUTH_HEADER_FILE are passed unconditionally, because that is what
+# production does and it costs nothing — but the three gates that check the
+# credential was READ arm themselves only if the image's /v1/metadata carries
+# an `auth_configured` key, i.e. only if the image postdates SR-020. Job 2874
+# measured the current authoritative image (build 2733, Created
+# 2026-08-20T18:42:37Z) as predating SR-020 (2026-08-21T13:40Z) and SR-092
+# (2026-08-22T03:35Z): it ignores the variable and answers an unauthenticated
+# /v1/metadata with 200. Failing a gate over code that is not in the artefact
+# would be testing the wrong thing; the gap is recorded instead, and the gates
+# arm themselves the moment a rebuilt image lands.
+#
+# DICON_HOST stays 127.0.0.1, from COMMON_ENV. Holding a credential does not
+# make a routable listener on a shared compute node acceptable.
+#
+# WHAT THIS ARM CANNOT PROVE, which is the important half: under single mapping
+# exactly one host uid is mapped, so every host file the container sees is
+# owned by the SAME container uid the process runs as. The credential read
+# below therefore succeeds through OWNER bits and never through group bits —
+# POSIX checks owner first and stops there. Production's 0640 root:dicon file
+# read by a member of supplementary group 2000 is a different check and stays
+# unproven; --group-add with an unmapped gid is refused outright here
+# ("crun: setgroups: Invalid argument"). This is recorded in does_not_prove and
+# must be repeated wherever the result is quoted.
+# ---------------------------------------------------------------------------
+UID1000_RAN=0
+if [ "$UID1000_SUPPORTED" -eq 1 ]; then
+    echo "=== uid1000: credential fixture ==="
+    # Two lines, so the arm exercises SR-092's multi-credential rotation
+    # property and not merely "a file was read". "Bearer " + 32 hex characters
+    # satisfies validate_auth_credential (dicon_serve/service/config.py:20-58).
+    # The values are never echoed, never recorded in result.json, and never
+    # passed as -e DICON_AUTH_HEADER, where docker inspect would expose them.
+    install -d -m 0750 "$CRED_DIR"
+    ( umask 077; "$CLIENT_PYTHON" - >"$CRED_DIR/credential" <<'PY'
+import secrets
+print("Bearer " + secrets.token_hex(16))
+print("Bearer " + secrets.token_hex(16))
+PY
+    )
+    chmod 0640 "$CRED_DIR/credential"
+    CRED_1=$(head -1 "$CRED_DIR/credential")
+    CRED_2=$(sed -n 2p "$CRED_DIR/credential")
+    echo "  $CRED_DIR/credential: $(wc -l <"$CRED_DIR/credential") credentials," \
+         "mode $(stat -c '%a' "$CRED_DIR/credential") (values deliberately not printed)"
+
+    UID1000_FLAGS=(
+        "${PROD_FLAGS[@]}"
+        --runtime crun
+        --read-only-tmpfs=false
+        --tmpfs /dev/shm:rw,nosuid,nodev,noexec,size=64m
+        --uidmap 1000:0:1
+        --gidmap 2000:0:1
+        --user 1000:2000
+        -v "$CRED_DIR":/etc/dicon:ro
+        -e DICON_AUTH_HEADER_FILE=/etc/dicon/credential
+    )
+
+    # run_arm stops AND removes the container before it returns, so the three
+    # observations that only exist while it is alive are taken by a watcher
+    # running alongside it. The watcher waits on the same /ready the arm waits
+    # on and gives up as soon as a container it once saw running is gone, so it
+    # cannot outlive the arm. run_arm itself is untouched.
+    : >"$STORE_BASE/uid1000_exec_id"
+    : >"$STORE_BASE/uid1000_pid1_status"
+    : >"$STORE_BASE/uid1000_noauth_status"
+    : >"$STORE_BASE/uid1000_cred2_status"
+    uid1000_side_checks() {
+        local base="http://127.0.0.1:${PORT_ARM3}" waited=0 status seen=0
+        while [ "$waited" -lt 260 ]; do
+            status=$("${PODMAN[@]}" inspect -f '{{.State.Status}}' "$CONTAINER_A3" 2>/dev/null || echo missing)
+            if [ "$status" = running ]; then
+                seen=1
+                if "$CLIENT_PYTHON" "$STORE_BASE/probe_ready.py" "$base/ready"; then
+                    break
+                fi
+            elif [ "$seen" -eq 1 ]; then
+                echo "uid1000 side checks: container is '$status'; nothing left to observe"
+                return 0
+            fi
+            sleep 2
+            waited=$(( waited + 2 ))
+        done
+        # --runtime is a GLOBAL podman flag, so it goes before the subcommand.
+        # Named explicitly rather than relying on the runtime podman recorded
+        # for the container, which the other two arms' teardown does rely on.
+        podman "${PODMAN_ARGS[@]}" --runtime crun exec "$CONTAINER_A3" id -u \
+            >"$STORE_BASE/uid1000_exec_id" 2>/dev/null || true
+        # PID 1 is the entrypoint, i.e. the server itself. Its capability sets
+        # are the whole reason this arm can prove anything --user 0 cannot:
+        # container root would hold CAP_DAC_OVERRIDE and pass every permission
+        # check regardless of the mode bits.
+        podman "${PODMAN_ARGS[@]}" --runtime crun exec "$CONTAINER_A3" \
+            cat /proc/1/status >"$STORE_BASE/uid1000_pid1_status" 2>/dev/null || true
+        ( unset DICON_AUTHORIZATION
+          "$CLIENT_PYTHON" "$STORE_BASE/expect_status.py" "$base/v1/metadata" ) \
+            >"$STORE_BASE/uid1000_noauth_status" 2>/dev/null || true
+        DICON_AUTHORIZATION="$CRED_2" "$CLIENT_PYTHON" "$STORE_BASE/expect_status.py" \
+            "$base/v1/metadata" >"$STORE_BASE/uid1000_cred2_status" 2>/dev/null || true
+        echo "uid1000 side checks: container uid=$(tr -d '[:space:]' <"$STORE_BASE/uid1000_exec_id")" \
+             "CapEff=$(awk '/^CapEff:/{print $2}' "$STORE_BASE/uid1000_pid1_status")" \
+             "CapPrm=$(awk '/^CapPrm:/{print $2}' "$STORE_BASE/uid1000_pid1_status")" \
+             "no-credential=$(tr -d '[:space:]' <"$STORE_BASE/uid1000_noauth_status")" \
+             "second-credential=$(tr -d '[:space:]' <"$STORE_BASE/uid1000_cred2_status")"
+    }
+
+    # scripts/client.py:99-100 and the patched fetch_json.py both read this.
+    export DICON_AUTHORIZATION="$CRED_1"
+    uid1000_side_checks &
+    UID1000_SIDE_PID=$!
+    run_arm uid1000 "$CONTAINER_A3" "$PORT_ARM3" "${UID1000_FLAGS[@]}"
+    wait "$UID1000_SIDE_PID" || true
+    unset DICON_AUTHORIZATION
+
+    UID1000_EXEC_ID=$(tr -d '[:space:]' <"$STORE_BASE/uid1000_exec_id")
+    UID1000_CAPEFF=$(awk '/^CapEff:/{print $2}' "$STORE_BASE/uid1000_pid1_status")
+    UID1000_CAPPRM=$(awk '/^CapPrm:/{print $2}' "$STORE_BASE/uid1000_pid1_status")
+    UID1000_NOAUTH_STATUS=$(tr -d '[:space:]' <"$STORE_BASE/uid1000_noauth_status")
+    UID1000_CRED2_STATUS=$(tr -d '[:space:]' <"$STORE_BASE/uid1000_cred2_status")
+    export UID1000_EXEC_ID UID1000_CAPEFF UID1000_CAPPRM \
+           UID1000_NOAUTH_STATUS UID1000_CRED2_STATUS
+    UID1000_RAN=1
+else
+    echo "=== uid1000: SKIPPED on $(hostname) ==="
+    echo "  probe said: $UID1000_PROBE_OUT"
+    echo "  No uid1000_* gate keys are emitted, and SR-004's uid-1000 item"
+    echo "  ('the image has never run as a non-root user') stays OPEN."
+fi
+
+# ---------------------------------------------------------------------------
+# 7. result.json. `complete` is DERIVED from the gates, never asserted — the
 #    build job wrote it unconditionally once and a real drift would have
 #    exited 0 (docs/OPEN_ITEMS.md). The job then re-reads the file and exits on
 #    the same verdict, so exit status and recorded verdict cannot disagree.
 #
 #    Three gates are run-level (archive, load, architecture) and are not
-#    duplicated per arm. The nine per-arm gates appear once bare for arm 1 and
-#    once `prod_`-prefixed for the production arm, so failed_gates stays
-#    readable at a glance. `complete` stays `all(gates.values())`: new gates are
+#    duplicated per arm. The nine per-arm gates appear once bare for arm 1,
+#    once prod_-prefixed and once uid1000_-prefixed, so failed_gates stays
+#    readable at a glance. The uid1000 arm adds five gates of its own that no
+#    other arm can carry: 3 + 9 + 9 + 9 + 3 = 33 against an image that predates
+#    SR-092, 36 against one that supports it, and 21 when the probe skipped the
+#    arm entirely. complete stays all(gates.values()): new gates are
 #    added as keys, never as a second verdict.
 # ---------------------------------------------------------------------------
 export SMOKE_OUTPUT_ROOT="$OUTPUT_ROOT" SMOKE_IMAGE_REF="$IMAGE_REF" \
@@ -587,7 +862,8 @@ export SMOKE_OUTPUT_ROOT="$OUTPUT_ROOT" SMOKE_IMAGE_REF="$IMAGE_REF" \
        SMOKE_IMAGE_ARCH="$IMAGE_ARCH" SMOKE_IMAGE_OS="$IMAGE_OS" \
        SMOKE_ARCHIVE="$ARCHIVE" SMOKE_ARTIFACT_SRC="$ARTIFACT_SRC" \
        SMOKE_SORTFORMER_SRC="$SORTFORMER_SRC" SMOKE_WAV="$WAV" \
-       SMOKE_STATE_SHA="$EXPECTED_STATE_SHA" SMOKE_SUBID_MODE="$SUBID_MODE"
+       SMOKE_STATE_SHA="$EXPECTED_STATE_SHA" SMOKE_SUBID_MODE="$SUBID_MODE" \
+       SMOKE_UID1000_RAN="$UID1000_RAN" SMOKE_UID1000_PROBE="$UID1000_PROBE_OUT"
 
 "$CLIENT_PYTHON" - <<PY
 import json, os, pathlib
@@ -610,6 +886,17 @@ WRITABILITY_MARKERS = (
     "cannot cache function",
     "No space left on device",
     "Errno 28",
+)
+
+# DAC failures, which only the uid1000 arm can meaningfully detect: --user 0
+# holds CAP_DAC_OVERRIDE and never sees them. Deliberately a SEPARATE tuple.
+# Folding these into WRITABILITY_MARKERS would silently tighten the prod arm's
+# no_error_events gate and could newly fail an arm this ticket did not touch.
+UID1000_PERMISSION_MARKERS = (
+    "Permission denied",
+    "Read-only file system",
+    "Errno 13",
+    "Errno 30",
 )
 
 
@@ -709,7 +996,7 @@ def evaluate(label, suffix, check_writability=False):
             == expected_threads
         ),
         # The entrypoint's single decision line. Its presence proves the pin ran
-        # BEFORE torch was imported: `dicon-serve-api` is
+        # BEFORE torch was imported: \`dicon-serve-api\` is
         # dicon_serve.service.entrypoint:main, and nothing else writes this
         # event. Deliberately NOT a check on the union of /proc/*/task
         # affinities -- an idle process reads one thread and that check would
@@ -745,6 +1032,71 @@ def evaluate(label, suffix, check_writability=False):
 arm1_gates, arm1_diag = evaluate("arm1", "")
 prod_gates, prod_diag = evaluate("prod", "-prod", check_writability=True)
 
+# The uid1000 arm runs only where the probe said the node can map the ids. When
+# it did not run it contributes NO gate keys at all, so a node without crun
+# reports 21 gates and a recorded skip rather than a red job.
+uid1000_ran = os.environ.get("SMOKE_UID1000_RAN") == "1"
+uid1000_diag = None
+uid1000_gates = {}
+uid1000_extra = {}
+if uid1000_ran:
+    uid1000_gates, uid1000_diag = evaluate(
+        "uid1000", "-uid1000", check_writability=True)
+    try:
+        uid1000_metadata = json.loads(
+            (root / "metadata-uid1000.json").read_text())
+    except (OSError, ValueError):
+        uid1000_metadata = {}
+    try:
+        uid1000_log = (root / "server-uid1000.log").read_text(errors="replace")
+    except OSError:
+        uid1000_log = ""
+    permission_markers = [
+        m for m in UID1000_PERMISSION_MARKERS if m in uid1000_log]
+    exec_uid = os.environ.get("UID1000_EXEC_ID", "")
+    noauth_status = os.environ.get("UID1000_NOAUTH_STATUS", "")
+    cred2_status = os.environ.get("UID1000_CRED2_STATUS", "")
+    cap_eff = os.environ.get("UID1000_CAPEFF", "")
+    cap_prm = os.environ.get("UID1000_CAPPRM", "")
+    uid1000_extra = {
+        # podman exec into the LIVE container, so this is the uid the server
+        # process actually has, not the uid the run command asked for.
+        "uid1000_container_uid_is_1000": exec_uid == "1000",
+        # PID 1's capability sets, read out of the LIVE container. Empty sets
+        # are what make uid1000_no_permission_errors mean anything: container
+        # root holds CAP_DAC_OVERRIDE and would satisfy that gate vacuously.
+        "uid1000_no_capabilities": (
+            cap_eff == "0000000000000000" and cap_prm == "0000000000000000"),
+        "uid1000_no_permission_errors": not permission_markers,
+    }
+    # Does this IMAGE know about authentication at all? The key was added by
+    # SR-020; SR-092 added the file delivery a day later. An image built before
+    # them ignores DICON_AUTH_HEADER_FILE and answers 200 unauthenticated, so
+    # the three credential gates below would be measuring the absence of a
+    # feature rather than a defect. metadata_protocol_1_0 is a hard gate on the
+    # same fetch, so a failed fetch cannot masquerade as an old image here.
+    auth_file_supported = "auth_configured" in uid1000_metadata
+    if auth_file_supported:
+        uid1000_extra.update({
+            # True only if resolve_auth_credentials() read at least one
+            # credential out of the mounted file. As uid 1000 with no
+            # CAP_DAC_OVERRIDE an unreadable mount would have aborted startup.
+            "uid1000_credential_file_read": (
+                uid1000_metadata.get("auth_configured") is True),
+            "uid1000_unauthenticated_401": noauth_status == "401",
+            # The SECOND line of the file. SR-092's rotation property: every
+            # line is accepted, not just the first.
+            "uid1000_second_credential_ok": cred2_status == "200",
+        })
+    uid1000_diag["pid1_cap_eff"] = cap_eff
+    uid1000_diag["pid1_cap_prm"] = cap_prm
+    uid1000_diag["image_supports_auth_header_file"] = auth_file_supported
+    uid1000_diag["permission_markers_in_log"] = permission_markers
+    uid1000_diag["container_uid_from_exec"] = exec_uid
+    uid1000_diag["metadata_status_without_credential"] = noauth_status
+    uid1000_diag["metadata_status_with_second_credential"] = cred2_status
+    uid1000_diag["auth_configured"] = uid1000_metadata.get("auth_configured")
+
 gates = {
     "archive_sha256_verified": archive_sha_ok,
     "image_loaded": image_loaded,
@@ -752,19 +1104,101 @@ gates = {
 }
 gates.update(arm1_gates)
 gates.update(dict(("prod_" + name, ok) for name, ok in prod_gates.items()))
+if uid1000_ran:
+    gates.update(dict(("uid1000_" + name, ok)
+                      for name, ok in uid1000_gates.items()))
+    gates.update(uid1000_extra)
 complete = all(gates.values())
 
 # Keep arm 1's diagnostic keys where job 2509 put them; the production arm gets
 # its own sub-object.
 arm1_diag["arm1_ready_note"] = arm1_diag.pop("ready_note")
 
+# does_not_prove is BUILT, not literal, because the uid1000 arm changes what is
+# honest to say. When it ran, the old blanket "nothing about USER 1000" is
+# false and is replaced by the much narrower thing this cluster can actually
+# demonstrate; when it was skipped, the old sentence is restored verbatim.
+does_not_prove = [
+    "nothing about capacity, throughput, RTF or lag: the clip is "
+    f"{expected_seconds} s and CLAUDE.md requires >= 120 s for any capacity "
+    "claim (SR-008)",
+    "nothing about transcript ACCURACY: no reference, no cpWER (SR-070)",
+]
+if uid1000_ran:
+    does_not_prove += [
+        "nothing about the --group-add 2000 read path production actually "
+        "uses. Under rootless SINGLE MAPPING exactly one host uid is mapped, "
+        "so every host file the container sees is owned by the SAME container "
+        "uid the process runs as: this arm's credential read succeeds through "
+        "OWNER bits and never through group bits, because POSIX checks owner "
+        "first and stops there. A 0640 root:dicon file read by a member of "
+        "supplementary group 2000 can only be proven on a host with more than "
+        "one mapped id. --group-add with an unmapped gid is refused outright "
+        "here (measured: crun: setgroups: Invalid argument). This arm does NOT "
+        "replace the real deployment",
+        "nothing about /srv/dicon/models being readable by uid 1000 through "
+        "group or other bits, for the same reason: under a single mapped id "
+        "the mount appears owned by the container's own uid",
+        "nothing about the Key Vault fetch, install -d -m 0750 -o root -g "
+        "dicon /etc/dicon, the chown root:dicon, the atomic mv, or "
+        "deploy/azure/cloud-init.yaml as a whole. The arm mounts a credential "
+        "file this job generated, in the shape SR-092 defined",
+        ("nothing about credential ROTATION at runtime: "
+         "resolve_auth_credentials() runs ONCE at startup, before any model "
+         "load, so a rename under the mount is picked up only on restart. The "
+         "arm proves the multi-line file is read and that BOTH lines are "
+         "accepted, not that a live worker notices a change")
+        if uid1000_extra.get("uid1000_credential_file_read") is not None else
+        ("nothing about SR-092's credential file AT ALL. The image under test "
+         "was built before SR-020 and SR-092 landed, so it has no "
+         "auth_configured key and ignores DICON_AUTH_HEADER_FILE; an "
+         "unauthenticated /v1/metadata returned 200. The arm mounted the "
+         "directory and started clean under it as uid 1000, and nothing more. "
+         "Testing the read needs a rebuilt image, which supersedes the "
+         "authoritative build and is a separate decision"),
+        "the id mapping is a cluster-specific --uidmap workaround for rootless "
+        "single mapping. Production runs rootful docker, where uid 1000 is a "
+        "real host uid and no mapping is involved",
+    ]
+else:
+    does_not_prove.append(
+        "nothing about the image's USER 1000: the uid1000 arm did not run on "
+        "this node, so all three arms were --user 0. Probe said: "
+        + os.environ.get("SMOKE_UID1000_PROBE", "(no probe output)"))
+does_not_prove += [
+    "nothing about \`docker --cpuset-cpus\` on cgroup v2: no arm passes "
+    "--cpuset-cpus or --memory, because RHEL 8 cgroup v1 rootless podman "
+    "cannot enforce them and would silently ignore them. The entrypoint's "
+    "narrowing IS exercised, but by the Slurm step's cgroup cpuset. "
+    "--cpuset-cpus under docker on sr-mt-01, and --memory 6g, stay "
+    "unexercised",
+    "nothing about the SMT branch of the core selector: every defq node is "
+    "SMT-off and the AMD Fasv6/Fasv7 SKUs ship SMT-disabled, so the "
+    "sibling-collapsing path is covered by tests/test_cpuset.py alone",
+    "nothing about the LATENCY cost of pinning: a 32.79 s clip cannot "
+    "confirm the latency profile is intact (CLAUDE.md invariant 4 — "
+    "isolated and short measurements lie). That belongs to SR-008's "
+    ">= 120 s arms, run with this entrypoint in place",
+    "nothing about a non-loopback listener: every arm sets "
+    "DICON_HOST=127.0.0.1, which is also server.py's default since SR-020, "
+    "so no arm exercises an externally reachable bind"
+    + (". The uid1000 arm does configure a credential, so _authorize() is "
+       "exercised for real — but on loopback" if uid1000_ran else
+       ", or the credential such a bind now requires"),
+    "nothing about deploy/azure/cloud-init.yaml as a whole: the prod and "
+    "uid1000 arms reproduce its docker run FLAGS only. The surrounding script "
+    "is still unexecuted on any host",
+    "nothing about CI, registry push or a digest-pinned deploy",
+]
+
 result = {
     "complete": complete,
     "gates": gates,
     "failed_gates": sorted(name for name, ok in gates.items() if not ok),
     "ticket": (
-        "SR-004 (service smoke-test half) + SR-085 (production run command) "
-        "+ SR-014 (portable CPU pinning) + SR-086 (baked cache env)"
+        "SR-004 (service smoke-test half, and the uid-1000 slice) + SR-085 "
+        "(production run command) + SR-014 (portable CPU pinning) + SR-086 "
+        "(baked cache env) + SR-092 (credential from a file)"
     ),
     "proves": (
         "the published image's entrypoint starts the service, loads both "
@@ -780,40 +1214,60 @@ result = {
         "is the Slurm step's cgroup cpuset rather than docker --cpuset-cpus, "
         "but it is the identical code path — sched_getaffinity plus sysfs "
         "topology — reading a differently-imposed mask"
+        + ((". SR-004 uid-1000 slice: a third arm ran the SAME production run "
+            "command as the image's real USER 1000 — uid "
+            + os.environ.get("UID1000_EXEC_ID", "?") + ", CapEff "
+            + os.environ.get("UID1000_CAPEFF", "?") + " and CapPrm "
+            + os.environ.get("UID1000_CAPPRM", "?")
+            + " read out of PID 1 in the live container — under --read-only, "
+            "and returned the same kind of transcript with no permission "
+            "error in its log. "
+            "Read uid1000_credential_gates and the does_not_prove entry about "
+            "--group-add before quoting this")
+           + ("; the credential was also read from /etc/dicon/credential and "
+              "both of its lines accepted"
+              if uid1000_extra.get("uid1000_credential_file_read") is not None
+              else "; SR-092's credential file was NOT exercised, because the "
+                   "image predates it")
+           if uid1000_ran else
+           ". The uid1000 arm did not run on this node")
     ),
-    "does_not_prove": [
-        "nothing about capacity, throughput, RTF or lag: the clip is "
-        f"{expected_seconds} s and CLAUDE.md requires >= 120 s for any capacity "
-        "claim (SR-008)",
-        "nothing about transcript ACCURACY: no reference, no cpWER (SR-070)",
-        "nothing about the image's USER 1000: this cluster has no subuid range "
-        "so BOTH arms ran as --user 0",
-        "nothing about `docker --cpuset-cpus` on cgroup v2: neither arm passes "
-        "--cpuset-cpus or --memory, because RHEL 8 cgroup v1 rootless podman "
-        "cannot enforce them and would silently ignore them. The entrypoint's "
-        "narrowing IS exercised, but by the Slurm step's cgroup cpuset. "
-        "--cpuset-cpus under docker on sr-mt-01, and --memory 6g, stay "
-        "unexercised",
-        "nothing about the SMT branch of the core selector: every defq node is "
-        "SMT-off and the AMD Fasv6/Fasv7 SKUs ship SMT-disabled, so the "
-        "sibling-collapsing path is covered by tests/test_cpuset.py alone",
-        "nothing about the LATENCY cost of pinning: a 32.79 s clip cannot "
-        "confirm the latency profile is intact (CLAUDE.md invariant 4 — "
-        "isolated and short measurements lie). That belongs to SR-008's "
-        ">= 120 s arms, run with this entrypoint in place",
-        "nothing about a non-loopback listener: both arms set "
-        "DICON_HOST=127.0.0.1, which is also server.py's default since "
-        "SR-020, so no arm exercises an externally reachable bind or the "
-        "credential such a bind now requires",
-        "nothing about deploy/azure/cloud-init.yaml as a whole: the prod arm "
-        "reproduces its docker run FLAGS only. The surrounding script is still "
-        "unexecuted on any host",
-        "nothing about CI, registry push or a digest-pinned deploy",
-    ],
+    "does_not_prove": does_not_prove,
     "slurm_job_id": os.environ["SLURM_JOB_ID"],
     "node": os.uname().nodename,
     "subid_mode": os.environ["SMOKE_SUBID_MODE"],
-    "ran_as_user": "0 (rootless single mapping; image USER 1000 NOT exercised)",
+    "ran_as_user": (
+        "arms 1 and prod: 0. arm uid1000: 1000:2000, reached by spending the "
+        "single mapped id on container uid 1000 with --uidmap 1000:0:1 "
+        "--gidmap 2000:0:1 --user 1000:2000 under crun. A plain --user 1000 "
+        "does fail under rootless single mapping; that is not the same as uid "
+        "1000 being unreachable, which this file asserted until 2026-08-22"
+        if uid1000_ran else
+        "0 for every arm: the uid1000 arm was skipped on this node, so the "
+        "image's USER 1000 is NOT exercised by this job"
+    ),
+    "uid1000_arm": (
+        ("ran, gated: the 9 shared per-arm gates plus "
+         + str(len(uid1000_extra)) + " of its own")
+        if uid1000_ran else
+        "skipped: " + os.environ.get("SMOKE_UID1000_PROBE", "(no probe output)")
+    ),
+    "uid1000_credential_gates": (
+        ("ARMED: this image carries an auth_configured key, so the credential "
+         "was mounted, read from /etc/dicon/credential, and both lines of it "
+         "were checked against a live listener")
+        if uid1000_ran and uid1000_extra.get("uid1000_credential_file_read")
+           is not None else
+        ("NOT ARMED: the image under test predates SR-020/SR-092. Its "
+         "/v1/metadata carries no auth_configured key and its server ignores "
+         "DICON_AUTH_HEADER_FILE, so an unauthenticated /v1/metadata returned "
+         + os.environ.get("UID1000_NOAUTH_STATUS", "?") + ". The credential "
+         "directory was still mounted and the container still started clean "
+         "under it, but SR-092's file delivery is UNTESTED and needs a "
+         "rebuilt image. Not a defect in SR-092; a defect in what is "
+         "published.")
+        if uid1000_ran else "n/a: the uid1000 arm did not run"
+    ),
     "image_ref": os.environ["SMOKE_IMAGE_REF"],
     "oci_archive": os.environ["SMOKE_ARCHIVE"],
     "artifact_source": os.environ["SMOKE_ARTIFACT_SRC"],
@@ -833,6 +1287,21 @@ result = {
         "-e DICON_MAX_SESSIONS_WITH_ENROLLMENT=1",
         "-e DICON_DRAIN_TIMEOUT_SECONDS=45",
     ],
+    "uid1000_arm_flags": ([
+        "(everything in prod_arm_flags, plus:)",
+        "--runtime crun",
+        "--read-only-tmpfs=false",
+        "--tmpfs /dev/shm:rw,nosuid,nodev,noexec,size=64m",
+        "--uidmap 1000:0:1",
+        "--gidmap 2000:0:1",
+        "--user 1000:2000",
+        "-v <node-local credential dir>:/etc/dicon:ro",
+        "-e DICON_AUTH_HEADER_FILE=/etc/dicon/credential",
+        "(the two credentials are generated per job into node-local TMPDIR, "
+        "never echoed, never recorded here, and removed by the cleanup trap. "
+        "DICON_AUTH_HEADER is never passed: -e would put the value in docker "
+        "inspect and /proc/<pid>/environ, which is the whole point of SR-092)",
+    ] if uid1000_ran else []),
     "prod_arm_flags_deliberately_not_passed": [
         "-e NUMBA_CACHE_DIR=/tmp/numba-cache",
         "-e MPLCONFIGDIR=/tmp/matplotlib",
@@ -851,6 +1320,7 @@ result = {
         "image_os": os.environ["SMOKE_IMAGE_OS"],
         "podman_load_seconds": int("$LOAD_SECONDS"),
         "prod": prod_diag,
+        "uid1000": uid1000_diag,
         **arm1_diag,
     },
 }
@@ -868,9 +1338,16 @@ print(" ".join(json.load(open(sys.argv[1]))["failed_gates"]))
 if [ -n "$FAILED_GATES" ]; then
     echo "FAILED GATES: $FAILED_GATES"
     echo "The service smoke test did NOT pass."
-    echo "  bare gate names   -> arm 1, the image itself: SR-004 stays open on this point."
-    echo "  prod_* gate names -> the production run command: SR-085 stays open."
+    echo "  bare gate names      -> arm 1, the image itself: SR-004 stays open on this point."
+    echo "  prod_* gate names    -> the production run command: SR-085 stays open."
+    echo "  uid1000_* gate names -> the image as its own USER 1000 with a"
+    echo "                          file-delivered credential: SR-004's uid-1000"
+    echo "                          item stays open."
     exit 1
 fi
+"$CLIENT_PYTHON" -c '
+import json, sys
+print("uid1000 arm:", json.load(open(sys.argv[1]))["uid1000_credential_gates"])
+' "$OUTPUT_ROOT/result.json"
 echo "all gates passed; the entrypoint runs and returns a transcript, bare and"
 echo "under the production run command's --read-only hardening"

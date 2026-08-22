@@ -162,11 +162,15 @@ write_files:
       #
       # --group-add 2000, never `chown 1000`. The image runs as uid 1000 and the
       # Azure admin account is very likely uid 1000 as well, so chowning would
-      # publish the credential to anyone with SSH. NOTE, UNPROVEN: no smoke job
-      # has ever run this image as uid 1000 (job 2734 ran --user 0), so "the
-      # container can actually read /etc/dicon/credential" is untested on a real
-      # host. If the worker exits at startup unable to read the file, that is
-      # the first thing to check.
+      # publish the credential to anyone with SSH. NOTE, STILL UNPROVEN: job
+      # 2876 (2026-08-22) does run this image as uid 1000, via crun and an
+      # explicit --uidmap/--gidmap under rootless single mapping, so "the image
+      # cannot run as USER 1000" is no longer true. It still proves nothing
+      # about THIS line: with one mapped id every host file appears owned by the
+      # container's own uid, so that arm reads through owner bits and never
+      # through group 2000, and the published image predates SR-092 and ignores
+      # DICON_AUTH_HEADER_FILE. If the worker exits at startup unable to read
+      # the file, that is still the first thing to check.
       #
       # This still opens NOTHING by itself: the NSG admits 8000 only from
       # ingressSourcePrefix.

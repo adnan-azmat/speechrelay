@@ -36,6 +36,11 @@ most likely first-deploy failure, and ticks an item already on #12's list.
 deferred. **A recommendation, not a decision** — say which issue you are taking
 before you write anything.
 
+**What closes Phase 1 (owner, 2026-08-22):** **#12** (CI, ACR push,
+digest-pinned deploy, byte reproducibility, hash pinning, UID 1000), **one real
+deployment** of the template to a throwaway VM, and **#4** (SR-084). Nothing
+else. None of the three is started — see the owner directions below.
+
 ## Security posture: the fence holds, the key is delivered, the lock is still one shared secret
 
 **What holds (SR-020).** A non-loopback bind with no credential **refuses to
@@ -77,6 +82,32 @@ read it before quoting anything.
 
 ## Owner directions — do not re-litigate
 
+**Nothing in the 2026-08-22 block below has been built.** They are decisions.
+Full reasoning and the rejected alternatives are in `DECISIONS.md`.
+
+- **2026-08-22:** **CI covers the fast tier only** — the 304-test fast tier plus
+  `scripts/check_deploy_assets.py` on every push, on GitHub Actions. The **image
+  build is not attempted in CI**; a self-hosted runner on the Slurm cluster was
+  rejected. Owner: *"slurm is only for this gpu cluster here"* — **Slurm is
+  local convenience, not part of the production story**, so the production image
+  build path is currently **unowned**. **ACR Tasks is the intended direction**,
+  as a direction only — **not in #12's scope**, and it wants its own ticket
+  (none created).
+- **2026-08-22:** **Registry is Azure Container Registry, Basic (~$5/mo), spend
+  approved.** Matches `main.bicep:74` (`existing` ACR) and `:262` (VMSS identity
+  AcrPull), and keeps the no-credentials-on-host story SR-092 established. GHCR
+  rejected: free, but it would need `main.bicep` rework and a **stored pull
+  secret** instead of a managed identity. **The ACR does not exist yet** —
+  approved to create, not created.
+- **2026-08-22:** **Phase 1 includes one real deployment** — deploy the actual
+  template to one small VM, confirm cloud-init runs end to end, the credential
+  arrives from Key Vault, **uid 1000 can read it**, `/ready` comes up, then
+  delete. ~$1–3. Offline proofs alone, and reusing hand-configured `sr-mt-01`,
+  were both rejected. **Not done; nothing has ever been deployed.**
+- **2026-08-22:** **SR-084 (#4) — do it.** Attribute NOTSOFAR-1 on the
+  `Adnan256/SE-DiCoN-en` model card. An action, not an investigation, so it does
+  not reopen the closed licensing question. **The owner is doing this himself —
+  do not attempt it and do not mark it done.**
 - **2026-08-22:** **SR-091 (#59) stays `P1`**, not `P0`. MT/TS accuracy on AMD
   being ungated blocks *quoting* an MT/TS number, which the freeze already
   forbids — it does not block serving.

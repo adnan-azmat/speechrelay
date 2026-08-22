@@ -704,6 +704,95 @@ Not measurements. These are choices the owner made, recorded so a later session
 does not reopen them or, worse, act against them. Each entry carries its date;
 where none is given the decision was taken 2026-08-19.
 
+### CI covers the fast tier only, on GitHub Actions — not the image build (2026-08-22)
+
+**Decided, not built. No workflow file exists.** CI runs the **304-test fast
+tier** plus **`scripts/check_deploy_assets.py`** on every push, on
+GitHub-hosted runners. That is the whole scope for #12 (SR-004).
+
+**Rejected: building the container image on GitHub-hosted runners.** The image
+is ~2.2 GB and took 221 s on `node01` (job `2733`) with heavy build
+dependencies; a GH-hosted runner's disk and time budget makes that a fight, and
+it would duplicate a path that already works. **Rejected: a self-hosted GitHub
+Actions runner on the Slurm cluster.** That means a persistent GitHub-controlled
+agent on shared academic infrastructure, which is likely against its acceptable
+use.
+
+**Owner clarification, and it reaches past this ticket:** *"slurm is only for
+this gpu cluster here. we will not be needing [it] in azure or anywhere else."*
+So **Slurm is local build and benchmark convenience — it is not part of the
+production story.** Every container image built so far was a hand-submitted
+`sbatch` using podman, which means **the production build path is currently
+unowned**: nothing in Azure or in CI can produce an image.
+
+**Intended direction: ACR Tasks** — it builds in Azure and is included in the
+ACR Basic tier, so it needs no new billable resource beyond the registry
+decided below. **This is a direction, not a commitment, and it is explicitly
+NOT in #12's scope.** It wants its own ticket; none has been created.
+
+### Registry: Azure Container Registry, Basic tier (2026-08-22)
+
+**Approved by the owner, ~$5/month. The registry does NOT exist yet** — approved
+to create, not created.
+
+It matches what the template already assumes: `deploy/azure/main.bicep:74`
+references an ACR as an `existing` resource, and `:262` grants the VMSS
+managed identity **AcrPull** scoped to it. It also keeps the managed-identity
+story whole — **no registry credentials on the host**, the same property SR-092
+just established for the auth credential.
+
+**Rejected: GHCR.** It is free, and `gh` already carries `write:packages`, so it
+is credential-ready today. But `main.bicep` would need rework, and the VMSS
+would have to hold a **stored pull secret** instead of using its managed
+identity — a regression in exactly the secrets handling SR-092 was written to
+clean up. The ~$5/month buys that back.
+
+### Phase 1 includes one real deployment, then a delete (2026-08-22)
+
+Deploy the **actual template** to one small VM and confirm, end to end: that
+`cloud-init.yaml` runs to completion, that the credential arrives from Key
+Vault, that **uid 1000 can read it**, and that `/ready` comes up. Then delete
+the VM. Estimated **$1–3**. **Not done — nothing has been deployed.**
+
+The rationale is that the alternative is a claim nobody has tested.
+`deploy/azure/cloud-init.yaml` has **never run end to end on any host**; **uid
+1000 has never been exercised in the container** (smoke job `2734` ran
+`--user 0`); and `sr-mt-01` runs **hand-made systemd units that are not in this
+repository**. Phase 1's goal is "provable from a clean host", and none of that
+is currently proven.
+
+**Rejected: offline proofs alone.** `scripts/check_deploy_assets.py` lints the
+template and parses the cloud-config, which is worth having, but it cannot
+observe RBAC propagation, an IMDS token audience, a rename under a directory
+mount, or a container starting as uid 1000. **Rejected: reusing `sr-mt-01`.**
+It is hand-configured, so a success there would not show that the template
+deploys from scratch — which is the actual open question.
+
+### SR-084 (#4): attribute NOTSOFAR-1 on the HF model card — do it (2026-08-22)
+
+The owner directed that the NOTSOFAR-1 attribution be added to the
+`Adnan256/SE-DiCoN-en` model card. This is an **action, not an investigation**,
+so it does **not** reopen the closed licensing question (2026-08-20 owner
+direction: corpus and model licence questions are not to be investigated
+further). It is the **last CC BY 4.0 attribution owed**; `NOTICE` §4 already
+carries it and the model card does not.
+
+**DONE 2026-08-22.** A `Licence and attribution` section was pushed to the HF
+model card and verified by re-download. It names NOTSOFAR-1 (Microsoft
+Corporation) under CC BY 4.0 with the same wording as `NOTICE` §4, and credits
+the upstream NVIDIA NeMo checkpoints and DiCoW / SE-DiCoW (BUT-FIT). The card
+had already named NOTSOFAR-1 in its training-data table but carried **no licence
+section at all**. Issue #4 closed. This was the last outstanding attribution
+obligation.
+
+**The model card declares `license: cc-by-nc-4.0` (NonCommercial), and that is
+deliberate — do NOT re-flag it as a contradiction.** It was raised with the owner
+on 2026-08-22 as an apparent commercial-launch blocker. His answer: the weights
+are his own work and SpeechRelay is his company, so he is the rights holder. The
+NC identifier restricts **others**; his own commercial use requires no grant from
+anyone, and the upstream terms that permit it (NVIDIA Open Model License) are
+already settled in [`LICENSING.md`](LICENSING.md). Left unchanged deliberately.
+
 ### Credential delivery (SR-092, #60): a Key Vault secret, a file, one per fleet (2026-08-22)
 
 Six choices, settled together. None was measured — this is a design record, not

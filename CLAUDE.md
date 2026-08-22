@@ -27,10 +27,12 @@ chunks behind a FastAPI/WebSocket service. The fine-tuned checkpoint is
 
 ## Tests
 
-The fast tier is pure unit/integration, no model, no audio — **290 tests**
-(277 passed, 13 skipped), measured 113 s on a cluster login node
-(2026-08-21, after SR-020). The older "~12 s on an unloaded host" figure
-predates the tier's growth and has not been re-verified. This is the one check that is safe to run
+The fast tier is pure unit/integration, no model, no audio — **304 collected**
+(291 passed, 13 skipped), measured 2026-08-22 after SR-092. Login-node wall
+time ranged 159–198 s over three runs that day, but almost none of that is
+test cost: ~141 s is the first NeMo import paging off NFS, leaving ~17 s of
+actual test work. The earlier "290 tests / 113 s" and "~12 s on an unloaded host"
+figures both predate the tier's growth. This is the one check that is safe to run
 on a login node; everything heavier goes through `slurm/`:
 
 ```bash

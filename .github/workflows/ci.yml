@@ -1,0 +1,165 @@
+name: CI
+
+# Branches are named explicitly rather than a bare `on: push` because the repo
+# is private and Actions minutes are metered; `main` is listed defensively for
+# an eventual rename and does not exist today. No paths-ignore for docs:
+# SR-081 requires the fast tier to pass on every commit, and a skipped
+# required check reports as pending, not passed.
+on:
+  push:
+    branches: ['perf/engine-efficiency', 'main']
+  pull_request:
+    branches: ['perf/engine-efficiency', 'main']
+  workflow_dispatch:
+
+# Least privilege; this workflow needs nothing else.
+permissions:
+  contents: read
+
+# Stops stacked pushes burning private-repo minutes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# The jobs are independent (no `needs:`): their dependency sets are disjoint,
+# and deploy-assets needs no torch, so it must not wait behind a ~9 minute
+# install.
+jobs:
+  fast-tier:
+    name: Fast test tier
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # A plain full checkout on purpose - not sparse, not shallow-path-
+      # filtered. tests/test_compile_diagnostic.py:11,
+      # tests/test_speaker_embedding.py:15 and tests/test_pair_accuracy_runs.py:17
+      # load scripts/*.py by relative path, and omitting scripts/ breaks 72 tests.
+      - uses: actions/checkout@v4
+
+      # pyproject.toml declares requires-python = ">=3.10,<3.12".
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            constraints-linux-py310.txt
+            pyproject.toml
+
+      # Pure diagnosis, must never fail the build. Settles whether the 2-vCPU
+      # runner exposes two distinct cores or two SMT siblings of one core,
+      # which decides whether two tests self-skip.
+      - name: CPU topology diagnostic
+        continue-on-error: true
+        run: |
+          echo "=== CPU topology diagnostic ==="
+          nproc
+          python -c "import os; print('affinity', sorted(os.sched_getaffinity(0)))"
+          cat /sys/devices/system/cpu/cpu*/topology/core_id
+          cat /sys/devices/system/cpu/cpu*/topology/physical_package_id
+
+      - name: Install
+        run: |
+          set -euo pipefail
+          # The runner's pip may be too old to parse the PyTorch index's wheel
+          # metadata; matches docker/Dockerfile.
+          python -m pip install --upgrade "pip==26.1.2"
+          # Constraints as env vars, not flags: docker/Dockerfile:47-61 records
+          # that --constraint as a FLAG does not reach PEP 517 isolated build
+          # envs (the NeMo requirement is a GitHub sdist tarball). Both are set
+          # because pip 26.1 still honours PIP_CONSTRAINT for build deps but
+          # pip 26.2 will not; PIP_BUILD_CONSTRAINT is the named replacement.
+          export PIP_CONSTRAINT=$PWD/constraints-linux-py310.txt
+          export PIP_BUILD_CONSTRAINT=$PWD/constraints-linux-py310.txt
+          # CPU torch index: PyPI's default Linux torch wheel is the CUDA build
+          # (~2.7 GB of nvidia/*) and diverges from the +cpu pin. The PyTorch
+          # index stays on this ONE command; docker/Dockerfile:82-92 records why
+          # it must not become the primary index for the NeMo layer (that host
+          # also carries numpy and setuptools, so it would silently move up to
+          # ~180 wheel files).
+          pip install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple torch==2.6.0 torchaudio==2.6.0
+          pip install -c constraints-linux-py310.txt -r requirements.txt
+          # -e . --no-deps: everything is already resolved, and --no-deps stops
+          # pip re-resolving the NeMo URL. -e because
+          # tests/test_cpuset.py:218-224 spawns a child interpreter that must
+          # import dicon_serve.
+          pip install -e . --no-deps
+          # httpx==0.28.1: tests/test_service_units.py:21 imports
+          # fastapi.testclient.TestClient, which hard-requires httpx at
+          # import time (starlette 1.3.1); constraints-linux-py310.txt:53 only
+          # pins, never installs; httpx arrives today only as a transitive of
+          # datasets==5.0.1 - if that ever changes, all 143 tests in
+          # test_service_units.py stop COLLECTING (pytest exit 2, 47% of the
+          # tier gone in one step). The pin converts an accident into a
+          # declaration.
+          # pytest==9.1.1: matches docker/Dockerfile:198 and the interpreter
+          # the measured pass/skip figures came from; pyproject only says
+          # pytest>=8, which floats.
+          # PyYAML==6.0.3: cheap and pinned; the checker script's only
+          # third-party import.
+          pip install "pytest==9.1.1" "httpx==0.28.1" "PyYAML==6.0.3"
+
+      # A permanent, cheap guard that the constraint file is actually in force.
+      - name: Verify the CPU torch pin is in force
+        run: |
+          python -c "
+          import torch, sys
+          v = str(torch.__version__)
+          print('torch', v)
+          if v != '2.6.0+cpu':
+              print(f'error: expected torch 2.6.0+cpu, got {v}', file=sys.stderr)
+              sys.exit(1)
+          "
+
+      # No -x (we want the full failure picture); no -n auto / xdist, because
+      # tests/test_cpuset.py:256-285,292-311 mutate the live process CPU
+      # affinity and restore in a finally block, which xdist would break; and
+      # no `container:` job, because running as root would invert the skip at
+      # tests/test_service_units.py:1504-1506.
+      - name: Fast tier
+        run: python -m pytest tests -q
+
+  deploy-assets:
+    name: Deploy asset checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      # Do not trust the script's exit code for this -
+      # scripts/check_deploy_assets.py:71-73 returns early with a SKIP and
+      # still exits 0 when az is missing, which would give a green job that
+      # proved 5 of 9 checks.
+      - name: Require the Azure CLI
+        run: |
+          command -v az >/dev/null 2>&1 || { echo "error: the Azure CLI (az) is required but was not found on PATH" >&2; exit 1; }
+
+      # This pin is load-bearing. check_deploy_assets.py:81-82 computes
+      # noise = (lint.stdout + lint.stderr).strip() and fails on ANY output, so
+      # a newer Bicep's "a new release is available" nag or a newly-enabled
+      # default lint rule produces a FALSE RED. There is no bicepconfig.json to
+      # pin the rule set. v0.46.1 is the version the checker was verified
+      # against.
+      - name: Pin Bicep
+        run: |
+          az bicep install --version v0.46.1
+          az bicep version
+
+      # The checker's only third-party import (scripts/check_deploy_assets.py:41).
+      - name: Install PyYAML
+        run: pip install "PyYAML==6.0.3"
+
+      # The SKIP assertion is what closes the false-green hole.
+      - name: Check deploy assets
+        run: |
+          set -euo pipefail
+          python scripts/check_deploy_assets.py | tee deploy-assets.log
+          # check_deploy_assets.py writes all nine result lines to STDOUT, so tee captures them.
+          if grep -q '^SKIP:' deploy-assets.log; then
+            echo "error: check_deploy_assets.py reported a SKIP - deploy assets are not fully verified" >&2
+            exit 1
+          fi

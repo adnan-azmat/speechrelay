@@ -10,6 +10,47 @@ wrong, the correction goes in the later entry.
 
 ---
 
+## 2026-08-22 (later still) — the published image was security-stale; rebuilt and re-smoked for #12
+
+Found first, not inferred: the authoritative image `dicon-serve-2733.oci.tar`
+was built **2026-08-21 02:43**, but SR-020 (`6970560`, the auth fence) landed
+**2026-08-21 21:40** — 19 h later — and SR-092 (`5acc778`, credential-file
+delivery) landed **2026-08-22 11:35** — 33 h later. So the published bytes
+carried neither: job `2874` measured `2733`'s `/v1/metadata` returning **200**
+unauthenticated, no `auth_configured` key at all. Since SR-092 also changed
+`cloud-init.yaml` to set `DICON_HOST=0.0.0.0`, deploying `2733`'s bytes would
+have started an unauthenticated service on a routable address — exactly the
+hazard SR-020 exists to close. The NSG (SSH only) meant nothing was ever
+actually reachable; the defect was in what had been published, not in `HEAD`.
+
+Rebuilt from current `HEAD` (`6f75873`, no Dockerfile changes): build job
+`2892` (`node08`, 204 s, uncompressed image 2,357,802,300 B / 2.196 GiB, 13
+layers, OCI archive 718,847,488 B, 188/188 constraint pins, 288 passed / 16
+skipped in-image, all five gates true) and smoke job `2893` (204 s → smoke
+00:03:18, **all 36 gates true**, three arms). Three gates armed for the first
+time ever, against `2892`: `uid1000_credential_file_read`,
+`uid1000_unauthenticated_401`, `uid1000_second_credential_ok` — all passed.
+This is the first time SR-092's credential file has been read inside any
+container, and the first time a containerised build of this service has
+rejected an unauthenticated request. `2892`/`2893` are now the authoritative
+build/smoke, superseding `2733`/`2734` (kept named, the way `2733` itself kept
+`2457`); `2876`'s generic uid-1000 proof is also superseded by `2893`'s fuller
+one.
+
+**What this does not do:** it does not prove production's `--group-add 2000`
+read of a `0640 root:dicon` file through supplementary group bits — under this
+cluster's rootless single mapping every host file the container sees is owned
+by the one mapped uid, so the read still succeeds through OWNER bits and never
+reaches the group check. That needs a real host with more than one mapped id.
+`cloud-init.yaml` still has never run end to end anywhere. #12 (registry push,
+digest-pinned deploy, byte reproducibility, hash pinning, the `--group-add`
+proof) is **not closed** — this closed one specific, real risk on it: shipping
+a security-stale image, and proving the credential file is actually read by an
+unprivileged container user. `CLAUDE.md`, `docs/HANDOFF.md`, `docs/OPEN_ITEMS.md`,
+`docker/README.md`, `docs/DEPLOYMENT.md`, `docs/TROUBLESHOOTING.md`,
+`docs/DECISIONS.md` and `docs/AZURE_VALIDATION.md` were updated to name `2892`
+and `2893` authoritative.
+
 ## 2026-08-22 — three `P0`s closed: the accuracy gate, the fence, and the key
 
 One session, three tickets. GitHub closed #50 and #20 late on 2026-08-21 UTC and

@@ -142,57 +142,83 @@ these compute nodes. `slurm/build_container.sbatch` now resolves `$TMPDIR` and
 refuses to build if it lands on a network filesystem or under a shared home
 tree, instead of trusting it.
 
-**The authoritative build is Slurm job `2733` (2026-08-21).** Every image
+**The authoritative build is Slurm job `2892` (2026-08-22).** Every image
 figure quoted in this repository must come from that one job and no other. It
-supersedes job `2457` (2026-08-19), which was authoritative until SR-014
-repointed the `dicon-serve-api` console script at
-`dicon_serve.service.entrypoint:main` and SR-086 added `NUMBA_CACHE_DIR` and
-`MPLCONFIGDIR` to the `ENV` block — both of which change the image. Job `2457`
+is a straight rebuild of the same Dockerfile from newer source (`git rev-parse
+HEAD` = `6f75873`, branch `perf/engine-efficiency`) — this rebuild was
+triggered because the published `2733` bytes turned out to be
+**security-stale**: see the dedicated note below this table for the full
+account (timestamps and the job-`2874` measurement). It supersedes job `2733`
+(2026-08-21), which was authoritative until this rebuild. Job `2733` in turn
+superseded `2457` (2026-08-19), which was authoritative until SR-014 repointed
+the `dicon-serve-api` console script at `dicon_serve.service.entrypoint:main`
+and SR-086 added `NUMBA_CACHE_DIR` and `MPLCONFIGDIR` to the `ENV` block. `2457`
 in turn superseded `2452`/`2453`, whose figures described a Dockerfile that no
 longer exists (`COPY LICENSE NOTICE /usr/share/doc/dicon-serve/` was added
 afterwards under SR-007, and the `.dockerignore`, NeMo-layer and `python -B`
-changes recorded below moved them again). **All pre-2733 figures are superseded
-and must not be quoted.** Job `2733` ran on `node01`, elapsed 00:04:30 wall
+changes recorded below moved them again). **All pre-2892 figures are superseded
+and must not be quoted.** Job `2892` ran on `node08`, elapsed 00:04:26 wall
 (`sacct`), and produced:
 
-| | job `2733` (authoritative) | job `2457` (superseded) |
+| | job `2892` (authoritative) | job `2733` (superseded) |
 |---|---|---|
-| image id | `6d6bfc42b8724280…` | `853f7730d434f753…` |
-| manifest digest (docker format, in-store) | `sha256:7b2ffee9e78a7f05…` | `sha256:10b923ba168c6ab2…` |
-| size | 2,357,747,514 B (2.196 GiB), **13 layers** | 2,357,684,848 B, 13 layers |
-| OCI archive | 718,823,424 B, SHA-256 `6c0694f06961e601…` | 718,797,824 B, `f4faaffa44cef4f1…` |
-| build time | `production` **221 s**, `development` +6 s from the layer cache | 220 s, +37 s |
+| image id | `75ab2079890d0c85…` | `6d6bfc42b8724280…` |
+| manifest digest (docker format, in-store) | `sha256:be5086fc57acfa0a…` | `sha256:7b2ffee9e78a7f05…` |
+| size (**uncompressed image**, not the archive below) | 2,357,802,300 B (2.196 GiB), **13 layers** | 2,357,747,514 B, 13 layers |
+| OCI archive (`dicon-serve-<job>.oci.tar`) | 718,847,488 B, SHA-256 `5a6513746359fecc…` | 718,823,424 B, SHA-256 `6c0694f06961e601…` |
+| build time | `production` **204 s**, `development` +13 s from the layer cache | 221 s, +6 s |
 | import check | `1.1.0 2.6.0+cpu x86_64` | same |
-| fast tier, in the `development` target | **138 passed, 15 skipped**, 7.78 s | 111 passed, 13 skipped |
+| fast tier, in the `development` target | **288 passed, 16 skipped**, 12.73 s | 138 passed, 15 skipped, 7.78 s |
 | resolved package set | **188 of 188** constraint pins matched exactly; 0 mismatched, 0 absent | 188 of 188 |
 | build-context hygiene | 0 `__pycache__` under `/opt/dicon_serve`, 0 non-`cpython-310` `.pyc` anywhere | same |
 | derived verdict | all five gates true, `"complete": true` | all five true |
 
-The image grew by **62,666 B** — two `ENV` keys and a one-line console-script
-change. The layer count is unchanged, which is the point of putting the `ENV`
-after every pip layer.
+**Do not conflate the two size figures.** "Size" above is the uncompressed
+image (sum of layer contents, what `podman images`/`image inspect` reports);
+"OCI archive" is the compressed `.tar` that `podman save` produces and that
+`slurm/smoke_container.sbatch` hash-checks and loads. They are different
+numbers by design (roughly 3.3x) and neither substitutes for the other; three
+docs (`CLAUDE.md`, `docker/README.md`, `docs/AZURE_VALIDATION.md`) previously
+quoted the image size next to the archive filename without saying which one it
+was — fixed as part of this rebuild.
 
-**The 15 skips are not a regression, and they are evidence.** Two of the new
-`tests/test_cpuset.py` tests pin the live process and are skipped when fewer
-than two whole cores are visible. In-image they skip *because the image bakes
-`OMP_PROC_BIND=close`*: by the time they run, pytest has already imported torch
-and the process affinity mask has collapsed to one CPU. The image reproduces
-the exact trap SR-014 exists to avoid, inside its own test run. On the host
-interpreter, with `OMP_PROC_BIND` unset, the same two tests run and the tier is
-140 passed / 13 skipped.
+The fast tier grew hugely between `2733` and `2892` — from 153 collected tests
+(138 passed/15 skipped in-image) to 304 (288 passed/16 skipped in-image) —
+because roughly a day and a half of unrelated feature and test work landed on
+`HEAD` in between (SR-070, SR-020, SR-092, SR-004's CI workflow, among others).
+This is expected growth, not a build defect; `constraints_matched` staying
+188/188 and the bytecode audit staying clean show the rebuild mechanism itself
+did not change.
+
+**The skip counts are not a regression, and they are evidence.** At least two
+of the `tests/test_cpuset.py` tests pin the live process and are skipped when
+fewer than two whole cores are visible. In-image they skip *because the image
+bakes `OMP_PROC_BIND=close`*: by the time they run, pytest has already imported
+torch and the process affinity mask has collapsed to one CPU. The image
+reproduces the exact trap SR-014 exists to avoid, inside its own test run. On
+the host interpreter (`/home3/adnan/conda-envs/dicon-cpu/bin/python`, measured
+the same day as this rebuild), the fast tier is **291 passed / 13 skipped** —
+so 2892's in-image run has **3** extra skips over the host figure, one more
+than 2733's **2**. Two of those three are explained by the mechanism above; the
+job's evidence does not identify the third, and one plausible but *unverified*
+cause is that `2892` built on `node08` while `2733` built on `node01` — the
+same `test_cpuset.py` tests self-skip on topology/whole-core conditions
+(`pytest.skip(f"host allows only {available} whole core(s)")`, etc.) that could
+plausibly differ per node. This paragraph records the discrepancy rather than
+asserting a cause it has not measured.
 
 Full evidence, including `result.json`, `pip-freeze.txt`, `bytecode-audit.txt`
 and the OCI archive, is at
-`/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/image_build/sr014-20260821/`.
-Job `2457`'s evidence remains at `.../image_build/sr004a-final-20260819/`, and
-the rejected job `2456` beside it under `rejected-2456/` as the worked example
-of the gate firing.
+`/home3/adnan/data/TS_ASR/dicon_serve_prod_20260805/image_build/gh12-20260822/`.
+Job `2733`'s evidence remains at `.../image_build/sr014-20260821/`, job
+`2457`'s at `.../image_build/sr004a-final-20260819/`, and the rejected job
+`2456` beside it under `rejected-2456/` as the worked example of the gate
+firing.
 
 The only packages present that the constraints file does not pin are
 `dicon-serve` itself, `pip` (pinned in the Dockerfile) and `wheel` (from the
-base image). The tier is 153 collected either way — 138/15 in the image,
-140/13 on the host — so the image is not skipping tests silently; the two
-extra skips are the affinity tests explained above.
+base image). The tier is 304 collected either way in job `2892` — 288/16 in the
+image, 291/13 on the host — so the image is not skipping tests silently.
 
 Independently re-checked at the time, by unpacking `dicon-serve-2457.oci.tar`
 layer by layer: the `COPY dicon_serve` layer holds exactly 42 entries, all of them
@@ -202,32 +228,47 @@ image lives under `usr/local/lib/python3.10/`, is `cpython-310`, and was
 produced by pip byte-compiling inside the image; that is wanted, because it is
 what keeps container start-up from paying compilation cost.
 
-**The current authoritative smoke run is Slurm job `2734`** (`node01`,
-2026-08-21, elapsed 00:01:37, **all 21 gates true**), against
-`dicon-serve-2733.oci.tar`. Both arms reached `/ready`, returned two non-empty
-`transcript.final` events for two separated speakers, and shut down cleanly,
-and the production arm's transcript text is **byte-identical** to the
-unhardened arm's. It added four gates over job `2600`'s seventeen:
+**The current authoritative smoke run is Slurm job `2893`** (`node08`,
+2026-08-22, elapsed 00:03:18, **all 36 gates true**), against the rebuilt
+`dicon-serve-2892.oci.tar`. It supersedes job `2734` (`node01`, 2026-08-21,
+elapsed 00:01:37, all 21 gates true, two arms, against `dicon-serve-2733.oci.tar`)
+and job `2876` (2026-08-22, all 33 gates true, added the uid-1000 arm but still
+against the pre-rebuild `2733` archive, so its three credential gates stayed
+unarmed — see below). All three arms — bare, production's `--read-only`
+hardening, and uid 1000 with a mounted SR-092 credential file — reached
+`/ready`, returned two non-empty `transcript.final` events for two separated
+speakers, and shut down cleanly, and **all three arms' transcript text is
+byte-identical**. Job `2734` had added four gates over job `2600`'s seventeen;
+job `2893` adds fifteen `uid1000_…` gates over `2734`'s (nine unsuffixed + nine
+`prod_…` = eighteen non-uid1000 gates, unchanged in kind from `2734`), three of
+which — `uid1000_credential_file_read`, `uid1000_unauthenticated_401`,
+`uid1000_second_credential_ok` — **armed and passed for the first time ever**
+in this run, because `2892` is the first image built after SR-092 landed. See
+the dedicated section below for what that does and does not prove.
 
-* `threads_match_pinned_cores` / `prod_…` — `/v1/metadata`'s
+* `threads_match_pinned_cores` / `prod_…` / `uid1000_…` — `/v1/metadata`'s
   `model.config.threads` is **16**, equal to the whole-core count the job
   derived host-side from the Slurm step's cpuset.
-* `entrypoint_pinned_before_torch` / `prod_…` — the entrypoint's decision line
-  is in both server logs.
+* `entrypoint_pinned_before_torch` / `prod_…` / `uid1000_…` — the entrypoint's
+  decision line is in every server log.
 
 **That decision line is the direct in-container confirmation of job `2725`'s
-finding.** It reads
-`"allowed":[0,…,15],"available_cores":16,"width":16,"width_source":"DICON_THREADS"`
-— while the same worker's `/v1/metadata` reports `cpu.n_cpus: 56`, the host's
-count. `sched_getaffinity` saw the cgroup cpuset; anything topology-derived
-would have seen 56. The selected `core_id`s are also non-contiguous
-(`0-6, 8-14, 16, 17`), which is why the selector keys on
-`(physical_package_id, core_id)` pairs and never assumes dense ids.
+finding, and job `2893` reconfirms it on different hardware.** Job `2734`'s
+line read `"allowed":[0,…,15],"available_cores":16,"width":16,"width_source":
+"DICON_THREADS"` — while the same worker's `/v1/metadata` reported
+`cpu.n_cpus: 56`, `node01`'s host count. Job `2893` ran on `node08`
+(`cpu.n_cpus: 28`) and produced the identical `width: 16`,
+`width_source: "DICON_THREADS"` decision, with `selected_cores` again
+non-contiguous (`(0,0)…(0,6),(0,8)…(0,14),(1,0),(1,1)`, skipping core 7).
+`sched_getaffinity` saw the cgroup cpuset on both nodes; anything
+topology-derived would have seen each node's own (different) core count. This
+is why the selector keys on `(physical_package_id, core_id)` pairs and never
+assumes dense ids.
 
-**SR-086 is proven subtractively in the same run.** Neither arm passes
-`NUMBA_CACHE_DIR` or `MPLCONFIGDIR` any more; the production arm still ran
-`--read-only` with **zero** writability markers in its log. The image's own
-`ENV` supplied them.
+**SR-086 is proven subtractively in the same run.** No arm passes
+`NUMBA_CACHE_DIR` or `MPLCONFIGDIR` any more; the production and uid1000 arms
+still ran `--read-only` with **zero** writability markers in their logs. The
+image's own `ENV` supplied them.
 
 The earlier run — Slurm job `2509`, `node01`, 2026-08-20, elapsed 00:01:25, all
 10 gates true — is what first established that the entrypoint runs at all,
@@ -264,14 +305,15 @@ under SR-070 — `ACCURACY.md` §8 — but that is a different harness, and it d
 not make a smoke run an accuracy measurement.) And it ran **`--user 0`**,
 as did job `2734` after it.
 
-**The "never run as UID 1000" gap is now HALF closed (job `2876`,
-2026-08-22).** The reason both older jobs used `--user 0` was recorded as "this
+**The "never run as UID 1000" gap is now MOSTLY closed (job `2876`,
+2026-08-22, generic; job `2893`, 2026-08-22, against the rebuilt SR-092-carrying
+image).** The reason both older jobs used `--user 0` was recorded as "this
 cluster has no `/etc/subuid` range, so rootless single mapping cannot start a
 container as the image's unmapped UID 1000". The premise is right and the
 conclusion was wrong. A plain `--user 1000` does fail; single mapping supplies
 exactly **one** id, but nothing says that id must be spent on container root.
 `--runtime crun --uidmap 1000:0:1 --gidmap 2000:0:1 --user 1000:2000` spends it
-on container 1000/2000 instead, and `slurm/smoke_container.sbatch` now carries a
+on container 1000/2000 instead, and `slurm/smoke_container.sbatch` carries a
 third gated arm that does so: the production run command, as `uid=1000(serve)
 gid=2000(2000)`, with PID 1's `CapEff`/`CapPrm` both `0000000000000000` read
 back out of the live container and gated, under `--read-only`, returning a real
@@ -280,7 +322,38 @@ the mapping ("no mapping found for uid 0"); `crun` accepts it, and the arm is
 gated behind a probe so a node without `crun` records a skip rather than a red
 job.
 
-Two things it does **not** settle, and both are load-bearing:
+**The published image was security-stale, and this is a fact about the
+project's history, stated plainly.** `dicon-serve-2733.oci.tar` (`Created
+2026-08-20T18:42:37Z`) was built **before** two security commits landed on
+`perf/engine-efficiency`: SR-020, the auth fence (`6970560`,
+**2026-08-21T13:40:55Z**, 19 h later), and SR-092, the credential-file delivery
+(`5acc778`, **2026-08-22T03:35:24Z**, 33 h later). So the published image
+contained **neither** the auth fence **nor** credential delivery: its
+`/v1/metadata` carried no `auth_configured` key at all, it ignored
+`DICON_AUTH_HEADER_FILE` entirely, and job `2874` measured it answering an
+**unauthenticated** `/v1/metadata` with **200**. Because SR-092 also changed
+`deploy/azure/cloud-init.yaml` to set `DICON_HOST=0.0.0.0`, deploying those
+exact bytes would have started an unauthenticated service on a routable
+address — the precise hazard SR-020 exists to close. The NSG (SSH only)
+restricted what that could reach, so nothing was ever actually exposed; the
+defect was in what had been **published**, not in the code on `HEAD`, and it is
+now fixed by rebuilding: build job `2892` (source commit `6f75873`,
+**2026-08-22T11:58:35Z**) and smoke job `2893` are the current authoritative
+build and smoke, and both close this specific gap.
+
+**Job `2893` proves that closure directly, and it is significant: this is the
+first time SR-092's credential file has ever been read inside a container, and
+the first time an unauthenticated request has ever been rejected by a
+containerised build of this service.** Its three credential gates — unarmed in
+job `2876`, because that job ran against the pre-rebuild `2733` archive — armed
+and passed against `2892`: `uid1000_credential_file_read` (the mounted file was
+read and `auth_configured` came back `true`), `uid1000_unauthenticated_401` (a
+request with no credential got a real `401`), and
+`uid1000_second_credential_ok` (a request with only the file's *second* line
+got `200` — SR-092's rotation property, that every accepted line works, not
+just the first).
+
+One thing this still does **not** settle, and it is load-bearing:
 
 * **The `--group-add 2000` read path is still unproven.** Under single mapping
   exactly one host uid is mapped, so every host file the container sees is owned
@@ -289,18 +362,15 @@ Two things it does **not** settle, and both are load-bearing:
   `0640 root:dicon` file read by a member of supplementary group 2000 is a
   different check that needs a host with more than one mapped id. `--group-add`
   with an unmapped gid is refused outright here (`crun: setgroups: Invalid
-  argument`).
-* **SR-092's credential file was not exercised at all.** The published image
-  (build `2733`, `Created 2026-08-20T18:42:37Z`) *predates* SR-020
-  (2026-08-21T13:40Z) and SR-092 (2026-08-22T03:35Z). It carries no
-  `auth_configured` key in `/v1/metadata` and ignores `DICON_AUTH_HEADER_FILE`
-  entirely — job `2874` measured an unauthenticated `/v1/metadata` returning
-  **200** from it. The arm still mounts `/etc/dicon` and passes the variable,
-  and its three credential gates arm themselves automatically against an image
-  that supports them; until the image is rebuilt they stay unarmed and
-  `result.json` says so in `uid1000_credential_gates`. Testing SR-092 end to end
-  needs a rebuilt image, which supersedes the authoritative build and is a
-  separate decision.
+  argument`). This cluster cannot provide a second mapped id, so this path is
+  **structurally unprovable here** and needs a real deployment (the real Azure
+  VM, running rootful docker where uid 1000 is a genuine host uid with no
+  mapping involved) to close. Also still unproven for the identical reason:
+  the Key Vault fetch, `install -d -m 0750 -o root -g dicon /etc/dicon`, the
+  `chown root:dicon`, the atomic `mv`, credential ROTATION at runtime (the
+  arm's own server reads the file once at startup, before any model load, so a
+  rename after that is never observed), and `deploy/azure/cloud-init.yaml` end
+  to end — nothing here has run on a real host.
 
 **The production run command under `--read-only` is FIXED and now GATED
 (SR-085, job `2600`).** Job `2509` had found it broken: a non-gating arm with
@@ -426,9 +496,17 @@ Three honest limits:
   the template, asserts the compiled ARM carries the secret URL and no value,
   parses the cloud-config, `bash -n`s every embedded script, and refuses
   `set -x` or any secret in argv.
-* **uid 1000 is unexercised.** The image runs as uid 1000 and reads the
-  credential purely through group 2000 (`--group-add`), but smoke job 2734 ran
-  `--user 0`. "The container can read the file" is untested.
+* **uid 1000 runs and reads the file — through owner bits, not group 2000.**
+  Smoke jobs `2876`/`2893` (2026-08-22) do run the image as uid 1000 and read a
+  mounted credential file (job `2893`, against the rebuilt image, additionally
+  confirmed `auth_configured`, a real 401 with no credential, and rotation via
+  the file's second line). But production reads the file through
+  **supplementary group 2000** (`--group-add`), and under this cluster's
+  rootless single mapping every host file the container sees is owned by the
+  *same* single mapped uid, so the arm's read succeeds through OWNER bits and
+  never reaches the group check. "The container can read the file **the way
+  production actually will**" is still untested and needs a host with more than
+  one mapped id.
 * **One credential per fleet, not per worker.** Issuance, per-project scoping,
   hashed storage, last-used and revocation-within-seconds remain **SR-021**
   (#21), which SR-092 deliberately did not start.

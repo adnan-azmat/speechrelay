@@ -756,10 +756,14 @@ the VM. Estimated **$1–3**. **Not done — nothing has been deployed.**
 
 The rationale is that the alternative is a claim nobody has tested.
 `deploy/azure/cloud-init.yaml` has **never run end to end on any host**; **uid
-1000 has never been exercised in the container** (smoke job `2734` ran
-`--user 0`); and `sr-mt-01` runs **hand-made systemd units that are not in this
-repository**. Phase 1's goal is "provable from a clean host", and none of that
-is currently proven.
+1000's read of the credential via `--group-add 2000` has never been exercised
+under a real host UID mapping** (smoke jobs `2876`/`2893`, 2026-08-22, do run
+the container as uid 1000 and do read a mounted credential file, but only under
+this cluster's rootless single mapping, where the read succeeds through OWNER
+bits and never reaches supplementary group 2000 — that specific path is
+structurally unprovable here); and `sr-mt-01` runs **hand-made systemd units
+that are not in this repository**. Phase 1's goal is "provable from a clean
+host", and none of that is currently proven.
 
 **Rejected: offline proofs alone.** `scripts/check_deploy_assets.py` lints the
 template and parses the cloud-config, which is worth having, but it cannot
@@ -837,8 +841,14 @@ single mapped id on container 1000/2000 and works. What that cannot reach is
 this decision: with one mapped id every host file appears owned by the
 container's own uid, so a read there succeeds through OWNER bits and POSIX never
 consults the group. `--group-add` with an unmapped gid is refused outright
-(`crun: setgroups: Invalid argument`). The published image also predates SR-092
-and ignores `DICON_AUTH_HEADER_FILE`, so the file read itself is untested too.
+(`crun: setgroups: Invalid argument`). **The file read itself is no longer
+untested:** the published image (`2733`) predated SR-092 and ignored
+`DICON_AUTH_HEADER_FILE`, but the image was rebuilt for #12 (job `2892`) and
+smoke job `2893` (2026-08-22) mounted a real credential file, read it as uid
+1000, and measured `auth_configured: true`, a real `401` with no credential,
+and a `200` with only the file's second line. What is still untested is
+narrower than before: specifically the `--group-add 2000` **supplementary**
+read path, which this cluster's single mapping cannot exercise.
 
 **The file holds MANY credentials, one per line, and all are accepted.** With a
 single static value behind an L4 load balancer, a rotation is guaranteed to

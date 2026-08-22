@@ -38,19 +38,29 @@ image for host bytecode, and saves an OCI archive. It then derives
 `"complete"` from those gates and exits non-zero if any of them failed — a
 drifted or dirty build cannot report success.
 
-The authoritative build is job **`2733`** (2026-08-21, `node01`): `production`
-in **221 s**, **2,357,747,514 B (2.196 GiB)**, **13 layers**, manifest digest
-`sha256:7b2ffee9e78a7f05…`, all **188** constraint pins matched with none
-missing, fast tier 138 passed / 15 skipped, zero `__pycache__` under
-`/opt/dicon_serve`, all five gates true. It supersedes job **`2457`**
-(2026-08-19: 220 s, 2,357,684,848 B, 13 layers, digest
-`sha256:10b923ba168c6ab2…`, 111 passed / 13 skipped), which was authoritative
-until SR-014/SR-086 changed the `ENV` block and the console-script target.
-Quote 2733's figures and no others: the numbers printed here before 2457
-(job `2452`: 274 s, 2.197 GiB, 12 layers) predate the licence `COPY`, the
-`.dockerignore` fix and the NeMo-layer index revert, and were superseded then.
-Full evidence in
-[`../docs/OPEN_ITEMS.md`](../docs/OPEN_ITEMS.md).
+The authoritative build is job **`2892`** (2026-08-22, `node08`, source commit
+`6f75873`): `production` in **204 s**, uncompressed image
+**2,357,802,300 B (2.196 GiB)**, **13 layers** (OCI archive
+`dicon-serve-2892.oci.tar`, **718,847,488 B** — a different number from the
+image size; do not quote one as the other), manifest digest
+`sha256:be5086fc57acfa0a…`, all **188** constraint pins matched with none
+missing, fast tier 288 passed / 16 skipped in-image (291 passed / 13 skipped on
+the host), zero `__pycache__` under `/opt/dicon_serve`, all five gates true. It
+supersedes job **`2733`** (2026-08-21: 221 s, 2,357,747,514 B, 13 layers, digest
+`sha256:7b2ffee9e78a7f05…`, 138 passed / 15 skipped) — **not because anything
+was wrong with `2733`'s build mechanism**, but because the image it published
+was **security-stale**: built 2026-08-21 02:43, before both SR-020 (the auth
+fence, landed 2026-08-21 21:40) and SR-092 (credential-file delivery, landed
+2026-08-22 11:35), so its `/v1/metadata` carried no `auth_configured` key at
+all and job `2874` measured it answering an unauthenticated request with a
+plain **200**. Full account in [`../docs/OPEN_ITEMS.md`](../docs/OPEN_ITEMS.md).
+Job `2733` in turn superseded job **`2457`** (2026-08-19: 220 s, 2,357,684,848 B,
+13 layers, digest `sha256:10b923ba168c6ab2…`, 111 passed / 13 skipped), which
+was authoritative until SR-014/SR-086 changed the `ENV` block and the
+console-script target. Quote `2892`'s figures and no others: the numbers
+printed here before `2457` (job `2452`: 274 s, 2.197 GiB, 12 layers) predate the
+licence `COPY`, the `.dockerignore` fix and the NeMo-layer index revert, and
+were superseded then.
 
 Building is network- and CPU-heavy, so never run it on the shared login node.
 Use a compute node or external CI, and first check what the rootless runtime
@@ -229,15 +239,24 @@ mkdir -p "$ROOT"
 sbatch --export=ALL,TMPDIR=/tmp,DICON_SMOKE_ROOT="$ROOT" slurm/smoke_container.sbatch
 ```
 
-It runs **two gated arms**: arm 1 is the image with no container hardening
-(is the *image* sound?), and the `prod` arm re-runs it under
+It runs **three gated arms**: arm 1 is the image with no container hardening
+(is the *image* sound?), the `prod` arm re-runs it under
 `deploy/azure/cloud-init.yaml`'s flags — `--read-only`, the `/tmp` tmpfs, the
 two cache redirections above, and production's full `DICON_MAX_*` admission set
-(is the *run command* sound?). It writes `result.json` with 17 gates — three
-run-level, seven for arm 1, seven `prod_`-prefixed — derives `complete` from
-them, and exits non-zero if any is false. Arm 1 keeps the unsuffixed
-`metadata.json` / `client.jsonl` / `server.log` filenames; the production arm
-writes `-prod` variants. Overridable inputs: `DICON_SMOKE_ARCHIVE`,
+(is the *run command* sound?) — and a third `uid1000` arm re-runs the `prod`
+flags again as the image's real, unprivileged `USER 1000` (is the *image*
+runnable at all as a non-root user?), skipped rather than failed on a node
+without `crun`. It writes `result.json` with three run-level gates, nine for
+arm 1, nine `prod_`-prefixed, and — when the `uid1000` arm runs — up to fifteen
+`uid1000_`-prefixed, for **up to 36 gates total**; three of those fifteen
+(`uid1000_credential_file_read`, `uid1000_unauthenticated_401`,
+`uid1000_second_credential_ok`) arm themselves only against an image whose
+`/v1/metadata` carries an `auth_configured` key, i.e. one built after SR-020 and
+SR-092 (job `2892` onward; unarmed against job `2733`'s image, 33 gates there).
+`result.json` derives `complete` from every gate that armed and exits non-zero
+if any is false. Arm 1 keeps the unsuffixed `metadata.json` / `client.jsonl` /
+`server.log` filenames; the production and uid1000 arms write `-prod` /
+`-uid1000` variants. Overridable inputs: `DICON_SMOKE_ARCHIVE`,
 `DICON_SMOKE_IMAGE`, `DICON_SMOKE_ARTIFACT`, `DICON_SMOKE_STATE_SHA`,
 `DICON_SMOKE_SORTFORMER`, `DICON_SMOKE_WAV`, `DICON_SMOKE_WAV_SECONDS`,
 `DICON_SMOKE_PYTHON`.
@@ -259,10 +278,17 @@ Three things about it are deliberate and easy to get wrong:
   permission check vacuously. `runc` refuses the mapping outright ("user
   namespaces enabled, but no mapping found for uid 0"); `crun` accepts it. The
   `uid1000` arm runs exactly this, behind a probe that records a skip where
-  `crun` is absent. **Caveat, and it matters:** with one mapped id every host
-  file the container sees is owned by the *same* container uid the process runs
-  as, so any file the arm reads succeeds through OWNER bits. It proves nothing
-  about production's `--group-add 2000` read of a `0640 root:dicon` file.
+  `crun` is absent. Against an image built after SR-020/SR-092 (job `2892`
+  onward), the same arm also mounts a fixture credential file and gates three
+  more things: job `2893` (2026-08-22) measured the credential read
+  (`auth_configured: true`), a real `401` with no credential presented, and a
+  `200` with only the file's second line presented — the first time SR-092's
+  file has been read inside any container. **Caveat, and it matters:** with one
+  mapped id every host file the container sees is owned by the *same* container
+  uid the process runs as, so any file the arm reads succeeds through OWNER
+  bits. It proves nothing about production's `--group-add 2000` read of a
+  `0640 root:dicon` file through *supplementary* group bits — that needs a host
+  with more than one mapped id.
 - **No `--cpuset-cpus`, `--memory` or `--cpus`.** This is RHEL 8 with cgroup v1,
   where rootless podman cannot enforce any of them; passing them would look like
   a pinned run that it is not. The Slurm step's own cpuset confines the tree —

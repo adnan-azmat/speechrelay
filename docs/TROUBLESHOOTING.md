@@ -155,10 +155,14 @@ the value.
 
 **The container starts but cannot read the file.** The image runs as uid 1000
 and reads `/etc/dicon/credential` (`0640 root:dicon`) purely through
-`--group-add 2000`. This has never been exercised: smoke job 2734 ran
-`--user 0`. Check with `docker exec` as the service user before assuming the
-value is wrong. Never `chown` the file to uid 1000 — the Azure admin account is
-very likely uid 1000 too.
+`--group-add 2000`. That specific supplementary-group read path has still
+never been exercised — smoke jobs `2876`/`2893` (2026-08-22) read a credential
+file as uid 1000, but only under this cluster's rootless single mapping, where
+the read succeeds through OWNER bits and never reaches group 2000 at all; the
+real `--group-add` path needs a host with more than one mapped id. Check with
+`docker exec` as the service user before assuming the value is wrong. Never
+`chown` the file to uid 1000 — the Azure admin account is very likely uid 1000
+too.
 
 ## Privacy and incident handling
 

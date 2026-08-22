@@ -419,11 +419,15 @@ exits. Check for a completion marker in the log, not for absence of a process.
 * **12-second sessions.** No long-session or multi-hour drift behaviour.
 * **Nothing here ran in the pinned image.** Everything ran in a venv. (The
   image itself has since been built — the authoritative build is Slurm job
-  `2733`, 2026-08-21: 2,357,747,514 B / 2.196 GiB, 13 layers, 221 s, manifest
-  digest `sha256:7b2ffee9e78a7f05…`, 188/188 constraint pins matched. It
-  supersedes job `2457` (2026-08-19), which superseded `2452`/`2453`; see
-  `OPEN_ITEMS.md` for the full record and for why. The earlier "never built anywhere" claim was wrong. No
-  measurement on this page used the image.)
+  `2892`, 2026-08-22: uncompressed image 2,357,802,300 B / 2.196 GiB, 13 layers
+  (OCI archive 718,847,488 B — a different, smaller number, do not conflate the
+  two), 204 s, manifest digest `sha256:be5086fc57acfa0a…`, 188/188 constraint
+  pins matched. It supersedes job `2733` (2026-08-21, superseded because its
+  published image predated SR-020/SR-092 and shipped with no auth fence — see
+  `OPEN_ITEMS.md`), which superseded `2457` (2026-08-19), which superseded
+  `2452`/`2453`; see `OPEN_ITEMS.md` for the full record and for why. The
+  earlier "never built anywhere" claim was wrong. No measurement on this page
+  used the image.)
 * **Nothing was deployed through `main.bicep`.** The template compiles cleanly
   (`az bicep build`, no warnings), and its cloud-init core-selector was verified
   by hand, but no VMSS, load balancer, Blob artifact copy, managed-identity

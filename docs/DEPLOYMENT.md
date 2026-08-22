@@ -326,16 +326,21 @@ never appears in the unit file, in ARM `customData` or deployment history, in
 credential per fleet, not per worker**; per-project issuance and revocation are
 still SR-021.
 
-*Untested on a real host:* job `2876` (2026-08-22) does run this image as uid
-1000 — `--runtime crun --uidmap 1000:0:1 --gidmap 2000:0:1 --user 1000:2000`
-under rootless single mapping — so "the image cannot run as its own USER 1000"
-is no longer true. But "the container can read `/etc/dicon/credential` through
-group 2000" is still unproven: with a single mapped id every host file appears
-owned by the container's own uid, so that arm reads through owner bits and never
-through group 2000. The published image also predates SR-092 and ignores
-`DICON_AUTH_HEADER_FILE`. And `cloud-init.yaml` has never run end to end
-anywhere. If a worker exits at startup unable to read the file, that is still
-the first thing to check.
+*Untested on a real host:* job `2876` (2026-08-22, generic) and job `2893`
+(2026-08-22, against the rebuilt image `2892`) do run this image as uid 1000 —
+`--runtime crun --uidmap 1000:0:1 --gidmap 2000:0:1 --user 1000:2000` under
+rootless single mapping — so "the image cannot run as its own USER 1000" is no
+longer true, and job `2893` went further: it mounted a real `DICON_AUTH_HEADER_FILE`
+and measured the credential read (`auth_configured: true`), a real `401` with
+no credential, and a `200` with only the file's second line (rotation) — the
+first time SR-092's file has been read inside a container at all. But "the
+container can read `/etc/dicon/credential` through group 2000" is still
+unproven: with a single mapped id every host file appears owned by the
+container's own uid, so that arm reads through owner bits and never through
+group 2000. This cluster cannot supply a second mapped id, so that one specific
+path stays structurally unprovable here. And `cloud-init.yaml` has never run
+end to end anywhere. If a worker exits at startup unable to read the file, that
+is still the first thing to check.
 
 **Rotating the credential — one instance at a time, at low load.** The file
 accepts every line, which is the whole point: a single static value behind an L4

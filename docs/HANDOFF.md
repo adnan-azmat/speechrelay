@@ -17,7 +17,7 @@ why before writing anything.
 
 | issue | ticket | what |
 |---|---|---|
-| #12 | SR-004 | remnants — CI, registry push, digest-pinned deploy, byte reproducibility, hash pinning, **UID 1000** |
+| #12 | SR-004 | remnants — CI, registry push, digest-pinned deploy, byte reproducibility, hash pinning, **`--group-add` under a real host UID mapping** |
 | #46 | SR-060 | privacy policy, ToS, DPA |
 | #47 | SR-061 | data retention and deletion |
 | #10 | SR-003 | raise regional vCPU quota — **deferred by owner** |
@@ -27,19 +27,28 @@ Notable `P1`s: **#59** (SR-091, MT/TS accuracy on AMD still ungated — owner
 decided on 2026-08-22 that this stays `P1`), **#58** (SR-090, no graceful
 degradation at the overload boundary).
 
-**Recommended: #12 (SR-004 remnants).** SR-092 just shipped a credential file
-that the container must read as **uid 1000 via `--group-add 2000`**, and uid 1000
-has never been exercised — smoke job `2734` ran `--user 0`. A smoke arm running
-`--user 1000` against a fixture credential file is cheap, retires the single
-most likely first-deploy failure, and ticks an item already on #12's list.
-#46/#47 are legal drafting and are likely the owner's own work; #9/#10 are
-deferred. **A recommendation, not a decision** — say which issue you are taking
-before you write anything.
+**#12 (SR-004 remnants) is the active ticket, in progress but not closed.**
+The published image (`2733`) predated SR-020 and SR-092 entirely — job `2874`
+measured its `/v1/metadata` returning 200 unauthenticated, no `auth_configured`
+key at all. Build job `2892` and smoke job `2893` (2026-08-22, all 36 gates
+true) rebuilt the image from current HEAD and, for the first time ever, read
+SR-092's credential file inside a container as uid 1000 (mounted read-only,
+`CapEff`/`CapPrm` both zero) and had a containerised service reject an
+unauthenticated request with a real 401. `2892`/`2893` are now the
+authoritative build/smoke and retire both the uid-1000-credential gap and the
+security-stale-published-artifact gap; see `OPEN_ITEMS.md`. **Still open on
+#12**: CI, registry push, digest-pinned deploy, byte reproducibility, hash
+pinning, and production's `--group-add 2000` read of a `0640 root:dicon` file
+through *supplementary* group bits — this cluster's rootless single mapping
+cannot provide a second mapped id, so that one specific path stays structurally
+unprovable here and needs the real deployment. #46/#47 are legal drafting and
+are likely the owner's own work; #9/#10 are deferred.
 
 **What closes Phase 1 (owner, 2026-08-22):** **#12** (CI, ACR push,
-digest-pinned deploy, byte reproducibility, hash pinning, UID 1000), **one real
-deployment** of the template to a throwaway VM, and **#4** (SR-084). Nothing
-else. None of the three is started — see the owner directions below.
+digest-pinned deploy, byte reproducibility, hash pinning, the `--group-add`
+proof), **one real deployment** of the template to a throwaway VM, and **#4**
+(SR-084). Nothing else. #12 has partial progress (above) but is not closed; the
+other two are not started — see the owner directions below.
 
 ## Security posture: the fence holds, the key is delivered, the lock is still one shared secret
 
@@ -162,23 +171,44 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
   layer `baee3af592f3…` holds `usr/share/doc/dicon-serve/LICENSE` and `NOTICE`,
   including the NOTSOFAR-1 §4 attribution). The licence precondition on
   publishing an image or source package is satisfied.
-- **SR-004a — the container image builds, and runs as a service.** `7e3ad8a`.
-  Authoritative build **Slurm job 2733** (`node01`, 2026-08-21): amd64,
-  **2,357,747,514 B / 2.196 GiB, 13 layers**, 221 s, digest
-  `sha256:7b2ffee9e78a7f05…`, in-image fast tier 138 passed / 15 skipped,
-  **188/188** constraint pins matched, **all five gates true**. It supersedes job
-  `2457`. Authoritative smoke run **Slurm job `2734`** (2026-08-21, **all 21
-  gates true**, `slurm/smoke_container.sbatch`): both arms — bare, and under
-  production's `--read-only` hardening plus its full `DICON_MAX_*` admission set
-  — start the service from the archive, load both models, reach `/ready`, serve
-  `/v1/metadata`, return a real MT transcript over a WebSocket and shut down
-  clean, with **byte-identical transcripts** between arms. Four gates are
-  SR-014's pinning proof (`threads = 16` matching the host-derived cpuset, and
-  the entrypoint's pin-decision line in both logs, while `/v1/metadata` reports
-  `cpu.n_cpus: 56` — in-container proof that `sched_getaffinity` sees the cgroup
-  and topology does not). **Read it narrowly:** a 32.79 s clip, so **no capacity,
-  RTF or accuracy claim**; it ran **`--user 0`**, so uid 1000 is unexercised; and
-  it proves the run command's FLAGS, not `cloud-init.yaml` end to end.
+- **SR-004a — the container image builds, and runs as a service.** `7e3ad8a`,
+  rebuilt 2026-08-22 for #12 (below). **Authoritative build is now Slurm job
+  `2892`** (`node08`, 2026-08-22, source commit `6f75873`): amd64, uncompressed
+  image **2,357,802,300 B / 2.196 GiB, 13 layers** (OCI archive
+  `dicon-serve-2892.oci.tar`, 718,847,488 B — the two sizes are different
+  numbers, do not conflate them), 204 s, digest
+  `sha256:be5086fc57acfa0a43170777458385af21e927f75f24e90df6c9dad4c600fe36`,
+  in-image fast tier 288 passed / 16 skipped, **188/188** constraint pins
+  matched, **all five gates true**. It supersedes job `2733` (2026-08-21:
+  2,357,747,514 B / 2.196 GiB, 13 layers, 221 s, 138 passed / 15 skipped
+  in-image), which stays named the way `2733` itself kept `2457` named — and
+  which turned out to be **security-stale**: it was built 2026-08-21 02:43,
+  before both SR-020 (`6970560`, 2026-08-21 21:40) and SR-092 (`5acc778`,
+  2026-08-22 11:35), so its `/v1/metadata` carried no `auth_configured` key and
+  job `2874` measured it answering an unauthenticated request with **200**. See
+  `OPEN_ITEMS.md` for the full account. **Authoritative smoke run is now Slurm
+  job `2893`** (2026-08-22, **all 36 gates true**, `slurm/smoke_container.sbatch`,
+  against the `2892` archive): three arms — bare, production's `--read-only`
+  hardening plus its full `DICON_MAX_*` admission set, and uid 1000 with a
+  mounted credential file — start the service from the archive, load both
+  models, reach `/ready`, serve `/v1/metadata`, return a real MT transcript over
+  a WebSocket and shut down clean, with **byte-identical transcripts** across
+  all three arms. It supersedes job `2734` (2026-08-21, all 21 gates true, two
+  arms only) and job `2876` (2026-08-22, all 33 gates true, added the uid-1000
+  arm generically but against the pre-rebuild image, so its three credential
+  gates stayed unarmed). This run is the first time the three credential gates
+  **armed and passed**: `uid1000_credential_file_read`,
+  `uid1000_unauthenticated_401`, `uid1000_second_credential_ok` — meaning
+  SR-092's credential file was read inside a container for the first time ever
+  (mounted read-only, read by uid 1000 with `CapEff`/`CapPrm` both zero), an
+  unauthenticated request got a real 401, and the file's second line rotated
+  cleanly. **Read it narrowly:** a 32.79 s clip, so **no capacity, RTF or
+  accuracy claim**; the uid-1000 arm is a rootless-single-mapping `--uidmap`
+  workaround, so it does **not** prove production's `--group-add 2000` read of a
+  `0640 root:dicon` file through *supplementary* group bits (that read succeeds
+  through owner bits under single mapping and never reaches the group check);
+  and it proves the run command's FLAGS, not `cloud-init.yaml` end to end — no
+  host has ever executed that file.
 - **SR-005 — the model artifact is published.** 2026-08-19, to
   `speechrelayartifacts` / `models` / `dicon-serve/2026-08-19-amd64`
   (`centralindia`): 8 blobs, **1,588,535,117 B**, the **AMD** hash-complete
@@ -284,30 +314,37 @@ Podman six ways" framing was wrong; and the cause of jobs `617766`-`617784` is
 ## Explicitly UNPROVEN — do not report any of this as done
 
 - **`deploy/azure/cloud-init.yaml` has never run end to end on any host, and the
-  template has never been deployed.** Smoke job `2734` proves its `docker run`
-  FLAGS and SR-014 fixed its hard-coded core count, but the surrounding script is
-  unexecuted. Everything SR-092 added to it — the credential fetch, the IMDS
-  audience, RBAC propagation timing, the rename-under-a-directory-mount — is
-  **reasoned, not observed**. What *is* checked is offline only:
-  `scripts/check_deploy_assets.py` compiles and lints the template, asserts the
-  compiled ARM carries the secret URL and no value, parses the cloud-config,
-  `bash -n`s every embedded script, and refuses `set -x` or any secret in argv.
-  Also open on that file: **SR-087** (#38, two workers per VM cannot be expressed
-  — one port, one health signal) and **SR-088** (#39, the 16-core admission set
-  is applied at any width).
-- **uid 1000 IS now exercised in the container** (job `2876`, 2026-08-22). The
-  long-standing claim that rootless single mapping "cannot start a container as
-  an unmapped UID" was half right: a plain `--user 1000` fails, but single
-  mapping supplies one id and `--runtime crun --uidmap 1000:0:1 --gidmap
-  2000:0:1 --user 1000:2000` spends it on container 1000/2000. The third smoke
-  arm runs the production run command that way — `uid=1000(serve)
-  gid=2000(2000)`, PID 1's `CapEff`/`CapPrm` both `0000000000000000` (gated),
-  `--read-only`, real transcript, no permission error. **Still a live startup risk, and still the single most
-  likely thing to break a first real deploy:** "the container can read
-  `/etc/dicon/credential` via `--group-add 2000`". Under one mapped id every
-  host file appears owned by the container's own uid, so the arm can only ever
-  read through OWNER bits, never group bits — and the published image predates
-  SR-092 anyway, so its credential gates are not yet armed.
+  template has never been deployed.** Smoke job `2893` (superseding `2734`)
+  proves its `docker run` FLAGS and SR-014 fixed its hard-coded core count, but
+  the surrounding script is unexecuted. Everything SR-092 added to it — the
+  credential fetch, the IMDS audience, RBAC propagation timing, the
+  rename-under-a-directory-mount — is **reasoned, not observed**. What *is*
+  checked is offline only: `scripts/check_deploy_assets.py` compiles and lints
+  the template, asserts the compiled ARM carries the secret URL and no value,
+  parses the cloud-config, `bash -n`s every embedded script, and refuses
+  `set -x` or any secret in argv. Also open on that file: **SR-087** (#38, two
+  workers per VM cannot be expressed — one port, one health signal) and
+  **SR-088** (#39, the 16-core admission set is applied at any width).
+- **uid 1000 IS now exercised in the container, and its credential read now IS
+  too** (job `2876`, 2026-08-22, generic; job `2893`, 2026-08-22, against the
+  rebuilt SR-092-carrying image). The long-standing claim that rootless single
+  mapping "cannot start a container as an unmapped UID" was half right: a plain
+  `--user 1000` fails, but single mapping supplies one id and `--runtime crun
+  --uidmap 1000:0:1 --gidmap 2000:0:1 --user 1000:2000` spends it on container
+  1000/2000. The third smoke arm runs the production run command that way —
+  `uid=1000(serve) gid=2000(2000)`, PID 1's `CapEff`/`CapPrm` both
+  `0000000000000000` (gated), `--read-only`, real transcript, no permission
+  error — and, new in `2893` because the image now carries `auth_configured`,
+  it also mounted a real credential file and got: the credential read
+  (`auth_configured: true`), a real 401 with no credential presented, and a 200
+  with only the file's *second* line presented (rotation). **Still a live
+  startup risk, and still the single most likely thing to break a first real
+  deploy:** "the container can read `/etc/dicon/credential` via
+  `--group-add 2000`" is still unproven. Under one mapped id every host file
+  appears owned by the container's own uid, so the arm can only ever read
+  through OWNER bits, never group bits — that needs a host with a second mapped
+  id, which this cluster cannot provide, so only the real deployment can close
+  it.
 - **The self-reimaging failure mode is real and erases its own evidence.** A
   permanently bad credential fetch crash-loops under `Restart=always`; after
   15 min `ApplicationHealthLinux` reports unhealthy and `automaticRepairsPolicy`

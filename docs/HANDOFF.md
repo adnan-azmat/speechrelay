@@ -120,8 +120,8 @@ alternatives are in `DECISIONS.md`.
   rejected. Owner: *"slurm is only for this gpu cluster here"* — **Slurm is
   local convenience, not part of the production story**, so the production image
   build path is currently **unowned**. **ACR Tasks is the intended direction**,
-  as a direction only — **not in #12's scope**, and it wants its own ticket
-  (none created).
+  as a direction only — **not in #12's scope**. Ticketed 2026-08-22 as
+  **SR-094, [#62](https://github.com/adnan-azmat/speechrelay/issues/62)** (`P1`).
 - **2026-08-22:** **Registry is Azure Container Registry, Basic (~$5/mo), spend
   approved — and CREATED the same day.** `speechrelayacr.azurecr.io`,
   `centralindia`, RG `speechrelay-artifacts`, admin user and anonymous pull
@@ -145,7 +145,7 @@ alternatives are in `DECISIONS.md`.
   ordering deadlock (role assignments deploy after the VMSS, but the VMSS
   health probe needs the credential the roles unlock) forced creating the
   roles by hand before the same instance recovered unaided. That deadlock is
-  unfixed, undecided, and needs its own ticket — see `docs/OPEN_ITEMS.md` and
+  unfixed, undecided, and ticketed as **SR-093, [#61](https://github.com/adnan-azmat/speechrelay/issues/61)** (`P0`) — see `docs/OPEN_ITEMS.md` and
   `docs/JOURNAL.md`.
 - **2026-08-22:** **SR-084 (#4) — do it.** Attribute NOTSOFAR-1 on the
   `Adnan256/SE-DiCoN-en` model card. An action, not an investigation, so it does
@@ -232,7 +232,7 @@ product surface (EPIC B), metering (EPIC C) and web presence (EPIC D) all wait.
   credential the roles unlock, so the template cannot succeed on a first run.
   Roles were created by hand, after which the same instance recovered
   unaided. Candidate fixes recorded as options, not a decision, and this
-  needs its own ticket (none created). **Not proven**: the rolling-upgrade
+  is ticketed as **SR-093, [#61](https://github.com/adnan-azmat/speechrelay/issues/61)** (`P0`). **Not proven**: the rolling-upgrade
   path, capacity/RTF/accuracy (nothing benchmarked), TLS (none),
   multi-instance behaviour (`instanceCount` was 1). This is the strongest
   evidence yet for the owner's decision that offline proofs alone do not

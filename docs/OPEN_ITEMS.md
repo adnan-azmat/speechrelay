@@ -398,8 +398,9 @@ the roles were created by hand, after which the same VMSS instance recovered
 unaided and passed every check above. Candidate fixes, recorded as options and
 not a decision: a user-assigned identity created and role-assigned before the
 VMSS; a VMSS upgrade policy where a failing health probe does not abort the
-deployment; or splitting into two deployments. This needs its own ticket
-(none created yet) and a re-proof once fixed. Like the RG-split and
+deployment; or splitting into two deployments. Ticketed as **SR-093,
+[#61](https://github.com/adnan-azmat/speechrelay/issues/61)** (`P0`); a
+re-proof is owed once it is fixed. Like the RG-split and
 health-extension defects found the same day, it was invisible to
 `scripts/check_deploy_assets.py`, `az bicep build` and `az bicep lint`, all of
 which passed on every attempt.

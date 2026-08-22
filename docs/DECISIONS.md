@@ -728,7 +728,7 @@ unowned**: nothing in Azure or in CI can produce an image.
 **Intended direction: ACR Tasks** — it builds in Azure and is included in the
 ACR Basic tier, so it needs no new billable resource beyond the registry
 decided below. **This is a direction, not a commitment, and it is explicitly
-NOT in #12's scope.** It wants its own ticket; none has been created.
+NOT in #12's scope.** Ticketed 2026-08-22 as **SR-094, #62** (`P1`).
 
 ### Registry: Azure Container Registry, Basic tier (2026-08-22)
 
@@ -807,7 +807,7 @@ but the VMSS health probe needs `/ready`, which needs the credential, which
 needs the role assignment. VMSS fails health → the deployment aborts → the
 role assignments never deploy. **The template cannot succeed on a first run as
 written.** Candidate fixes are recorded as options, not a decision, in
-`docs/JOURNAL.md` and `docs/OPEN_ITEMS.md`; it needs its own ticket, not yet
+`docs/JOURNAL.md` and `docs/OPEN_ITEMS.md`; ticketed as **SR-093, #61** (`P0`), not yet
 created.
 
 **Still not proven**: the rolling-upgrade path (never observed succeeding as

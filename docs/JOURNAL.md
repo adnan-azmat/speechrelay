@@ -84,7 +84,7 @@ check.** `scripts/check_deploy_assets.py` (all nine PASS), `az bicep build` and
    created by hand on the same RG, after which the *same* VMSS instance
    recovered unaided and passed every check above. Candidate fixes, recorded as
    **options**, not a decision — the owner decides, and this needs its own
-   ticket (none created yet): a user-assigned identity created and role-assigned
+   ticket (filed later the same day as SR-093, #61): a user-assigned identity created and role-assigned
    *before* the VMSS; a VMSS upgrade policy where a failing health probe does
    not abort the deployment; or splitting into two deployments.
 4. **Quota trap** — `Standard_F32s_v2 x2` defaults request 64 vCPU against a

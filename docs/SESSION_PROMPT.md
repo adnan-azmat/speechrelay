@@ -89,28 +89,31 @@ real host** — deployed and deleted the same day, ~$0.20. Full account:
   deployment.** Role assignments deploy after the VMSS, but its health probe
   needs the credential they unlock, so a first-run `az deployment group
   create` cannot succeed; the roles had to be created by hand before the same
-  instance recovered unaided. This needs its own ticket; none exists yet.
+  instance recovered unaided. **Ticket: SR-093, #61 (`P0`).**
 - **Byte reproducibility** (no `SOURCE_DATE_EPOCH` normalisation) and **hash
   pinning** (`--require-hashes` unused; `constraints-linux-py310.txt` carries no
   hashes) are both still open on #12.
 
 ## What closes Phase 1
 
-1. **#12 (SR-004)** — remaining: byte reproducibility, hash pinning, and the
-   RBAC ordering deadlock below.
-2. **One real deployment** — completed 2026-08-22 in `sr-deploy-proof`, deployed
+1. **#12 (SR-004)** — remaining: byte reproducibility and hash pinning.
+2. **SR-093 (#61)** — the RBAC ordering deadlock. Until it is fixed the
+   template cannot deploy unaided, and a re-proof of the deployment is owed.
+3. **One real deployment** — completed 2026-08-22 in `sr-deploy-proof`, deployed
    and deleted the same day (~$0.20): `cloud-init` ran end to end, the Key Vault
    credential arrived, **uid 1000 read it via the group bits**, and `/ready` came
-   up. It also found the still-unfixed RBAC ordering deadlock, so the template
-   still cannot deploy unaided on a first run; Phase 1 does not fully close.
+   up. It also found the still-unfixed RBAC ordering deadlock (**SR-093, #61**),
+   so the template still cannot deploy unaided on a first run and Phase 1 does
+   **not** fully close. **A clean single-command deployment has never been
+   observed** — re-prove it once #61 lands.
 
 Then ask the owner before going further.
 
 ## Known gaps that no ticket owns — raise, do not absorb
 
-- **Nothing owns building an image in Azure.** Every image ever built came from
-  a hand-submitted `sbatch`. **ACR Tasks is the intended direction** and is
-  deliberately OUT of #12's scope. Raise it with the owner.
+- ~~Nothing owns building an image in Azure.~~ **Now ticketed: SR-094, #62
+  (`P1`).** Every image ever built still comes from a hand-submitted `sbatch`;
+  ACR Tasks is the intended direction and is deliberately OUT of #12's scope.
 - **`docker/Dockerfile` bakes `HF_HOME=/models/hf`**, which in production points
   INSIDE the read-only mount; `cloud-init.yaml` never overrides it. Both smoke
   arms mask this with `/tmp/hf`, so production's real value has never run.

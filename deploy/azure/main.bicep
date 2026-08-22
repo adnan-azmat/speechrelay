@@ -1,6 +1,15 @@
 @description('Existing storage account containing an immutable model version.')
 param storageAccountName string
 
+@description('''Resource group containing storageAccountName. Defaults to
+this deployment's own resource group, so a co-located deployment where
+storage, registry and vault all live alongside the deployment is unchanged.
+Set explicitly when the storage account lives in a different resource group
+than this deployment targets -- the real speechrelayartifacts/speechrelayacr/
+kv-speechrelay-dev estate is split across two resource groups, so leaving all
+three of these at the default fails against it.''')
+param storageResourceGroupName string = resourceGroup().name
+
 @description('Blob container holding <version>/se_dicon_int8/ and <version>/sortformer.nemo.')
 param modelContainerName string = 'models'
 
@@ -12,6 +21,11 @@ param containerImage string = 'speechrelayacr.azurecr.io/dicon-serve@sha256:95cc
 
 @description('Existing private Azure Container Registry containing containerImage. Defaults to speechrelayacr, the only registry this project has (Basic, centralindia, admin user and anonymous pull both disabled).')
 param containerRegistryName string = 'speechrelayacr'
+
+@description('''Resource group containing containerRegistryName. Defaults to
+this deployment's own resource group. Set explicitly when the registry lives
+in a different resource group than this deployment targets.''')
+param registryResourceGroupName string = resourceGroup().name
 
 @secure()
 @description('SSH public key for break-glass diagnostics; SSH is not exposed by the NSG.')
@@ -30,12 +44,29 @@ days, so a template that OWNS the vault cannot redeploy after any deletion.
 Create it once, by hand, in RBAC mode.''')
 param keyVaultName string
 
+@description('''Resource group containing keyVaultName. Defaults to this
+deployment's own resource group. Set explicitly when the vault lives in a
+different resource group than this deployment targets.''')
+param keyVaultResourceGroupName string = resourceGroup().name
+
 @description('''Secret in keyVaultName whose value is the body of
 /etc/dicon/credential: one accepted credential per line. Several lines are
 accepted at once so a rotation costs no 401s.''')
 param authSecretName string = 'worker-auth-header'
 
 param location string = resourceGroup().location
+
+@description('''VM SKU for each worker instance. Defaults to Standard_F32s_v2
+(a "32 vCPU" SKU that is 16 physical cores with SMT, matching workerCores=16
+below) -- this is the production-intended topology, NOT sized to any
+particular subscription's quota. WARNING: at the default instanceCount=2 this
+requests 64 vCPU. The speechrelay-dev subscription's centralindia regional
+quota is 20 total vCPUs (checked 2026-08-22; 4 already in use elsewhere), so a
+default deploy will fail admission outright, and would cost far more than a
+test deployment should if it somehow succeeded. Override vmSku and
+instanceCount to fit your quota before deploying -- see docs/DEPLOYMENT.md
+section 8 and docs/AZURE_VALIDATION.md for what fleet shape (if any) has
+actually been measured; only single-host capacity is evidenced today.''')
 param vmSku string = 'Standard_F32s_v2'
 
 @minValue(2)
@@ -44,6 +75,12 @@ param vmSku string = 'Standard_F32s_v2'
 DICON_THREADS, which have to agree. The floor is 2: a 1-core worker measured
 28.36 s lag p99 with dropped connections (docs/AZURE_VALIDATION.md).''')
 param workerCores int = 16
+
+@description('''Number of warm worker instances. Defaults to 2 (a zonal warm
+pair). Combined with vmSku this determines total vCPU requested -- see the
+quota warning on vmSku above. The pair (vmSku=Standard_F32s_v2,
+instanceCount=2) is NOT sized to fit a 20 vCPU regional quota; override one or
+both before deploying into a quota-constrained subscription.''')
 param instanceCount int = 2
 param adminUsername string = 'diconops'
 param ingressSourcePrefix string = '10.42.2.0/24'
@@ -67,16 +104,19 @@ var cloudInit = replace(replace(replace(replace(replace(replace(
   '__WORKER_CORES__', string(workerCores)),
   '__AUTH_SECRET_URL__', authSecretUrl)
 
-resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' existing = {
-  name: storageAccountName
-}
+// storageAccountName and keyVaultName are read only as strings above (the URL
+// substitutions do not need any property off the resources), so there is no
+// top-level `existing` declaration for them here -- only registry needs one,
+// for registry.properties.loginServer just below. Each still gets its own
+// role assignment, granted from a module scoped to its own resource group
+// (modules/*.bicep): an existing resource declared with a cross-resource-group
+// `scope:` can be read from here, but BCP139 forbids an inline
+// Microsoft.Authorization/roleAssignments resource from targeting it directly,
+// since role assignments must be deployed at the scope they apply to.
 
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
   name: containerRegistryName
-}
-
-resource vault 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
-  name: keyVaultName
+  scope: resourceGroup(registryResourceGroupName)
 }
 
 resource vnet 'Microsoft.Network/virtualNetworks@2024-01-01' = {
@@ -248,37 +288,42 @@ resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = {
   }
 }
 
-resource blobReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(storage.id, vmss.id, 'storage-blob-data-reader')
-  scope: storage
-  properties: {
+// The three role assignments below each need their target resource's OWN
+// resource group as the deployment scope (Microsoft.Authorization/
+// roleAssignments must be deployed at the scope it applies to -- BCP139 rules
+// out doing this inline against a cross-resource-group `existing` reference),
+// so each is a module rather than an inline resource. The GUID seed
+// (target resource id + vmss.id + a literal role tag) is unchanged in intent
+// from the previous inline assignments: deterministic, so redeploying stays
+// idempotent.
+
+module blobReaderAssignment 'modules/storage-blob-reader.bicep' = {
+  name: 'dicon-blob-reader-assignment'
+  scope: resourceGroup(storageResourceGroupName)
+  params: {
+    storageAccountName: storageAccountName
+    vmssId: vmss.id
     principalId: vmss.identity.principalId
-    principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1')
   }
 }
 
-resource registryPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(registry.id, vmss.id, 'acr-pull')
-  scope: registry
-  properties: {
+module registryPullAssignment 'modules/registry-pull.bicep' = {
+  name: 'dicon-registry-pull-assignment'
+  scope: resourceGroup(registryResourceGroupName)
+  params: {
+    containerRegistryName: containerRegistryName
+    vmssId: vmss.id
     principalId: vmss.identity.principalId
-    principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
   }
 }
 
-resource secretsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(vault.id, vmss.id, 'key-vault-secrets-user')
-  scope: vault
-  properties: {
+module secretsUserAssignment 'modules/vault-secrets-user.bicep' = {
+  name: 'dicon-secrets-user-assignment'
+  scope: resourceGroup(keyVaultResourceGroupName)
+  params: {
+    keyVaultName: keyVaultName
+    vmssId: vmss.id
     principalId: vmss.identity.principalId
-    principalType: 'ServicePrincipal'
-    // Key Vault Secrets User: get/list secret VALUES and nothing else. The
-    // vault must be in RBAC mode for this to have any effect; an access-policy
-    // vault ignores it silently and every instance fails the fetch, retries for
-    // ten minutes, and is then reimaged with its journal.
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')
   }
 }
 

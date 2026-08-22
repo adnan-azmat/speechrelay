@@ -91,6 +91,29 @@ az deployment group create --resource-group "$RESOURCE_GROUP" \
 it as `existing` and never creates it. Neither parameter is `@secure()`, because
 neither is a secret — no credential value ever enters the template.
 
+**The storage account, registry and vault do not have to share a resource
+group with each other or with the deployment.** `storageResourceGroupName`,
+`registryResourceGroupName` and `keyVaultResourceGroupName` each default to
+`resourceGroup().name` (the deployment's own RG), which is unchanged if all
+three are co-located there. Set the ones that differ explicitly — the real
+estate this project deploys into never had a single RG that held all three:
+`speechrelayartifacts` and `speechrelayacr` live in RG
+`speechrelay-artifacts`, while `kv-speechrelay-dev` lives in RG
+`speechrelay-dev`, so a real deployment needs at least
+
+```bash
+    --parameters registryResourceGroupName=speechrelay-artifacts \
+    keyVaultResourceGroupName=speechrelay-dev \
+```
+
+added to the example above (`storageResourceGroupName` too, if
+`storageAccountName` isn't in the deployment's own RG either). The role
+assignments each of these three needs are granted from a module deployed at
+the resource's own RG (`deploy/azure/modules/*.bicep`) rather than inline,
+because ARM does not allow a role assignment declared in one Bicep file to
+target a resource that lives in a different resource group than the file's
+own deployment scope.
+
 Before production traffic, verify `lscpu` reports at least 16 distinct physical
 cores for `Standard_F32s_v2` in the selected region, then rerun the network
 benchmark on that exact SKU. The startup script selects one logical CPU from

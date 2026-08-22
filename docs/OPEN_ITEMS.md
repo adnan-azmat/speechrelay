@@ -725,6 +725,65 @@ so neither memory nor per-step cost grows with session length. That is a
 same speaker keeps the same slot over hours needs a suitable annotated corpus;
 this run had no reference to score against.
 
+**`main.bicep` could not have deployed as committed, and no offline check
+ever caught it (found 2026-08-22, while preparing a real deployment, refs
+[#12](https://github.com/adnan-azmat/speechrelay/issues/12)).** `storage`,
+`registry` and `vault` were each declared `existing` with no `scope:`, so all
+three resolved in the DEPLOYMENT's resource group. The real subscription
+splits them across two: `speechrelayartifacts` (storage) and `speechrelayacr`
+(registry) both live in RG `speechrelay-artifacts`; `kv-speechrelay-dev`
+(vault) lives in RG `speechrelay-dev` — verified read-only with
+`az storage account show`, `az acr show`, `az keyvault show`. No single
+resource group holds all three, so no value of a single implicit scope could
+have worked. `az bicep build`, `az bicep lint` and
+`scripts/check_deploy_assets.py` all passed throughout — the template is
+syntactically and semantically valid Bicep, so nothing offline can see that
+its RG topology is wrong. Only a real `az deployment group create` (or a
+`--what-if` against the real resource groups, which was not tried here either)
+would have failed, with three resources not found. Fixed by adding
+`storageResourceGroupName`/`registryResourceGroupName`/
+`keyVaultResourceGroupName` parameters (each defaulting to
+`resourceGroup().name`, so a co-located deployment is unchanged) and scoping
+`registry`'s `existing` block and the three role-assignment modules to them.
+`storage` and `vault` no longer have top-level `existing` declarations in
+`main.bicep` at all: BCP139 forbids an inline `Microsoft.Authorization/
+roleAssignments` from targeting a cross-resource-group `existing` reference,
+so each role assignment moved into its own module
+(`deploy/azure/modules/storage-blob-reader.bicep`,
+`registry-pull.bicep`, `vault-secrets-user.bicep`) deployed with `scope:
+resourceGroup(<param>)`, and once that was the only use of `storage`/`vault`
+in the parent file, keeping them as unused top-level `existing` resources
+would itself have failed `az bicep lint`'s `no-unused-existing-resources`
+rule — an offline check catching a problem the fix itself introduced, which is
+exactly the kind of thing worth verifying by actually running the tool rather
+than reasoning about it. `registry` stays at the top level because
+`registry.properties.loginServer` is still read there to build the
+`__REGISTRY_SERVER__` cloud-init substitution.
+
+**This is direct evidence for the owner's 2026-08-22 decision that offline
+proofs alone do not prove deployability.** `scripts/check_deploy_assets.py`
+exists specifically because nothing had ever read `main.bicep` or
+`cloud-init.yaml` before it did, and its own docstring already says what it
+does not prove: "that any of it works on a host." This defect sat inside that
+gap — a template that compiles, lints clean, and has never been deployed even
+once, anywhere, against its real target resource groups.
+
+**The default `vmSku`/`instanceCount` pair also cannot deploy into the
+current quota, and is unrelated to the RG-split defect above.**
+`Standard_F32s_v2 x2` requests 64 vCPU; the `speechrelay-dev` subscription's
+`centralindia` regional quota is **20 total vCPUs**, with **4 already in use**
+elsewhere (checked 2026-08-22 via `az vm list-usage --location centralindia`).
+`docs/DEPLOYMENT.md` §8 already flagged in prose that "its defaults exceed a
+20 vCPU regional quota"; that warning is now also on the `vmSku` and
+`instanceCount` parameters themselves in `main.bicep`, where a deployer
+actually sees it before typing `az deployment group create`. The defaults were
+deliberately **not** changed: no entry in `DECISIONS.md` settles a fleet SKU
+or instance count, `AZURE_VALIDATION.md` §16 (SR-008) measured only
+single-host capacity on `Standard_F16als_v6`, and its own record explicitly
+freezes "any... fleet or autoscaled figure" pending further work. Silently
+substituting a default that merely happens to fit today's quota would invent
+an evidenced production choice that has not actually been made.
+
 ---
 
 ## Worth doing next

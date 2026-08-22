@@ -48,10 +48,12 @@ CLOUD_INIT = ROOT / "deploy" / "azure" / "cloud-init.yaml"
 # never appear here: no secret VALUE may enter the template at all, because ARM
 # retains customData and parameter values in deployment history.
 EXPECTED_PARAMETERS = {
-    "storageAccountName", "modelContainerName", "modelVersion", "containerImage",
-    "containerRegistryName", "sshPublicKey", "location", "vmSku", "workerCores",
-    "instanceCount", "adminUsername", "ingressSourcePrefix",
-    "loadBalancerPrivateIp", "keyVaultName", "authSecretName",
+    "storageAccountName", "storageResourceGroupName", "modelContainerName",
+    "modelVersion", "containerImage", "containerRegistryName",
+    "registryResourceGroupName", "sshPublicKey", "location", "vmSku",
+    "workerCores", "instanceCount", "adminUsername", "ingressSourcePrefix",
+    "loadBalancerPrivateIp", "keyVaultName", "keyVaultResourceGroupName",
+    "authSecretName",
 }
 # Names that would suggest a credential value is being passed in as a parameter.
 CREDENTIAL_PARAMETER_HINTS = ("authheader", "credential", "password", "token",

@@ -42,7 +42,7 @@ pretending to parallelize.
 
 ```bash
 REPO=/home3/adnan/repos/SpeechRelay/dicon_serve
-timeout 900 opencode run \
+timeout 7200 opencode run \
   -m opencode-go/deepseek-v4-flash \
   --variant max \
   --auto \
@@ -57,7 +57,7 @@ timeout 900 opencode run \
 
 ```bash
 SID=$(opencode session list | awk '/sr0xx-<stage>/{print $1; exit}')
-timeout 900 opencode run --session "$SID" \
+timeout 7200 opencode run --session "$SID" \
   -m opencode-go/deepseek-v4-flash --variant max --auto --dir "$REPO" \
   "Your X has these problems: ... Fix only those." 2>&1 | tail -40
 ```
@@ -67,7 +67,7 @@ timeout 900 opencode run --session "$SID" \
 ## codex — `gpt-5.6-terra`
 
 ```bash
-timeout 1800 codex exec \
+timeout 7200 codex exec \
   -m gpt-5.6-terra \
   --sandbox danger-full-access \
   --skip-git-repo-check \
@@ -81,6 +81,53 @@ timeout 1800 codex exec \
 - `-o <file>` writes the last message to a file, useful for long reports.
 
 ---
+
+## Running them so they finish — the pattern verified 2026-08-23
+
+Both CLIs were driven successfully this way on 2026-08-23. Both failures that
+day came from a short caller-side `timeout`, not from the models.
+
+Put the spec in a **file** and `cat` it in rather than inlining a long quoted
+string, and put any text they must reproduce in its own file with an explicit
+instruction to copy it **verbatim**. Then launch in the background with a
+generous ceiling:
+
+```bash
+SP=/tmp/.../scratchpad          # spec and log live here, never in the repo
+REPO=/home3/adnan/repos/SpeechRelay/dicon_serve
+
+# opencode — basic mechanical edits
+nohup timeout 7200 opencode run -m opencode-go/deepseek-v4-flash \
+  --variant max --auto --dir "$REPO" --title "sr0xx-<stage>" \
+  "$(cat "$SP/spec.md")" > "$SP/oc.log" 2>&1 &
+
+# codex — multi-file implementation from a written spec
+nohup timeout 7200 codex exec -m gpt-5.6-terra \
+  --sandbox danger-full-access --skip-git-repo-check -C "$REPO" \
+  "$(cat "$SP/spec.md")" > "$SP/codex.log" 2>&1 &
+```
+
+Then decide whether to keep waiting by watching the log grow and the tree
+change — never by elapsed time:
+
+```bash
+for i in $(seq 1 40); do
+  s=$(stat -c%s "$SP/oc.log" 2>/dev/null || echo 0)
+  d=$(git status --porcelain | wc -l)
+  echo "t=$((i*15))s log=${s}B changed=$d"
+  [ "$d" -gt 0 ] && { echo "edit landed"; break; }
+  sleep 15
+done
+```
+
+A log whose byte count has stopped moving while `git status` stays clean is
+stalled — kill that one. A log still growing is working, however long it has
+been running. Measured: the `CLAUDE.md` section replacement landed at
+**t=105 s**, and the same task had earlier been killed at 600 s by a short
+timeout having written nothing at all.
+
+Afterwards always `git diff` and **read the final file**. Never accept the
+model's own summary of what it changed.
 
 ## Measured behaviour — trust accordingly
 

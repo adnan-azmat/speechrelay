@@ -172,11 +172,38 @@ not measured.
 ## Delegating to other CLI models
 
 `codex` (`gpt-5.6-terra`) and `opencode` (`opencode-go/deepseek-v4-flash`) are
-installed on the login node and verified working. Use them for mechanical work
-so a large model is not spent on typing; use **Sonnet** rather than Opus for
-routine `.claude/agents/` subagent work. **The expensive model does the thinking
-and the reviewing; the cheap models do the typing** — hand them the answer to
-type, not the problem to solve.
+installed on the login node and verified working, alongside `.claude/agents/`
+subagents on **Sonnet**. **Capability order for delegated work is `terra` >
+`sonnet` > `deepseek-v4-flash`** — match the model to the DIFFICULTY of the task:
+
+| work | send it to |
+|---|---|
+| Investigation, judging evidence, deciding, reviewing — anything where being wrong is expensive | the orchestrating session (Opus) |
+| The hardest delegated work: multi-file implementation from a written spec | **codex** (`gpt-5.6-terra`) |
+| Bounded tickets end to end; prose that must judge which existing passages are now false | a `.claude/agents/` subagent on **Sonnet** |
+| Basic and mechanical only: single-file edits, config, boilerplate, applying text written for it | **opencode** (`deepseek-v4-flash`) |
+
+**The expensive model does the thinking and the reviewing; the cheap models do
+the typing** — hand them the answer to type, not the problem to solve.
+`deepseek-v4-flash` gets basic work only: if a task needs judgment about this
+repo's invariants, it is a Sonnet or terra task. Naming the tier is not enough —
+**name the specific files or edits that go to the cheap model**, because a brief
+that delegates in the abstract does not get followed (measured 2026-08-23: a
+whole session ran without invoking either CLI once).
+
+**Parallelize independent work on DISJOINT file sets.** A running build, a docs
+write-up and an unrelated fix are three concurrent jobs, not three turns. The
+constraint is correctness, not politeness: two agents in one file corrupts it,
+and only one agent commits at a time — explicit paths, never `git add -A`. When
+work is genuinely serial (build → compare → diagnose → rebuild), say so rather
+than pretending to parallelize.
+
+**Give these CLIs generous timeouts (hours) and run them in the background.** A
+run that is working may legitimately exceed 30 minutes; that is fine, do not
+kill it. Kill on **stall** — output that has stopped growing AND a clean `git
+status` — never on elapsed time alone. Always check the exit status: `124` (or
+`143` through a pipe) means it produced nothing, which looks identical to
+success if you only read the tail of its output.
 
 Invocations, measured failure modes, and the facts you must paste in (these
 models cannot know this repo's invariants) are in

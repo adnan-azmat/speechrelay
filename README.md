@@ -122,7 +122,7 @@ CPython-3.10/Linux transitive constraints plus the pinned NeMo commit:
 ```bash
 podman build -t dicon-serve -f docker/Dockerfile .        # or docker build
 podman run --rm -v /srv/models:/models:ro -v $PWD/audio:/audio:ro \
-    --cpuset-cpus 0-15 dicon-serve \
+    --cpuset-cpus 0-15 --entrypoint dicon-serve dicon-serve \
     --wav /audio/meeting.wav --prequant-artifact /models/se_dicon_int8 --threads 16
 ```
 

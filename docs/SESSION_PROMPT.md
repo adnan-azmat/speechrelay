@@ -34,14 +34,17 @@ You orchestrate. You do the judging, the reviewing and the deciding; almost
 everything else is delegated. There are **three tiers**, and using the wrong
 one is the most common way to waste this project's budget:
 
-| tier | who | what it does |
+| tier | who | what |
 |---|---|---|
-| 1 | **you**, the orchestrator | investigation briefs, judging evidence, reviewing diffs, deciding, talking to the owner, anything billable or irreversible |
-| 2 | **`.claude/agents/` subagents** (all `model: sonnet`) | bounded tickets: investigate, implement, review, docs. They own a task end to end and report back |
-| 3 | **`codex` / `opencode` CLIs** | mechanical writing. Called *by* tier 2, from inside a subagent |
+| 1 | **you** (Opus) | investigation briefs, judging evidence, reviewing diffs, deciding, owner comms, anything billable or irreversible |
+| 2 | **`codex`** (`gpt-5.6-terra`) | the hardest delegated work: multi-file implementation from a spec, refactors that must not break behaviour |
+| 3 | **`.claude/agents/`** (`model: sonnet`) | bounded tickets end to end: investigate, implement, review, docs |
+| 4 | **`opencode`** (`deepseek-v4-flash`) | basic and mechanical only: single-file edits, config, boilerplate, applying text written for it |
 
-**The governing rule: the expensive model thinks and reviews; the cheap models
-type.** Hand them the answer to type, not the problem to solve.
+Capability order is **terra > sonnet > deepseek-v4-flash** — match the model to
+the difficulty of the task. `deepseek-v4-flash` gets basic work only.
+**Parallelize independent work on disjoint file sets** instead of running it in
+sequence.
 
 ### Cost — this has already bitten
 
@@ -255,3 +258,19 @@ fast tier is the one sanctioned exception.
 
 **Never print** the HF token, any Azure subscription or tenant ID, or the
 contents of the Key Vault secret.
+
+## When to hand off to a new session
+
+Hand off — and say so plainly, with a prompt ready — when any of these is true:
+
+- the current ticket is **done** and the next one is a clean break;
+- the context is **over ~300k tokens**, or the conversation has gone deep enough
+  that early detail is no longer reliably in view;
+- you are **re-deriving things you already established**, which is the practical
+  signal that context has degraded;
+- a natural boundary has been reached and continuing would just accumulate
+  history the next ticket does not need.
+
+**Every handoff prompt this project produces must itself carry this rule**, so
+the next session hands off on the same terms. A prompt that omits it is
+incomplete.

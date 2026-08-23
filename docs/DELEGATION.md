@@ -16,14 +16,25 @@ heavier through `slurm/`.
 
 | work | send it to |
 |---|---|
-| Investigation, architecture, judging evidence, anything where being wrong is expensive | the orchestrating Claude session, or a `.claude/agents/` subagent |
-| Multi-file implementation from a written spec; refactors that must not break behaviour | **codex** (`gpt-5.6-terra`) |
-| Single-file writes, mechanical edits, boilerplate, YAML/JSON/config, test scaffolding | **opencode** (`deepseek-v4-flash`) |
-| Routine subagent work in this repo | a `.claude/agents/` agent on **Sonnet** (`model: sonnet`), not Opus |
+| Investigation, architecture, judging evidence, deciding, reviewing — anything where being wrong is expensive | the orchestrating Claude session (Opus) |
+| The hardest delegated work: multi-file implementation from a written spec, refactors that must not break behaviour | **codex** (`gpt-5.6-terra`) |
+| Bounded tickets end to end in this repo; moderate reasoning with repo context | a `.claude/agents/` subagent on **Sonnet** (`model: sonnet`) |
+| Basic and mechanical only: single-file insertions, config/YAML/JSON, boilerplate, applying text written for it | **opencode** (`deepseek-v4-flash`) |
 
-The rule that matters: **the expensive model does the thinking and the
-reviewing; the cheap models do the typing.** Hand them the answer to type, not
-the problem to solve.
+**Capability order for delegated work is `terra` > `sonnet` > `deepseek-v4-flash`.**
+Match the model to the DIFFICULTY of the task, not to habit. `deepseek-v4-flash`
+gets basic work only — if a task needs judgment about this repo's invariants, it
+is a Sonnet or terra task. The orchestrator still does the thinking and the
+reviewing; what changes is that the typing tier now has three rungs, and picking
+the bottom rung for a hard task wastes more time in correction than it saves.
+
+**Parallelize by default.** Independent tasks on DISJOINT file sets should run at
+the same time, not in sequence — a long build, a docs write-up and an unrelated
+implementation are three concurrent jobs, not three turns. The constraint is
+correctness, not politeness: two agents in the same file corrupts it, and only
+one agent commits at a time (explicit paths, never `git add -A`). If the work is
+genuinely serial — build, compare, diagnose, rebuild — say so rather than
+pretending to parallelize.
 
 ---
 

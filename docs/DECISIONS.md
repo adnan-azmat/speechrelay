@@ -511,50 +511,75 @@ multi-instance/rolling-upgrade behaviour (`instanceCount` was 1 in the
 proof), and capacity/RTF/accuracy (nothing was benchmarked in either
 deployment). See `docs/OPEN_ITEMS.md`.
 
-### Hash-checking is per-`RUN` (`--require-hashes` flag), never a global `ENV PIP_REQUIRE_HASHES` (SR-004, #12, 2026-08-23)
+### Hash-checking mode is auto-enabled globally by the hashed constraints file — `--require-hashes` flags are assertions, not the switch (SR-004, #12, 2026-08-23, corrected after job `2997`)
 
-**The choice.** `docker/Dockerfile` now passes `--require-hashes` explicitly
-on the three `RUN pip install` lines whose full requirement set it controls
-(pip's own bootstrap, the torch/torchaudio layer, the NeMo layer). It does
-**not** set `ENV PIP_REQUIRE_HASHES=true`, even though that would read as the
-more thorough fix and was the other option on the table.
+**This entry originally claimed the opposite of what is true, and shipped that
+way into job `2997`, which failed on it. Recorded here, corrected, on purpose
+— so nobody re-derives the wrong model from the git history.**
 
-**Why the global env var was rejected.** `PIP_BUILD_CONSTRAINT` sits right
-next to where this would go, and it is an env var *specifically* because env
-vars are what reach the PEP 517 isolated build environments that the NeMo
-sdist and `pip install .` create — a `--constraint` CLI flag does not. The
-same propagation cuts the other way for hash-checking: a global
-`PIP_REQUIRE_HASHES=true` would reach those same isolated build environments,
-where `setuptools` and `wheel` get installed with no hashes at all (job
-`2892`'s `result.json` records both in `packages_not_in_constraints` — they
-are deliberately unpinned in `constraints-linux-py310.txt`), and pip's
-hash-checking mode is all-or-nothing: one unhashed package in the resolution
-set fails the whole install. Every build would hard-fail on its first NeMo or
-local-source layer. This was the RISK this ticket's brief called out
-explicitly, and it is the reason the smaller, per-`RUN` flag was chosen
-instead of trying to also hash `setuptools`/`wheel` for every PEP 517 build
-env pip might spin up (a moving target — pip chooses build backends per
-sdist, not something this file pins).
+**What was believed going in:** that `docker/Dockerfile` could scope
+hash-checking to individual `RUN pip install` lines by passing
+`--require-hashes` only on the ones whose full requirement set it controls
+(pip's own bootstrap, the torch/torchaudio layer, the NeMo layer), leaving
+every other `pip install` — the final local-source install, the development
+stage's `pytest` — untouched and unaffected, on the theory that a CLI flag
+does not propagate the way an env var does.
 
-**Why a CLI flag is actually safe here, not just smaller.** `--require-hashes`
-as a command-line argument governs only the outer `pip install` invocation
-that received it; the isolated build environment pip creates internally runs
-its own separate pip process that does not inherit CLI flags from its parent,
-only environment variables. This was verified, not assumed: the torch layer's
-exact command was run for real (not `--dry-run`) in a throwaway venv with
-`--require-hashes` set and succeeded, and the NeMo layer's exact command
-(including its direct-URL `#sha256=` fragment) was then dry-run against that
-same venv and resolved its ~180-package extra — which includes PEP 517
-metadata preparation for at least one sdist along the way — without the
-isolated build environment ever being asked for hashes it does not have.
+**What is actually true, confirmed by pip's own error text and by job
+`2997`'s real failure:** pip's hash-checking mode auto-enables the moment
+*any* requirement or constraint pip can see carries a hash — global, for the
+whole invocation, regardless of whether `--require-hashes` was passed at all.
+`PIP_CONSTRAINT`/`PIP_BUILD_CONSTRAINT` are `ENV`, set once, for the whole
+image build, and the instant `constraints-linux-py310.txt` gained its 187
+hashes, hash-checking mode was ON for every `pip install` in every stage that
+inherits those variables — which is all of them, since `development` and
+`production` both `FROM runtime`. The `--require-hashes` flags on the
+bootstrap/torch/NeMo lines are consequently **not what turns hashing on**;
+they never were. They are left in place as an assertion — "and I expect this
+to already be true here" — so a future change that strips the file's hashes
+fails loudly on those lines instead of silently reverting to `==`-only
+pinning.
 
-**What is left unhashed, by this same reasoning, and is not a defect to
-"finish":** the PEP 517 build environments themselves (their `setuptools`/
-`wheel` are governed by `PIP_BUILD_CONSTRAINT`'s version pin only), the final
-`pip install --no-deps .` of the local source tree (no fixed file for a local
-directory to hash against), and the development stage's `pytest==9.1.1`
-(not part of `constraints-linux-py310.txt`, dev/CI-only, out of scope for
-this pass). Full accounting in `docs/OPEN_ITEMS.md`.
+**The casualty:** the production stage's `RUN pip install --no-cache-dir
+--no-deps .` (installing the local `dicon_serve` source tree) failed job
+`2997` with `ERROR: Can't verify hashes for these file:// requirements
+because they point to directories` — a local directory has no fixed
+distribution file for a hash to describe, so hash-checking mode can never be
+satisfied there, no matter what flag is or isn't passed. The development
+stage's `RUN pip install "pytest==9.1.1"` has the identical problem for a
+different reason: `pytest` and its transitive deps (`iniconfig`, `pluggy`,
+`exceptiongroup`, `tomli`, …) are simply not in `constraints-linux-py310.txt`
+at all, so hash-checking mode (once auto-enabled by the file's *other* 187
+hashes, irrelevant to pytest or not) has nothing to check them against. Both
+were reproduced with `pip install --dry-run` on the login node before being
+touched, and both are fixed the same way: `PIP_CONSTRAINT=
+PIP_BUILD_CONSTRAINT= pip install ...` — clearing both variables for just
+that one `RUN`, which is safe precisely because neither command talks to an
+index for anything the constraints file would have covered (the local
+install is `--no-deps`; pytest simply isn't governed by that file and was
+never meant to be).
+
+**What did NOT break, contrary to this ticket's original risk analysis:** the
+PEP 517 isolated build environments for sdists this image installs (NeMo,
+`antlr4-python3-runtime`, `sox`, `kaldi-python-io`, `docopt`, `wget`) built
+their wheels successfully in job `2997` even though `wheel` has no hash
+anywhere in the tree. The brief's predicted failure mode — a global hash
+requirement propagating into those environments and hard-failing on
+`setuptools`/`wheel` — did not materialize in practice. This is recorded as
+an observation, not a proof that isolated build environments are exempt from
+the auto-enable rule in general; a future sdist with different build
+requirements could behave differently.
+
+**What is left unhashed, and is not a defect to "finish":** the PEP 517
+build environments themselves (their `setuptools`/`wheel` are governed by
+`PIP_BUILD_CONSTRAINT`'s version pin only — no hash, and now confirmed not to
+need one for this image's specific sdists), the final `pip install --no-deps
+.` of the local source tree (no fixed file for a local directory to hash
+against, and now also cleared of the version-pin coverage
+`PIP_BUILD_CONSTRAINT` gave it before hashing existed, since both variables
+are cleared for this one command), and the development stage's
+`pytest==9.1.1` (not part of `constraints-linux-py310.txt`, dev/CI-only, out
+of scope for this pass). Full accounting in `docs/OPEN_ITEMS.md`.
 
 ## Rejected
 

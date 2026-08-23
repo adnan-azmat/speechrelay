@@ -372,13 +372,19 @@ torchaudio from `download.pytorch.org/whl/cpu`; the default index would pull
 carries `numpy` and `setuptools`, both of which the NeMo layer installs — so
 making it that layer's primary `--index-url` would silently move the wheel
 files for most of ~180 packages to a different host. `constraints-linux-py310.txt`
-now carries a `--hash=sha256:...` per pin and the torch and NeMo `RUN pip
-install` lines pass `--require-hashes`, so a substituted file from either
-index now fails the build instead of being silently accepted; a wrong hash
-fails with "THESE PACKAGES DO NOT MATCH THE HASHES". `PIP_REQUIRE_HASHES` is
-NOT set globally, on purpose — it would propagate into the PEP 517 isolated
-build environments the NeMo sdist and `pip install .` create, where
-`setuptools`/`wheel` have no hashes, and every build would hard-fail; see
+now carries a `--hash=sha256:...` per pin, which auto-enables pip's
+hash-checking mode GLOBALLY the moment `PIP_CONSTRAINT`/`PIP_BUILD_CONSTRAINT`
+point at it — not something the `--require-hashes` flags on the torch/NeMo
+`RUN` lines turn on (those are left in as assertions that fail loudly if the
+file's hashes are ever removed; the real switch is the hashed file itself,
+confirmed the hard way by job `2997`, which failed on a line that had no
+`--require-hashes` flag at all). A substituted file from either index now
+fails the build instead of being silently accepted; a wrong hash fails with
+"THESE PACKAGES DO NOT MATCH THE HASHES". Two lines that resolve nothing this
+file covers — the final `pip install --no-deps .` of the local source tree,
+and the development stage's `pytest` install — clear both variables for
+themselves, because hash-checking mode can never be satisfied for a local
+directory or for a package the file doesn't pin; see
 [`../docs/OPEN_ITEMS.md`](../docs/OPEN_ITEMS.md) for exactly what is and is
 not hash-verified, and `scripts/generate_hashed_constraints.py` to
 regenerate the file after any version pin changes.

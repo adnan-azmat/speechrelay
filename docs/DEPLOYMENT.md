@@ -757,14 +757,21 @@ deleted the same day): `az deployment group create` into a clean RG succeeded
 end to end with no manual role assignment. See above and
 `docs/OPEN_ITEMS.md`/`docs/DECISIONS.md` for the fix and its two-part lesson.
 
-**#12's two remaining items now have code, pending a Slurm build to prove it.**
+**#12's two remaining items now have code, and one Slurm build already found
+and fixed a real bug in it (job `2997`, see below).**
 `constraints-linux-py310.txt` carries a `--hash=sha256:...` on 187 of its 188
 pins (`nemo-toolkit==2.8.0rc0` is not on any index — its hash lives on its own
-direct-URL line in `docker/Dockerfile` instead), and the torch and NeMo `RUN
-pip install` lines pass `--require-hashes`; the pip bootstrap does too, off
-its own one-line `pip-bootstrap-requirements.txt`. `PIP_REQUIRE_HASHES` is
-deliberately NOT set globally — see `docs/OPEN_ITEMS.md` for exactly what is
-and is not hash-verified, and why. Byte reproducibility is narrowed by owner
+direct-URL line in `docker/Dockerfile` instead). That alone auto-enables
+pip's hash-checking mode globally for the whole build, the moment
+`PIP_CONSTRAINT`/`PIP_BUILD_CONSTRAINT` point at the file — the
+`--require-hashes` flags on the pip-bootstrap/torch/NeMo `RUN` lines are
+assertions of that fact, not what turns it on (job `2997` proved this the
+hard way: see `docs/DECISIONS.md`). Two lines that resolve nothing the
+constraints file covers — the final local-source `pip install --no-deps .`
+and the development stage's `pytest` install — clear both variables for
+themselves, because hash-checking mode can never be satisfied for a local
+directory or for a package the file doesn't pin. See `docs/OPEN_ITEMS.md` for
+exactly what is and is not hash-verified, and why. Byte reproducibility is narrowed by owner
 decision (2026-08-22, `docs/DECISIONS.md`) to "reproducible within a fixed
 builder type" — `slurm/build_container.sbatch` now passes `--timestamp` (the
 source commit's epoch) to both `podman build` invocations and records it in

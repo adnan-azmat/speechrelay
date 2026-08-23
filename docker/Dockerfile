@@ -53,13 +53,28 @@ COPY pip-bootstrap-requirements.txt /tmp/pip-bootstrap-requirements.txt
 # pip 26.2 enforces the change; PIP_BUILD_CONSTRAINT is the named replacement.
 # Setting both keeps isolated build envs pinned across that transition.
 #
-# Both are env vars, not flags, which is also why hash-checking is NOT turned
-# on globally (no PIP_REQUIRE_HASHES here): that would propagate into these
-# same isolated build environments, where `setuptools`/`wheel` have no hashes
-# (job 2892's result.json records them in packages_not_in_constraints), and
-# every PEP 517 build would hard-fail. `--require-hashes` is instead passed
-# explicitly on each `RUN pip install` below whose requirement set this file
-# fully controls, which does NOT propagate into a build env — see
+# IMPORTANT, learned the hard way (job 2997, 2026-08-23): the moment
+# constraints-linux-py310.txt carries even one --hash, pip's hash-checking
+# mode is auto-enabled for EVERY install that can see this file via
+# PIP_CONSTRAINT/PIP_BUILD_CONSTRAINT — pip's own error text says so
+# verbatim ("it turns on automatically when any package has a hash"), and it
+# is a global, all-or-nothing switch, not something scoped to the
+# requirements that actually need it. It is NOT the `--require-hashes` flags
+# below that turn hashing on for the torch/NeMo/pip-bootstrap layers — those
+# are redundant, deliberately: they assert "and I expect this to already be
+# true" so a future change that strips the constraints file's hashes fails
+# loudly here instead of silently reverting to `==`-only pinning. The two
+# layers that broke from this (production stage `pip install --no-deps .` of
+# the local source tree, and the development stage's `pytest` install) have
+# no relation to anything hashed and cannot be hash-checked (a local
+# directory has no distribution file to hash; pytest and its transitive deps
+# are not in this file at all) — both clear PIP_CONSTRAINT/PIP_BUILD_CONSTRAINT
+# for just that one command, at the RUN line itself. The PEP 517 build
+# environments this comment used to worry about turned out fine in practice
+# (job 2997 built NeMo's, antlr4's, sox's, kaldi-python-io's, docopt's and
+# wget's sdists to wheels with no complaint) even though `wheel` has no hash
+# anywhere — apparently that resolution path does not trip the same
+# auto-enable rule. Treat that as observed, not proven safe in general; see
 # docs/OPEN_ITEMS.md for exactly what is and is not hash-verified.
 #
 # pip itself is not one of the 188 pins in constraints-linux-py310.txt (its
@@ -109,14 +124,16 @@ ARG NEMO_COMMIT=8cad3a635a36782cb91571edcb4d1c4ec07b836e
 # not a torch-only mirror. It also carries numpy and setuptools (2.5.2 and
 # 78.1.0 at the time of writing), both of which this layer installs, so making
 # it the PRIMARY --index-url silently moves the wheel FILES for up to ~180
-# packages to a different host. `--require-hashes` below is what actually
-# closes that hole now (constraints-linux-py310.txt carries a --hash per pin,
-# so a substituted file from either index fails the install instead of being
-# silently accepted); the PyTorch index still has no reason to be here. Keep
-# it on the torch layer only.
+# packages to a different host. constraints-linux-py310.txt now carries a
+# --hash per pin, which auto-enables pip's hash-checking mode for this whole
+# install (see the ENV block above for why that is automatic, not something
+# the `--require-hashes` flag below turns on) — a substituted file from
+# either index now fails with "THESE PACKAGES DO NOT MATCH THE HASHES"
+# instead of being silently accepted. The PyTorch index still has no reason
+# to be here. Keep it on the torch layer only.
 #
 # The direct-URL requirement's own #sha256= fragment is its hash under
-# --require-hashes; a --hash= line in the constraints file would NOT be
+# hash-checking mode; a --hash= line in the constraints file would NOT be
 # consulted for it (constraints only carry hashes for name==version pins
 # resolved against an index, and this package is not one — see
 # scripts/generate_hashed_constraints.py's SKIP_NAMES). Computed from the
@@ -124,7 +141,7 @@ ARG NEMO_COMMIT=8cad3a635a36782cb91571edcb4d1c4ec07b836e
 #   curl -sL https://github.com/NVIDIA/NeMo/archive/${NEMO_COMMIT}.tar.gz | sha256sum
 # The other six packages on this line keep getting their hashes from
 # --constraint, same as before: verified locally (a real venv, not --dry-run)
-# that --require-hashes + this constraint file resolves this exact layer's
+# that this exact command, under hash-checking mode, resolves this layer's
 # full transitive closure — including packages this layer doesn't name
 # directly (torch's own dependents, NeMo's ~180-package extra) — with every
 # hash satisfied and torch/torchaudio correctly NOT redownloaded (they were
@@ -146,10 +163,24 @@ COPY dicon_serve ./dicon_serve
 # --no-deps: everything is already installed above at pinned versions, and we
 # do not want pip re-resolving NeMo's tree at image-build time.
 #
-# No --require-hashes here, deliberately: this installs a local source
-# directory, which has no fixed distribution file for a hash to describe in
-# the first place. Nothing downloaded reaches this line — --no-deps plus
-# everything already satisfied above means it never talks to an index.
+# PIP_CONSTRAINT/PIP_BUILD_CONSTRAINT are cleared for this one RUN, and that
+# is load-bearing, not cosmetic. pip enables hash-checking mode automatically
+# the moment ANY requirement it can see carries a hash — the pip 26.1.2 error
+# text says so verbatim ("it turns on automatically when any package has a
+# hash") — and it does not matter that this install passes no --require-hashes
+# flag of its own: the two ENV vars above are still globally set and point at
+# constraints-linux-py310.txt, which now has 187 hashed pins, so hash-checking
+# mode was ALREADY on for this line before this fix (job 2997, 2026-08-23,
+# failed here: "Can't verify hashes for these file:// requirements because
+# they point to directories"). `--require-hashes` on the earlier RUN lines in
+# this file is consequently not what turns hashing on — it never was; the
+# hashed constraints file is what does that, globally, the moment it's
+# populated. Those flags only assert "and I expect it to be on here." A local
+# source directory has no fixed distribution file to hash in the first place,
+# so hash-checking cannot be satisfied here no matter what: clear both
+# variables for just this command. Safe precisely because --no-deps means
+# nothing is resolved or downloaded here, so clearing the constraints
+# constrains nothing that was doing work.
 #
 # `python -B`, not `python`: the WORKDIR is /opt/dicon_serve, so this import
 # resolves `dicon_serve` from the COPYd source tree next to it and, without
@@ -158,7 +189,7 @@ COPY dicon_serve ./dicon_serve
 # .pyc that pip precompiles into site-packages, which is what keeps container
 # start-up fast). -B scopes the suppression to this one command, so the layer
 # stays free of build-time bytecode without touching site-packages.
-RUN pip install --no-cache-dir --no-deps . \
+RUN PIP_CONSTRAINT= PIP_BUILD_CONSTRAINT= pip install --no-cache-dir --no-deps . \
     && python -B -c "import dicon_serve, soundfile, torch; print('ok', torch.__version__)"
 
 # Serving defaults.
@@ -237,7 +268,17 @@ FROM runtime AS development
 USER 0
 COPY scripts ./scripts
 COPY tests ./tests
-RUN pip install --no-cache-dir "pytest==9.1.1"
+# PIP_CONSTRAINT/PIP_BUILD_CONSTRAINT are still set (ENV persists from the
+# `runtime` stage this FROMs) and constraints-linux-py310.txt now carries 187
+# hashes, which auto-enables pip's hash-checking mode for every install that
+# can see it — including this one, even though nothing on this line asks for
+# it. pytest and its transitive deps (iniconfig, pluggy, exceptiongroup,
+# tomli, ...) are not in that file at all (this is a dev/CI-only convenience
+# install, deliberately out of hash-pinning's scope — see
+# docs/OPEN_ITEMS.md), so hash-checking mode would fail here exactly like it
+# failed on the production stage's local-source install (job 2997,
+# 2026-08-23): clear both variables for this one command.
+RUN PIP_CONSTRAINT= PIP_BUILD_CONSTRAINT= pip install --no-cache-dir "pytest==9.1.1"
 USER 1000
 
 FROM runtime AS production

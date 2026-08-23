@@ -741,3 +741,85 @@ lag. The rest of *Still open* stands unchanged. One owner decision missing from
 the list above is also now recorded: **staying on the Visual Studio Enterprise
 subscription is DEFERRED** (~$150/month of credit) while remaining a launch
 blocker under SR-002.
+
+## 2026-08-23 — CI unblocked, and byte reproducibility achieved (#12)
+
+### CI was red, and `--require-hashes` was the cause a third and fourth time
+
+The fast tier must pass on every commit (SR-081), and CI had been failing since
+`constraints-linux-py310.txt` gained hashes. The mechanism is the same one
+already recorded twice: hash-checking is a GLOBAL, all-or-nothing switch that
+turns on the moment any requirement pip can see carries a hash. In the workflow
+`PIP_CONSTRAINT` is `export`ed once for the whole Install block, so it applied
+to every pip invocation in it.
+
+Two calls cannot survive that, and both are now run under
+`env -u PIP_CONSTRAINT -u PIP_BUILD_CONSTRAINT`:
+
+* `pip install -e .` — an editable install has no artifact to hash, so it can
+  never satisfy the mode. This was the observed failure.
+* `pip install pytest httpx PyYAML` — **not yet failing.** `pytest` is absent
+  from the constraints file (httpx and PyYAML are there, hashed), so it was
+  queued to fail on the next run. Fixed pre-emptively rather than in a fifth
+  red build.
+
+Green on `867975d`: 289 passed / 15 skipped, torch 2.6.0+cpu pin in force, both
+jobs passing, skip set exactly the documented one. The LOCAL fast tier cannot
+catch this class at all — it reuses an installed env and never re-resolves.
+
+### Byte reproducibility: ACHIEVED for the OCI archive
+
+Three cold builds at `HEAD 93f1177`, `source_timestamp 1787470695`,
+`subid_mode single`, all `complete: true` with all six gates true:
+
+| job | node | oci_archive_sha256 |
+|---|---|---|
+| `3025` | node08 | `614b973d…3d8072f1` |
+| `3026` | node08 | `614b973d…3d8072f1` |
+| `3028` | node02 | `614b973d…3d8072f1` |
+
+710,799,360 bytes each, `oci_manifest_digest sha256:2545f8f6…`, confirmed with
+`cmp` over the full archives rather than by comparing recorded hashes. Every
+job builds into its own `mktemp`'d store deleted on exit, so no layer cache was
+shared and none could have reused another's work. Reproducibility across two
+NODES is a bonus; cross-BUILDER-TYPE identity remains deferred to #62.
+
+Four new root causes were found today, each invisible until the one before it
+was fixed — pip's HTTP cache reaching the image through PEP 517 subprocesses
+(`PIP_NO_CACHE_DIR=1`; 0 cache entries in the shipped image now, and 22 MB
+smaller), the last `.pyc` moving with ASLR (`setarch -R`), buildah's history
+`comment: FROM <intermediate id>` carrying wall clock (`--omit-history`), and
+the archive wrapper twice over — the tag carrying `$SLURM_JOB_ID` into
+`index.json`, then `podman save` stamping tar member mtimes. Full account, with
+the measurements, in `docs/OPEN_ITEMS.md` and `docs/DECISIONS.md`.
+
+### Two things that were recorded wrong, and are now corrected
+
+**The surviving `.pyc` was NOT a subprocess env-inheritance problem.** That
+hypothesis was recorded as the likely explanation; it is false.
+`--build-arg PYTHONHASHSEED=0` is passed and is in effect. Hash randomisation
+does not cover POINTER hashes, and in CPython 3.10 `hash(None)` is the address
+of the `None` singleton — measured moving across processes with
+`PYTHONHASHSEED=0` verified in effect. `test_lra_theory.py:102-105` is a set
+literal of constant tuples containing `None`, folded to a frozenset constant,
+so marshal's element order follows ASLR.
+
+**`image_digest` was the wrong field to judge reproducibility by.** It reads
+podman's LOCAL `--format docker` store, whose config carries
+build-container-specific fields that `podman save` drops on export. It differed
+on `3021`/`3022` while the exported manifest and config were byte-identical.
+`result.json` now also records `oci_manifest_digest`. This matters for closing
+#12: the recorded criterion names `image_digest`, which cannot ever match, and
+needs the owner's re-wording.
+
+Two of the diagnostic measurements were themselves wrong before being caught —
+comparing frozensets after `marshal.loads` (loading rebuilds the set under the
+reading process's own hash seed, so it reported "same order" for the very set
+that was the culprit) and keying code objects into a `dict` by name (39
+collapsed to 29). Both would have yielded a confident false answer.
+
+### Not done, and not claimed
+
+Cross-builder-type reproducibility (#62). TLS (#31). **No capacity, RTF or
+accuracy number was measured — nothing was benchmarked and no audio was sent to
+any build or deployment today.**

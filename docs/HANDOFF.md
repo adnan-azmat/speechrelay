@@ -17,7 +17,7 @@ why before writing anything.
 
 | issue | ticket | what |
 |---|---|---|
-| #12 | SR-004 | remnants — byte reproducibility and hash pinning. The **RBAC ordering deadlock** (SR-093, #61) that blocked a first-run deploy is now **fixed** (commit `cff138f`, not pushed) and re-proven on a second real deployment. CI, the registry push, the digest-pinned pull, the `--group-add` proof under a real host UID mapping, and the RBAC fix are all DONE |
+| #12 | SR-004 | remnants — **hash pinning DONE, byte reproducibility of the OCI archive ACHIEVED 2026-08-23** (jobs `3025`/`3026` node08 + `3028` node02, identical `614b973d…`, verified by `cmp`). What is left is a CRITERION question, not engineering: the recorded criterion names `image_digest`, which structurally cannot match — see below. The **RBAC ordering deadlock** (SR-093, #61) that blocked a first-run deploy is now **fixed** (commit `cff138f`, not pushed) and re-proven on a second real deployment. CI, the registry push, the digest-pinned pull, the `--group-add` proof under a real host UID mapping, and the RBAC fix are all DONE |
 | #46 | SR-060 | privacy policy, ToS, DPA |
 | #47 | SR-061 | data retention and deletion |
 | #10 | SR-003 | raise regional vCPU quota — **deferred by owner** |
@@ -54,15 +54,20 @@ FIXED** — commit `cff138f`, committed on `perf/engine-efficiency`, **not
 pushed** — and re-proven by a **second** real deployment, RG
 `sr-deploy-proof2` (2026-08-22): a clean `az deployment group create`
 succeeded end to end with no manual role assignment. **Still open on #12**:
-byte reproducibility and hash pinning only. See `docs/OPEN_ITEMS.md` and
+nothing in engineering — hash pinning is done and byte reproducibility of the
+OCI archive is achieved (2026-08-23). What remains is the owner re-wording the
+closing criterion, which names `image_digest` (a local `--format docker` store
+digest that can never match) instead of `oci_archive_sha256` /
+`oci_manifest_digest` (which do). See `docs/OPEN_ITEMS.md` and
 `docs/JOURNAL.md`'s 2026-08-22/23 entry. **#12 was closed twice on 2026-08-22
 and reopened both times by the owner** (once against an explicit "do not
 close it"); it is open now with byte reproducibility and hash pinning as its
 only remaining scope — do not close it. #46/#47 are legal drafting and are
 likely the owner's own work; #9/#10 are deferred.
 
-**What closes Phase 1 (owner, 2026-08-22):** **#12** (now down to byte
-reproducibility and hash pinning only — CI, the registry push, the
+**What closes Phase 1 (owner, 2026-08-22):** **#12** (now down to an owner
+decision on the closing criterion; hash pinning and byte reproducibility are
+both done — CI, the registry push, the
 digest-pinned pull, the `--group-add` proof, and the RBAC-deadlock fix are all
 done), **one real deployment** of the template to a throwaway VM (**DONE, and
 then re-proven clean by a second deployment after the RBAC fix — see
@@ -502,10 +507,15 @@ Podman six ways" framing was wrong; and the cause of jobs `617766`-`617784` is
   RG `sr-deploy-proof` (2026-08-22, deployed and deleted the same day) pulled
   that exact digest via the VMSS managed identity's `AcrPull` role — the first
   pull ever from this registry.
-- **Not byte-reproducible** (no `SOURCE_DATE_EPOCH`-style normalisation; a
-  single-mapping build diverges from a subuid-capable one in two ownership
-  places) and **nothing is hash-pinned** (`--require-hashes` unused; `==` pins
-  constrain the version, not the file, across two indexes).
+- **Byte-reproducible as of 2026-08-23**, and **hash-pinned**. Two claims that
+  used to sit here as open defects are now closed: the OCI archive is
+  byte-reproducible within a fixed builder type (jobs `3025`/`3026` on node08
+  and `3028` on node02 all produced `614b973d…`, verified by `cmp`), and all
+  188 pins carry `--hash=sha256` with nemo-toolkit hashed via its direct-URL
+  `#sha256=` fragment. Two limits remain: a single-mapping build still diverges
+  from a subuid-capable one in two ownership places (**deferred to #62**, not a
+  #12 defect), and `image_digest` still differs between identical builds by
+  design — compare `oci_archive_sha256` and `oci_manifest_digest` instead.
 
 ## Standing decisions (full text in `DECISIONS.md`)
 

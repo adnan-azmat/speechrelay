@@ -860,6 +860,73 @@ ACR Basic tier, so it needs no new billable resource beyond the registry
 decided below. **This is a direction, not a commitment, and it is explicitly
 NOT in #12's scope.** Ticketed 2026-08-22 as **SR-094, #62** (`P1`).
 
+### Byte reproducibility ACHIEVED, and `image_digest` is the wrong field to judge it by (SR-004, #12, 2026-08-23)
+
+**The result.** Three independent cold builds at `HEAD 93f1177`, all
+`source_timestamp 1787470695`, `subid_mode single`, `complete: true` with all
+six gates true, produced byte-identical OCI archives — `3025` and `3026` on
+node08 and `3028` on node02, all
+`614b973dbdf1f168d1a8e5936be12d2ffc5de0ddfd31e9f245d1ad103d8072f1`,
+710,799,360 bytes, `oci_manifest_digest sha256:2545f8f6…`. Confirmed with
+`cmp` over the full archives, not by comparing recorded hashes. Each job
+builds into its own `mktemp`'d store, deleted on exit, so no cache was shared.
+Reproducibility across those two NODES is a bonus beyond the recorded
+criterion, not a substitute for the cross-builder-type work deferred to #62.
+
+**`image_digest` cannot be the test, and the recorded criterion needs
+re-wording.** The criterion in the 2026-08-22 entry below says two builds must
+produce "an identical `image_digest`/`oci_archive_sha256`". Those turned out to
+be two different objects. `image_digest` is `podman image inspect .Digest` on
+the LOCALLY STORED image; the build is `--format docker`, so that is a Docker
+v2s2 manifest whose config carries build-container-specific fields, which
+`podman save --format oci-archive` drops on export. Jobs `3021`/`3022` had
+`image_digest` differing (`a2fc51ea…` vs `1a65258d…`) while their exported OCI
+manifest and config blobs were byte-identical. The locally stored digest is
+never published — ACR's digest comes from the pushed manifest.
+
+`result.json` now records `oci_manifest_digest` alongside it. **Judge
+reproducibility on `oci_archive_sha256` and `oci_manifest_digest`; never on
+`image_digest`, which is expected to differ.** Closing #12's reproducibility
+item therefore needs the owner either to re-word the criterion accordingly, or
+to decide deliberately to build `--format oci` so the stored digest matches —
+that changes the manifest type pushed to ACR and must not happen as a side
+effect of a reproducibility fix.
+
+**Two judgement calls made in getting here, both reversible, both with a
+stated cost.**
+
+1. **`--omit-history`.** The intermediate images `--layers` creates take
+   `created` from the wall clock (only the final commit gets `--timestamp`), so
+   their ids differ between builds and leak into the final config through each
+   history entry's `comment: FROM <id>`. That was the sole differing field in
+   the entire config. Omitting history fixes it, at the cost that `podman
+   history` on the shipped image no longer lists per-instruction build steps.
+   Nothing in this repo reads image history (checked across `scripts/`,
+   `tests/`, `deploy/`), and `check_deploy_assets.py:112` exists to keep secrets
+   out of image history, so this helps there. Fallback if the trade is judged
+   wrong: keep history and verify at the `diff_id` level — the layers are
+   provably identical without it.
+2. **ASLR off for the build.** `setarch $(uname -m) -R` wraps both `podman
+   build` invocations. This is a build-PROCESS personality, inherited by
+   children, never recorded in the image, so it does not weaken ASLR for the
+   shipped service — the crucial difference from `PYTHONHASHSEED`, which stays
+   an `ARG` and must never become a persistent `ENV` (re-verified absent from
+   the shipped `Config.Env` on job `3025`).
+
+**The lesson, again.** Seven root causes, each invisible until the one before
+it was fixed, and every one found by diffing a real build rather than by
+reasoning. The single most expensive wrong turn was a recorded HYPOTHESIS
+treated as nearly-settled: the surviving `.pyc` was attributed to "a subprocess
+that did not inherit the env", and it was not that at all — `PYTHONHASHSEED=0`
+was passed and in effect the whole time. The real cause was that hash
+randomisation does not cover POINTER hashes and CPython 3.10's `hash(None)` is
+an address. Two of the diagnostic measurements were themselves wrong in ways
+that produced confident false answers — comparing frozensets AFTER
+`marshal.loads` (loading rebuilds the set under the reading process's own seed,
+so it can never see the file's stored order, and it reported "same order" for
+the culprit), and keying code objects into a `dict` by name (39 objects
+silently collapsed to 29). Full account in `docs/OPEN_ITEMS.md`.
+
 ### #12 byte reproducibility: close "within a fixed builder type" only, defer cross-builder-type identity to SR-094/#62 (2026-08-22)
 
 **Scope, decided by the owner.** #12's byte-reproducibility item closes when

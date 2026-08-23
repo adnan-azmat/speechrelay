@@ -653,92 +653,129 @@ copied into `slurm/smoke_container.sbatch` (job `2509`) with the guard applied
 — `tool_caps=$( { getcap … || true; } | head -1 | cut -s -d' ' -f2- || true)` —
 so the two files now differ on this one line by intent, not by accident.
 
-**Byte reproducibility — narrowed in scope (2026-08-22, #12), NOT achieved
-(measured 2026-08-23).** The owner narrowed scope on 2026-08-22 (see
-`docs/DECISIONS.md`): only "byte-reproducible within a fixed builder type" is
-in scope for #12; "byte identical across builder types" (rootless
-single-mapping vs. subuid-capable) is deferred to SR-094/#62. Within that
-narrower scope, `slurm/build_container.sbatch`'s two `podman build`
-invocations now pass `--timestamp "$(git log -1 --format=%ct)"`, which per
-`man buildah-build` fixes the created timestamp written into the image
-manifest AND onto every file committed to every layer — previously unset, so
-it defaulted to wall-clock build time and made two builds of an identical
-tree differ in image id (jobs `2451`/`2452`, minutes apart, differed by two
-bytes of size from exactly this). The fixed epoch is recorded in
-`result.json` as `source_timestamp`, alongside `subid_mode`, so two builds can
-be compared.
+**Byte reproducibility — ACHIEVED for the OCI archive (2026-08-23, #12),
+within the scope the owner set on 2026-08-22.** "Byte identical across builder
+types" (rootless single-mapping vs. subuid-capable) remains deferred to
+SR-094/#62 and is NOT covered by anything below.
 
-**Do NOT claim this is achieved. It is not.** The closest pair measured so
-far — jobs `3008` and `3009`, both pinned to `node08`, `HEAD 06878e4`, both
-`source_timestamp 1787456533`, both `subid_mode single`, both
-`complete: true`, `size_bytes` identical (2,337,824,747) — still differ:
-`image_digest` and `oci_archive_sha256` are NOT equal between them.
+**The evidence.** Three independent cold builds at `HEAD 93f1177`, all
+`source_timestamp 1787470695`, all `subid_mode single`, all `complete: true`
+with all six gates true:
 
-Getting from "wildly different" to "6 files differ" took three root causes,
-each found by a failed or diffing build, none found by reasoning ahead of
-time:
+| job | node | oci_archive_sha256 |
+|---|---|---|
+| `3025` | node08 | `614b973d…3d8072f1` |
+| `3026` | node08 | `614b973d…3d8072f1` |
+| `3028` | node02 | `614b973d…3d8072f1` |
 
-1. **Job `2997` FAILED outright.** pip's hash-checking mode (see the Hash
-   pinning entry below) turns on automatically for the whole image the moment
-   any requirement carries a hash — scoping `--require-hashes` to individual
-   `RUN` lines does **not** isolate it, because `PIP_CONSTRAINT` is a global
-   `ENV`. `pip install --no-deps .` died on "Can't verify hashes for these
-   file:// requirements because they point to directories". Fixed by clearing
-   `PIP_CONSTRAINT`/`PIP_BUILD_CONSTRAINT` for that one `RUN` line and for the
-   dev stage's `pytest` install (`pytest` isn't in the constraints file at
-   all). Full account under the Hash pinning entry below.
-2. **`2998` vs `2999` differed in 409 `.pyc` files.** podman's `--timestamp`
-   normalises file mtimes at layer commit but cannot reach *inside* a
-   compiled `.pyc`, whose header embeds the SOURCE mtime captured when
-   CPython compiled it during the `RUN`. Fixed with `SOURCE_DATE_EPOCH` (a
-   build `ARG`, set from the commit epoch), which switches CPython to
-   hash-based `.pyc` invalidation instead of mtime-based. **409 diverging
-   files dropped to 30.**
-3. **`3004` vs `3005` still differed in those remaining 30 `.pyc` files.**
-   Byte-diffing `typing.cpython-310.pyc` found the 16-byte header byte-for-byte
-   IDENTICAL between the two builds; the first actual difference was at
-   **offset 33085 inside the code-object body** (111 of 85,283 bytes) —
-   frozenset constant marshalling order, which depends on randomised string
-   hashing. Fixed with `PYTHONHASHSEED=0`, also as a build `ARG` and
-   deliberately **not** a persistent image `ENV` — baking it into the runtime
-   would disable hash-randomisation defenses for a network-facing service (a
-   hash-flooding DoS hardening regression). Verified absent from the
-   production image's `Config.Env`. **30 diverging files dropped to 6.**
+710,799,360 bytes each, `oci_manifest_digest`
+`sha256:2545f8f6047b88a5bef97cca6a95b3938e115ef6ddf5e28b1…` on all three.
+Verified with `cmp` over the full archives, not by comparing recorded hashes —
+`result.json` was not trusted for this. Each job builds into its own
+`mktemp`'d podman store which is deleted on exit, so no layer cache is shared
+and none of the three could have reused another's work.
 
-**Current state: jobs `3008`/`3009`, 6 files still differ, and reproducibility
-is NOT achieved.** Member ORDER is identical across every layer in both
-archives; only content differs, in three layers:
+**Read the scope narrowly.** This says two things and no more: the archive is
+reproducible, and it is reproducible ACROSS these two nodes (which the earlier
+`3006`/`3007` cross-node pair was not — that pair's layer-13 member-ORDER
+divergence is gone). It is NOT a claim about a different podman version, a
+different distro, a subuid-capable builder, or a non-Slurm host. It says
+nothing about capacity, RTF or accuracy: no benchmark was run.
 
-* layer 7 — 1 file: `sympy/logic/tests/__pycache__/test_lra_theory.cpython-310.pyc`
-* layer 8 — 2 files: `root/.cache/pip/http-v2/…`
-* layer 11 — 3 files: `root/.cache/pip/http-v2/…`
+**`image_digest` still differs between builds, and structurally cannot match.**
+It is `podman image inspect .Digest` on the LOCALLY STORED image, which is
+built `--format docker`, so it is a Docker v2s2 manifest whose config carries
+build-container-specific fields; `podman save --format oci-archive` converts
+on export and drops them. On jobs `3021`/`3022` `image_digest` differed
+(`a2fc51ea…` vs `1a65258d…`) while the exported OCI manifest and config blobs
+were byte-identical. It describes a local storage object that is never
+published — the ACR digest comes from the pushed manifest. `result.json` now
+records **`oci_manifest_digest`**, taken from the archive itself; compare that
+and `oci_archive_sha256` across builds, never `image_digest`.
 
-An earlier CROSS-node pair (job `3006` on `node08` vs job `3007` on `node01`)
-also showed layer 13 differing, by member ORDER only, with zero content
-differences. That divergence disappeared on the same-node `3008`/`3009` pair,
-so record it as a **node-dependent filesystem ordering effect**, not build
-nondeterminism — it is a separate, already-explained phenomenon from the 6
-files above, not a fourth root cause.
+> **Note for whoever closes #12.** `docs/DECISIONS.md`'s recorded criterion
+> says "an identical `image_digest`/`oci_archive_sha256`". That wording predates
+> the discovery that those are two different objects. `oci_archive_sha256` and
+> `oci_manifest_digest` match; `image_digest` cannot. The criterion needs the
+> owner's re-wording, or a deliberate decision to switch the build to
+> `--format oci` (which changes the manifest type pushed to ACR — not a side
+> effect to accept silently).
 
-**Two next actions. Neither is done; do not present either as fixed.**
+**Seven root causes, in the order they were found. Every one was found by a
+diffing build, none by reasoning ahead of time.** Each was invisible until the
+one before it was fixed.
 
-a) **pip's own HTTP cache is being written into the image**, at
-   `/root/.cache/pip/http-v2/`, even though every `pip install` in the
-   Dockerfile passes `--no-cache-dir`. Mechanism now measured, not guessed:
-   `--no-cache-dir` is a flag on the parent pip process; PEP 517 build-isolation
-   subprocesses it spawns never see it. This is confirmed by the distribution
-   of the cache files themselves — they appear in exactly the two layers that
-   install from an sdist (4 files in layer 8, NeMo; 5 files in layer 11, the
-   local package) and **zero** files in the two wheel-only layers (6 and 7).
-   Likely fix is `ENV PIP_NO_CACHE_DIR=1`, which propagates to subprocesses in
-   a way the CLI flag cannot — **untested**. Independent of reproducibility,
-   this is also a hygiene defect: HTTP cache blobs are dead weight in a
-   2.2 GiB image.
-b) **One `.pyc` still differs under `PYTHONHASHSEED=0` and is not yet
-   diagnosed.** The `sympy` test-suite `.pyc` in layer 7 survived the fix that
-   closed the other 29. Hypothesis only, not measured: it may be compiled by a
-   subprocess that did not inherit the `ARG`/env. Must be measured before it
-   is called explained.
+1. **Job `2997` FAILED outright.** pip's hash-checking mode turns on for the
+   whole install the moment any requirement carries a hash; scoping
+   `--require-hashes` to individual `RUN` lines does not isolate it, because
+   `PIP_CONSTRAINT` is a global `ENV`. Fixed by clearing
+   `PIP_CONSTRAINT`/`PIP_BUILD_CONSTRAINT` on the two `RUN` lines that cannot
+   be hash-checked. This same mechanism went on to break CI twice more (see
+   the Hash pinning entry).
+2. **`2998` vs `2999`: 409 differing `.pyc`.** `--timestamp` normalises file
+   mtimes at layer commit but cannot reach inside a `.pyc`, whose header
+   embeds the SOURCE mtime captured when CPython compiled it. Fixed with
+   `SOURCE_DATE_EPOCH` (a build `ARG`), switching CPython to hash-based
+   invalidation. **409 → 30.**
+3. **`3004` vs `3005`: 30 differing `.pyc`.** Headers identical; the first
+   difference was inside the code-object body — frozenset constant marshalling
+   order, following randomised STRING hashing. Fixed with `PYTHONHASHSEED=0`,
+   a build `ARG` and deliberately never a persistent image `ENV`. **30 → 6.**
+4. **`3008` vs `3009`: 5 pip HTTP cache files** under `/root/.cache/pip/`,
+   despite every `pip install` passing `--no-cache-dir`. That flag applies to
+   the parent pip process; PEP 517 build-isolation subprocesses never see it.
+   Proven by distribution: cache files existed only in the two sdist layers (4
+   in layer 8, 5 in layer 11) and in ZERO of the wheel-only layers 6 and 7.
+   Fixed with `ENV PIP_NO_CACHE_DIR=1`, which propagates where a flag cannot.
+   **Verified on the shipped bytes: 0 pip cache entries across all 14 layers.**
+   Also a hygiene fix — image size fell from 2,357,802,300 B (job `2892`) to
+   2,335,748,177 B.
+5. **`3008` vs `3009`: the last `.pyc`,
+   `sympy/logic/tests/__pycache__/test_lra_theory.cpython-310.pyc`.** The
+   previously recorded hypothesis — "compiled by a subprocess that did not
+   inherit the `ARG`" — was WRONG. `--build-arg PYTHONHASHSEED=0` is passed and
+   is in effect. Hash randomisation does not cover POINTER hashes, and in
+   CPython 3.10 `hash(None)` is the address of the `None` singleton. Measured
+   with `PYTHONHASHSEED=0` verified in effect (`hash('abc')` identical across
+   processes), `hash(None)` still moved every run: `5874997430674`,
+   `5873367270546`, `5868519079826`. `test_lra_theory.py:102-105` is a set
+   literal of constant tuples, four containing `None`; the compiler folds it to
+   a frozenset, tuple hashes derive from element hashes, so marshal's element
+   order follows ASLR. The whole diff was 20 bytes: `"_s1"`/`"_s2"` transposed
+   with later back-references shifted by one; the two code objects are
+   otherwise structurally identical and re-marshal to identical bytes.
+   Reproduced on that exact file (sympy 1.13.1, CPython 3.10) — ASLR on: 3
+   compiles, 3 distinct hashes; ASLR off: 5 compiles, 1 hash. Fixed by running
+   both `podman build` invocations under `setarch $(uname -m) -R`. This is a
+   BUILD-PROCESS personality, inherited by children and never recorded in the
+   image — it does not weaken ASLR for the shipped service, which is the
+   crucial difference from `PYTHONHASHSEED`. **All 14 layers then byte-identical,
+   zero differing files.**
+6. **`3019` vs `3020`: identical layers, different config.** Exactly one field
+   differed anywhere in the config: the per-step history `comment`, written by
+   buildah as `FROM <intermediate image id>` (`FROM 4c7a47e353dc` vs
+   `FROM 3dae308ad3af`). `--timestamp` normalises the FINAL commit, but the
+   intermediate images `--layers` creates still take `created` from the wall
+   clock, so their ids differ and leak into the final config. Fixed with
+   `--omit-history`. **Cost: `podman history` on the shipped image no longer
+   lists per-instruction steps.** Nothing in this repo reads image history
+   (checked across `scripts/`, `tests/`, `deploy/`), and
+   `scripts/check_deploy_assets.py:112` exists to keep secrets OUT of image
+   history, so this helps there. If that trade is ever judged wrong, the
+   fallback is to keep history and verify at the `diff_id` level.
+7. **`3021`/`3022` then `3023`/`3024`: the archive wrapper, twice.** First, the
+   image TAG carried `$SLURM_JOB_ID` and `podman save` writes it into
+   `index.json` as `org.opencontainers.image.ref.name`, so two byte-identical
+   images produced different archives; the tag is now fixed (safe — each job
+   has its own private store). Then, with manifest AND config byte-identical
+   and all 20 members present in the same order with identical content hashes,
+   `oci_archive_sha256` STILL differed: `podman save` stamps each tar member's
+   mtime with the wall clock as it writes. 15 of 20 members differed in mtime
+   and nothing else, one second apart. The archive is now repacked with
+   `--sort=name` and `--mtime=@$SOURCE_TIMESTAMP`, and a new gate
+   **`oci_archive_reloadable`** loads it back — repacking a tar podman cannot
+   read would be a worse defect than the one being fixed.
+
 
 The two ownership divergences under rootless *single mapping* remain
 untouched, by the same 2026-08-22 decision — **do not attempt to fix them

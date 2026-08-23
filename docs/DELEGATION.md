@@ -101,6 +101,35 @@ timeout 1800 codex exec \
 
 ---
 
+## The tier that gets skipped — measured 2026-08-23
+
+**On 2026-08-23 an entire session ran without invoking `codex` or `opencode`
+once.** Verified after the fact: no session files under `~/.codex` or
+`~/.local/share/opencode` had been touched that day. Every piece of work went
+to the orchestrator or to a Sonnet subagent. The session still shipped #61 and
+most of #12, so the output was not wrong — it was simply paid for at a higher
+rate than it needed to be.
+
+Two ways it got skipped, both of which sound reasonable in the moment:
+
+1. **"Verifying its output costs the same as writing it."** A subagent given an
+   explicit instruction to delegate declined on exactly these grounds, arguing
+   that the subtle part of its spec (an implicit Bicep `dependsOn` on
+   `vmss.id`) was precisely what a weaker model would get wrong. That reasoning
+   is correct *for the subtle part* and wrong for everything around it — the
+   `vmssId` → `seedId` rename across three modules, the `@description`
+   rewrites and the placeholder plumbing were pure typing. **Split the task
+   instead of accepting the all-or-nothing framing.**
+2. **Nobody reaches for it under time pressure.** With a build running and a
+   comparison waiting, the orchestrator does the next small thing itself
+   because that is the shortest path in the moment. Repeated a few times, the
+   whole tier quietly disappears.
+
+**The rule this produced: name the specific files or edits that go to the cheap
+model.** A brief that says "delegate downward" in the abstract does not get
+followed — today's did not. If the work genuinely cannot be split, that belongs
+in the agent's report as a decision with a reason, never as a silent omission.
+
 ## Facts to paste in, because these models cannot know them
 
 - Fast tier: `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`

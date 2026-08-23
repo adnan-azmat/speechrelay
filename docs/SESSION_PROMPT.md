@@ -72,6 +72,20 @@ never the model's summary of it**. For anything where a half-applied edit is
 dangerous — a `bash -euo pipefail` script with a `trap`, say — have the CLI
 produce the blocks and let the subagent apply them.
 
+**This is the tier that silently disappears — measured.** On 2026-08-23 a full
+session ran without invoking `codex` or `opencode` once (checked afterwards: no
+session files touched). Nothing was wrong with the output; it was just bought at
+the top rate. Two failure modes, both plausible in the moment: a subagent
+declining because "verifying its output costs as much as writing it" — true for
+the subtle part of a change, false for the renames and comments around it, so
+**split the task** — and the orchestrator doing the next small thing itself
+because that is the shortest path while a build runs.
+
+**So name the specific files or edits that go to the cheap model.** A brief that
+delegates in the abstract will not be followed. If a task genuinely cannot be
+split, that must appear in the agent's report as a decision with a reason, never
+as a silent omission.
+
 ### Parallelism — the rule is disjoint file sets
 
 Run agents in parallel whenever their **file sets do not overlap**; serialize

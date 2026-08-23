@@ -418,8 +418,8 @@ invisible to `scripts/check_deploy_assets.py`, `az bicep build` and
 `az bicep lint`, all of which passed on every attempt including the two that
 failed to deploy — a fact that stands regardless of the fix.
 
-**This does not close #12.** Byte reproducibility and hash pinning remain
-open — see below and `docs/DECISIONS.md`.
+**This does not close #12.** Byte reproducibility remains open (hash pinning
+is now DONE — see below) — see below and `docs/DECISIONS.md`.
 
 **The production run command under `--read-only` is FIXED and now GATED
 (SR-085, job `2600`).** Job `2509` had found it broken: a non-gating arm with
@@ -573,7 +573,7 @@ explicit `dependsOn` forcing roles-first scheduling; commit `cff138f`,
 committed on `perf/engine-efficiency`, **not pushed**; re-proven end to end
 with no manual role assignment. SR-093/#61 remains open as an issue but its
 Done-when criterion is met. This does not close #12 — byte reproducibility
-and hash pinning remain.
+remains open (hash pinning is now DONE — see below).
 
 
 **Credential strength is checked; credential entropy is not.**
@@ -653,24 +653,92 @@ copied into `slurm/smoke_container.sbatch` (job `2509`) with the guard applied
 — `tool_caps=$( { getcap … || true; } | head -1 | cut -s -d' ' -f2- || true)` —
 so the two files now differ on this one line by intent, not by accident.
 
-**Byte reproducibility — narrowed and partly closed (2026-08-23, #12).** The
-owner narrowed scope the same day (see `docs/DECISIONS.md`): only
-"byte-reproducible within a fixed builder type" is in scope for #12; "byte
-identical across builder types" (rootless single-mapping vs. subuid-capable)
-is deferred to SR-094/#62. Within that narrower scope,
-`slurm/build_container.sbatch`'s two `podman build` invocations now pass
-`--timestamp "$(git log -1 --format=%ct)"`, which per `man buildah-build` fixes
-the created timestamp written into the image manifest AND onto every file
-committed to every layer — previously unset, so it defaulted to wall-clock
-build time and made two builds of an identical tree differ in image id (jobs
-`2451`/`2452`, minutes apart, differed by two bytes of size from exactly this).
-The fixed epoch is recorded in `result.json` as `source_timestamp`, alongside
-`subid_mode`, so two builds can be compared. **Not yet run**: this closes the
-mechanism, not the proof — two actual Slurm builds from the identical tree,
-same node, same subid mode, need to report identical `image_digest` and
-`oci_archive_sha256` before this item can be called done. See the job numbers
-in the #12 work that follows this entry (or their absence, if the builds have
-not run yet).
+**Byte reproducibility — narrowed in scope (2026-08-22, #12), NOT achieved
+(measured 2026-08-23).** The owner narrowed scope on 2026-08-22 (see
+`docs/DECISIONS.md`): only "byte-reproducible within a fixed builder type" is
+in scope for #12; "byte identical across builder types" (rootless
+single-mapping vs. subuid-capable) is deferred to SR-094/#62. Within that
+narrower scope, `slurm/build_container.sbatch`'s two `podman build`
+invocations now pass `--timestamp "$(git log -1 --format=%ct)"`, which per
+`man buildah-build` fixes the created timestamp written into the image
+manifest AND onto every file committed to every layer — previously unset, so
+it defaulted to wall-clock build time and made two builds of an identical
+tree differ in image id (jobs `2451`/`2452`, minutes apart, differed by two
+bytes of size from exactly this). The fixed epoch is recorded in
+`result.json` as `source_timestamp`, alongside `subid_mode`, so two builds can
+be compared.
+
+**Do NOT claim this is achieved. It is not.** The closest pair measured so
+far — jobs `3008` and `3009`, both pinned to `node08`, `HEAD 06878e4`, both
+`source_timestamp 1787456533`, both `subid_mode single`, both
+`complete: true`, `size_bytes` identical (2,337,824,747) — still differ:
+`image_digest` and `oci_archive_sha256` are NOT equal between them.
+
+Getting from "wildly different" to "6 files differ" took three root causes,
+each found by a failed or diffing build, none found by reasoning ahead of
+time:
+
+1. **Job `2997` FAILED outright.** pip's hash-checking mode (see the Hash
+   pinning entry below) turns on automatically for the whole image the moment
+   any requirement carries a hash — scoping `--require-hashes` to individual
+   `RUN` lines does **not** isolate it, because `PIP_CONSTRAINT` is a global
+   `ENV`. `pip install --no-deps .` died on "Can't verify hashes for these
+   file:// requirements because they point to directories". Fixed by clearing
+   `PIP_CONSTRAINT`/`PIP_BUILD_CONSTRAINT` for that one `RUN` line and for the
+   dev stage's `pytest` install (`pytest` isn't in the constraints file at
+   all). Full account under the Hash pinning entry below.
+2. **`2998` vs `2999` differed in 409 `.pyc` files.** podman's `--timestamp`
+   normalises file mtimes at layer commit but cannot reach *inside* a
+   compiled `.pyc`, whose header embeds the SOURCE mtime captured when
+   CPython compiled it during the `RUN`. Fixed with `SOURCE_DATE_EPOCH` (a
+   build `ARG`, set from the commit epoch), which switches CPython to
+   hash-based `.pyc` invalidation instead of mtime-based. **409 diverging
+   files dropped to 30.**
+3. **`3004` vs `3005` still differed in those remaining 30 `.pyc` files.**
+   Byte-diffing `typing.cpython-310.pyc` found the 16-byte header byte-for-byte
+   IDENTICAL between the two builds; the first actual difference was at
+   **offset 33085 inside the code-object body** (111 of 85,283 bytes) —
+   frozenset constant marshalling order, which depends on randomised string
+   hashing. Fixed with `PYTHONHASHSEED=0`, also as a build `ARG` and
+   deliberately **not** a persistent image `ENV` — baking it into the runtime
+   would disable hash-randomisation defenses for a network-facing service (a
+   hash-flooding DoS hardening regression). Verified absent from the
+   production image's `Config.Env`. **30 diverging files dropped to 6.**
+
+**Current state: jobs `3008`/`3009`, 6 files still differ, and reproducibility
+is NOT achieved.** Member ORDER is identical across every layer in both
+archives; only content differs, in three layers:
+
+* layer 7 — 1 file: `sympy/logic/tests/__pycache__/test_lra_theory.cpython-310.pyc`
+* layer 8 — 2 files: `root/.cache/pip/http-v2/…`
+* layer 11 — 3 files: `root/.cache/pip/http-v2/…`
+
+An earlier CROSS-node pair (job `3006` on `node08` vs job `3007` on `node01`)
+also showed layer 13 differing, by member ORDER only, with zero content
+differences. That divergence disappeared on the same-node `3008`/`3009` pair,
+so record it as a **node-dependent filesystem ordering effect**, not build
+nondeterminism — it is a separate, already-explained phenomenon from the 6
+files above, not a fourth root cause.
+
+**Two next actions. Neither is done; do not present either as fixed.**
+
+a) **pip's own HTTP cache is being written into the image**, at
+   `/root/.cache/pip/http-v2/`, even though every `pip install` in the
+   Dockerfile passes `--no-cache-dir`. Mechanism now measured, not guessed:
+   `--no-cache-dir` is a flag on the parent pip process; PEP 517 build-isolation
+   subprocesses it spawns never see it. This is confirmed by the distribution
+   of the cache files themselves — they appear in exactly the two layers that
+   install from an sdist (4 files in layer 8, NeMo; 5 files in layer 11, the
+   local package) and **zero** files in the two wheel-only layers (6 and 7).
+   Likely fix is `ENV PIP_NO_CACHE_DIR=1`, which propagates to subprocesses in
+   a way the CLI flag cannot — **untested**. Independent of reproducibility,
+   this is also a hygiene defect: HTTP cache blobs are dead weight in a
+   2.2 GiB image.
+b) **One `.pyc` still differs under `PYTHONHASHSEED=0` and is not yet
+   diagnosed.** The `sympy` test-suite `.pyc` in layer 7 survived the fix that
+   closed the other 29. Hypothesis only, not measured: it may be compiled by a
+   subprocess that did not inherit the `ARG`/env. Must be measured before it
+   is called explained.
 
 The two ownership divergences under rootless *single mapping* remain
 untouched, by the same 2026-08-22 decision — **do not attempt to fix them
@@ -694,8 +762,8 @@ under #12**, they are SR-094/#62:
    image (job `2892`, the one whose digest is in ACR and `main.bicep`) recorded
    `subid_mode: "single"`, so it already carries both divergences.**
 
-**Hash pinning — closed in code (2026-08-23, #12), pending a Slurm build to
-prove it builds.** `pip install --require-hashes` was unused everywhere, and
+**Hash pinning — DONE (2026-08-23, #12), proven by a real build, not just
+code.** `pip install --require-hashes` was unused everywhere, and
 `constraints-linux-py310.txt` carried `==` version pins only. A `==` pin
 constrains which *version* a resolver picks; it does not constrain which
 *file* that version resolves to, and with more than one index in play — the
@@ -810,6 +878,17 @@ That same dry-run discipline is what caught the two lines above BEFORE a
 second failed Slurm build, once job `2997`'s actual failure pointed at them.
 `scripts/generate_hashed_constraints.py` is also the (previously entirely
 absent) regeneration path for future version bumps.
+
+**Proof, not just a plan: job `2998` built the image with hash-checking mode
+ACTIVE end to end and passed.** `complete: true`, all five gates true, and
+`constraints_matched` **188 of 188** — the same count and the same 188
+package versions as every pre-hashing build, diffed version-for-version
+(**zero version drift** introduced by hashing). Hash-checking mode being
+active means a single wrong hash hard-fails the build; `2998` is evidence
+that did not happen, not an assertion that it can't. Every Slurm build since
+— `2999`, `3004`, `3005`, `3008`, `3009` (see the byte-reproducibility entry
+above, where these same jobs are used to chase down remaining nondeterminism)
+— has repeated the identical `188/188` match.
 
 **Redistribution is cleared, and the notices now ship.** The review is
 done: [`LICENSING.md`](LICENSING.md) records that both NVIDIA checkpoints are

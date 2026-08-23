@@ -757,27 +757,67 @@ deleted the same day): `az deployment group create` into a clean RG succeeded
 end to end with no manual role assignment. See above and
 `docs/OPEN_ITEMS.md`/`docs/DECISIONS.md` for the fix and its two-part lesson.
 
-**#12's two remaining items now have code, and one Slurm build already found
-and fixed a real bug in it (job `2997`, see below).**
-`constraints-linux-py310.txt` carries a `--hash=sha256:...` on 187 of its 188
-pins (`nemo-toolkit==2.8.0rc0` is not on any index — its hash lives on its own
-direct-URL line in `docker/Dockerfile` instead). That alone auto-enables
-pip's hash-checking mode globally for the whole build, the moment
-`PIP_CONSTRAINT`/`PIP_BUILD_CONSTRAINT` point at the file — the
-`--require-hashes` flags on the pip-bootstrap/torch/NeMo `RUN` lines are
-assertions of that fact, not what turns it on (job `2997` proved this the
-hard way: see `docs/DECISIONS.md`). Two lines that resolve nothing the
-constraints file covers — the final local-source `pip install --no-deps .`
-and the development stage's `pytest` install — clear both variables for
-themselves, because hash-checking mode can never be satisfied for a local
-directory or for a package the file doesn't pin. See `docs/OPEN_ITEMS.md` for
-exactly what is and is not hash-verified, and why. Byte reproducibility is narrowed by owner
-decision (2026-08-22, `docs/DECISIONS.md`) to "reproducible within a fixed
-builder type" — `slurm/build_container.sbatch` now passes `--timestamp` (the
-source commit's epoch) to both `podman build` invocations and records it in
-`result.json`. The two ownership divergences under rootless single mapping
-(`/home/serve`, `etc/shadow`/`etc/gshadow`) stay deferred to SR-094/#62, and
-the currently-published production image (job `2892`) already carries both.
+**#12's two items are: hash pinning, now DONE and proven by a real build;
+byte reproducibility, still NOT achieved.**
+
+**Hash pinning.** `constraints-linux-py310.txt` carries a
+`--hash=sha256:...` on 187 of its 188 pins (`nemo-toolkit==2.8.0rc0` is not on
+any index — its hash lives on its own direct-URL line in
+`docker/Dockerfile` instead). That alone auto-enables pip's hash-checking mode
+globally for the whole build, the moment `PIP_CONSTRAINT`/`PIP_BUILD_CONSTRAINT`
+point at the file — the `--require-hashes` flags on the pip-bootstrap/torch/NeMo
+`RUN` lines are assertions of that fact, not what turns it on (job `2997`
+proved this the hard way: see `docs/DECISIONS.md`). Two lines that resolve
+nothing the constraints file covers — the final local-source
+`pip install --no-deps .` and the development stage's `pytest` install —
+clear both variables for themselves, because hash-checking mode can never be
+satisfied for a local directory or for a package the file doesn't pin. **Job
+`2998` proved this builds with hash-checking mode ACTIVE**: `complete: true`,
+all five gates true, `188/188` constraint pins matched, and the 188 pinned
+versions are identical to the pre-hashing build (zero version drift). Every
+build since — `2999`, `3004`, `3005`, `3008`, `3009` — has repeated the
+`188/188` match. See `docs/OPEN_ITEMS.md` for exactly what is and is not
+hash-verified, and why.
+
+**Byte reproducibility is narrowed in scope but NOT achieved.** The owner
+narrowed scope on 2026-08-22 (`docs/DECISIONS.md`) to "reproducible within a
+fixed builder type" — cross-builder-type reproducibility (rootless
+single-mapping vs. subuid-capable) is deferred to SR-094/#62.
+`slurm/build_container.sbatch` passes `--timestamp` (the source commit's
+epoch) to both `podman build` invocations and records it in `result.json` as
+`source_timestamp`, alongside `subid_mode`, so pairs of builds can be
+compared. Three root causes were found and fixed this way, each by a failed
+or diffing build, not by reasoning ahead of time: (1) job `2997` failed
+outright because pip's hash-checking mode is a global switch, not scoped
+per-`RUN` (fixed by clearing `PIP_CONSTRAINT`/`PIP_BUILD_CONSTRAINT` on the
+two lines above); (2) `2998` vs `2999` differed in 409 `.pyc` files because
+`--timestamp` cannot reach the SOURCE mtime baked into a compiled `.pyc`
+header, fixed with a `SOURCE_DATE_EPOCH` build `ARG` (409 → 30); (3) `3004`
+vs `3005` still differed in those 30 `.pyc` files — byte-diffing
+`typing.cpython-310.pyc` found the difference 33085 bytes into the
+code-object body, from frozenset constants marshalled under randomised string
+hashing, fixed with a `PYTHONHASHSEED=0` build `ARG` (30 → 6).
+`PYTHONHASHSEED=0` is deliberately an `ARG`, not a persistent image `ENV`:
+baking it into the runtime would disable hash-randomisation DoS hardening for
+a network-facing service. **Verified absent from the production image's
+`Config.Env`.**
+
+**Current state: NOT reproducible.** Jobs `3008` and `3009` (both `node08`,
+same `HEAD`, same `source_timestamp`, same `subid_mode single`, both
+`complete: true`, identical `size_bytes`) still differ in `image_digest` and
+`oci_archive_sha256` — 6 files across layers 7, 8 and 11 (1 stray `sympy`
+test `.pyc`, plus pip's own HTTP cache written into the two sdist-install
+layers despite `--no-cache-dir`, because PEP 517 build-isolation subprocesses
+never see that flag). Neither fix is applied yet — see `docs/OPEN_ITEMS.md`
+for the two untested next actions. Separately, an earlier cross-node pair
+(`3006` on `node08` vs `3007` on `node01`) showed one layer differing only in
+member ORDER with zero content differences; that vanished on the same-node
+pair, so it is recorded as a node-dependent filesystem ordering effect, not
+build nondeterminism, and is not one of the 6 files above.
+
+The two ownership divergences under rootless single mapping (`/home/serve`,
+`etc/shadow`/`etc/gshadow`) stay deferred to SR-094/#62, and the
+currently-published production image (job `2892`) already carries both.
 Creating the registry, pushing the image by digest, two proof deployments,
-and fixing the RBAC deadlock did not close #12 by themselves; a Slurm build
-exercising this change is what closes it.
+and fixing the RBAC deadlock did not close #12 by themselves; hash pinning is
+now done, but byte reproducibility is not, so #12 stays open.

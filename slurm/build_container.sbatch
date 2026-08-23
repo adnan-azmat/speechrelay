@@ -198,19 +198,35 @@ DEV_IMAGE="localhost/dicon-serve-dev:validation-${SLURM_JOB_ID}"
 # 2026-08-23 #12 decision in docs/DECISIONS.md for why the two ownership
 # divergences under rootless single mapping (untouched here) are explicitly
 # out of scope.
+#
+# --timestamp alone was not enough (measured: jobs 2998/2999, same commit,
+# same node, same subid mode, still produced different image_digest and
+# oci_archive_sha256). 10 of 14 layers matched byte-for-byte; the 4 that
+# didn't were exactly the 4 `pip install` layers, and every differing byte
+# inside them was in a `.pyc` file — CPython's default invalidation mode
+# embeds the SOURCE file's mtime in the .pyc header at compile time, which
+# --timestamp cannot reach (it only normalises the layer's own commit
+# metadata, after the fact). --build-arg SOURCE_DATE_EPOCH switches CPython
+# to PEP 552 hash-based invalidation instead (docker/Dockerfile has the full
+# mechanism and how it was verified). Same source of truth as --timestamp,
+# passed to both builds below.
 SOURCE_TIMESTAMP=$(git log -1 --format=%ct)
-echo "source commit epoch (used for --timestamp): $SOURCE_TIMESTAMP"
+echo "source commit epoch (used for --timestamp and SOURCE_DATE_EPOCH): $SOURCE_TIMESTAMP"
 
 echo "=== build (production target) ==="
 BUILD_START=$SECONDS
-"${PODMAN[@]}" build --layers --timestamp "$SOURCE_TIMESTAMP" --target production --format docker \
+"${PODMAN[@]}" build --layers --timestamp "$SOURCE_TIMESTAMP" \
+  --build-arg SOURCE_DATE_EPOCH="$SOURCE_TIMESTAMP" \
+  --target production --format docker \
   -t "$IMAGE" -f docker/Dockerfile .
 BUILD_SECONDS=$(( SECONDS - BUILD_START ))
 echo "production build took ${BUILD_SECONDS}s"
 
 echo "=== build (development target, for the fast test tier) ==="
 DEV_START=$SECONDS
-"${PODMAN[@]}" build --layers --timestamp "$SOURCE_TIMESTAMP" --target development --format docker \
+"${PODMAN[@]}" build --layers --timestamp "$SOURCE_TIMESTAMP" \
+  --build-arg SOURCE_DATE_EPOCH="$SOURCE_TIMESTAMP" \
+  --target development --format docker \
   -t "$DEV_IMAGE" -f docker/Dockerfile .
 DEV_BUILD_SECONDS=$(( SECONDS - DEV_START ))
 echo "development build took ${DEV_BUILD_SECONDS}s"

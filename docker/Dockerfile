@@ -40,6 +40,33 @@
 # docs/AZURE_VALIDATION.md ("Arm64 SKUs remain ruled out").
 FROM --platform=linux/amd64 docker.io/library/python:3.10-slim-bullseye@sha256:f1fb49e4d5501ac93d0ca519fb7ee6250842245aba8612926a46a0832a1ed089 AS runtime
 
+# SOURCE_DATE_EPOCH, not just --timestamp (SR-004, #12, 2026-08-23, measured
+# on jobs 2998/2999). --timestamp (slurm/build_container.sbatch) normalises
+# the image manifest's created time and every layer's file mtimes, and it
+# works — 10 of 14 layers came back byte-identical across two builds of the
+# same commit. The other 4 are exactly the 4 `pip install` layers, and every
+# differing byte inside them was a `.pyc`: CPython's default (TIMESTAMP)
+# invalidation mode embeds the SOURCE file's mtime and size in the .pyc
+# HEADER, which is written the moment `pip install` compiles it, before
+# --timestamp normalises anything at layer-commit time — --timestamp cannot
+# reach inside a file it didn't write. Setting SOURCE_DATE_EPOCH switches
+# CPython to PEP 552 hash-based (CHECKED_HASH) invalidation instead
+# (py_compile._get_default_invalidation_mode() reads this exact env var, and
+# pip's own site-packages precompile — pip/_internal/operations/install/wheel.py,
+# `compileall.compile_file(path, force=True, quiet=True)` — passes no
+# invalidation_mode of its own, so it inherits that default), which hashes
+# the SOURCE CONTENT instead of embedding its mtime. Verified locally before
+# relying on it: compiling the same unchanged source at two different mtimes
+# produced two different .pyc hashes without this variable, and identical
+# hashes with it set. ARG, not ENV, deliberately — it must not leak into the
+# running container (confirmed: an ARG declared in a stage is visible to
+# that stage's own RUN steps as a shell variable, but does NOT carry across
+# a FROM into a later stage without being redeclared there — see the second
+# declaration in the `development` stage below). slurm/build_container.sbatch
+# passes the same `--build-arg SOURCE_DATE_EPOCH=<source commit epoch>` used
+# for `--timestamp`, so both mechanisms share one source of truth.
+ARG SOURCE_DATE_EPOCH
+
 COPY constraints-linux-py310.txt /tmp/constraints-linux-py310.txt
 COPY pip-bootstrap-requirements.txt /tmp/pip-bootstrap-requirements.txt
 
@@ -265,6 +292,12 @@ ENTRYPOINT ["dicon-serve-api"]
 # Explicit local/CI target. The default final stage below contains neither
 # evaluation scripts nor pytest.
 FROM runtime AS development
+# Redeclared, not inherited: an ARG's value does not cross a FROM into a new
+# stage on its own (verified locally with a throwaway two-stage Dockerfile) —
+# only ENV values baked into the filesystem/image config survive that
+# boundary. This stage's own `pip install` below writes .pyc files too and
+# needs the same hash-based invalidation as the `runtime` stage's installs.
+ARG SOURCE_DATE_EPOCH
 USER 0
 COPY scripts ./scripts
 COPY tests ./tests

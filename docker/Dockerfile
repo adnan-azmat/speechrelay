@@ -67,6 +67,27 @@ FROM --platform=linux/amd64 docker.io/library/python:3.10-slim-bullseye@sha256:f
 # for `--timestamp`, so both mechanisms share one source of truth.
 ARG SOURCE_DATE_EPOCH
 
+# PYTHONHASHSEED=0, for the same reason and discovered the same way (jobs
+# 3004/3005: SOURCE_DATE_EPOCH fixed the .pyc HEADER — same source mtime
+# now hashes identically — but two builds of the identical commit still
+# differed, down to 30 `.pyc` files instead of the original 409. Byte-diffing
+# one (typing.cpython-310.pyc) showed an identical 16-byte header and a
+# difference starting at offset 33085, deep in the code object body: a
+# frozenset/set literal's element order, which follows CPython's per-process
+# randomised string hashing (PYTHONHASHSEED, randomised by default since
+# Python 3.3, unrelated to SOURCE_DATE_EPOCH). Verified locally: compiling
+# a module with a frozenset literal in two separate interpreter processes
+# produced two different .pyc hashes with only SOURCE_DATE_EPOCH set, and
+# identical hashes with PYTHONHASHSEED=0 added.
+#
+# ARG here too, and for a SHARPER reason than SOURCE_DATE_EPOCH: a
+# persistent `ENV PYTHONHASHSEED=0` would disable hash randomisation at
+# RUNTIME for a network-facing service, which is a hash-flooding DoS
+# hardening regression, not just a cosmetic leak. Confirmed after each
+# build below that `PYTHONHASHSEED` does not appear in the production
+# image's `Config.Env`.
+ARG PYTHONHASHSEED
+
 COPY constraints-linux-py310.txt /tmp/constraints-linux-py310.txt
 COPY pip-bootstrap-requirements.txt /tmp/pip-bootstrap-requirements.txt
 
@@ -298,6 +319,7 @@ FROM runtime AS development
 # boundary. This stage's own `pip install` below writes .pyc files too and
 # needs the same hash-based invalidation as the `runtime` stage's installs.
 ARG SOURCE_DATE_EPOCH
+ARG PYTHONHASHSEED
 USER 0
 COPY scripts ./scripts
 COPY tests ./tests

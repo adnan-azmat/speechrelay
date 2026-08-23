@@ -217,6 +217,7 @@ echo "=== build (production target) ==="
 BUILD_START=$SECONDS
 "${PODMAN[@]}" build --layers --timestamp "$SOURCE_TIMESTAMP" \
   --build-arg SOURCE_DATE_EPOCH="$SOURCE_TIMESTAMP" \
+  --build-arg PYTHONHASHSEED=0 \
   --target production --format docker \
   -t "$IMAGE" -f docker/Dockerfile .
 BUILD_SECONDS=$(( SECONDS - BUILD_START ))
@@ -226,6 +227,7 @@ echo "=== build (development target, for the fast test tier) ==="
 DEV_START=$SECONDS
 "${PODMAN[@]}" build --layers --timestamp "$SOURCE_TIMESTAMP" \
   --build-arg SOURCE_DATE_EPOCH="$SOURCE_TIMESTAMP" \
+  --build-arg PYTHONHASHSEED=0 \
   --target development --format docker \
   -t "$DEV_IMAGE" -f docker/Dockerfile .
 DEV_BUILD_SECONDS=$(( SECONDS - DEV_START ))

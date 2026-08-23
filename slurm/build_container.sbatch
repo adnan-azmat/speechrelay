@@ -392,6 +392,53 @@ ARCHIVE="$OUTPUT_ROOT/dicon-serve-${SLURM_JOB_ID}.oci.tar"
 SAVE_START=$SECONDS
 "${PODMAN[@]}" save --format oci-archive -o "$ARCHIVE" "$IMAGE"
 echo "save took $(( SECONDS - SAVE_START ))s"
+# Normalise the ARCHIVE's own tar metadata (SR-004, #12, 2026-08-23).
+#
+# Jobs 3023/3024 produced an image that was byte-identical by every content
+# measure -- same oci_manifest_digest
+# (sha256:b53b7cd7db5c2abd9cbaa666dce0e770f88b71d8bac97...), all 14 layers
+# identical, all 20 archive members present in the same ORDER with identical
+# content hashes -- and still had different oci_archive_sha256, because
+# `podman save` stamps each tar member's mtime with the wall clock as it
+# writes it. The two runs were one second apart:
+#
+#   blobs                    mtime 1787470402 vs 1787470401
+#   blobs/sha256/0244c7d6...  mtime 1787470421 vs 1787470420
+#
+# 15 of 20 members differed, in mtime and nothing else. So the IMAGE was
+# already reproducible here; the tarball around it was not. Repack it with
+# sorted names and the source commit's epoch, the same clock --timestamp and
+# SOURCE_DATE_EPOCH already use.
+echo "=== normalise archive tar metadata ==="
+NORM_DIR=$(mktemp -d "$STORE_PARENT/dicon-ocinorm-${SLURM_JOB_ID}.XXXXXX")
+mkdir -p "$NORM_DIR/x"
+tar -xf "$ARCHIVE" -C "$NORM_DIR/x"
+# The members are listed explicitly rather than as "." so the repacked archive
+# keeps podman's own top-level names (blobs, index.json, oci-layout) instead of
+# gaining a "./" prefix -- OCI_MANIFEST_DIGEST below extracts "index.json" by
+# exact name. Read from the directory rather than hardcoded, so an entry podman
+# adds in a future version is carried through instead of silently dropped.
+mapfile -t NORM_MEMBERS < <(cd "$NORM_DIR/x" && ls -A)
+[ "${#NORM_MEMBERS[@]}" -gt 0 ] || { echo "PREFLIGHT_FATAL: empty OCI archive after extract" >&2; exit 1; }
+echo "archive top-level members: ${NORM_MEMBERS[*]}"
+tar --sort=name --mtime="@$SOURCE_TIMESTAMP" \
+    --owner=0 --group=0 --numeric-owner --format=gnu \
+    -cf "$NORM_DIR/norm.tar" -C "$NORM_DIR/x" "${NORM_MEMBERS[@]}"
+mv "$NORM_DIR/norm.tar" "$ARCHIVE"
+rm -rf "$NORM_DIR"
+
+# Repacking a tar that podman can no longer read would be a bad trade, so
+# prove it still loads. This is the only gate that reads the shipped bytes
+# back; without it the normalisation above is unverified.
+echo "=== verify the normalised archive still loads ==="
+if "${PODMAN[@]}" load -i "$ARCHIVE" >"$OUTPUT_ROOT/archive-load.txt" 2>&1; then
+    ARCHIVE_RELOADABLE=1
+else
+    ARCHIVE_RELOADABLE=0
+    echo "WARNING: normalised archive failed to load; see archive-load.txt" >&2
+fi
+echo "archive reloadable: $ARCHIVE_RELOADABLE"
+
 ARCHIVE_SHA=$(sha256sum "$ARCHIVE" | awk '{print $1}')
 ARCHIVE_BYTES=$(stat -c%s "$ARCHIVE")
 
@@ -466,6 +513,7 @@ gates = {
     "no_constraint_mismatches": not mismatched,
     "no_constraints_absent_from_image": not absent,
     "no_host_bytecode_in_image": int("$BYTECODE_RC") == 0,
+    "oci_archive_reloadable": "$ARCHIVE_RELOADABLE" == "1",
 }
 complete = all(gates.values())
 

@@ -112,6 +112,42 @@ timeout 1800 codex exec \
 
 ---
 
+**Judge a delegated CLI run by PROGRESS, not by the clock — measured
+2026-08-23.** Two runs were lost that day to a caller-side timeout, not to the
+models:
+
+- `codex` was given a two-file documentation rewrite under `timeout 1800` and
+  was killed at exactly 30 minutes having written **zero bytes**.
+- `opencode` was given a trivial single-file insertion under `timeout 600` and
+  was killed at exactly 10 minutes, likewise having written nothing.
+
+In both cases the working tree was clean afterwards — no partial edits, nothing
+to unwind — but the wall-clock was spent and the work still had to be redone.
+
+**A run that is genuinely working may legitimately take longer than 30
+minutes. That is fine; do not kill it.** What is not fine is waiting on a run
+that has stopped doing anything. So:
+
+- Give these CLIs a **generous** timeout (hours, not minutes), and run them in
+  the background rather than blocking a turn on them.
+- Decide whether to keep waiting by **checking for progress**: is the output
+  file still growing, and has anything in the working tree changed? A stalled
+  run shows a byte count that does not move and a clean `git status`.
+- Kill on **stall**, never on elapsed time alone.
+- Always check the exit status. `124` (or `143` once it has been through a
+  pipe) means the run produced nothing — which looks identical to success if
+  you only read the tail of its output.
+
+Two further lessons about which model to hand what:
+
+- **Stage large documentation work; do not hand it over in one shot.** The same
+  spec split into "update file A", then "update file B" is two bounded jobs,
+  each of which fails cheaply.
+- **Prefer a Sonnet `.claude/agents/` subagent for prose that needs repo
+  judgment.** `codex` is strongest at multi-file *code* implementation from a
+  precise spec. Deciding which existing passages have become false is a Sonnet
+  task — it has the repo context and it commits in stages.
+
 ## The tier that gets skipped — measured 2026-08-23
 
 **On 2026-08-23 an entire session ran without invoking `codex` or `opencode`

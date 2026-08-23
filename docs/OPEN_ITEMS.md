@@ -653,6 +653,27 @@ copied into `slurm/smoke_container.sbatch` (job `2509`) with the guard applied
 — `tool_caps=$( { getcap … || true; } | head -1 | cut -s -d' ' -f2- || true)` —
 so the two files now differ on this one line by intent, not by accident.
 
+**MT accuracy on AMD is NOT gated — the paired run FAILED (2026-08-24, #59).**
+The first MT measurement through the real diarizer returned
+`failed_noninferiority`: Δ **+0.173 pp** cpWER, 95% CI **[−0.019, +0.378] pp**
+against the **+0.10 pp** rule, on the full 2620-cut LibriSpeechMix
+`test-clean-2mix` set (Intel 9.1865% vs AMD 9.3597%, 861 of 2620 sessions
+differing in text). **No MT accuracy claim may be published for AMD hosts, and
+every target host is AMD.** #59 stays open at `P0`. Full account:
+`docs/ACCURACY.md` §9b; decision: `docs/DECISIONS.md`.
+
+Three things to keep straight about it:
+
+* **Attribution is unresolved.** The hosts also differed in torch build
+  (`2.6.0+cu124` vs `2.6.0+cpu`) and lhotse (1.32.2 vs 1.33.0). The AMD side is
+  the one matching this repo's pinned environment. A matched `+cpu` Intel rerun
+  is in flight; until it lands this is NOT an AMD-silicon result.
+* **DER is bit-identical across all 2620 sessions**, components included, so the
+  fp32 diarizer is deterministic across these two x86 hosts and the whole
+  divergence is in the int8 ASR.
+* **tcpWER from this harness is unusable** — utterance-level references against
+  a 5 s collar. cpWER and DER are unaffected.
+
 **Byte reproducibility — ACHIEVED for the OCI archive (2026-08-23, #12),
 within the scope the owner set on 2026-08-22.** "Byte identical across builder
 types" (rootless single-mapping vs. subuid-capable) remains deferred to

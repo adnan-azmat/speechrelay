@@ -860,6 +860,42 @@ ACR Basic tier, so it needs no new billable resource beyond the registry
 decided below. **This is a direction, not a commitment, and it is explicitly
 NOT in #12's scope.** Ticketed 2026-08-22 as **SR-094, #62** (`P1`).
 
+### MT accuracy on AMD FAILED its non-inferiority gate — no MT claim may be made for AMD hosts (SR-091, #59, 2026-08-24)
+
+**The finding.** The first-ever MT accuracy measurement through the real
+diarizer, on the full 2620-cut LibriSpeechMix `test-clean-2mix` set, returned
+`failed_noninferiority`: **Δ +0.173 pp cpWER**, 95% CI **[−0.019, +0.378] pp**
+against the project's **+0.10 pp** rule. Intel 9.1865% vs AMD 9.3597%; 861 of
+2620 sessions produced different text. Full account and caveats in
+`docs/ACCURACY.md` §9b.
+
+**The decision this forces:** **#59 stays open and stays `P0`, and no MT
+accuracy claim may be published for AMD hosts** — which is every target host.
+Pricing, marketing copy and any customer-facing quality number must wait. This
+is not a polish item; it is the product's differentiating claim failing its own
+rule on the silicon it ships on.
+
+**What the result is NOT.** It does not yet prove AMD silicon is the cause, and
+must not be quoted as if it did. The hosts also differed in torch build
+(`2.6.0+cu124` vs `2.6.0+cpu`) and lhotse (1.32.2 vs 1.33.0). Note which side
+is the outlier: the AMD VM matches this repo's PINNED environment; the Slurm
+conda env does not. A matched `+cpu` Intel rerun is in flight to isolate
+silicon; attribution is unresolved until it lands.
+
+**The one thing that IS settled.** DER is **bit-identical across all 2620
+sessions** — zero differ, components included. The fp32 streaming diarizer is
+deterministic across these two x86 implementations; **the entire divergence
+lives in the int8 ASR**. That narrows any future investigation to quantized
+kernels and rules the diarizer out.
+
+**Why this was invisible until now, and the rule it vindicates.**
+`scripts/diagnose_asr_batch.py` pins a constant all-target STNO mask and
+rejects multi-speaker cuts, so the diarizer -> STNO -> per-channel path had no
+accuracy coverage at all. SR-070 passing on single-speaker cpWER was never
+evidence about MT, exactly as #59 said. The same first run also surfaced a
+session-killing crash on short final audio tails (#64) that 2.9% of an ordinary
+corpus triggers. **Proxy coverage hid both a quality regression and a crash.**
+
 ### Byte reproducibility ACHIEVED, and `image_digest` is the wrong field to judge it by (SR-004, #12, 2026-08-23)
 
 **The result.** Three independent cold builds at `HEAD 93f1177`, all

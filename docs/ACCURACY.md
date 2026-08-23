@@ -539,6 +539,74 @@ wrong and absent locks without adding a correct lock. This is evidence that
 mixture-to-slot candidate quality, rather than TitaNet size, limits a separate
 embedding matcher. See `RESEARCH.md` for runtime and provenance details.
 
+## 9b. MT on AMD is NOT gated — the paired run FAILED non-inferiority (SR-091, #59, 2026-08-24)
+
+**Do not publish an MT accuracy claim for AMD hosts.** This is the first time
+the MT path has ever been accuracy-measured through the REAL diarizer, and the
+AMD arm did not pass.
+
+Harness: `scripts/evaluate_mt_accuracy.py` via `slurm/mt_accuracy.sbatch`. It
+drives `Pipeline.transcribe()` — the service's own chunked path — so the ASR is
+conditioned on live streaming-Sortformer STNO. The older
+`scripts/diagnose_asr_batch.py` pins a constant all-target mask and rejects
+multi-speaker cuts, so none of this was covered before.
+
+Corpus: full LibriSpeechMix `test-clean-2mix`, **2620 cuts / 523.2 min**, every
+cut carrying exactly 2 supervisions. `cutset_sha256` identical on both sides.
+
+| arm | host | torch | cpWER micro | cp errors | DER |
+|---|---|---|---:|---:|---:|
+| baseline | node01 (Intel) | 2.6.0+cu124 | 9.1865% | 9,759 | 14.2503% |
+| candidate | sr-mt-01 (AMD EPYC 9V74) | 2.6.0+cpu | 9.3597% | 9,943 | 14.2503% |
+
+**Verdict: `failed_noninferiority`.** Δ = **+0.173 pp**, 95% CI
+**[−0.019, +0.378] pp** against the project's **+0.10 pp** rule; the CI upper
+bound is nearly 4x the margin. 861 of 2620 sessions produced different text,
+596 discordant, 804 words worse against 620 better, worst session +49 errors
+(`test-clean-2mix-0280`). Verdict JSON:
+`mt_accuracy/verdict-intel-vs-amd.json`.
+
+**The divergence is entirely in the int8 ASR.** DER is *bit-identical* on all
+2620 sessions — **zero** differ, including `miss`, `false_alarm` and
+`confusion` components. The fp32 streaming diarizer produces the same output on
+both machines; only the quantized ASR moves. A representative case is a proper
+noun degrading: `"rodful"` -> `"rudal"`.
+
+**For scale:** SR-070's single-speaker gate passed with **0.018 pp** of margin.
+MT comes in at +0.173 pp — an order of magnitude worse. #59 predicted exactly
+this ("little headroom to assume a harder path behaves the same").
+
+### What this does NOT establish, and the experiment that would
+
+It does **not** prove AMD silicon is the cause, and it must not be quoted as if
+it did. The two hosts also differed in torch build (`2.6.0+cu124` vs
+`2.6.0+cpu`) and lhotse (1.32.2 vs 1.33.0), and int8 kernels are precisely
+where two torch builds could diverge. Note which side is the outlier: the AMD
+VM matches this repo's PINNED environment (`constraints-linux-py310.txt` pins
+torch 2.6.0+cpu and lhotse 1.33.0); the Slurm conda env does not.
+
+The isolating run is free and in progress: a matched `+cpu` venv on the cluster
+re-runs the Intel arm so that `+cpu` is compared against `+cpu`, leaving
+silicon as the only variable. **Until that lands, attribution is unresolved.**
+
+### Two further caveats on these numbers
+
+- **tcpWER from this harness is not trustworthy.** The scorer warns throughout
+  that mean word length (7-11 s) exceeds the 5 s collar, because the references
+  are utterance-level rather than word-level. tcpWER is collar-sensitive;
+  cpWER and DER are not. Do not quote the ~25% tcpWER.
+- **Not comparable to §4's 6.80% LibriSpeechMix figure.** That is 328 sessions
+  and its neighbouring tables are labelled *oracle STNO*; this is 2620 sessions
+  through the real diarizer. The direction is expected but no delta between
+  them is claimed — establishing one needs an oracle-STNO arm on this same
+  2620-cut set.
+- **DER here is miss-dominated**: 13.56 pp of the 14.25 pp is `miss`, against
+  0.15 pp false alarm and 0.54 pp confusion. The diarizer under-detects speech
+  rather than confusing speakers.
+
+This run also found a **session-killing service crash** on a short final audio
+tail (#64, fixed in `7cb9071`) — 2.9% of this corpus ends in such a tail.
+
 ## 10. What the model is, in accuracy terms
 
 For context on why the enrollment path exists at all — from the training

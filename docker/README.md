@@ -371,9 +371,17 @@ torchaudio from `download.pytorch.org/whl/cpu`; the default index would pull
 **not** applied to the NeMo layer. It is not a torch-only mirror — it also
 carries `numpy` and `setuptools`, both of which the NeMo layer installs — so
 making it that layer's primary `--index-url` would silently move the wheel
-files for most of ~180 packages to a different host. Nothing here is
-hash-pinned (`--require-hashes` is unused), so a `==` pin would not catch the
-substitution. See [`../docs/OPEN_ITEMS.md`](../docs/OPEN_ITEMS.md).
+files for most of ~180 packages to a different host. `constraints-linux-py310.txt`
+now carries a `--hash=sha256:...` per pin and the torch and NeMo `RUN pip
+install` lines pass `--require-hashes`, so a substituted file from either
+index now fails the build instead of being silently accepted; a wrong hash
+fails with "THESE PACKAGES DO NOT MATCH THE HASHES". `PIP_REQUIRE_HASHES` is
+NOT set globally, on purpose — it would propagate into the PEP 517 isolated
+build environments the NeMo sdist and `pip install .` create, where
+`setuptools`/`wheel` have no hashes, and every build would hard-fail; see
+[`../docs/OPEN_ITEMS.md`](../docs/OPEN_ITEMS.md) for exactly what is and is
+not hash-verified, and `scripts/generate_hashed_constraints.py` to
+regenerate the file after any version pin changes.
 
 **`.dockerignore` patterns are path patterns, not `.gitignore` patterns.** They
 match the whole path relative to the context root and are not re-applied inside

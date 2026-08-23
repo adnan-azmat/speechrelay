@@ -41,6 +41,7 @@
 FROM --platform=linux/amd64 docker.io/library/python:3.10-slim-bullseye@sha256:f1fb49e4d5501ac93d0ca519fb7ee6250842245aba8612926a46a0832a1ed089 AS runtime
 
 COPY constraints-linux-py310.txt /tmp/constraints-linux-py310.txt
+COPY pip-bootstrap-requirements.txt /tmp/pip-bootstrap-requirements.txt
 
 # --constraint as a FLAG does not reach the PEP 517 isolated build environments
 # that `pip install .` and the NeMo sdist create; only an environment variable
@@ -52,8 +53,19 @@ COPY constraints-linux-py310.txt /tmp/constraints-linux-py310.txt
 # pip 26.2 enforces the change; PIP_BUILD_CONSTRAINT is the named replacement.
 # Setting both keeps isolated build envs pinned across that transition.
 #
-# pip itself is not pinned in the constraints file, so the pip upgrade below is
-# unaffected.
+# Both are env vars, not flags, which is also why hash-checking is NOT turned
+# on globally (no PIP_REQUIRE_HASHES here): that would propagate into these
+# same isolated build environments, where `setuptools`/`wheel` have no hashes
+# (job 2892's result.json records them in packages_not_in_constraints), and
+# every PEP 517 build would hard-fail. `--require-hashes` is instead passed
+# explicitly on each `RUN pip install` below whose requirement set this file
+# fully controls, which does NOT propagate into a build env — see
+# docs/OPEN_ITEMS.md for exactly what is and is not hash-verified.
+#
+# pip itself is not one of the 188 pins in constraints-linux-py310.txt (its
+# own upgrade has to run before that file's constraints govern anything), so
+# it is hashed in a separate one-line file instead: see
+# pip-bootstrap-requirements.txt.
 ENV PIP_CONSTRAINT=/tmp/constraints-linux-py310.txt \
     PIP_BUILD_CONSTRAINT=/tmp/constraints-linux-py310.txt
 
@@ -64,12 +76,18 @@ ENV PIP_CONSTRAINT=/tmp/constraints-linux-py310.txt \
 
 # The base image's pip is too old to parse the PyTorch index's wheel metadata
 # ("inconsistent Name: expected 'typing-extensions'"). Upgrade it first.
-RUN pip install --no-cache-dir --upgrade "pip==26.1.2"
+# -r, not a bare "pip==26.1.2": --require-hashes only reads hashes out of a
+# requirements/constraint file, never off a bare CLI --hash flag (verified:
+# pip 26.1.2 rejects "no such option: --hash" when passed directly).
+RUN pip install --no-cache-dir --upgrade \
+        --require-hashes \
+        -r /tmp/pip-bootstrap-requirements.txt
 
 # CPU-only torch. The default index would pull the CUDA build: ~2.5 GB of
 # libraries this image can never use.
 ARG TORCH_VERSION=2.6.0
 RUN pip install --no-cache-dir \
+        --require-hashes \
         --constraint /tmp/constraints-linux-py310.txt \
         --index-url https://download.pytorch.org/whl/cpu \
         --extra-index-url https://pypi.org/simple \
@@ -91,11 +109,30 @@ ARG NEMO_COMMIT=8cad3a635a36782cb91571edcb4d1c4ec07b836e
 # not a torch-only mirror. It also carries numpy and setuptools (2.5.2 and
 # 78.1.0 at the time of writing), both of which this layer installs, so making
 # it the PRIMARY --index-url silently moves the wheel FILES for up to ~180
-# packages to a different host. Nothing here is hash-pinned, so `==` would not
-# have caught the substitution. Keep the PyTorch index on the torch layer only.
+# packages to a different host. `--require-hashes` below is what actually
+# closes that hole now (constraints-linux-py310.txt carries a --hash per pin,
+# so a substituted file from either index fails the install instead of being
+# silently accepted); the PyTorch index still has no reason to be here. Keep
+# it on the torch layer only.
+#
+# The direct-URL requirement's own #sha256= fragment is its hash under
+# --require-hashes; a --hash= line in the constraints file would NOT be
+# consulted for it (constraints only carry hashes for name==version pins
+# resolved against an index, and this package is not one — see
+# scripts/generate_hashed_constraints.py's SKIP_NAMES). Computed from the
+# actual archive bytes at the pinned commit, not asserted:
+#   curl -sL https://github.com/NVIDIA/NeMo/archive/${NEMO_COMMIT}.tar.gz | sha256sum
+# The other six packages on this line keep getting their hashes from
+# --constraint, same as before: verified locally (a real venv, not --dry-run)
+# that --require-hashes + this constraint file resolves this exact layer's
+# full transitive closure — including packages this layer doesn't name
+# directly (torch's own dependents, NeMo's ~180-package extra) — with every
+# hash satisfied and torch/torchaudio correctly NOT redownloaded (they were
+# already installed by the layer above).
 RUN pip install --no-cache-dir \
+        --require-hashes \
         --constraint /tmp/constraints-linux-py310.txt \
-        "nemo_toolkit[asr] @ https://github.com/NVIDIA/NeMo/archive/${NEMO_COMMIT}.tar.gz" \
+        "nemo_toolkit[asr] @ https://github.com/NVIDIA/NeMo/archive/${NEMO_COMMIT}.tar.gz#sha256=491f50f441c4097b95417a93286171a9fc92582acca71c7492d00d500247f9f0" \
         "numpy==1.26.4" \
         "omegaconf==2.3.0" \
         "soundfile==0.13.1" \
@@ -108,6 +145,11 @@ COPY pyproject.toml README.md ./
 COPY dicon_serve ./dicon_serve
 # --no-deps: everything is already installed above at pinned versions, and we
 # do not want pip re-resolving NeMo's tree at image-build time.
+#
+# No --require-hashes here, deliberately: this installs a local source
+# directory, which has no fixed distribution file for a hash to describe in
+# the first place. Nothing downloaded reaches this line — --no-deps plus
+# everything already satisfied above means it never talks to an index.
 #
 # `python -B`, not `python`: the WORKDIR is /opt/dicon_serve, so this import
 # resolves `dicon_serve` from the COPYd source tree next to it and, without

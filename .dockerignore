@@ -1,7 +1,7 @@
 # Build context exclusions. Keep this conservative: everything the Dockerfile
-# COPYs must survive it — constraints-linux-py310.txt, pyproject.toml,
-# README.md, LICENSE, NOTICE, dicon_serve/, and (development target only)
-# scripts/ and tests/.
+# COPYs must survive it — constraints-linux-py310.txt,
+# pip-bootstrap-requirements.txt, pyproject.toml, README.md, LICENSE, NOTICE,
+# dicon_serve/, and (development target only) scripts/ and tests/.
 #
 # PATTERNS HERE ARE NOT .gitignore PATTERNS. An OCI ignore pattern is matched
 # against the whole path relative to the context root, not re-applied inside

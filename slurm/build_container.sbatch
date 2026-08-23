@@ -255,11 +255,40 @@ SETARCH=(setarch "$(uname -m)" -R)
 }
 echo "ASLR disabled for build processes via: ${SETARCH[*]}"
 
+# --omit-history, for the LAST source of divergence (SR-004, #12, 2026-08-23).
+#
+# With ASLR off and PIP_NO_CACHE_DIR set, jobs 3019/3020 produced 14 of 14
+# BYTE-IDENTICAL layers and zero differing files -- yet still disagreed on
+# image_digest, because the config blob differed. The only field that differed
+# anywhere in it was the per-step history `comment`, which buildah writes as
+# "FROM <intermediate image id>":
+#
+#   history[11] A: 'FROM 4c7a47e353dc'   B: 'FROM 3dae308ad3af'
+#
+# Every `created` was already identical (2026-08-23T07:04:01Z), every
+# `created_by` identical, every diff_id identical. --timestamp normalises the
+# FINAL commit; the intermediate images that --layers creates still take their
+# created time from the wall clock, so their ids differ between two builds and
+# leak into the final config through these comments.
+#
+# --omit-history drops that metadata and nothing else: the layer set, the
+# 14-layer structure and Config are untouched. Nothing in this repo reads image
+# history (checked across scripts/, tests/, deploy/), and
+# scripts/check_deploy_assets.py:112 exists to keep secrets OUT of image
+# history, so removing it strictly helps there.
+#
+# The cost, stated plainly: `podman history` on the shipped image no longer
+# shows the per-instruction build steps. Provenance lives in result.json, this
+# job's log and docs/ instead. If that trade is ever judged wrong, the fallback
+# is to keep history and verify reproducibility at the layer/diff_id level
+# rather than on the final manifest digest.
+
 echo "=== build (production target) ==="
 BUILD_START=$SECONDS
 "${SETARCH[@]}" "${PODMAN[@]}" build --layers --timestamp "$SOURCE_TIMESTAMP" \
   --build-arg SOURCE_DATE_EPOCH="$SOURCE_TIMESTAMP" \
   --build-arg PYTHONHASHSEED=0 \
+  --omit-history \
   --target production --format docker \
   -t "$IMAGE" -f docker/Dockerfile .
 BUILD_SECONDS=$(( SECONDS - BUILD_START ))
@@ -270,6 +299,7 @@ DEV_START=$SECONDS
 "${SETARCH[@]}" "${PODMAN[@]}" build --layers --timestamp "$SOURCE_TIMESTAMP" \
   --build-arg SOURCE_DATE_EPOCH="$SOURCE_TIMESTAMP" \
   --build-arg PYTHONHASHSEED=0 \
+  --omit-history \
   --target development --format docker \
   -t "$DEV_IMAGE" -f docker/Dockerfile .
 DEV_BUILD_SECONDS=$(( SECONDS - DEV_START ))

@@ -38,9 +38,14 @@ from dicon_serve.runtime import current_rss_gb, peak_rss_gb
 from dicon_serve.streaming.diarizer import SORTFORMER_FRAME_HZ
 
 
+# The FULL LibriSpeechMix test-clean-2mix cutset: 2620 cuts, 523.2 min, every
+# cut carrying exactly 2 supervisions. Deliberately not the 26-cut
+# bakeoff_20260804 subset, which is far too small to support a non-inferiority
+# verdict -- and 2620 is the same cut count the paired max_asr_batch_rows gates
+# in docs/DECISIONS.md were decided on.
 DEFAULT_MANIFEST = Path(
-    "/home3/adnan/data/TS_ASR/bakeoff_20260804/manifests/"
-    "librispeechmix_test_clean_2mix.jsonl.gz"
+    "/home3/adnan/data/TS_ASR/librimix_dicow/manifests/librispeechmix/"
+    "librispeechmix_cutset_test-clean-2mix.jsonl.gz"
 )
 DEFAULT_DICONE = Path("/home3/adnan/repos/DiCoNe")
 

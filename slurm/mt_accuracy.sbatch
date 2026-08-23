@@ -19,7 +19,7 @@ set -euo pipefail
 : "${DICON_MT_ACCURACY_ROOT:?set DICON_MT_ACCURACY_ROOT to the run-output directory}"
 : "${DICON_MT_ACCURACY_ARTIFACT:?set DICON_MT_ACCURACY_ARTIFACT to the local int8 artifact}"
 PYTHON=${DICON_MT_ACCURACY_PYTHON:-/home3/adnan/conda-envs/dicon-cpu/bin/python}
-MANIFEST=${DICON_MT_ACCURACY_MANIFEST:-/home3/adnan/data/TS_ASR/bakeoff_20260804/manifests/librispeechmix_test_clean_2mix.jsonl.gz}
+MANIFEST=${DICON_MT_ACCURACY_MANIFEST:-/home3/adnan/data/TS_ASR/librimix_dicow/manifests/librispeechmix/librispeechmix_cutset_test-clean-2mix.jsonl.gz}
 THREADS=${DICON_MT_ACCURACY_THREADS:-16}
 
 mkdir -p "$DICON_MT_ACCURACY_ROOT"

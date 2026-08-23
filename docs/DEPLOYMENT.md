@@ -757,9 +757,20 @@ deleted the same day): `az deployment group create` into a clean RG succeeded
 end to end with no manual role assignment. See above and
 `docs/OPEN_ITEMS.md`/`docs/DECISIONS.md` for the fix and its two-part lesson.
 
-**Still open on #12**: byte reproducibility (no `SOURCE_DATE_EPOCH`-style
-normalisation) and hash pinning (`--require-hashes` unused;
-`constraints-linux-py310.txt` — repo root, not `docker/` — carries 188 `==`
-pins and 0 `sha256:` hashes). Creating the registry, pushing the image by
-digest, two proof deployments, and fixing the RBAC deadlock do **not** close
-#12.
+**#12's two remaining items now have code, pending a Slurm build to prove it.**
+`constraints-linux-py310.txt` carries a `--hash=sha256:...` on 187 of its 188
+pins (`nemo-toolkit==2.8.0rc0` is not on any index — its hash lives on its own
+direct-URL line in `docker/Dockerfile` instead), and the torch and NeMo `RUN
+pip install` lines pass `--require-hashes`; the pip bootstrap does too, off
+its own one-line `pip-bootstrap-requirements.txt`. `PIP_REQUIRE_HASHES` is
+deliberately NOT set globally — see `docs/OPEN_ITEMS.md` for exactly what is
+and is not hash-verified, and why. Byte reproducibility is narrowed by owner
+decision (2026-08-22, `docs/DECISIONS.md`) to "reproducible within a fixed
+builder type" — `slurm/build_container.sbatch` now passes `--timestamp` (the
+source commit's epoch) to both `podman build` invocations and records it in
+`result.json`. The two ownership divergences under rootless single mapping
+(`/home/serve`, `etc/shadow`/`etc/gshadow`) stay deferred to SR-094/#62, and
+the currently-published production image (job `2892`) already carries both.
+Creating the registry, pushing the image by digest, two proof deployments,
+and fixing the RBAC deadlock did not close #12 by themselves; a Slurm build
+exercising this change is what closes it.

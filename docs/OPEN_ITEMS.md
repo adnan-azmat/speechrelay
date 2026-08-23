@@ -653,19 +653,28 @@ copied into `slurm/smoke_container.sbatch` (job `2509`) with the guard applied
 — `tool_caps=$( { getcap … || true; } | head -1 | cut -s -d' ' -f2- || true)` —
 so the two files now differ on this one line by intent, not by accident.
 
-**The image is not byte-reproducible, and a compute-node build diverges from a
-subuid-capable one in two recorded places.** Reproducing bytes would need
-`SOURCE_DATE_EPOCH`-style build-time normalisation, which is not attempted and
-is out of scope for this ticket. The evidence is jobs `2451` and `2452`, run
-minutes apart from the same tree: they differed in image id and by two bytes of
-size, from build timestamps in layer metadata, while resolving an identical
-package set. (Both are superseded builds; the observation about
-non-reproducibility is what survives, not their figures.) Pinning `setuptools`
-closed the one dependency-drift hole.
+**Byte reproducibility — narrowed and partly closed (2026-08-23, #12).** The
+owner narrowed scope the same day (see `docs/DECISIONS.md`): only
+"byte-reproducible within a fixed builder type" is in scope for #12; "byte
+identical across builder types" (rootless single-mapping vs. subuid-capable)
+is deferred to SR-094/#62. Within that narrower scope,
+`slurm/build_container.sbatch`'s two `podman build` invocations now pass
+`--timestamp "$(git log -1 --format=%ct)"`, which per `man buildah-build` fixes
+the created timestamp written into the image manifest AND onto every file
+committed to every layer — previously unset, so it defaulted to wall-clock
+build time and made two builds of an identical tree differ in image id (jobs
+`2451`/`2452`, minutes apart, differed by two bytes of size from exactly this).
+The fixed epoch is recorded in `result.json` as `source_timestamp`, alongside
+`subid_mode`, so two builds can be compared. **Not yet run**: this closes the
+mechanism, not the proof — two actual Slurm builds from the identical tree,
+same node, same subid mode, need to report identical `image_digest` and
+`oci_archive_sha256` before this item can be called done. See the job numbers
+in the #12 work that follows this entry (or their absence, if the builds have
+not run yet).
 
-Separately, two ownership divergences show up under rootless *single mapping*.
-Both were compared directly against the login-node `mapped` build, whose layers
-are still on disk in `~/.local/share/containers/storage/overlay/`:
+The two ownership divergences under rootless *single mapping* remain
+untouched, by the same 2026-08-22 decision — **do not attempt to fix them
+under #12**, they are SR-094/#62:
 
 1. `useradd --create-home --uid 1000 serve` cannot chown the home directory, so
    `/home/serve` is emitted `0/0`. The mapped build emitted it as host
@@ -681,26 +690,88 @@ are still on disk in `~/.local/share/containers/storage/overlay/`:
    those files, the entrypoint does not authenticate, and they are already
    mode `0640` — but it is a second unrecorded divergence, and a byte-identical
    image still requires a builder with real subordinate ID ranges: CI, or any
-   host with `/etc/subuid` populated.
+   host with `/etc/subuid` populated. **The currently-published production
+   image (job `2892`, the one whose digest is in ACR and `main.bicep`) recorded
+   `subid_mode: "single"`, so it already carries both divergences.**
 
-**Nothing in the image is hash-pinned — known gap, not fixed here.**
-`pip install --require-hashes` is used nowhere in `docker/Dockerfile`, and
-`constraints-linux-py310.txt` carries `==` version pins only. A `==` pin
-constrains which *version* a resolver picks; it does not constrain which *file*
-that version resolves to. With more than one index in play — the torch layer
-uses `download.pytorch.org/whl/cpu`, everything else uses PyPI — the same
-`name==version` can be served by either host and pip has no way to notice the
-substitution. This is why the PyTorch index was reverted back off the NeMo
-layer on 2026-08-19: that index is not a torch-only mirror (it also carries
-`numpy` 2.5.2 and `setuptools` 78.1.0, both of which that layer installs), so
-promoting it to the primary `--index-url` widened the set of packages whose
-wheel *files* could come from a non-PyPI host to essentially the whole layer,
-unverified. The justification for adding it was hypothetical anyway: with
-`torch==2.6.0+cpu` in the constraints file, any requirement that would force a
-torch reinstall is a hard resolution error whether or not the index is present.
-Closing the gap properly means generating a hashed requirements file and
-building with `--require-hashes`; that changes how every layer resolves and
-needs its own build and gate, so it is recorded here rather than attempted.
+**Hash pinning — closed in code (2026-08-23, #12), pending a Slurm build to
+prove it builds.** `pip install --require-hashes` was unused everywhere, and
+`constraints-linux-py310.txt` carried `==` version pins only. A `==` pin
+constrains which *version* a resolver picks; it does not constrain which
+*file* that version resolves to, and with more than one index in play — the
+torch layer uses `download.pytorch.org/whl/cpu`, everything else uses PyPI —
+the same `name==version` could in principle be served by either host with pip
+unable to notice a substitution.
+
+What changed: `constraints-linux-py310.txt` now carries a
+`--hash=sha256:...` on 187 of its 188 pins, generated by the new
+`scripts/generate_hashed_constraints.py` (`pip download` + `pip hash`,
+resolved through the SAME two-index configuration — PyTorch CPU index plus
+PyPI — that `docker/Dockerfile`'s torch layer uses, so the recorded hash is
+for the `+cpu` build, not whatever plain PyPI would resolve `torch==2.6.0` to).
+Every non-torch hash was independently spot-checked against PyPI's JSON API
+(`absl-py`, `numpy`, `fastapi`, `sympy` all matched one of PyPI's published
+digests for that exact version). `nemo-toolkit==2.8.0rc0` is the one
+unhashed pin — it was never published to any index (confirmed: `pip download`
+lists every other 2.x release but not this rc), so `pip download` cannot
+fetch a file to hash. It doesn't need one: `docker/Dockerfile` installs it
+from a direct GitHub source-archive URL, and a direct-URL requirement's hash
+comes from a `#sha256=...` fragment on the URL itself, not from the
+constraints file — a `--hash=` line there would not even be consulted for it.
+That fragment (`#sha256=491f50f441c4097b95417a93286171a9fc92582acca71c7492d00d500247f9f0`)
+was computed from the actual archive bytes at the pinned commit
+(`curl -sL .../8cad3a635a36782cb91571edcb4d1c4ec07b836e.tar.gz | sha256sum`), not asserted.
+pip itself is hashed too, off its own new one-line
+`pip-bootstrap-requirements.txt` — necessary because `pip install --hash=...`
+is not accepted as a bare CLI flag outside a requirements/constraint file
+(verified: pip 26.1.2 replies "no such option: --hash").
+
+**Enforcement chose option (b) from the two on the table: `--require-hashes`
+on each `RUN pip install` line whose requirement set `docker/Dockerfile` fully
+controls (the pip bootstrap, the torch/torchaudio layer, the NeMo layer),
+never a global `ENV PIP_REQUIRE_HASHES=true`.** The reason is
+`PIP_BUILD_CONSTRAINT`: it's an env var precisely so it reaches the PEP 517
+isolated build environments the NeMo sdist and `pip install .` create, and a
+global `PIP_REQUIRE_HASHES` would propagate into those same isolated
+environments, where `setuptools`/`wheel` have no hashes at all — job `2892`'s
+`result.json` records them in `packages_not_in_constraints` — and every build
+would hard-fail. A CLI `--require-hashes` flag does not propagate into an
+isolated build env's own internal pip invocation (only env vars do), which is
+what makes option (b) safe by construction rather than by care. The final
+`pip install --no-deps .` (the local source tree) deliberately does NOT get
+`--require-hashes`: a local directory has no fixed distribution file to hash,
+and nothing on that line reaches an index anyway.
+
+**What is hash-verified, stated exactly, so this doesn't quietly become
+"everything except pip and the build env" without saying so:** the pip
+bootstrap, the torch/torchaudio install, and the NeMo extra plus its six named
+companions (`numpy`, `omegaconf`, `soundfile`, `fastapi`, `uvicorn`,
+`websockets`) and their full transitive closures are hash-checked.
+**Not hash-verified:** the PEP 517 build environments for the NeMo sdist and
+for `pip install .` (their `setuptools`/`wheel` fetch is governed only by
+`PIP_BUILD_CONSTRAINT`'s version pin, not a hash); the final `pip install
+--no-deps .` of the local source tree; and the development stage's
+`pytest==9.1.1` (not part of `constraints-linux-py310.txt` at all — it is a
+CI/dev-only convenience install with its own unpinned transitive deps
+(`iniconfig`, `pluggy`, …), out of scope for this pass).
+
+**Validated locally before any build, per the mechanism this ticket's brief
+required:** `pip install --dry-run` reproduced the real hard-fail on a
+deliberately wrong hash ("THESE PACKAGES DO NOT MATCH THE HASHES"). The torch
+layer's exact command (`--require-hashes --constraint ... --index-url
+download.pytorch.org/whl/cpu --extra-index-url pypi.org/simple torch==2.6.0+cpu
+torchaudio==2.6.0+cpu`) was installed for real (not `--dry-run`) into a throwaway
+venv and succeeded, including its full transitive closure (`filelock`,
+`typing-extensions`, `networkx`, `jinja2`, `fsspec`, `sympy`, `mpmath`,
+`MarkupSafe`) resolved entirely from constraint-file hashes despite none of
+them being named on the command line. Against that same populated venv, the
+NeMo layer's exact command (with the URL fragment) was then run with
+`--dry-run` and resolved its ~180-package extra end-to-end with every hash
+satisfied, and correctly did NOT re-download torch/torchaudio (already
+installed, satisfying the requirement) — reproducing the two-layer install
+order the real image build depends on, not just the packages in isolation.
+`scripts/generate_hashed_constraints.py` is also the (previously entirely
+absent) regeneration path for future version bumps.
 
 **Redistribution is cleared, and the notices now ship.** The review is
 done: [`LICENSING.md`](LICENSING.md) records that both NVIDIA checkpoints are

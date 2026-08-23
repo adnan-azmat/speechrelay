@@ -511,6 +511,51 @@ multi-instance/rolling-upgrade behaviour (`instanceCount` was 1 in the
 proof), and capacity/RTF/accuracy (nothing was benchmarked in either
 deployment). See `docs/OPEN_ITEMS.md`.
 
+### Hash-checking is per-`RUN` (`--require-hashes` flag), never a global `ENV PIP_REQUIRE_HASHES` (SR-004, #12, 2026-08-23)
+
+**The choice.** `docker/Dockerfile` now passes `--require-hashes` explicitly
+on the three `RUN pip install` lines whose full requirement set it controls
+(pip's own bootstrap, the torch/torchaudio layer, the NeMo layer). It does
+**not** set `ENV PIP_REQUIRE_HASHES=true`, even though that would read as the
+more thorough fix and was the other option on the table.
+
+**Why the global env var was rejected.** `PIP_BUILD_CONSTRAINT` sits right
+next to where this would go, and it is an env var *specifically* because env
+vars are what reach the PEP 517 isolated build environments that the NeMo
+sdist and `pip install .` create — a `--constraint` CLI flag does not. The
+same propagation cuts the other way for hash-checking: a global
+`PIP_REQUIRE_HASHES=true` would reach those same isolated build environments,
+where `setuptools` and `wheel` get installed with no hashes at all (job
+`2892`'s `result.json` records both in `packages_not_in_constraints` — they
+are deliberately unpinned in `constraints-linux-py310.txt`), and pip's
+hash-checking mode is all-or-nothing: one unhashed package in the resolution
+set fails the whole install. Every build would hard-fail on its first NeMo or
+local-source layer. This was the RISK this ticket's brief called out
+explicitly, and it is the reason the smaller, per-`RUN` flag was chosen
+instead of trying to also hash `setuptools`/`wheel` for every PEP 517 build
+env pip might spin up (a moving target — pip chooses build backends per
+sdist, not something this file pins).
+
+**Why a CLI flag is actually safe here, not just smaller.** `--require-hashes`
+as a command-line argument governs only the outer `pip install` invocation
+that received it; the isolated build environment pip creates internally runs
+its own separate pip process that does not inherit CLI flags from its parent,
+only environment variables. This was verified, not assumed: the torch layer's
+exact command was run for real (not `--dry-run`) in a throwaway venv with
+`--require-hashes` set and succeeded, and the NeMo layer's exact command
+(including its direct-URL `#sha256=` fragment) was then dry-run against that
+same venv and resolved its ~180-package extra — which includes PEP 517
+metadata preparation for at least one sdist along the way — without the
+isolated build environment ever being asked for hashes it does not have.
+
+**What is left unhashed, by this same reasoning, and is not a defect to
+"finish":** the PEP 517 build environments themselves (their `setuptools`/
+`wheel` are governed by `PIP_BUILD_CONSTRAINT`'s version pin only), the final
+`pip install --no-deps .` of the local source tree (no fixed file for a local
+directory to hash against), and the development stage's `pytest==9.1.1`
+(not part of `constraints-linux-py310.txt`, dev/CI-only, out of scope for
+this pass). Full accounting in `docs/OPEN_ITEMS.md`.
+
 ## Rejected
 
 ### ❌ Replacing Sortformer with the streaming target-STNO checkpoint
@@ -789,6 +834,52 @@ unowned**: nothing in Azure or in CI can produce an image.
 ACR Basic tier, so it needs no new billable resource beyond the registry
 decided below. **This is a direction, not a commitment, and it is explicitly
 NOT in #12's scope.** Ticketed 2026-08-22 as **SR-094, #62** (`P1`).
+
+### #12 byte reproducibility: close "within a fixed builder type" only, defer cross-builder-type identity to SR-094/#62 (2026-08-22)
+
+**Scope, decided by the owner.** #12's byte-reproducibility item closes when
+two builds from the identical tree, same node, same subid mode, produce an
+identical `image_digest`/`oci_archive_sha256`. It does **not** require a
+rootless-single-mapping build to match a subuid-capable ("mapped") build byte
+for byte — that cross-builder-type identity is deferred to SR-094/#62 along
+with the rest of "who builds the image in Azure."
+
+**Why, not just what.** Every build path #12 can actually exercise lacks real
+subordinate ID ranges: Slurm compute nodes have no `/etc/subuid`/`/etc/subgid`
+(only the login node does, and builds must not run there), forcing rootless
+*single-mapping* podman there, and the 2026-08-22 CI decision above means CI
+does not build images at all. So there is no in-scope build path that could
+even attempt a mapped build to compare against — asking #12 to prove
+cross-builder-type identity would be asking it to prove something with no
+tool in scope capable of producing the other half of the comparison. The two
+recorded ownership divergences under single mapping (`/home/serve` emitted
+`0/0` instead of `1000:1000`; `etc/shadow`/`etc/gshadow` regressed from `0/42`
+to `0/0` — both in `docs/OPEN_ITEMS.md`) are a property of single-mapping
+builds specifically, not of anything `docker/Dockerfile` or
+`slurm/build_container.sbatch` gets to choose, and are explicitly **not to be
+fixed under #12**. Note for anyone tempted to treat this as already closed by
+omission: the currently-published production image (job `2892`, digest in ACR
+and in `main.bicep`) recorded `subid_mode: "single"`, so it already carries
+both divergences today.
+
+**What IS in scope, and was done the same day this was decided:**
+`slurm/build_container.sbatch`'s two `podman build` invocations pass
+`--timestamp "$(git log -1 --format=%ct)"` (buildah/podman fix the image
+manifest's created time AND every layer file's mtime to the given value, per
+`man buildah-build`), and the resulting epoch is recorded in `result.json` as
+`source_timestamp` next to `subid_mode` so two same-type builds are directly
+comparable. This does not by itself prove reproducibility — a second Slurm
+build from the identical tree, same node, same subid mode, has to actually be
+run and its `result.json` compared against the first — but it removes the one
+known source of non-determinism (wall-clock build time in layer metadata)
+that a same-type build previously had no way to suppress. Do not read a
+successful build off one job's `result.json` alone as proof; the comparison
+needs two.
+
+**Do not re-litigate or silently widen this.** A later session that wants
+cross-builder-type byte identity should open it under SR-094/#62 (which
+already owns "who builds the image in Azure" and would need to specify a
+subuid-capable builder anyway), not reopen #12.
 
 ### Registry: Azure Container Registry, Basic tier (2026-08-22)
 

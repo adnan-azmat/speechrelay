@@ -44,7 +44,10 @@ one is the most common way to waste this project's budget:
 Capability order is **terra > sonnet > deepseek-v4-flash** — match the model to
 the difficulty of the task. `deepseek-v4-flash` gets basic work only.
 **Parallelize independent work on disjoint file sets** instead of running it in
-sequence.
+sequence. Give `codex`/`opencode` generous timeouts (hours) in the background
+and judge them by PROGRESS, not elapsed time — kill on stall (output not growing
+AND a clean `git status`), and check for exit `124`/`143`, which means zero bytes
+written. Invocations and measured failure modes: `docs/DELEGATION.md`.
 
 ### Cost — this has already bitten
 

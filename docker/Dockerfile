@@ -129,8 +129,28 @@ COPY pip-bootstrap-requirements.txt /tmp/pip-bootstrap-requirements.txt
 # own upgrade has to run before that file's constraints govern anything), so
 # it is hashed in a separate one-line file instead: see
 # pip-bootstrap-requirements.txt.
+# PIP_NO_CACHE_DIR is here for the SAME reason as the two above: the
+# `--no-cache-dir` FLAG on every RUN below is a parent-process flag, and PEP
+# 517 isolated build-env subprocesses never see it, so they happily write
+# pip's HTTP cache into the image (SR-004, #12, 2026-08-23).
+#
+# Measured, not assumed. Comparing jobs 3008/3009 (same node08, same HEAD
+# 06878e4, same source_timestamp, both complete=true) left 6 differing files:
+# 1 .pyc in layer 7, and 5 `root/.cache/pip/http-v2/...` entries — 2 in layer
+# 8, 3 in layer 11.
+#
+# The DISTRIBUTION of the cache files that are PRESENT is what names the
+# cause: 4 in layer 8 (the NeMo sdist) and 5 in layer 11 (the local-package
+# sdist), and ZERO in the wheel-only layers 6 and 7. Only layers that run a
+# PEP 517 build carry any cache at all. A flag that reached the build
+# subprocess would have suppressed these the same way it suppresses the
+# wheel layers' cache.
+#
+# This is also a plain hygiene defect independent of reproducibility: an HTTP
+# download cache has no business in a 2.2 GiB shipped image.
 ENV PIP_CONSTRAINT=/tmp/constraints-linux-py310.txt \
-    PIP_BUILD_CONSTRAINT=/tmp/constraints-linux-py310.txt
+    PIP_BUILD_CONSTRAINT=/tmp/constraints-linux-py310.txt \
+    PIP_NO_CACHE_DIR=1
 
 # No apt layer, deliberately. The two native libraries this needs are already
 # inside the wheels: `soundfile` >= 0.12 bundles libsndfile, and the torch

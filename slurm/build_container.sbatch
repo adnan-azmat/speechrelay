@@ -213,9 +213,51 @@ DEV_IMAGE="localhost/dicon-serve-dev:validation-${SLURM_JOB_ID}"
 SOURCE_TIMESTAMP=$(git log -1 --format=%ct)
 echo "source commit epoch (used for --timestamp and SOURCE_DATE_EPOCH): $SOURCE_TIMESTAMP"
 
+# ---------------------------------------------------------------------------
+# ASLR off for the build, and ONLY for the build (SR-004, #12, 2026-08-23).
+#
+# PYTHONHASHSEED=0 is necessary but NOT sufficient: hash randomisation does
+# not cover POINTER hashes, and in CPython 3.10 `hash(None)` is the address of
+# the None singleton. Measured on the login node, PYTHONHASHSEED=0 set and
+# verified in effect (hash('abc') identical across processes):
+#
+#   hash(None) = 5874997430674 / 5873367270546 / 5868519079826  <- 3 processes
+#
+# sympy/logic/tests/test_lra_theory.py:102-105 is a set literal of constant
+# tuples, four of which contain None. The compiler constant-folds it to a
+# frozenset; a tuple's hash derives from its elements' hashes, so the set's
+# iteration order — and therefore the order marshal writes its elements into
+# the .pyc — moves with ASLR. That is the single .pyc that still differed
+# between jobs 3008/3009 (layer 7, 20 bytes, "_s1"/"_s2" transposed with the
+# following back-reference indices shifted by one).
+#
+# Reproduced and fixed locally on the exact same file, sympy 1.13.1 /
+# CPython 3.10, SOURCE_DATE_EPOCH and PYTHONHASHSEED=0 held constant
+# throughout:
+#   ASLR on : 3 compiles -> 3 distinct body hashes
+#   ASLR off: 5 compiles -> 5 identical body hashes
+#
+# This is a property of the BUILD PROCESS, inherited by children; it is not
+# recorded in the image and does not weaken ASLR for the shipped service at
+# runtime. That is the crucial difference from PYTHONHASHSEED, which must
+# stay an ARG and must never become a persistent ENV.
+#
+# `setarch -R` without an explicit arch argument is rejected by this cluster's
+# util-linux ("no architecture argument specified"), hence $(uname -m).
+command -v setarch >/dev/null 2>&1 || {
+  echo "PREFLIGHT_FATAL: setarch not found; cannot disable ASLR for the build" >&2
+  exit 1
+}
+SETARCH=(setarch "$(uname -m)" -R)
+"${SETARCH[@]}" true || {
+  echo "PREFLIGHT_FATAL: 'setarch $(uname -m) -R' failed; ASLR cannot be disabled here" >&2
+  exit 1
+}
+echo "ASLR disabled for build processes via: ${SETARCH[*]}"
+
 echo "=== build (production target) ==="
 BUILD_START=$SECONDS
-"${PODMAN[@]}" build --layers --timestamp "$SOURCE_TIMESTAMP" \
+"${SETARCH[@]}" "${PODMAN[@]}" build --layers --timestamp "$SOURCE_TIMESTAMP" \
   --build-arg SOURCE_DATE_EPOCH="$SOURCE_TIMESTAMP" \
   --build-arg PYTHONHASHSEED=0 \
   --target production --format docker \
@@ -225,7 +267,7 @@ echo "production build took ${BUILD_SECONDS}s"
 
 echo "=== build (development target, for the fast test tier) ==="
 DEV_START=$SECONDS
-"${PODMAN[@]}" build --layers --timestamp "$SOURCE_TIMESTAMP" \
+"${SETARCH[@]}" "${PODMAN[@]}" build --layers --timestamp "$SOURCE_TIMESTAMP" \
   --build-arg SOURCE_DATE_EPOCH="$SOURCE_TIMESTAMP" \
   --build-arg PYTHONHASHSEED=0 \
   --target development --format docker \

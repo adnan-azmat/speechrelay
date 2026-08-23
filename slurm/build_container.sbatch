@@ -185,8 +185,26 @@ fi
 PODMAN=(podman "${PODMAN_ARGS[@]}")
 echo "podman store: $STORE_BASE/store  ($(df -h "$STORE_BASE" | tail -1 | awk '{print $4}') free)"
 
-IMAGE="localhost/dicon-serve:validation-${SLURM_JOB_ID}"
-DEV_IMAGE="localhost/dicon-serve-dev:validation-${SLURM_JOB_ID}"
+# The tag is DELIBERATELY not job-specific (SR-004, #12, 2026-08-23).
+#
+# `podman save --format oci-archive` writes the tag into the archive's
+# index.json as the org.opencontainers.image.ref.name annotation, so a tag
+# carrying $SLURM_JOB_ID makes two otherwise byte-identical archives differ.
+# That was the entire remaining difference between jobs 3021 and 3022:
+#
+#   A: "localhost/dicon-serve:validation-3021"
+#   B: "localhost/dicon-serve:validation-3022"
+#
+# while their manifest AND config blobs were byte-identical, both
+# sha256:4b5030040a7987c8bb1a1b6f52c8bf9c81e1305ed5940e611f55150027eadbb6,
+# with all 14 layers identical and zero differing files.
+#
+# A fixed tag is safe here because every job gets its own private podman store
+# (STORE_BASE is mktemp'd per job and removed on exit), so two concurrent jobs
+# cannot collide on it. The job id still identifies the ARCHIVE, via its
+# filename, which is not part of the archive's content.
+IMAGE="localhost/dicon-serve:build"
+DEV_IMAGE="localhost/dicon-serve-dev:build"
 
 # --timestamp fixes the created time written into the image manifest AND onto
 # every file committed to every layer (man buildah-build) to the source
@@ -376,6 +394,20 @@ SAVE_START=$SECONDS
 echo "save took $(( SECONDS - SAVE_START ))s"
 ARCHIVE_SHA=$(sha256sum "$ARCHIVE" | awk '{print $1}')
 ARCHIVE_BYTES=$(stat -c%s "$ARCHIVE")
+
+# The OCI manifest digest of the archive -- the digest that actually describes
+# the PUBLISHED artifact, and the one to compare across builds.
+#
+# It is NOT the same as `podman image inspect .Digest` (recorded below as
+# image_digest). The image is built --format docker, so what podman keeps in
+# its local store is a Docker v2s2 manifest whose config carries
+# build-container-specific fields; `podman save --format oci-archive` converts
+# on export and drops them. Measured on jobs 3021/3022: image_digest differed
+# (a2fc51ea... vs 1a65258d...) while the exported OCI manifest and config were
+# byte-identical. Compare THIS field across two builds, not image_digest.
+OCI_MANIFEST_DIGEST=$(tar -xOf "$ARCHIVE" index.json \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["manifests"][0]["digest"])')
+echo "oci manifest digest: $OCI_MANIFEST_DIGEST"
 echo "$ARCHIVE_SHA  $(basename "$ARCHIVE")" >"$ARCHIVE.sha256"
 
 python3 - "$OUTPUT_ROOT/result.json" "$IMAGE" <<PY
@@ -457,6 +489,7 @@ out.write_text(json.dumps({
     "build_seconds_development": int("$DEV_BUILD_SECONDS"),
     "oci_archive": str(pathlib.Path("$ARCHIVE")),
     "oci_archive_sha256": "$ARCHIVE_SHA",
+    "oci_manifest_digest": "$OCI_MANIFEST_DIGEST",
     "oci_archive_bytes": int("$ARCHIVE_BYTES"),
     "import_check": (root / "import-check.txt").read_text().strip(),
     "pytest_fast_rc": int("$PYTEST_RC"),

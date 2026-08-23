@@ -188,16 +188,29 @@ echo "podman store: $STORE_BASE/store  ($(df -h "$STORE_BASE" | tail -1 | awk '{
 IMAGE="localhost/dicon-serve:validation-${SLURM_JOB_ID}"
 DEV_IMAGE="localhost/dicon-serve-dev:validation-${SLURM_JOB_ID}"
 
+# --timestamp fixes the created time written into the image manifest AND onto
+# every file committed to every layer (man buildah-build) to the source
+# commit's own epoch, instead of "now". Without it, two builds from the
+# identical tree at different wall-clock times get different manifests and
+# therefore different image ids/digests even when every layer's *content* is
+# identical - this is the SOURCE_DATE_EPOCH-shaped half of byte
+# reproducibility. It only makes sense "within a fixed builder type": see the
+# 2026-08-23 #12 decision in docs/DECISIONS.md for why the two ownership
+# divergences under rootless single mapping (untouched here) are explicitly
+# out of scope.
+SOURCE_TIMESTAMP=$(git log -1 --format=%ct)
+echo "source commit epoch (used for --timestamp): $SOURCE_TIMESTAMP"
+
 echo "=== build (production target) ==="
 BUILD_START=$SECONDS
-"${PODMAN[@]}" build --layers --target production --format docker \
+"${PODMAN[@]}" build --layers --timestamp "$SOURCE_TIMESTAMP" --target production --format docker \
   -t "$IMAGE" -f docker/Dockerfile .
 BUILD_SECONDS=$(( SECONDS - BUILD_START ))
 echo "production build took ${BUILD_SECONDS}s"
 
 echo "=== build (development target, for the fast test tier) ==="
 DEV_START=$SECONDS
-"${PODMAN[@]}" build --layers --target development --format docker \
+"${PODMAN[@]}" build --layers --timestamp "$SOURCE_TIMESTAMP" --target development --format docker \
   -t "$DEV_IMAGE" -f docker/Dockerfile .
 DEV_BUILD_SECONDS=$(( SECONDS - DEV_START ))
 echo "development build took ${DEV_BUILD_SECONDS}s"
@@ -293,6 +306,12 @@ for line in pathlib.Path(
     if not line or line.startswith("#") or "==" not in line:
         continue
     name, _, ver = line.partition("==")
+    # constraints-linux-py310.txt now carries "name==version --hash=sha256:..."
+    # (SR-004, #12, 2026-08-23) on all but one pin (nemo-toolkit, hashed via
+    # its own direct-URL fragment in docker/Dockerfile instead). Compare only
+    # the version against pip-freeze.txt's plain "name==version" lines, or
+    # every hashed pin would spuriously mismatch.
+    ver = ver.split()[0] if ver.split() else ver
     constraints[norm(name)] = ver
 
 frozen = {}
@@ -336,6 +355,7 @@ out.write_text(json.dumps({
     "node": os.uname().nodename,
     "image": sys.argv[2],
     "subid_mode": "$SUBID_MODE",
+    "source_timestamp": int("$SOURCE_TIMESTAMP"),
     "image_id": inspect.get("Id"),
     "image_digest": inspect.get("Digest"),
     "image_architecture": inspect.get("Architecture"),

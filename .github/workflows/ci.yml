@@ -83,7 +83,16 @@ jobs:
           # pip re-resolving the NeMo URL. -e because
           # tests/test_cpuset.py:218-224 spawns a child interpreter that must
           # import dicon_serve.
-          pip install -e . --no-deps
+          # PIP_CONSTRAINT/PIP_BUILD_CONSTRAINT are exported for this whole
+          # block, and constraints-linux-py310.txt now carries hashes (SR-004).
+          # A constraint file with hashes auto-enables --require-hashes for
+          # EVERY pip call that sees it -- the mode is global to the
+          # invocation, not scoped to the line that introduced it. An editable
+          # install can never satisfy it ("cannot be installed when requiring
+          # hashes, because there is no single file to hash"), so this one call
+          # runs with both unset. Safe: --no-deps means there is nothing left
+          # to resolve, so there is nothing for a constraint to constrain.
+          env -u PIP_CONSTRAINT -u PIP_BUILD_CONSTRAINT pip install -e . --no-deps
           # httpx==0.28.1: tests/test_service_units.py:21 imports
           # fastapi.testclient.TestClient, which hard-requires httpx at
           # import time (starlette 1.3.1); constraints-linux-py310.txt:53 only
@@ -97,7 +106,12 @@ jobs:
           # pytest>=8, which floats.
           # PyYAML==6.0.3: cheap and pinned; the checker script's only
           # third-party import.
-          pip install "pytest==9.1.1" "httpx==0.28.1" "PyYAML==6.0.3"
+          # Same --require-hashes trap, second instance: pytest is NOT in
+          # constraints-linux-py310.txt (httpx and PyYAML are), so under
+          # hash-checking this line dies on pytest with "hashes are required".
+          # Unset for this call too. The three are already pinned with ==
+          # here, so the constraint file was adding nothing to them anyway.
+          env -u PIP_CONSTRAINT -u PIP_BUILD_CONSTRAINT pip install "pytest==9.1.1" "httpx==0.28.1" "PyYAML==6.0.3"
 
       # A permanent, cheap guard that the constraint file is actually in force.
       - name: Verify the CPU torch pin is in force

@@ -1543,3 +1543,35 @@ def test_authorize_compares_every_entry_rather_than_stopping_at_a_match():
         with pytest.raises(Unauthorized):
             app_module._authorize(config, "Bearer " + "z" * 20)
         assert len(compared) == 2
+
+
+def test_tail_below_one_encoder_frame_declines_a_sub_subsampling_flush():
+    """A final flush shorter than one subsampling window must be declined.
+
+    Regression for the crash found by the SR-091 MT harness on 2026-08-23
+    (LibriSpeechMix test-clean-2mix cut 93, `test-clean-2mix-1681`): a 64-sample
+    tail produced mel_length 9 against pre_cache 8, i.e. ONE effective frame,
+    which conv subsampling reduces to ZERO encoder frames. The Conformer's
+    relative-attention rel_shift then reshaped an empty tensor and raised
+    "cannot reshape tensor of 0 elements into shape [1, 8, -1, 0]", killing the
+    session. 75 of that set's 2620 cuts (2.9%) end in such a tail.
+    """
+    engine = object.__new__(RealStreamingEngine)
+    engine.pipeline = SimpleNamespace(
+        aligner=SimpleNamespace(hop_samples=160, subsampling_factor=8))
+    window = 8 * 160  # one encoder frame's worth of audio
+
+    def tail(remaining_samples):
+        state = SimpleNamespace(audio=SimpleNamespace(end=100_000 + remaining_samples))
+        transcript = SimpleNamespace(mel_index=100_000 // 160)
+        return engine._tail_below_one_encoder_frame(state, transcript)
+
+    # The measured failure: a 64-sample tail is far below one window.
+    assert tail(64) is True
+    # Nothing left at all -- the case the older guard already covered.
+    assert tail(0) is True
+    # Exactly one window is enough to produce a frame, so it must be kept.
+    assert tail(window) is False
+    assert tail(window + 1) is False
+    # One sample short of a window is still unusable.
+    assert tail(window - 1) is True

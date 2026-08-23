@@ -574,7 +574,6 @@ class RealStreamingEngine:
         }
         queued = set(self.asr.ready_rows)
         forced: list[tuple[_Transcript, float]] = []
-        hop = self.pipeline.aligner.hop_samples
         for row, (state, transcript) in ownership.items():
             if row in queued:
                 continue
@@ -582,7 +581,7 @@ class RealStreamingEngine:
             if prepared is not None:
                 self.asr.submit_owned(prepared)
             elif (state.diar_final and state.diar_done
-                  and transcript.mel_index * hop >= state.audio.end):
+                  and self._tail_below_one_encoder_frame(state, transcript)):
                 forced.append((transcript, state.audio.end / 16_000))
         # A decoder failure must leave even no-audio finalizations untouched.
         # They are committed only after the queued batched decode succeeds.
@@ -620,6 +619,40 @@ class RealStreamingEngine:
                 }))
         return bool(emitted)
 
+    def _tail_below_one_encoder_frame(
+        self, state: "_LiveState", transcript: "_Transcript",
+    ) -> bool:
+        """True when the audio left for this row cannot yield ONE encoder frame.
+
+        Conv subsampling consumes ``subsampling_factor`` mel frames per output
+        frame, so a final flush holding fewer than that produces an encoder
+        output of length ZERO, and the Conformer's relative-attention
+        ``rel_shift`` then reshapes an empty tensor and raises:
+
+            cannot reshape tensor of 0 elements into shape [1, 8, -1, 0]
+
+        Measured 2026-08-23 on LibriSpeechMix test-clean-2mix cut 93
+        (``test-clean-2mix-1681``, 179264 samples = 35.0125 chunks of 320 ms, so
+        a 64-sample tail): the flush carried ``mel_length=9`` with
+        ``pre_cache=8``, i.e. ONE effective frame, and crashed the whole
+        session. 75 of that set's 2620 cuts (2.9%) end with a tail under one mel
+        hop, so this is an ordinary input, not a pathological one.
+
+        This subsumes the older ``mel_index * hop >= audio.end`` test (a tail of
+        zero is below any positive threshold), and it MUST be used by both the
+        submit guard and the forced-finalisation branch that pairs with it --
+        declining the work without also forcing finalisation would leave the row
+        open forever, turning a crash into a hang.
+
+        The cost is that up to ``subsampling_factor * hop - 1`` samples (~80 ms)
+        of trailing audio go untranscribed on the final flush. The encoder
+        cannot represent them at all, and ``dicon_serve/streaming/asr.py``'s
+        single-session drain loop already breaks out in the same situation.
+        """
+        hop = self.pipeline.aligner.hop_samples
+        remaining = state.audio.end - transcript.mel_index * hop
+        return remaining < self.pipeline.aligner.subsampling_factor * hop
+
     def _prepare_asr_work(
         self, state: _LiveState, transcript: _Transcript,
         feature_cache: dict[tuple[str, int, int], tuple[torch.Tensor, int]] | None = None,
@@ -635,7 +668,7 @@ class RealStreamingEngine:
         final = state.diar_done and state.diar_final
         if need_samples > state.audio.end and not final:
             return None
-        if transcript.mel_index * hop >= state.audio.end:
+        if self._tail_below_one_encoder_frame(state, transcript):
             return None
         lo, hi = start_mel * hop, min(end_mel * hop, state.audio.end)
         if lo < state.audio.start:

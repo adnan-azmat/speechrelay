@@ -11,7 +11,7 @@
 # constraints-linux-py310.txt (Slurm job 617787).
 torch==2.6.0
 torchaudio==2.6.0
-nemo_toolkit[asr] @ https://github.com/NVIDIA/NeMo/archive/8cad3a635a36782cb91571edcb4d1c4ec07b836e.tar.gz
+nemo_toolkit[asr] @ https://github.com/NVIDIA/NeMo/archive/8cad3a635a36782cb91571edcb4d1c4ec07b836e.tar.gz#sha256=491f50f441c4097b95417a93286171a9fc92582acca71c7492d00d500247f9f0
 numpy==1.26.4
 omegaconf==2.3.0
 # Any 0.12+ works and bundles libsndfile, so the container needs no apt layer.

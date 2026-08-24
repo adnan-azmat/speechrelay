@@ -15,6 +15,18 @@ and can be disabled for read-only worker identities.
 
 ``TableKeyStore`` is intentionally unverified against real Azure Table
 Storage.  Its Azure imports are lazy because the SDK is not part of this image.
+
+Verification cache misses can be guarded by a global token bucket.  Its default
+of 100 storage lookups/second with a 200-lookup burst is a judgement call, not
+a measured figure: no legitimate workload for this service was benchmarked
+against it, and the reasoning is only that a worker serves a handful of
+concurrent sessions rather than high request rates, so steady-state traffic
+costs one storage read per key per cache TTL.  It is a
+storage-read mitigation, not a request rate limiter: requests can still arrive
+without bound.  A throttled miss is faster than a storage read and is therefore
+externally distinguishable by timing; ``_authorize`` already has a documented
+static-credential versus key-store timing distinction.  Set either lookup
+limit to zero to disable this optional throttle explicitly.
 """
 
 from __future__ import annotations
@@ -25,6 +37,7 @@ import fcntl
 import hashlib
 import json
 import logging
+import math
 import os
 import secrets
 import tempfile
@@ -76,6 +89,9 @@ class KeyStore(abc.ABC):
     @abc.abstractmethod
     async def list_keys(self) -> list[KeyRecord]: ...
 
+    def set_metrics(self, metrics: Any) -> None:
+        """Attach optional service metrics; backends without metrics are no-ops."""
+
     async def aclose(self) -> None:
         """Release optional background resources."""
 
@@ -104,7 +120,9 @@ def _parse_token(presented: object) -> tuple[str, str] | None:
 class _CachingKeyStore(KeyStore):
     def __init__(self, *, cache_seconds: float = 5.0, cache_size: int = 4096,
                  last_used_seconds: float = 60.0, track_last_used: bool = True,
-                 clock: Callable[[], float] | None = None) -> None:
+                 clock: Callable[[], float] | None = None,
+                 lookup_rate: float | None = 100.0,
+                 lookup_burst: float | None = 200.0) -> None:
         self.cache_seconds = cache_seconds
         self.cache_size = cache_size
         self.last_used_seconds = last_used_seconds
@@ -116,6 +134,31 @@ class _CachingKeyStore(KeyStore):
         self._flush_task: asyncio.Task[None] | None = None
         self._flush_lock = asyncio.Lock()
         self._logger = logging.getLogger("dicon_serve.keystore")
+        self._metrics: Any = None
+        self._lookup_rate = _validated_limit(lookup_rate, "lookup_rate")
+        self._lookup_burst = _validated_limit(lookup_burst, "lookup_burst")
+        # A burst below one token can never reach the >= 1.0 grant threshold, so
+        # the bucket would refuse every storage lookup forever while still
+        # reporting itself enabled: every issued key would 401 permanently while
+        # static credentials kept working. Refuse it loudly instead -- an
+        # operator who wants the throttle off has an explicit zero for that.
+        if (self._lookup_enabled and self._lookup_burst is not None
+                and self._lookup_burst < 1.0):
+            raise ValueError(
+                "lookup_burst must be >= 1 to grant any lookup, or 0 to disable "
+                f"the throttle; got {self._lookup_burst}")
+        self._lookup_tokens = self._lookup_burst if self._lookup_enabled else 0.0
+        self._lookup_refilled_at = self._clock()
+        self._lookup_lock = asyncio.Lock()
+        self._lookup_throttle_drained = False
+
+    @property
+    def _lookup_enabled(self) -> bool:
+        return (self._lookup_rate is not None and self._lookup_rate > 0
+                and self._lookup_burst is not None and self._lookup_burst > 0)
+
+    def set_metrics(self, metrics: Any) -> None:
+        self._metrics = metrics
 
     async def verify(self, presented: str) -> KeyRecord | None:
         parsed = _parse_token(presented)
@@ -124,10 +167,14 @@ class _CachingKeyStore(KeyStore):
         key_id, secret = parsed
         now = self._clock()
         cached = self._cache.get(key_id)
+        used_lookup_token = False
         if cached is not None and cached[0] > now:
             stored = cached[1]
             self._cache.move_to_end(key_id)
         else:
+            if not await self._take_lookup_token():
+                return None
+            used_lookup_token = True
             stored = await self._get(key_id)
             self._cache[key_id] = (now + self.cache_seconds, stored)
             self._cache.move_to_end(key_id)
@@ -138,8 +185,53 @@ class _CachingKeyStore(KeyStore):
         if not secrets.compare_digest(stored.digest, hashlib.sha256(
                 stored.salt + secret.encode("ascii")).digest()):
             return None
+        await self._refund_lookup_token(used_lookup_token)
         self._note_last_used(key_id)
         return stored.record
+
+    async def _take_lookup_token(self) -> bool:
+        """Take one storage-read token without waiting; false means skip now.
+
+        The clock is read *under the lock* and the refill point only ever moves
+        forward.  ``verify`` samples its own ``now`` before awaiting, so a
+        concurrent caller can reach this point holding a timestamp older than
+        one already recorded.  Honouring that older value would credit time
+        that had already been spent: measured before this was fixed, one stale
+        timestamp replenished a full burst with zero real time elapsed, which
+        left the sustained rate unbounded under exactly the concurrent load
+        this guard exists to bound.
+        """
+        if not self._lookup_enabled:
+            return True
+        async with self._lookup_lock:
+            now = self._clock()
+            if now > self._lookup_refilled_at:
+                self._lookup_tokens = min(
+                    self._lookup_burst,
+                    self._lookup_tokens
+                    + (now - self._lookup_refilled_at) * self._lookup_rate)
+                self._lookup_refilled_at = now
+            if self._lookup_tokens < 1.0:
+                # Re-armed on recovery rather than latched for the life of the
+                # process: a latched flag reports a sustained, worsening drain
+                # exactly as loudly as a one-off blip. Still one line per
+                # episode, not per skipped lookup -- a log flood is the attack's
+                # payoff. The counter below moves on every skipped lookup.
+                if not self._lookup_throttle_drained:
+                    self._lookup_throttle_drained = True
+                    self._logger.warning("keystore.lookup_throttled")
+                if self._metrics is not None:
+                    self._metrics.inc("keystore_lookup_throttled")
+                return False
+            self._lookup_throttle_drained = False
+            self._lookup_tokens -= 1.0
+            return True
+
+    async def _refund_lookup_token(self, used_lookup_token: bool) -> None:
+        if not used_lookup_token or not self._lookup_enabled:
+            return
+        async with self._lookup_lock:
+            self._lookup_tokens = min(self._lookup_burst, self._lookup_tokens + 1.0)
 
     def _note_last_used(self, key_id: str) -> None:
         if not self.track_last_used:
@@ -354,6 +446,21 @@ class TableKeyStore(_CachingKeyStore):
         entities = await asyncio.to_thread(lambda: list(self._table.list_entities(
             query_filter="PartitionKey eq 'apikey'")))
         return [_decode(entity).record for entity in entities]
+
+
+def _validated_limit(value: float | None, name: str) -> float | None:
+    """Reject non-finite limits: ``float()`` accepts "nan" and "inf" happily.
+
+    A NaN limit compares false against every threshold, so it would disable the
+    throttle without going through the documented zero; an infinite one refills
+    the whole burst on the first tick and never throttles at all. Both look
+    like a configured guard and are not one.
+    """
+    if value is None:
+        return None
+    if not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number; got {value}")
+    return value
 
 
 def _replace(record: KeyRecord, **changes: Any) -> KeyRecord:

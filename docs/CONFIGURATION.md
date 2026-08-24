@@ -138,6 +138,8 @@ Service variables:
 | `DICON_KEYSTORE_TABLE_ENDPOINT` | required for `table` | Azure Table endpoint, authenticated only with managed identity; no connection strings or account keys |
 | `DICON_KEYSTORE_TABLE_NAME` | `apikeys` | Azure Table name |
 | `DICON_KEYSTORE_CACHE_SECONDS` | `5` | per-worker positive and negative verification-cache TTL; revocation takes effect within this TTL plus storage propagation |
+| `DICON_KEYSTORE_LOOKUP_RATE` | `100` | sustained storage-hitting verification lookups per second; set `0` to disable the lookup throttle |
+| `DICON_KEYSTORE_LOOKUP_BURST` | `200` | maximum initial storage-hitting verification lookup burst; set `0` to disable the lookup throttle |
 | `DICON_KEYSTORE_LAST_USED_SECONDS` | `60` | coalesced last-used write interval; timestamps are roughly minute-granularity, never real time |
 | `DICON_KEYSTORE_TRACK_LAST_USED` | `1` | set `0` to disable last-used writes entirely, allowing a read-only worker identity |
 | `DICON_HOST` | `127.0.0.1` | bind address. Anything that is not a loopback address (`0.0.0.0`, `::`, a routable IP, a hostname, empty) **refuses to start** unless a credential is configured (`DICON_AUTH_HEADER_FILE` or `DICON_AUTH_HEADER`) or `DICON_AUTH_DISABLED=1`. Was `0.0.0.0` before SR-020; a container run that wants host-reachable ingress must now set it *and* carry a credential |

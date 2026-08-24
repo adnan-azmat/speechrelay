@@ -1089,7 +1089,7 @@ an evidenced production choice that has not actually been made.
 
 `TableKeyStore` has unit coverage against a fake only: it is unverified against real Azure Table Storage, and `azure-data-tables` is intentionally not yet in the pinned image. Revocation is bounded by the configured cache TTL plus propagation; `last_used_at` is coalesced at roughly 60 seconds rather than real time.
 
-When `DICON_KEYSTORE=table` is exposed on a routable address, syntactically valid random tokens defeat the negative cache: each random key ID is fresh, `_parse_token` accepts it, and it forces one Table point read per request on the CPU-bound inference host. This is inert while the keystore remains unset by default; add per-source failed-lookup throttling or a fronting rate limiter before exposure. The static-vs-keystore timing distinction in `_authorize` is documented but not measured.
+When `DICON_KEYSTORE=table` is exposed on a routable address, the global token bucket now bounds storage-hitting verification lookups from syntactically valid random tokens. It does not limit request volume, and its faster throttled path is externally distinguishable by timing. `TableKeyStore` remains covered only by an in-memory fake; it is unverified against real Azure Table Storage. The static-vs-keystore timing distinction in `_authorize` is documented but not measured.
 
 ---
 

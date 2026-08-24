@@ -1225,6 +1225,60 @@ deployment audio. Untried.
 ### 7. NUMA pinning, and a socket-per-worker layout
 Cheap to test, plausibly several percent on a 2-socket host.
 
+### 8. SR-099 (#67): azure packages are hash-pinned into the image — reachable, NOT verified against Azure
+
+`TableKeyStore` (`dicon_serve/service/keystore.py`) imports
+`azure-data-tables` and `azure-identity` lazily, and neither was installed in
+the image: an install under hash-checking mode cannot pull an unhashed package,
+so `DICON_KEYSTORE=table` had no code path in production. Fixed by adding both,
+plus their complete transitive closure, as fully hash-pinned entries:
+
+* New pins (8), resolved with `pip download` against the image's exact target —
+  **CPython 3.10.20, linux-x86_64, pip 26.1.2** — from PyPI:
+  `azure-data-tables==12.7.0`, `azure-identity==1.25.3`, `azure-core==1.41.0`,
+  `cryptography==50.0.0` (`cp39-abi3-manylinux_2_28_x86_64`, the wheel both
+  glibc 2.28 and the image's glibc 2.31 select), `isodate==0.7.2`,
+  `msal==1.38.0`, `msal-extensions==1.3.1`, `pyjwt==2.13.0`. The rest of the
+  closure reconciled against pins that already existed with **zero version
+  conflicts** (`yarl`, `multidict`, `propcache` were already pinned via NeMo's
+  aiohttp subtree; `cffi`, `pycparser`, `typing_extensions`, `requests`,
+  `idna`, `urllib3`, `certifi` likewise; msal-extensions' `portalocker` is
+  extra-gated and azure-core's `aiohttp` extra is not pulled). The constraints
+  file now carries **196 pins, 195 of them hashed** (nemo-toolkit still hashed
+  via its direct-URL fragment), up from 188/187.
+* Both packages are NAMED on install lines — `requirements.txt` for bare
+  installs, and a new `docker/Dockerfile` RUN line on the NeMo layer — because
+  a constraints pin alone installs nothing and the build gate
+  `no_constraints_absent_from_image` fails if a pinned package is missing.
+* `slurm/build_container.sbatch` grew a `DICON_BUILD_ROOT` override (default
+  unchanged: the main checkout) so a lane worktree can be built without
+  touching any other checkout.
+
+Evidence, cold builds at this tree's content state on node01, rootless single
+mapping, same podman/builder type:
+
+| | job `3346` | job `3347` |
+|---|---|---|
+| gates | all six true | all six true |
+| `constraints_matched` | **196 of 196**, 0 mismatched, 0 absent | same |
+| fast tier in-image | 301 passed / 16 skipped | 301 passed / 16 skipped |
+| OCI archive bytes | 717,240,320 | 717,240,320 |
+
+The two archives are **byte-identical**: `cmp` over the full bytes returned
+equal (not merely matching recorded hashes); sha256
+`07f5412e070e0e81d8ea63ca9578f0b76b7da0e68f38e7cd1a0b6befd3e007f0`,
+`oci_manifest_digest sha256:981097b5…`. Same scope as the 2026-08-23 result:
+same builder type only; cross-builder-type identity remains deferred to #62.
+Job `3350` then loaded job `3346`'s archive into a fresh store on node01 and
+ran both lazy imports inside the image: `from azure.data.tables import
+TableServiceClient, UpdateMode` and `from azure.identity import
+DefaultAzureCredential` succeeded, versions matching the pins.
+
+What this does NOT prove: `TableKeyStore` has never talked to real Azure Table
+Storage — its coverage is an in-memory merge-faithful fake, and that is still
+true. Adding the SDK makes the import reachable, nothing more. No capacity,
+RTF or accuracy claim comes from any of these builds.
+
 ---
 
 ## Deliberately closed — do not revisit without a new mechanism

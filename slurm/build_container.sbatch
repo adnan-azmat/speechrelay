@@ -11,7 +11,14 @@ set -euo pipefail
 OUTPUT_ROOT=${DICON_IMAGE_ROOT:?set DICON_IMAGE_ROOT}
 mkdir -p "$OUTPUT_ROOT"
 exec >"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.out" 2>"$OUTPUT_ROOT/slurm-${SLURM_JOB_ID}.err"
-cd /home3/adnan/repos/SpeechRelay/dicon_serve
+# Build-tree root, overridable for worktree builds (SR-099): the default stays
+# the main checkout; a lane worktree sets DICON_BUILD_ROOT to itself so the job
+# builds THAT tree's Dockerfile/constraints without touching any other checkout.
+DICON_BUILD_ROOT=${DICON_BUILD_ROOT:-/home3/adnan/repos/SpeechRelay/dicon_serve}
+echo "building from DICON_BUILD_ROOT=$DICON_BUILD_ROOT"
+test -f "$DICON_BUILD_ROOT/docker/Dockerfile" || { echo "FATAL: $DICON_BUILD_ROOT has no docker/Dockerfile"; exit 2; }
+git -C "$DICON_BUILD_ROOT" diff --quiet || echo "WARNING: $DICON_BUILD_ROOT has uncommitted changes"
+cd "$DICON_BUILD_ROOT"
 
 # ---------------------------------------------------------------------------
 # Rootless-podman preflight. Fail loudly and specifically, never ambiguously.
@@ -374,7 +381,7 @@ echo "=== resolved package set ==="
 # `pip list --format=freeze`, not `pip freeze`: freeze hides setuptools (which
 # the constraints file pins) and renders the NeMo URL requirement as
 # "name @ url" rather than "name==version". list --format=freeze reports both
-# as plain pins, so the comparison below can actually see all 188.
+# as plain pins, so the comparison below can actually see all 196.
 "${PODMAN[@]}" run --rm "${RUN_USER[@]}" --entrypoint python "$IMAGE" \
   -m pip list --format=freeze >"$OUTPUT_ROOT/pip-freeze.txt"
 
@@ -469,7 +476,7 @@ def norm(name):
 
 constraints = {}
 for line in pathlib.Path(
-    "/home3/adnan/repos/SpeechRelay/dicon_serve/constraints-linux-py310.txt"
+    f"{os.environ['DICON_BUILD_ROOT']}/constraints-linux-py310.txt"
 ).read_text().splitlines():
     line = line.strip()
     if not line or line.startswith("#") or "==" not in line:

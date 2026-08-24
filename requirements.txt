@@ -20,3 +20,8 @@ soundfile==0.13.1
 fastapi==0.139.0
 uvicorn==0.50.2
 websockets==16.0
+# TableKeyStore imports these lazily (SR-099, #67). Versions resolve through
+# constraints-linux-py310.txt; reachability only — the table backend is not
+# verified against real Azure Table Storage.
+azure-data-tables==12.7.0
+azure-identity==1.25.3

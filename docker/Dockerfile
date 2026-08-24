@@ -125,7 +125,7 @@ COPY pip-bootstrap-requirements.txt /tmp/pip-bootstrap-requirements.txt
 # auto-enable rule. Treat that as observed, not proven safe in general; see
 # docs/OPEN_ITEMS.md for exactly what is and is not hash-verified.
 #
-# pip itself is not one of the 188 pins in constraints-linux-py310.txt (its
+# pip itself is not one of the 196 pins in constraints-linux-py310.txt (its
 # own upgrade has to run before that file's constraints govern anything), so
 # it is hashed in a separate one-line file instead: see
 # pip-bootstrap-requirements.txt.
@@ -223,7 +223,18 @@ RUN pip install --no-cache-dir \
         "soundfile==0.13.1" \
         "fastapi==0.139.0" \
         "uvicorn==0.50.2" \
-        "websockets==16.0"
+        "websockets==16.0" \
+        "azure-data-tables==12.7.0" \
+        "azure-identity==1.25.3"
+# The two azure packages (SR-099, #67): TableKeyStore imports them lazily, and
+# they must be NAMED on an install line to enter the image — a constraints-file
+# pin alone installs nothing, and build_container.sbatch's gate
+# `no_constraints_absent_from_image` fails if a pinned package is not installed.
+# Their full transitive closure is hash-pinned in constraints-linux-py310.txt,
+# so hash-checking mode governs them exactly like everything else on this line.
+# Plain PyPI only (no torch index on this layer), which is where their wheels
+# were hashed. Reachability of the import is all this buys: TableKeyStore
+# remains unverified against real Azure Table Storage.
 
 WORKDIR /opt/dicon_serve
 COPY pyproject.toml README.md ./
@@ -237,7 +248,7 @@ COPY dicon_serve ./dicon_serve
 # text says so verbatim ("it turns on automatically when any package has a
 # hash") — and it does not matter that this install passes no --require-hashes
 # flag of its own: the two ENV vars above are still globally set and point at
-# constraints-linux-py310.txt, which now has 187 hashed pins, so hash-checking
+# constraints-linux-py310.txt, which now has 195 hashed pins, so hash-checking
 # mode was ALREADY on for this line before this fix (job 2997, 2026-08-23,
 # failed here: "Can't verify hashes for these file:// requirements because
 # they point to directories"). `--require-hashes` on the earlier RUN lines in
@@ -344,7 +355,7 @@ USER 0
 COPY scripts ./scripts
 COPY tests ./tests
 # PIP_CONSTRAINT/PIP_BUILD_CONSTRAINT are still set (ENV persists from the
-# `runtime` stage this FROMs) and constraints-linux-py310.txt now carries 187
+# `runtime` stage this FROMs) and constraints-linux-py310.txt now carries 195
 # hashes, which auto-enables pip's hash-checking mode for every install that
 # can see it — including this one, even though nothing on this line asks for
 # it. pytest and its transitive deps (iniconfig, pluggy, exceptiongroup,

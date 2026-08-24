@@ -560,9 +560,13 @@ Three honest limits, two of them closed 2026-08-22:
   `/etc/dicon/credential` (`0640 root:dicon`), and the read succeeded through
   group 2000, since the process is not the file's owner. Full account:
   `docs/JOURNAL.md`, 2026-08-22.
-* **One credential per fleet, not per worker.** Issuance, per-project scoping,
-  hashed storage, last-used and revocation-within-seconds remain **SR-021**
-  (#21), which SR-092 deliberately did not start.
+* **One SHARED credential per fleet, in addition to any issued keys.**
+  SR-021 (#21) landed 2026-08-24 (`728afb6`): issuance, revocation, hashed
+  storage and last-used now exist behind a `KeyStore`, purely **additive** to
+  this fleet credential, which is unchanged and is still what the SR-020
+  startup fence keys on. Still open on #21: **per-project scoping** (deferred
+  by the owner), and revocation is bounded by the cache TTL plus propagation
+  rather than instant.
 
 **The RBAC ordering deadlock that replaced the two closed limits above as the
 live blocker is now FIXED — see the dedicated section above (the

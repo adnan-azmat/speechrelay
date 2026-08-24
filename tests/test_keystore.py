@@ -230,6 +230,78 @@ def test_lookup_throttle_refills_and_admin_operations_bypass_it(tmp_path):
     run(check())
 
 
+def test_lookup_limits_reject_values_that_only_look_like_a_guard(tmp_path):
+    """A configured-looking limit that cannot work must fail loudly, not silently.
+
+    A burst below one token never reaches the >= 1.0 grant threshold, so the
+    bucket refuses every storage lookup forever while still reporting itself
+    enabled: every issued key 401s permanently while static fleet credentials
+    keep working. ``float()`` also accepts "nan" and "inf" -- NaN compares
+    false against every threshold and so disables the guard without using the
+    documented zero, and inf refills the whole burst on the first tick.
+    """
+    for burst in (0.5, 0.99):
+        with pytest.raises(ValueError, match="lookup_burst must be >= 1"):
+            FileKeyStore(tmp_path / "sub-one.json", lookup_rate=10.0, lookup_burst=burst)
+
+    # Positive control: the smallest burst that CAN grant a token is accepted
+    # and actually grants exactly one.
+    store = FileKeyStore(tmp_path / "one.json", clock=lambda: 0.0,
+                         lookup_rate=10.0, lookup_burst=1.0)
+    assert store._lookup_enabled
+
+    async def take_twice():
+        return [await store._take_lookup_token(), await store._take_lookup_token()]
+
+    assert run(take_twice()) == [True, False]
+
+    for name in ("DICON_KEYSTORE_LOOKUP_RATE", "DICON_KEYSTORE_LOOKUP_BURST"):
+        for bad in ("nan", "inf", "-inf"):
+            with pytest.raises(ValueError, match=f"{name} must be"):
+                build_key_store_from_env({
+                    "DICON_KEYSTORE": "file",
+                    "DICON_KEYSTORE_PATH": str(tmp_path / "bad.json"), name: bad,
+                })
+        with pytest.raises(ValueError, match=f"{name} must be positive or zero"):
+            build_key_store_from_env({
+                "DICON_KEYSTORE": "file",
+                "DICON_KEYSTORE_PATH": str(tmp_path / "bad.json"), name: "-1",
+            })
+
+
+def test_table_store_from_env_receives_the_lookup_limits(tmp_path):
+    """The Table backend is the one this guard exists for; prove it is wired."""
+    # An injected fake client keeps this offline. TableKeyStore is NEVER
+    # verified against real Azure Table Storage anywhere in this tier.
+    store = TableKeyStore(table_client=object(), lookup_rate=7.0, lookup_burst=9.0)
+    assert (store._lookup_rate, store._lookup_burst) == (7.0, 9.0)
+    assert store._lookup_enabled
+    with pytest.raises(ValueError, match="lookup_burst must be >= 1"):
+        TableKeyStore(table_client=object(), lookup_rate=7.0, lookup_burst=0.25)
+
+
+def test_drained_warning_rearms_after_recovery(tmp_path, caplog):
+    """A sustained drain must not report as quietly as a one-off blip."""
+    clock = {"now": 0.0}
+    store = FileKeyStore(tmp_path / "rearm.json", clock=lambda: clock["now"],
+                         lookup_rate=1.0, lookup_burst=1.0)
+
+    async def drain():
+        assert await store._take_lookup_token() is True
+        assert await store._take_lookup_token() is False    # episode one
+
+    async def recover_then_drain_again():
+        clock["now"] = 10.0
+        assert await store._take_lookup_token() is True     # refilled: re-arms
+        assert await store._take_lookup_token() is False    # episode two
+
+    with caplog.at_level("WARNING", logger="dicon_serve.keystore"):
+        run(drain())
+        run(recover_then_drain_again())
+    drained = [r for r in caplog.records if r.getMessage() == "keystore.lookup_throttled"]
+    assert len(drained) == 2, "two distinct drain episodes must log twice"
+
+
 def test_lookup_throttle_refill_point_never_moves_backwards(tmp_path):
     """A stale timestamp must not replenish the bucket.
 

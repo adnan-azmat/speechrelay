@@ -17,8 +17,11 @@ and can be disabled for read-only worker identities.
 Storage.  Its Azure imports are lazy because the SDK is not part of this image.
 
 Verification cache misses can be guarded by a global token bucket.  Its default
-of 100 storage lookups/second with a 200-lookup burst is deliberately generous
-for legitimate cache warmup while bounding random-key storage reads.  It is a
+of 100 storage lookups/second with a 200-lookup burst is a judgement call, not
+a measured figure: no legitimate workload for this service was benchmarked
+against it, and the reasoning is only that a worker serves a handful of
+concurrent sessions rather than high request rates, so steady-state traffic
+costs one storage read per key per cache TTL.  It is a
 storage-read mitigation, not a request rate limiter: requests can still arrive
 without bound.  A throttled miss is faster than a storage read and is therefore
 externally distinguishable by timing; ``_authorize`` already has a documented
@@ -34,6 +37,7 @@ import fcntl
 import hashlib
 import json
 import logging
+import math
 import os
 import secrets
 import tempfile
@@ -131,9 +135,19 @@ class _CachingKeyStore(KeyStore):
         self._flush_lock = asyncio.Lock()
         self._logger = logging.getLogger("dicon_serve.keystore")
         self._metrics: Any = None
-        self._lookup_rate = lookup_rate
-        self._lookup_burst = lookup_burst
-        self._lookup_tokens = lookup_burst if self._lookup_enabled else 0.0
+        self._lookup_rate = _validated_limit(lookup_rate, "lookup_rate")
+        self._lookup_burst = _validated_limit(lookup_burst, "lookup_burst")
+        # A burst below one token can never reach the >= 1.0 grant threshold, so
+        # the bucket would refuse every storage lookup forever while still
+        # reporting itself enabled: every issued key would 401 permanently while
+        # static credentials kept working. Refuse it loudly instead -- an
+        # operator who wants the throttle off has an explicit zero for that.
+        if (self._lookup_enabled and self._lookup_burst is not None
+                and self._lookup_burst < 1.0):
+            raise ValueError(
+                "lookup_burst must be >= 1 to grant any lookup, or 0 to disable "
+                f"the throttle; got {self._lookup_burst}")
+        self._lookup_tokens = self._lookup_burst if self._lookup_enabled else 0.0
         self._lookup_refilled_at = self._clock()
         self._lookup_lock = asyncio.Lock()
         self._lookup_throttle_drained = False
@@ -198,12 +212,18 @@ class _CachingKeyStore(KeyStore):
                     + (now - self._lookup_refilled_at) * self._lookup_rate)
                 self._lookup_refilled_at = now
             if self._lookup_tokens < 1.0:
+                # Re-armed on recovery rather than latched for the life of the
+                # process: a latched flag reports a sustained, worsening drain
+                # exactly as loudly as a one-off blip. Still one line per
+                # episode, not per skipped lookup -- a log flood is the attack's
+                # payoff. The counter below moves on every skipped lookup.
                 if not self._lookup_throttle_drained:
                     self._lookup_throttle_drained = True
                     self._logger.warning("keystore.lookup_throttled")
                 if self._metrics is not None:
                     self._metrics.inc("keystore_lookup_throttled")
                 return False
+            self._lookup_throttle_drained = False
             self._lookup_tokens -= 1.0
             return True
 
@@ -426,6 +446,21 @@ class TableKeyStore(_CachingKeyStore):
         entities = await asyncio.to_thread(lambda: list(self._table.list_entities(
             query_filter="PartitionKey eq 'apikey'")))
         return [_decode(entity).record for entity in entities]
+
+
+def _validated_limit(value: float | None, name: str) -> float | None:
+    """Reject non-finite limits: ``float()`` accepts "nan" and "inf" happily.
+
+    A NaN limit compares false against every threshold, so it would disable the
+    throttle without going through the documented zero; an infinite one refills
+    the whole burst on the first tick and never throttles at all. Both look
+    like a configured guard and are not one.
+    """
+    if value is None:
+        return None
+    if not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number; got {value}")
+    return value
 
 
 def _replace(record: KeyRecord, **changes: Any) -> KeyRecord:

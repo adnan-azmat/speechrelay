@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import math
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -237,6 +238,12 @@ def _optional_positive_float_from(env: Mapping[str, str], name: str,
         value = float(env.get(name, str(default)))
     except ValueError as exc:
         raise ValueError(f"{name} must be a number") from exc
+    # float() accepts "nan" and "inf". NaN compares false against every
+    # threshold below, so it would disable the guard without using the
+    # documented zero; inf refills the whole burst on the first tick and never
+    # throttles. Both read as a configured limit and are not one.
+    if not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number")
     if value < 0:
         raise ValueError(f"{name} must be positive or zero to disable")
     return None if value == 0 else value

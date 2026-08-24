@@ -495,6 +495,41 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
                             "NoNewPrivileges=true, no AmbientCapabilities=, and "
                             "a 30 s stop grace; it also declares --no-autoupdate"))
 
+    # PROPERTY, not wording: every User= a unit declares must be CREATED before
+    # that unit is enabled. systemd resolves User= while setting the service up,
+    # which is BEFORE any ExecStartPre runs -- the '+' prefix overrides the
+    # privilege of a step, never the order. An account created only inside an
+    # ExecStartPre therefore deadlocks its own unit.
+    #
+    # This check exists because the previous wording-only checks passed against
+    # a file that could not boot. MEASURED 2026-08-24 on RG sr-tunnel-proof:
+    # status=217/USER, "Failed to determine user credentials: No such process",
+    # 73 restarts by six minutes of uptime, cloud-init `status: error`.
+    unit_user = re.search(r"^User=(\S+)$", unit, re.MULTILINE)
+    _check(unit_user is not None, "cloudflared unit declares no User=")
+    account = unit_user.group(1) if unit_user else "cloudflared"
+    runcmd_text = [" ".join(entry) if isinstance(entry, list) else str(entry)
+                   for entry in enabled["runcmd"]]
+    creates_at = next((i for i, entry in enumerate(runcmd_text)
+                       if re.search(r"\buseradd\b[^\n]*\b%s\b" % re.escape(account),
+                                    entry)), None)
+    enables_at = next((i for i, entry in enumerate(runcmd_text)
+                       if "enable" in entry and "cloudflared-tunnel.service" in entry),
+                      None)
+    _check(creates_at is not None,
+           f"nothing in runcmd creates the {account!r} account the unit needs; "
+           f"creating it inside an ExecStartPre cannot work (status=217/USER)")
+    _check(enables_at is not None, "nothing in runcmd enables cloudflared-tunnel.service")
+    _check(creates_at is not None and enables_at is not None and creates_at < enables_at,
+           f"runcmd enables cloudflared-tunnel.service at index {enables_at} but "
+           f"creates {account!r} at index {creates_at}: the unit would fail "
+           f"status=217/USER on every start")
+    _check(re.search(r"\bgroupadd\b[^\n]*\b2001\b", " ".join(runcmd_text)) is not None,
+           "runcmd does not create the cloudflared group at the fixed GID 2001 "
+           "that isolates it from the dicon credential group")
+    results.append(("PASS", f"runcmd creates the {account!r} account (GID 2001) "
+                            f"BEFORE enabling the unit that declares User={account}"))
+
     fetch_script = next(e["content"] for e in enabled["write_files"]
                         if e["path"] == "/usr/local/sbin/fetch-tunnel-credentials")
     for required in ("-H @-", "printf '%s\\n' \"$payload\"",

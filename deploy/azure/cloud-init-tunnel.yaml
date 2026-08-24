@@ -198,4 +198,25 @@
       [Install]
       WantedBy=multi-user.target
 # === runcmd ===
+  # The cloudflared account MUST exist before the unit is enabled, and it
+  # cannot be created by the unit itself. systemd resolves User= while it is
+  # SETTING UP the service, which happens BEFORE any ExecStartPre runs --
+  # including the '+'-prefixed ones, whose prefix overrides the privilege of
+  # that step but not the order in which the user is resolved. Creating the
+  # account only inside fetch-tunnel-credentials therefore deadlocks: the
+  # step that creates the user can never run, because the user does not exist.
+  #
+  # MEASURED, not theorised (2026-08-24, RG sr-tunnel-proof, a real host):
+  # the unit failed every start with status=217/USER, "Failed to determine
+  # user credentials: No such process", and had already burned 73 restarts by
+  # the time the instance was six minutes old. cloud-init reported
+  # `status: error` for the runcmd. The worker itself was healthy throughout,
+  # so nothing else surfaced the fault. The 20 offline checks passed against
+  # this exact file -- they asserted the unit's WORDING, never the property
+  # that its User= can be resolved.
+  #
+  # groupadd -f and the id guard keep this idempotent across reboots and
+  # reimages; fetch-tunnel-credentials keeps its own copy so it still works
+  # when run by hand.
+  - [bash, -c, 'groupadd -f -g 2001 cloudflared && (id cloudflared >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -g cloudflared -c "cloudflared tunnel daemon" cloudflared)']
   - [bash, -c, 'systemctl daemon-reload && systemctl enable --now cloudflared-tunnel.service']

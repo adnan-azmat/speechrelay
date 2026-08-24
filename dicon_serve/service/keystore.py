@@ -15,6 +15,15 @@ and can be disabled for read-only worker identities.
 
 ``TableKeyStore`` is intentionally unverified against real Azure Table
 Storage.  Its Azure imports are lazy because the SDK is not part of this image.
+
+Verification cache misses can be guarded by a global token bucket.  Its default
+of 100 storage lookups/second with a 200-lookup burst is deliberately generous
+for legitimate cache warmup while bounding random-key storage reads.  It is a
+storage-read mitigation, not a request rate limiter: requests can still arrive
+without bound.  A throttled miss is faster than a storage read and is therefore
+externally distinguishable by timing; ``_authorize`` already has a documented
+static-credential versus key-store timing distinction.  Set either lookup
+limit to zero to disable this optional throttle explicitly.
 """
 
 from __future__ import annotations
@@ -76,6 +85,9 @@ class KeyStore(abc.ABC):
     @abc.abstractmethod
     async def list_keys(self) -> list[KeyRecord]: ...
 
+    def set_metrics(self, metrics: Any) -> None:
+        """Attach optional service metrics; backends without metrics are no-ops."""
+
     async def aclose(self) -> None:
         """Release optional background resources."""
 
@@ -104,7 +116,9 @@ def _parse_token(presented: object) -> tuple[str, str] | None:
 class _CachingKeyStore(KeyStore):
     def __init__(self, *, cache_seconds: float = 5.0, cache_size: int = 4096,
                  last_used_seconds: float = 60.0, track_last_used: bool = True,
-                 clock: Callable[[], float] | None = None) -> None:
+                 clock: Callable[[], float] | None = None,
+                 lookup_rate: float | None = 100.0,
+                 lookup_burst: float | None = 200.0) -> None:
         self.cache_seconds = cache_seconds
         self.cache_size = cache_size
         self.last_used_seconds = last_used_seconds
@@ -116,6 +130,21 @@ class _CachingKeyStore(KeyStore):
         self._flush_task: asyncio.Task[None] | None = None
         self._flush_lock = asyncio.Lock()
         self._logger = logging.getLogger("dicon_serve.keystore")
+        self._metrics: Any = None
+        self._lookup_rate = lookup_rate
+        self._lookup_burst = lookup_burst
+        self._lookup_tokens = lookup_burst if self._lookup_enabled else 0.0
+        self._lookup_refilled_at = self._clock()
+        self._lookup_lock = asyncio.Lock()
+        self._lookup_throttle_drained = False
+
+    @property
+    def _lookup_enabled(self) -> bool:
+        return (self._lookup_rate is not None and self._lookup_rate > 0
+                and self._lookup_burst is not None and self._lookup_burst > 0)
+
+    def set_metrics(self, metrics: Any) -> None:
+        self._metrics = metrics
 
     async def verify(self, presented: str) -> KeyRecord | None:
         parsed = _parse_token(presented)
@@ -124,10 +153,14 @@ class _CachingKeyStore(KeyStore):
         key_id, secret = parsed
         now = self._clock()
         cached = self._cache.get(key_id)
+        used_lookup_token = False
         if cached is not None and cached[0] > now:
             stored = cached[1]
             self._cache.move_to_end(key_id)
         else:
+            if not await self._take_lookup_token(now):
+                return None
+            used_lookup_token = True
             stored = await self._get(key_id)
             self._cache[key_id] = (now + self.cache_seconds, stored)
             self._cache.move_to_end(key_id)
@@ -138,8 +171,34 @@ class _CachingKeyStore(KeyStore):
         if not secrets.compare_digest(stored.digest, hashlib.sha256(
                 stored.salt + secret.encode("ascii")).digest()):
             return None
+        await self._refund_lookup_token(used_lookup_token)
         self._note_last_used(key_id)
         return stored.record
+
+    async def _take_lookup_token(self, now: float) -> bool:
+        """Take one storage-read token without waiting; false means skip now."""
+        if not self._lookup_enabled:
+            return True
+        async with self._lookup_lock:
+            elapsed = max(0.0, now - self._lookup_refilled_at)
+            self._lookup_tokens = min(
+                self._lookup_burst, self._lookup_tokens + elapsed * self._lookup_rate)
+            self._lookup_refilled_at = now
+            if self._lookup_tokens < 1.0:
+                if not self._lookup_throttle_drained:
+                    self._lookup_throttle_drained = True
+                    self._logger.warning("keystore.lookup_throttled")
+                if self._metrics is not None:
+                    self._metrics.inc("keystore_lookup_throttled")
+                return False
+            self._lookup_tokens -= 1.0
+            return True
+
+    async def _refund_lookup_token(self, used_lookup_token: bool) -> None:
+        if not used_lookup_token or not self._lookup_enabled:
+            return
+        async with self._lookup_lock:
+            self._lookup_tokens = min(self._lookup_burst, self._lookup_tokens + 1.0)
 
     def _note_last_used(self, key_id: str) -> None:
         if not self.track_last_used:

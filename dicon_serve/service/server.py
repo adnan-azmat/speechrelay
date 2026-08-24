@@ -75,6 +75,10 @@ def build_key_store_from_env(env: Mapping[str, str]) -> KeyStore | None:
         "cache_seconds": _float_from(env, "DICON_KEYSTORE_CACHE_SECONDS", 5),
         "last_used_seconds": _float_from(env, "DICON_KEYSTORE_LAST_USED_SECONDS", 60),
         "track_last_used": not _is_false(env.get("DICON_KEYSTORE_TRACK_LAST_USED", "1")),
+        "lookup_rate": _optional_positive_float_from(
+            env, "DICON_KEYSTORE_LOOKUP_RATE", 100),
+        "lookup_burst": _optional_positive_float_from(
+            env, "DICON_KEYSTORE_LOOKUP_BURST", 200),
     }
     if not kind:
         return None
@@ -224,6 +228,18 @@ def _float_from(env: Mapping[str, str], name: str, default: float) -> float:
     if value <= 0:
         raise ValueError(f"{name} must be positive")
     return value
+
+
+def _optional_positive_float_from(env: Mapping[str, str], name: str,
+                                  default: float) -> float | None:
+    """Parse a positive limit; zero explicitly disables its associated guard."""
+    try:
+        value = float(env.get(name, str(default)))
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a number") from exc
+    if value < 0:
+        raise ValueError(f"{name} must be positive or zero to disable")
+    return None if value == 0 else value
 
 
 def _is_loopback(host: str) -> bool:

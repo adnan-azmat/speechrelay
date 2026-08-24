@@ -10,10 +10,16 @@ from dicon_serve.service.errors import Unauthorized
 from dicon_serve.service.keystore import (
     FileKeyStore, KeyRecord, TableKeyStore, _ALPHABET, _SECRET_LENGTH,
 )
+from dicon_serve.service.server import build_key_store_from_env
 
 
 def run(coro):
     return asyncio.run(coro)
+
+
+def _unknown_token(index: int) -> str:
+    """Generate a distinct syntactically valid token with an exact-width ID."""
+    return "srk_" + _ALPHABET[index] * 16 + "_" + _ALPHABET[-1] * 32
 
 
 def test_file_round_trip_and_record_is_safe(tmp_path):
@@ -124,6 +130,149 @@ def test_well_formed_unknown_token_is_negative_cached():
         assert table.gets == 1
 
     run(check())
+
+
+def test_lookup_throttle_bounds_distinct_valid_unknown_storage_reads(tmp_path, caplog):
+    class CountingStore(FileKeyStore):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.gets = 0
+
+        async def _get(self, key_id):
+            self.gets += 1
+            return await super()._get(key_id)
+
+    class Metrics:
+        def __init__(self):
+            self.calls = []
+
+        def inc(self, name, value=1.0):
+            self.calls.append((name, value))
+
+    async def check():
+        clock = [0.0]
+        store = CountingStore(tmp_path / "keys.json", clock=lambda: clock[0],
+                              lookup_rate=1, lookup_burst=3, track_last_used=False)
+        metrics = Metrics()
+        store.set_metrics(metrics)
+        tokens = [_unknown_token(index) for index in range(8)]
+        # Control: these exact, well-formed tokens reach storage without the throttle.
+        control = CountingStore(tmp_path / "control.json", lookup_rate=None,
+                                lookup_burst=None, track_last_used=False)
+        for token in tokens:
+            assert await control.verify(token) is None
+        assert control.gets == len(tokens)
+        for token in tokens:
+            assert await store.verify(token) is None
+        assert store.gets == 3
+        assert metrics.calls == [("keystore_lookup_throttled", 1.0)] * 5
+
+    run(check())
+    assert caplog.text.count("keystore.lookup_throttled") == 1
+
+
+def test_lookup_throttle_refunds_valid_verification_and_cache_hits_cost_nothing(tmp_path):
+    class CountingStore(FileKeyStore):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.gets = 0
+
+        async def _get(self, key_id):
+            self.gets += 1
+            return await super()._get(key_id)
+
+    async def check():
+        clock = [0.0]
+        store = CountingStore(tmp_path / "keys.json", clock=lambda: clock[0],
+                              lookup_rate=1, lookup_burst=2, track_last_used=False)
+        issued = await store.issue(label="valid")
+        assert await store.verify(issued.token) == issued.record
+        for _ in range(20):
+            assert await store.verify(issued.token) == issued.record
+        assert store._lookup_tokens == 2  # cached verifies leave a full bucket full
+        assert await store.verify(_unknown_token(0)) is None
+        assert store._lookup_tokens == 1
+        assert await store.verify(issued.token) == issued.record
+        assert await store.verify(_unknown_token(1)) is None
+        assert await store.verify(issued.token) == issued.record  # works while junk drains it
+        assert store._lookup_tokens == 0
+        assert store.gets == 3
+
+    run(check())
+
+
+def test_lookup_throttle_refills_and_admin_operations_bypass_it(tmp_path):
+    class CountingStore(FileKeyStore):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.gets = 0
+
+        async def _get(self, key_id):
+            self.gets += 1
+            return await super()._get(key_id)
+
+    async def check():
+        clock = [0.0]
+        store = CountingStore(tmp_path / "keys.json", clock=lambda: clock[0],
+                              lookup_rate=2, lookup_burst=1, track_last_used=False)
+        issued = await store.issue(label="revoked")
+        assert await store.verify(_unknown_token(0)) is None
+        assert await store.verify(_unknown_token(1)) is None
+        assert store.gets == 1
+        clock[0] = 0.5
+        assert await store.verify(_unknown_token(1)) is None
+        assert store.gets == 2
+        assert await store.revoke(issued.record.key_id)
+        assert [record.key_id for record in await store.list_keys()] == [issued.record.key_id]
+        assert (await store._get(issued.record.key_id)).record.revoked_at is not None
+        assert await store.verify(issued.token) is None
+
+    run(check())
+
+
+def test_lookup_throttle_can_be_disabled_and_env_parses_limits(tmp_path):
+    class CountingStore(FileKeyStore):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.gets = 0
+
+        async def _get(self, key_id):
+            self.gets += 1
+            return await super()._get(key_id)
+
+    async def check():
+        store = CountingStore(tmp_path / "keys.json", lookup_rate=None,
+                              lookup_burst=None, track_last_used=False)
+        for index in range(5):
+            assert await store.verify(_unknown_token(index)) is None
+        assert store.gets == 5
+        default_store = FileKeyStore(tmp_path / "default.json", track_last_used=False)
+        issued = await default_store.issue(label="default")
+        assert await default_store.verify(issued.token) == issued.record
+
+    run(check())
+    assert build_key_store_from_env({}) is None
+    store = build_key_store_from_env({
+        "DICON_KEYSTORE": "file", "DICON_KEYSTORE_PATH": str(tmp_path / "env.json"),
+        "DICON_KEYSTORE_LOOKUP_RATE": "12.5", "DICON_KEYSTORE_LOOKUP_BURST": "7",
+    })
+    assert store._lookup_rate == 12.5
+    assert store._lookup_burst == 7
+    disabled_rate = build_key_store_from_env({
+        "DICON_KEYSTORE": "file", "DICON_KEYSTORE_PATH": str(tmp_path / "disabled-rate.json"),
+        "DICON_KEYSTORE_LOOKUP_RATE": "0",
+    })
+    assert not disabled_rate._lookup_enabled
+    disabled_burst = build_key_store_from_env({
+        "DICON_KEYSTORE": "file", "DICON_KEYSTORE_PATH": str(tmp_path / "disabled-burst.json"),
+        "DICON_KEYSTORE_LOOKUP_BURST": "0",
+    })
+    assert not disabled_burst._lookup_enabled
+    with pytest.raises(ValueError, match="DICON_KEYSTORE_LOOKUP_RATE must be a number"):
+        build_key_store_from_env({
+            "DICON_KEYSTORE": "file", "DICON_KEYSTORE_PATH": str(tmp_path / "bad.json"),
+            "DICON_KEYSTORE_LOOKUP_RATE": "not-a-number",
+        })
 
 
 def test_verify_rejects_bare_scheme_and_non_ascii_without_lookup(tmp_path):

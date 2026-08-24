@@ -58,6 +58,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     cfg = config or ServiceConfig()
     auth_configured = bool(cfg.accepted_auth_headers) or key_store is not None
     scheduler = Scheduler(engine_factory, cfg)
+    if key_store is not None:
+        key_store.set_metrics(scheduler.metrics)
     # Externally observable security posture. 0 means `_authorize()` is a no-op
     # and every route below is open. It is a constant for the life of the
     # process; scraping it is how a fleet notices one worker running open.

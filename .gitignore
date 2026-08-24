@@ -9,3 +9,11 @@ dist/
 *.nemo
 artifacts/
 results/
+
+# Secrets never belong in git. `.env` holds live credentials (e.g. a Cloudflare
+# API token); it was untracked but UNIGNORED until 2026-08-24, so a single
+# careless `git add` would have written a working token into history. That is
+# also why CLAUDE.md forbids `git add -A` — always add explicit paths.
+.env
+.env.*
+!.env.example

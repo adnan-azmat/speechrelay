@@ -65,6 +65,15 @@ for the systemd/container stop hook. The server ignores `X-Forwarded-For` unless
 cannot make a remote caller look local. Do not expose this endpoint directly to
 the public Internet.
 
+An intentional drain is announced: every live session receives one
+**`drain.notice`** event when draining starts, and when the drain ends a live
+session's WebSocket is closed with a real close frame — **1001 Going Away**,
+reason `server draining` — instead of dying as an abrupt 1006. A client can
+therefore tell "we are rolling" from "the network broke". Be honest about the
+limit: only the *intentional* path closes cleanly. A SIGKILL, a host that
+disappears or a network partition can never deliver a close frame; those remain
+abrupt on the wire, and instance replacement is not transparent to clients.
+
 ## Create and stream (production path)
 
 Connect to `/v1/stream` with subprotocol `dicon.v1`, then make the first message:
@@ -138,6 +147,8 @@ session `seq`. Speaker discovery/update precedes that row's transcript. Events:
 - `transcript.final`
 - `session.completed`
 - `error`
+- `drain.notice` (once, when an intentional drain starts)
+- `session.resumed` (after a successful same-instance resume replay)
 
 Partials are **append-only deltas**, not the transcript so far, so their size
 does not grow with session length:
@@ -159,8 +170,53 @@ partial under backpressure: render a gap and wait for `transcript.final`, which
 always carries that speaker's complete text and is never dropped. The server
 merges rather than discards partials wherever it can, so a gap means the
 connection was already flagged as a slow consumer. Final text never revises.
-There is exactly one terminal event. A disconnected session cannot be resumed;
-create a new session.
+There is exactly one terminal event. By default a disconnected session cannot
+be resumed; create a new session. When the operator enables same-instance
+resume (below), reattach as described there.
+
+## Same-instance resume (optional, default OFF)
+
+When the worker has resume enabled (`DICON_SESSION_RESUME`; **off by
+default**), a client whose transport dropped may reattach to the SAME worker
+instance and receive the events it missed:
+
+1. Reconnect to `/v1/sessions/{session_id}/stream?last_seq=N` with subprotocol
+   `dicon.v1`, where `N` is the last `seq` the client processed. The handshake
+   requires the same `Authorization` header as any fresh connection — a
+   session id is a public identifier, never a bearer token.
+2. The server replays every retained event with `seq` strictly greater than
+   `N`, in order, with no duplicates and no gaps, then sends one
+   **`session.resumed`** event carrying `replayed_events`, then live events.
+   `seq` remains monotonically increasing across the whole session.
+3. Retention is a bounded ring: the last `DICON_RESUME_BUFFER_EVENTS` events
+   per session. If an event after `N` is no longer retained, or `N` is beyond
+   the newest event, the server **refuses explicitly**: it sends an `error`
+   event saying so and closes with code **4410**. It never replays a partial
+   history; the client must start a new session.
+
+A detached session survives at most `DICON_RESUME_GRACE_SECONDS`
+(`DICON_IDLE_TIMEOUT_SECONDS` may end it sooner) and is cancelled exactly as
+today if nobody reattaches.
+
+Resume refusals accept the socket first, deliver one `error` event, then close,
+because a rejection before `accept()` collapses into a bare HTTP response that
+discards codes and reasons:
+
+| close | meaning |
+|---|---|
+| 4400 | resume is disabled on this worker |
+| 4404 | unknown, completed or cancelled session |
+| 4409 | session already attached to another live connection |
+| 4410 | events after `last_seq` are not retained; start a new session |
+
+An old client that never presents `last_seq` is unaffected either way: plain
+reconnects keep the existing claim-or-4409 behaviour, without replay.
+
+**Cross-instance resume does not exist.** A reattach reaches only the worker
+holding the session in memory. Instance replacement still drops every stream;
+#66 stays open for that. While enabled, a detached session keeps holding its
+worker slot for the grace window — this capacity cost is why the feature ships
+disabled.
 
 TS-ASR pre-fills Sortformer's arrival-order cache with up to 12 seconds of the
 enrollment and a one-second boundary gap. The reserved slot must contain 13

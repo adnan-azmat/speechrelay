@@ -2,8 +2,10 @@
 
 Binary WebSocket messages are little-endian signed 16-bit mono PCM chunks.
 JSON messages use the tagged models below. Server events carry a monotonically
-increasing ``seq`` within a session; reconnecting never resumes mutable model
-state and therefore requires a new session.
+increasing ``seq`` within a session. By default a dropped transport still loses
+the session; when the operator enables same-instance resume (SR-098), a client
+may reattach to the SAME worker and receive every event after the last ``seq``
+it holds. Cross-instance resume does not exist.
 """
 
 from __future__ import annotations
@@ -164,13 +166,42 @@ class Completed(EventBase):
 
 class ErrorEvent(EventBase):
     type: Literal["error"] = "error"
-    code: Literal["validation", "overload", "not_ready", "not_found", "internal"]
+    # `conflict` (added SR-098) reports a resume refusal for a session another
+    # live transport already holds. Additive; older clients treat it as any
+    # other terminal error.
+    code: Literal["validation", "overload", "not_ready", "not_found",
+                  "conflict", "internal"]
     message: str
     retryable: bool = False
 
 
 class Pong(EventBase):
     type: Literal["pong"] = "pong"
+
+
+class DrainNotice(EventBase):
+    """Sent once per live session when the worker begins an intentional drain.
+
+    A client that receives this knows the worker is rolling and can finish or
+    reconnect deliberately; the transport is closed with WebSocket close code
+    1001 at the end of the drain window. An abrupt teardown (SIGKILL, host
+    loss) can never deliver this event or any close frame.
+    """
+
+    type: Literal["drain.notice"] = "drain.notice"
+
+
+class SessionResumed(EventBase):
+    """Acknowledge a successful reattach, sent after the replayed events.
+
+    ``replayed_events`` is exactly how many buffered events with ``seq``
+    strictly greater than the presented ``last_seq`` were delivered ahead of
+    this event. The ack carries the next ``seq``, so delivery order remains
+    monotonically increasing across the whole session.
+    """
+
+    type: Literal["session.resumed"] = "session.resumed"
+    replayed_events: int = Field(ge=0)
 
 
 ServerEvent = Union[
@@ -181,6 +212,8 @@ ServerEvent = Union[
     Completed,
     ErrorEvent,
     Pong,
+    DrainNotice,
+    SessionResumed,
 ]
 
 

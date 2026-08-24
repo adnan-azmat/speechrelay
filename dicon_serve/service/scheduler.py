@@ -21,7 +21,13 @@ import numpy as np
 
 from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.engine import AudioWork, EngineEvent, InferenceEngine
-from dicon_serve.service.errors import InvalidRequest, NotReady, Overloaded, SessionNotFound
+from dicon_serve.service.errors import (
+    InvalidRequest,
+    NotReady,
+    Overloaded,
+    ServiceError,
+    SessionNotFound,
+)
 from dicon_serve.service.metrics import Metrics
 from dicon_serve.service.protocol import Mode, SessionAccepted, SessionCreate
 from dicon_serve.service.session import Session, SessionState
@@ -40,6 +46,8 @@ class _Kind(str, Enum):
     CANCEL_ALL = "cancel_all"
     FAIL = "fail"
     PING = "ping"
+    DETACH = "detach"
+    RESUME_ATTACH = "resume_attach"
 
 
 @dataclass
@@ -142,6 +150,39 @@ class _OutboundMailbox:
                 self._available.clear()
             await self._available.wait()
 
+    def prepend(self, events: list[dict]) -> None:
+        """Queue replayed events ahead of everything already waiting.
+
+        Called by ``begin_resume`` while the scheduler's event lock is held, so
+        a replay snapshot and its insertion into the mailbox are one atomic
+        step: no event can be emitted between them, so nothing replays twice.
+        The mailbox limit may be exceeded briefly by the replay; it is bounded
+        by the resume ring's own count bound.
+        """
+        with self._lock:
+            for event in reversed(events):
+                self._items.appendleft(event)
+            if self._items:
+                self._loop.call_soon_threadsafe(self._available.set)
+
+
+class ResumeUnavailable(Exception):
+    """A reattach request cannot be satisfied.
+
+    ``reason`` is one of ``unknown_session`` (no live session under that id —
+    unknown, completed or cancelled), ``already_connected`` (another transport
+    holds it), ``gap`` (the presented ``seq`` is older than the retained ring
+    or beyond the newest event; the client must start a new session) and
+    ``disabled`` (the worker has resume switched off). The message is safe to
+    send to the client and says which of these it is, so a failed resume is
+    never mistaken for a partial replay.
+    """
+
+    def __init__(self, reason: str, message: str):
+        super().__init__(message)
+        self.reason = reason
+        self.message = message
+
 
 class Scheduler:
     """Async facade over one dedicated model-owner thread.
@@ -165,6 +206,10 @@ class Scheduler:
         self._event_queues: dict[str, _OutboundMailbox] = {}
         self._claimed_transports: set[str] = set()
         self._terminal_mailboxes: dict[str, float] = {}
+        # SR-098: per-session bounded ring of recently emitted events, kept
+        # only while resume is enabled. Empty dict otherwise, so the disabled
+        # path retains nothing and behaves exactly as before.
+        self._resume_buffers: dict[str, deque] = {}
         self._event_lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
@@ -210,6 +255,9 @@ class Scheduler:
         with self._event_lock:
             self._event_queues[accepted.session_id] = _OutboundMailbox(
                 self._loop, self.config.max_pending_events)
+            if self.config.resume_enabled:
+                self._resume_buffers[accepted.session_id] = deque(
+                    maxlen=self.config.resume_buffer_events)
         return accepted
 
     async def enroll(self, session_id: str, pcm: bytes) -> None:
@@ -258,6 +306,7 @@ class Scheduler:
             self._claimed_transports.discard(session_id)
             self._terminal_mailboxes.pop(session_id, None)
             self._event_queues.pop(session_id, None)
+            self._resume_buffers.pop(session_id, None)
 
     def claim(self, session_id: str) -> bool:
         """Atomically grant one live transport ownership of a session mailbox."""
@@ -267,6 +316,80 @@ class Scheduler:
                 return False
             self._claimed_transports.add(session_id)
             return True
+
+    async def begin_resume(self, session_id: str, last_seq: int) -> int:
+        """Attach a reattaching transport and queue the events it missed.
+
+        Authorization is NOT handled here — the caller must have run the same
+        check a fresh connection runs; a session id is a public identifier, not
+        a credential. Atomically under the event lock: verifies the session is
+        resumable, snapshots every buffered event with ``seq`` strictly greater
+        than ``last_seq``, claims the transport and prepends that snapshot to
+        the mailbox so the new transport's first reads deliver exactly the
+        missed events, in order, before anything live. Returns the replay
+        count.
+
+        Raises :class:`ResumeUnavailable` — never silently replays a partial
+        history — when the requested ``seq`` is older than the ring still holds
+        or beyond the newest emitted event.
+        """
+        if not self.config.resume_enabled:
+            raise ResumeUnavailable(
+                "disabled", "session resume is disabled on this worker")
+        with self._event_lock:
+            buffer_ = self._resume_buffers.get(session_id)
+            events = self._event_queues.get(session_id)
+            if buffer_ is None or events is None:
+                raise ResumeUnavailable("unknown_session", (
+                    f"session {session_id} cannot be resumed: unknown, "
+                    "completed or cancelled; start a new session"))
+            if session_id in self._claimed_transports:
+                raise ResumeUnavailable("already_connected",
+                                        "session is already attached to a live connection")
+            if not buffer_:
+                raise ResumeUnavailable("gap", (
+                    f"cannot resume session {session_id} from seq {last_seq}: "
+                    "no events are retained; start a new session"))
+            oldest, newest = buffer_[0]["seq"], buffer_[-1]["seq"]
+            if last_seq + 1 < oldest or last_seq > newest:
+                raise ResumeUnavailable("gap", (
+                    f"cannot resume session {session_id} from seq {last_seq}: "
+                    f"only events from seq {oldest} (retained through {newest}) "
+                    "are available; start a new session"))
+            replay = [event for event in buffer_ if event["seq"] > last_seq]
+            self._claimed_transports.add(session_id)
+            events.prepend(replay)
+        try:
+            # The worker clears the detached marker and emits the
+            # `session.resumed` ack, which lands in the mailbox after the
+            # replayed events and keeps seq order intact. A session that went
+            # terminal between claim and here still delivers its retained
+            # terminal event; the attach itself is then a no-op.
+            await self._submit(_Kind.RESUME_ATTACH, session_id, len(replay))
+        except ServiceError:
+            pass
+        return len(replay)
+
+    async def detach_transport(self, session_id: str) -> None:
+        """Release the transport claim but let the session survive (resume on).
+
+        The counterpart of an abrupt disconnect when resume is enabled: instead
+        of cancelling, free the claim so a reattach can win it, and let the
+        model owner start the bounded grace window. The model owner ignores
+        this command when another transport has already won the claim, so an
+        ATTACH-then-DETACH race can never mark a live, attached session as
+        detached.
+        """
+        with self._event_lock:
+            self._claimed_transports.discard(session_id)
+        try:
+            await self._submit(_Kind.DETACH, session_id, None)
+        except ServiceError:
+            pass
+
+    def _claim_holds(self, session_id: str) -> bool:
+        with self._event_lock:
+            return session_id in self._claimed_transports
 
     async def stats(self) -> dict:
         return await self._submit(_Kind.STATS, None, None)
@@ -308,7 +431,7 @@ class Scheduler:
         command = _Command(kind, session_id, value, future)
         try:
             if kind in {_Kind.CANCEL, _Kind.CANCEL_ALL, _Kind.FAIL, _Kind.DRAIN,
-                        _Kind.STATS}:
+                        _Kind.STATS, _Kind.DETACH, _Kind.RESUME_ATTACH}:
                 self._control.put_nowait(command)
             else:
                 self._commands.put_nowait(command)
@@ -397,6 +520,30 @@ class Scheduler:
                             command.future.set_result(self._stats(sessions))
                         elif command.kind is _Kind.DRAIN:
                             self._draining = True
+                            # SR-098 Part 1: tell every live session a drain
+                            # started, so a connected client can finish or
+                            # reconnect deliberately instead of guessing from
+                            # the eventual close code.
+                            for session in sessions.values():
+                                if not session.state.terminal:
+                                    self._emit(session, "drain_notice", {})
+                            command.future.set_result(None)
+                        elif command.kind is _Kind.DETACH:
+                            session = self._session(sessions, command.session_id)
+                            # A reattach that won the claim between the old
+                            # transport's discard and this command's processing
+                            # must not be marked detached (ATTACH/DETACH race).
+                            if (not self._claim_holds(command.session_id)
+                                    and not session.state.terminal):
+                                session.mark_detached(time.monotonic())
+                            command.future.set_result(None)
+                        elif command.kind is _Kind.RESUME_ATTACH:
+                            session = self._session(sessions, command.session_id)
+                            session.clear_detached()
+                            session.touch()
+                            self.metrics.inc("resume_attaches")
+                            self._emit(session, "resumed", {
+                                "replayed_events": int(command.value)})
                             command.future.set_result(None)
                         elif command.kind is _Kind.CANCEL_ALL:
                             self._reject_queued_commands()
@@ -715,16 +862,34 @@ class Scheduler:
             "reason": "timeout" if reason == "idle timeout" else "cancelled",
         })
         sessions.pop(session.session_id, None)
+        # A cancelled session can never be resumed; drop its ring immediately
+        # so replay state cannot outlive the admission slot it consumed.
+        with self._event_lock:
+            self._resume_buffers.pop(session.session_id, None)
 
     def _expire_idle(self, sessions: OrderedDict[str, Session], engine: InferenceEngine) -> None:
         now = time.monotonic()
         for session in list(sessions.values()):
-            if (not session.state.terminal and (session.slow_consumer
-                    or now - session.last_activity_monotonic > self.config.idle_timeout_seconds)):
-                reason = "slow consumer" if session.slow_consumer else "idle timeout"
-                self._cancel(sessions, engine, session.session_id, reason)
-                self.metrics.inc("slow_consumer_cancellations" if session.slow_consumer
-                                 else "sessions_timed_out")
+            if session.state.terminal:
+                continue
+            if session.slow_consumer:
+                reason = "slow consumer"
+            elif (session.detached_monotonic is not None
+                    and session.detached_beyond_grace(now, self.config.resume_grace_seconds)
+                    and not self._claim_holds(session.session_id)):
+                # SR-098: nobody reattached within the grace window; cancel
+                # exactly as a disconnect would have without resume.
+                reason = "resume grace expired"
+            elif now - session.last_activity_monotonic > self.config.idle_timeout_seconds:
+                reason = "idle timeout"
+            else:
+                continue
+            self._cancel(sessions, engine, session.session_id, reason)
+            self.metrics.inc({
+                "slow consumer": "slow_consumer_cancellations",
+                "resume grace expired": "resume_grace_expirations",
+                "idle timeout": "sessions_timed_out",
+            }[reason])
         # A client may create a session and never connect. Preserve its terminal
         # event briefly for diagnostics, then bound transport-only tombstones.
         cutoff = now - max(60.0, self.config.idle_timeout_seconds)
@@ -734,20 +899,38 @@ class Scheduler:
             for sid in stale:
                 self._terminal_mailboxes.pop(sid, None)
                 self._event_queues.pop(sid, None)
+                self._resume_buffers.pop(sid, None)
 
     def _emit(self, session: Session, kind: str, payload: dict) -> None:
         type_map = {
             "state": "session.state", "partial": "transcript.partial",
             "final": "transcript.final", "speaker": "speaker.update",
             "completed": "session.completed", "error": "error", "pong": "pong",
+            "drain_notice": "drain.notice", "resumed": "session.resumed",
         }
         event = {"type": type_map[kind], "session_id": session.session_id,
                  "request_id": session.request_id, "seq": session.next_event_seq(), **payload}
-        with self._event_lock:
-            events = self._event_queues.get(session.session_id)
-        if events is None:
-            return
-        outcome = events.put(event)
+        if self.config.resume_enabled:
+            # The ring records every emitted event with its seq, whether or not
+            # the mailbox later coalesces or drops it — a client that missed a
+            # coalesced partial gets it back on replay. Buffer append and
+            # mailbox enqueue share the event lock so `begin_resume` can never
+            # snapshot an event that is not yet in (or already past) the
+            # mailbox; otherwise one emission could be delivered twice.
+            with self._event_lock:
+                buffer_ = self._resume_buffers.get(session.session_id)
+                if buffer_ is not None:
+                    buffer_.append(dict(event))
+                events = self._event_queues.get(session.session_id)
+                if events is None:
+                    return
+                outcome = events.put(event)
+        else:
+            with self._event_lock:
+                events = self._event_queues.get(session.session_id)
+            if events is None:
+                return
+            outcome = events.put(event)
         if kind == "completed":
             with self._event_lock:
                 self._terminal_mailboxes[session.session_id] = time.monotonic()
@@ -848,6 +1031,8 @@ def _reason_category(reason: str) -> str:
         return "disconnect"
     if reason == "slow consumer":
         return "slow_consumer"
+    if reason == "resume grace expired":
+        return "resume_grace_expired"
     return "client"
 
 

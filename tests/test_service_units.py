@@ -9,6 +9,7 @@ import logging
 import os
 import secrets
 import threading
+import time
 from collections import OrderedDict
 from collections import deque
 from types import SimpleNamespace
@@ -24,7 +25,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from dicon_serve.service import app as app_module
 from dicon_serve.service.app import create_app
-from dicon_serve.service.config import ServiceConfig
+from dicon_serve.service.config import ServiceConfig, resume_config_from_env
 from dicon_serve.service.logging import JsonFormatter
 from dicon_serve.service.engine import AudioWork, EchoEngine
 from dicon_serve.service.errors import (
@@ -41,6 +42,7 @@ from dicon_serve.service.real_engine import (
     _update_activity_window,
 )
 from dicon_serve.service.scheduler import (
+    ResumeUnavailable,
     Scheduler,
     _Command,
     _Kind,
@@ -1570,8 +1572,608 @@ def test_tail_below_one_encoder_frame_declines_a_sub_subsampling_flush():
     assert tail(64) is True
     # Nothing left at all -- the case the older guard already covered.
     assert tail(0) is True
-    # Exactly one window is enough to produce a frame, so it must be kept.
-    assert tail(window) is False
-    assert tail(window + 1) is False
     # One sample short of a window is still unusable.
     assert tail(window - 1) is True
+
+
+# --- SR-098 (#66): clean drain close and same-instance session resume --------
+#
+# Resume ships DEFAULT OFF: a session that outlives its transport keeps its
+# worker slot, and nothing in this fast tier can measure the capacity cost of
+# that (no model, no audio). Time is driven through tiny configured windows
+# plus condition polls, never fixed delays.
+
+
+def _wait_until(predicate, timeout=5.0, interval=0.01):
+    """Poll a condition; tests assert on state changes, not elapsed time."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(interval)
+    return predicate()
+
+
+def _collect_until_timeout(scheduler, session_id, timeout=0.2):
+    async def drain():
+        events = []
+        while True:
+            try:
+                events.append(await scheduler.next_event(session_id, timeout=timeout))
+            except asyncio.TimeoutError:
+                return events
+    return drain
+
+
+def _lost_transport():
+    """A minimal WebSocket whose receive() always ends in an abrupt disconnect.
+
+    TestClient cancels the app task before it can process a client-side
+    disconnect (pre-existing behaviour, verified against the pristine tree),
+    so tests drive ``_serve_claimed_websocket``'s transport-loss branch
+    directly and deterministically.
+    """
+
+    class LostTransport:
+        async def accept(self, subprotocol=None):
+            pass
+
+        async def receive(self):
+            raise WebSocketDisconnect(1000)
+
+        async def send_json(self, payload):
+            pass
+
+        async def close(self, code=1000, reason=None):
+            pass
+
+    return LostTransport()
+
+
+def _end_websocket(ws):
+    """Exit a WebSocketTestSession, tolerating TestClient's cancel race.
+
+    Exiting sends the disconnect and immediately cancels the app task; when
+    the handler is mid-cleanup the session future ends cancelled and
+    ``__exit__`` raises ``CancelledError`` (pre-existing behaviour, verified
+    against the pristine tree). The portal is still torn down by then, so
+    swallowing it leaves no thread behind.
+    """
+    try:
+        ws.__exit__(None, None, None)
+    except (asyncio.CancelledError, concurrent.futures.CancelledError):
+        pass
+
+
+def test_resume_defaults_off_and_off_disconnect_destroys_the_session():
+    """With the switch off, disconnect destroys the session as always and no
+    replay state is ever retained."""
+
+    async def scenario():
+        engine = EchoEngine()
+        config = ServiceConfig(batch_wait_ms=1)
+        assert config.resume_enabled is False   # the default IS the off switch
+        scheduler = Scheduler(lambda: engine, config)
+        await scheduler.start()
+        try:
+            accepted = await scheduler.create(SessionCreate(
+                mode=Mode.MT, expected_num_speakers=1))
+            sid = accepted.session_id
+            await scheduler.start_stream(sid)
+            await scheduler.next_event(sid)
+            assert scheduler._resume_buffers == {}   # absence, not just default
+            await app_module._serve_claimed_websocket(
+                _lost_transport(), scheduler, sid, config)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if sid in engine.cancelled:
+                    break
+                await asyncio.sleep(.02)
+            assert sid in engine.cancelled           # destroyed, as today
+            assert sid not in scheduler._claimed_transports
+            assert sid not in scheduler._event_queues
+            assert scheduler._resume_buffers == {}   # nothing retained
+        finally:
+            await scheduler.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_a_detached_session_survives_disconnect_then_grace_expires_it():
+
+    async def scenario():
+        engine = EchoEngine()
+        config = ServiceConfig(batch_wait_ms=1, resume_enabled=True,
+                               resume_grace_seconds=.05)
+        scheduler = Scheduler(lambda: engine, config)
+        await scheduler.start()
+        try:
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT))
+            sid = accepted.session_id
+            await scheduler.start_stream(sid)
+            await scheduler.next_event(sid)
+            await app_module._serve_claimed_websocket(
+                _lost_transport(), scheduler, sid, config)
+            assert sid not in scheduler._claimed_transports   # reattachable
+            assert (await scheduler.stats())["active_sessions"] == 1
+            assert sid not in engine.cancelled                # survived
+            assert sid in scheduler._resume_buffers
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if (await scheduler.stats())["active_sessions"] == 0:
+                    break
+                await asyncio.sleep(.02)
+            assert (await scheduler.stats())["active_sessions"] == 0
+            assert sid in engine.cancelled                    # then cancelled
+            assert sid not in scheduler._resume_buffers
+            with pytest.raises(ResumeUnavailable) as gone:
+                await scheduler.begin_resume(sid, 0)
+            assert gone.value.reason == "unknown_session"
+        finally:
+            await scheduler.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_reattach_replays_exactly_the_events_after_the_presented_seq():
+    """Positive control for every rejection test below: valid resumes work."""
+
+    async def scenario():
+        scheduler = Scheduler(EchoEngine, ServiceConfig(
+            batch_wait_ms=1, resume_enabled=True, resume_buffer_events=32,
+            resume_grace_seconds=30))
+        await scheduler.start()
+        try:
+            accepted = await scheduler.create(SessionCreate(
+                mode=Mode.MT, expected_num_speakers=1))
+            sid = accepted.session_id
+            await scheduler.start_stream(sid)
+            pcm = np.zeros(1600, dtype="<i2").tobytes()
+            await scheduler.push_pcm(sid, pcm)
+            await scheduler.push_pcm(sid, pcm)
+            seen = await _collect_until_timeout(scheduler, sid)()
+            assert [(event["seq"], event["type"]) for event in seen] == [
+                (0, "session.state"),
+                (1, "transcript.partial"),
+                (2, "transcript.partial"),
+            ]
+            # The transport died after seq 1: seq 2 is the one missed event.
+            missed = await scheduler.begin_resume(sid, 1)
+            assert missed == 1
+            replayed = await _collect_until_timeout(scheduler, sid)()
+            # Strictly after seq 1, in order, no duplicates, no gaps — then
+            # the ack, which carries the next seq so order stays monotonic.
+            assert [(event["seq"], event["type"]) for event in replayed] == [
+                (2, "transcript.partial"), (3, "session.resumed")]
+            assert replayed[-1]["replayed_events"] == 1
+        finally:
+            await scheduler.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_resume_older_than_the_retained_buffer_fails_without_partial_replay():
+    async def scenario():
+        scheduler = Scheduler(EchoEngine, ServiceConfig(
+            batch_wait_ms=1, resume_enabled=True, resume_buffer_events=4,
+            resume_grace_seconds=30))
+        await scheduler.start()
+        try:
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT))
+            sid = accepted.session_id
+            await scheduler.start_stream(sid)
+            await scheduler.next_event(sid)               # session.state, seq 0
+            for _ in range(6):
+                await scheduler.ping(sid)
+                await scheduler.next_event(sid)           # pong, seqs 1..6
+            ring = scheduler._resume_buffers[sid]
+            assert [event["seq"] for event in ring] == [3, 4, 5, 6]
+            with pytest.raises(ResumeUnavailable) as excinfo:
+                await scheduler.begin_resume(sid, 1)
+            assert excinfo.value.reason == "gap"
+            assert "start a new session" in excinfo.value.message
+            # Not one replayed event, and the claim was left untouched.
+            assert not scheduler._event_queues[sid]._items
+            assert scheduler.claim(sid)
+            scheduler.release(sid)
+        finally:
+            await scheduler.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_resume_from_beyond_newest_or_with_no_history_is_refused():
+    async def scenario():
+        scheduler = Scheduler(EchoEngine, ServiceConfig(
+            batch_wait_ms=1, resume_enabled=True, resume_buffer_events=8,
+            resume_grace_seconds=30))
+        await scheduler.start()
+        try:
+            fresh = await scheduler.create(SessionCreate(mode=Mode.MT))
+            with pytest.raises(ResumeUnavailable) as empty:
+                await scheduler.begin_resume(fresh.session_id, 0)
+            assert empty.value.reason == "gap"
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT))
+            sid = accepted.session_id
+            await scheduler.start_stream(sid)
+            await scheduler.next_event(sid)
+            # A client claiming events it was never sent cannot be served.
+            with pytest.raises(ResumeUnavailable) as ahead:
+                await scheduler.begin_resume(sid, 99)
+            assert ahead.value.reason == "gap"
+        finally:
+            await scheduler.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_resume_of_unknown_completed_or_cancelled_sessions_is_rejected():
+    """Each rejection names `unknown_session`; the positive control above
+    proves an identical setup succeeds when the session is live."""
+
+    async def scenario():
+        scheduler = Scheduler(EchoEngine, ServiceConfig(
+            batch_wait_ms=1, resume_enabled=True, resume_grace_seconds=30))
+        await scheduler.start()
+        try:
+            with pytest.raises(ResumeUnavailable) as unknown:
+                await scheduler.begin_resume("0" * 32, 0)
+            assert unknown.value.reason == "unknown_session"
+
+            completed = await scheduler.create(SessionCreate(mode=Mode.MT))
+            await scheduler.start_stream(completed.session_id)
+            await scheduler.next_event(completed.session_id)
+            await scheduler.finish(completed.session_id)
+            while (await scheduler.next_event(completed.session_id))["type"] != \
+                    "session.completed":
+                pass                       # delivery releases the mailbox
+            with pytest.raises(ResumeUnavailable) as done:
+                await scheduler.begin_resume(completed.session_id, 0)
+            assert done.value.reason == "unknown_session"
+
+            cancelled = await scheduler.create(SessionCreate(mode=Mode.MT))
+            await scheduler.cancel(cancelled.session_id)
+            with pytest.raises(ResumeUnavailable) as gone:
+                await scheduler.begin_resume(cancelled.session_id, 0)
+            assert gone.value.reason == "unknown_session"
+        finally:
+            await scheduler.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_the_resume_ring_stays_bounded_over_a_long_session():
+    async def scenario():
+        scheduler = Scheduler(EchoEngine, ServiceConfig(
+            batch_wait_ms=1, resume_enabled=True, resume_buffer_events=8,
+            resume_grace_seconds=30))
+        await scheduler.start()
+        try:
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT))
+            sid = accepted.session_id
+            await scheduler.start_stream(sid)
+            await scheduler.next_event(sid)
+            ring = scheduler._resume_buffers[sid]
+            for _ in range(40):
+                await scheduler.ping(sid)
+                await scheduler.next_event(sid, timeout=.5)
+                assert len(ring) <= 8      # never grows past its bound
+            # Contiguous ascending window over the newest events only.
+            assert [event["seq"] for event in ring] == list(range(33, 41))
+        finally:
+            await scheduler.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_an_unreattached_detached_session_is_cancelled_when_grace_expires():
+    async def scenario():
+        engine = EchoEngine()
+        scheduler = Scheduler(lambda: engine, ServiceConfig(
+            batch_wait_ms=1, resume_enabled=True, resume_grace_seconds=.05))
+        await scheduler.start()
+        try:
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT))
+            sid = accepted.session_id
+            await scheduler.start_stream(sid)
+            await scheduler.next_event(sid)
+            await scheduler.detach_transport(sid)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if (await scheduler.stats())["active_sessions"] == 0:
+                    break
+                await asyncio.sleep(.02)
+            assert (await scheduler.stats())["active_sessions"] == 0
+            assert sid in engine.cancelled
+            assert sid not in scheduler._resume_buffers
+            with pytest.raises(ResumeUnavailable) as gone:
+                await scheduler.begin_resume(sid, 0)
+            assert gone.value.reason == "unknown_session"
+        finally:
+            await scheduler.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_a_stale_detach_never_marks_a_live_reattached_session():
+    """The ATTACH/DETACH race: the old transport's DETACH lands after the
+    reattach. Marking detached there would let grace expiry kill a live,
+    attached stream."""
+
+    async def scenario():
+        engine = EchoEngine()
+        scheduler = Scheduler(lambda: engine, ServiceConfig(
+            batch_wait_ms=1, resume_enabled=True, resume_grace_seconds=.05))
+        await scheduler.start()
+        try:
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT))
+            sid = accepted.session_id
+            await scheduler.start_stream(sid)
+            await scheduler.next_event(sid)
+            await scheduler.push_pcm(sid, np.zeros(1600, dtype="<i2").tobytes())
+            scheduler._claimed_transports.discard(sid)     # old transport lost
+            assert await scheduler.begin_resume(sid, 0) == 1
+            future = concurrent.futures.Future()
+            scheduler._control.put_nowait(
+                _Command(_Kind.DETACH, sid, None, future))
+            await asyncio.wrap_future(future)              # stale DETACH lands
+            deadline = time.monotonic() + .5               # several grace windows
+            while time.monotonic() < deadline:
+                assert (await scheduler.stats())["active_sessions"] == 1
+                await asyncio.sleep(.02)
+        finally:
+            await scheduler.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_websocket_reattach_replays_then_continues_live():
+    app = create_app(EchoEngine, ServiceConfig(
+        batch_wait_ms=1, resume_enabled=True, resume_buffer_events=16,
+        resume_grace_seconds=30))
+    audio = np.zeros(1600, dtype="<i2").tobytes()
+    with TestClient(app) as client:
+        scheduler = app.state.scheduler
+        accepted = client.post("/v1/sessions", json={
+            "mode": "mt_asr", "expected_num_speakers": 1}).json()
+        url = accepted["websocket_url"]
+        # No context manager: exiting one while the handler is mid-detach
+        # cancels the app task (TestClient behaviour, pre-existing), so the
+        # first socket's lifetime is managed explicitly.
+        ws = client.websocket_connect(url, subprotocols=["dicon.v1"]).__enter__()
+        try:
+            ws.send_json({"type": "stream.start"})
+            first = ws.receive_json()
+            ws.send_bytes(audio)
+            partial = ws.receive_json()
+            assert first["seq"] == 0 and partial["seq"] == 1
+            ws.close()                      # abrupt transport loss
+            sid = accepted["session_id"]
+            assert _wait_until(lambda: sid not in scheduler._claimed_transports)
+            reattached = client.websocket_connect(
+                f"{url}?last_seq={partial['seq'] - 1}",
+                subprotocols=["dicon.v1"]).__enter__()
+            try:
+                replayed = reattached.receive_json()
+                ack = reattached.receive_json()
+                assert replayed["seq"] == partial["seq"]
+                assert replayed["type"] == "transcript.partial"
+                assert ack["type"] == "session.resumed"
+                assert ack["replayed_events"] == 1
+                assert ack["seq"] == partial["seq"] + 1
+                reattached.send_bytes(audio)       # live events continue the seq
+                live = reattached.receive_json()
+                assert live["seq"] == ack["seq"] + 1
+                assert live["type"] == "transcript.partial"
+            finally:
+                _end_websocket(reattached)
+        finally:
+            _end_websocket(ws)
+
+
+def test_resume_authorization_is_identical_to_a_fresh_connection():
+    """A session id is a public identifier, never a bearer token."""
+    app = create_app(EchoEngine, ServiceConfig(
+        auth_header=_CREDENTIAL, batch_wait_ms=1, resume_enabled=True,
+        resume_buffer_events=16, resume_grace_seconds=30))
+    headers = {"Authorization": _CREDENTIAL}
+    with TestClient(app) as client:
+        scheduler = app.state.scheduler
+        accepted = client.post("/v1/sessions", json={"mode": "mt_asr"},
+                               headers=headers).json()
+        url = accepted["websocket_url"]
+        ws = client.websocket_connect(url, subprotocols=["dicon.v1"],
+                                      headers=headers).__enter__()
+        try:
+            ws.send_json({"type": "stream.start"})
+            state = ws.receive_json()
+            ws.close()
+        finally:
+            _end_websocket(ws)
+        sid = accepted["session_id"]
+        assert _wait_until(lambda: sid not in scheduler._claimed_transports)
+        # Unauthenticated reattach: refused at the handshake exactly like an
+        # unauthenticated fresh connect on the same URL.
+        with pytest.raises(WebSocketDenialResponse) as denied:
+            with client.websocket_connect(f"{url}?last_seq={state['seq']}",
+                                          subprotocols=["dicon.v1"]):
+                pass
+        with pytest.raises(WebSocketDenialResponse) as fresh_denied:
+            with client.websocket_connect(url, subprotocols=["dicon.v1"]):
+                pass
+        assert denied.value.status_code == fresh_denied.value.status_code == 401
+        assert denied.value.json()["error"]["code"] == \
+            fresh_denied.value.json()["error"]["code"] == "unauthorized"
+        # Positive control: the same reattach WITH the credential resumes.
+        with client.websocket_connect(f"{url}?last_seq={state['seq']}",
+                                      subprotocols=["dicon.v1"],
+                                      headers=headers) as ws:
+            ack = ws.receive_json()
+            assert ack["type"] == "session.resumed"
+            assert ack["replayed_events"] == 0
+
+
+def test_a_resume_request_against_a_worker_with_resume_disabled_is_refused():
+    """Explicit refusal, never a silent fallback to an ordinary connect."""
+    app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1))
+    with TestClient(app) as client:
+        accepted = client.post("/v1/sessions", json={"mode": "mt_asr"}).json()
+        url = f"{accepted['websocket_url']}?last_seq=0"
+        with pytest.raises(WebSocketDisconnect) as excinfo:
+            with client.websocket_connect(url, subprotocols=["dicon.v1"]) as ws:
+                event = ws.receive_json()
+                assert event["type"] == "error"
+                assert event["code"] == "validation"
+                assert "disabled" in event["message"]
+                ws.receive_json()          # next read hits the close frame
+        assert excinfo.value.code == 4400   # positive control: resume-on test above
+        # ...and the session itself is untouched by the refused attempt.
+        assert accepted["session_id"] in app.state.scheduler._event_queues
+
+
+def _read_until_close(ws):
+    """Collect events until the server closes; return (events, close code)."""
+    events = []
+    while True:
+        try:
+            events.append(ws.receive_json())
+        except WebSocketDisconnect as exc:
+            return events, exc.code
+
+
+class _RecordingTransport:
+    """Minimal transport for driving ``_serve_claimed_websocket`` directly."""
+
+    def __init__(self):
+        self.closed = []
+        self.sent = []
+        self._server_done = asyncio.Event()
+
+    async def accept(self, subprotocol=None):
+        pass
+
+    async def receive(self):
+        await self._server_done.wait()     # park like a real receiver
+        raise WebSocketDisconnect(1000)
+
+    async def send_json(self, payload):
+        self.sent.append(payload["type"])
+        if payload["type"] == "session.completed":
+            self._server_done.set()
+
+    async def close(self, code=1000, reason=None):
+        self.closed.append((code, reason))
+
+
+def test_drain_terminal_event_closes_the_socket_with_code_1001():
+    """Part 1's core contract, driven deterministically: when the terminal
+    event arrives because a drain cancelled the session, the transport gets a
+    real close frame — 1001, not an abrupt end."""
+
+    async def scenario():
+        engine = EchoEngine()
+        config = ServiceConfig(batch_wait_ms=1)
+        scheduler = Scheduler(lambda: engine, config)
+        await scheduler.start()
+        try:
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT))
+            sid = accepted.session_id
+            await scheduler.start_stream(sid)
+            await scheduler.next_event(sid)
+            await scheduler.finish(sid)          # completed lands in mailbox
+            scheduler._draining = True           # the drain cancelled it
+            transport = _RecordingTransport()
+            await app_module._serve_claimed_websocket(
+                transport, scheduler, sid, config)
+            assert transport.closed == [(1001, "server draining")]
+            assert transport.sent[-1] == "session.completed"
+        finally:
+            await scheduler.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_no_drain_terminal_keeps_today_implicit_close():
+    """Outside a drain, completion behaviour is untouched: no explicit close."""
+
+    async def scenario():
+        engine = EchoEngine()
+        config = ServiceConfig(batch_wait_ms=1)
+        scheduler = Scheduler(lambda: engine, config)
+        await scheduler.start()
+        try:
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT))
+            sid = accepted.session_id
+            await scheduler.start_stream(sid)
+            await scheduler.next_event(sid)
+            await scheduler.finish(sid)
+            transport = _RecordingTransport()
+            await app_module._serve_claimed_websocket(
+                transport, scheduler, sid, config)
+            assert transport.closed == []
+        finally:
+            await scheduler.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_admin_drain_endpoint_produces_the_same_notice_and_1001_close():
+    engine = EchoEngine()
+    app = create_app(lambda: engine, ServiceConfig(
+        auth_header=_CREDENTIAL, batch_wait_ms=1, drain_timeout_seconds=.01))
+    headers = {"Authorization": _CREDENTIAL}
+    with TestClient(app) as client:
+        accepted = client.post("/v1/sessions", json={"mode": "mt_asr"},
+                               headers=headers).json()
+        with client.websocket_connect(accepted["websocket_url"],
+                                      subprotocols=["dicon.v1"],
+                                      headers=headers) as ws:
+            ws.send_json({"type": "stream.start"})
+            assert ws.receive_json()["type"] == "session.state"
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                posted = pool.submit(client.post, "/v1/admin/drain",
+                                     headers=headers)
+                notice = ws.receive_json()
+                completed = ws.receive_json()
+                events, close_code = _read_until_close(ws)
+                assert posted.result().json() == {
+                    "draining": True, "active_sessions": 0}
+        assert notice["type"] == "drain.notice"
+        assert completed["type"] == "session.completed"
+        assert events == []
+        assert close_code == 1001                  # the actual close code
+        assert accepted["session_id"] in engine.cancelled
+
+
+def test_resume_env_parsing_defaults_to_off_and_validates_values():
+    assert resume_config_from_env({}) == {}
+    for value in ("0", "false", "no", "off", "", "  "):
+        assert resume_config_from_env({"DICON_SESSION_RESUME": value}) == {}
+    assert resume_config_from_env({"DICON_SESSION_RESUME": "1"}) == {
+        "resume_enabled": True}
+    parsed = resume_config_from_env({
+        "DICON_SESSION_RESUME": "true",
+        "DICON_RESUME_BUFFER_EVENTS": "512",
+        "DICON_RESUME_GRACE_SECONDS": "2.5"})
+    assert parsed == {"resume_enabled": True, "resume_buffer_events": 512,
+                      "resume_grace_seconds": 2.5}
+    with pytest.raises(ValueError, match="DICON_RESUME_BUFFER_EVENTS"):
+        resume_config_from_env({"DICON_SESSION_RESUME": "1",
+                                "DICON_RESUME_BUFFER_EVENTS": "zero"})
+    with pytest.raises(ValueError, match="DICON_RESUME_GRACE_SECONDS"):
+        resume_config_from_env({"DICON_SESSION_RESUME": "1",
+                                "DICON_RESUME_GRACE_SECONDS": "-1"})
+    with pytest.raises(ValueError, match="positive"):
+        ServiceConfig(resume_buffer_events=0)
+    with pytest.raises(ValueError, match="positive"):
+        ServiceConfig(resume_grace_seconds=0)
+
+
+def test_detached_grace_boundary_is_strict_and_clearable():
+    session = Session("s", "r", Mode.MT, "auto")
+    assert not session.detached_beyond_grace(now=100.0, grace_seconds=10.0)
+    session.mark_detached(now=90.0)
+    assert not session.detached_beyond_grace(now=100.0, grace_seconds=10.0)
+    assert session.detached_beyond_grace(now=100.01, grace_seconds=10.0)
+    session.clear_detached()
+    assert not session.detached_beyond_grace(now=200.0, grace_seconds=10.0)

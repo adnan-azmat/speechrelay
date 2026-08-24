@@ -131,6 +131,9 @@ Service variables:
 | `DICON_MAX_QUEUED_AUDIO_SECONDS` | 8 | per-session inbound backpressure bound |
 | `DICON_IDLE_TIMEOUT_SECONDS` | 30 | cancellation timeout without activity |
 | `DICON_DRAIN_TIMEOUT_SECONDS` | 45 | graceful shutdown allowance |
+| `DICON_SESSION_RESUME` | off | SR-098 same-instance session resume (reattach to `/v1/sessions/{id}/stream?last_seq=N` and receive the missed events). **Default OFF deliberately**: a detached session keeps holding its worker slot for the grace window, the capacity model is one session per two physical cores, and nothing in the fast tier can measure that cost — enable only after a slow-tier or real-host run. Cross-instance resume does not exist |
+| `DICON_RESUME_BUFFER_EVENTS` | 256 | per-session ring of recently emitted events retained for replay, bounded by count; a `last_seq` older than what this still holds is refused explicitly (close 4410), never partially replayed |
+| `DICON_RESUME_GRACE_SECONDS` | 10 | how long a session whose transport died survives for a same-instance reattach before it is cancelled exactly as today; in practice capped by `DICON_IDLE_TIMEOUT_SECONDS` |
 | `DICON_AUTH_HEADER` | unset | the one shared credential, compared in constant time against the whole `Authorization` header value. Required for every route except `/health` and `/ready` once set. It is a **no-op while unset**, which is why the bind default is loopback and a reachable bind without it aborts startup. **Validated at startup:** the secret — the value minus an optional scheme word such as `Bearer ` — must be at least **16 characters**, because nothing rate-limits a failed authorization; and the value must be ASCII, free of control characters, and without leading or trailing whitespace, because anything else can never be presented (request headers arrive latin-1-decoded) and the worker would reject 100% of callers while looking correctly configured. A blank value counts as unset. This is a length floor, not an entropy check. Issued-key auth is optional and additive; for the fleet credential use `DICON_AUTH_HEADER_FILE` instead — setting both is refused |
 | `DICON_AUTH_HEADER_FILE` | unset | path to a file holding the accepted credentials, **one per line**. This is the deployed form (SR-092): the value reaches the host from Key Vault, fetched by the VMSS managed identity, and never appears in the unit file, in ARM `customData`, in `docker inspect` or in `/proc/<pid>/environ`. **Every** line is accepted, which is what makes rotation cost zero 401s — add the new value as a second line, roll the fleet, move clients over, remove the old line, roll again (procedure in `DEPLOYMENT.md`). Each entry is validated exactly as `DICON_AUTH_HEADER` is. **Blank lines are ignored and there are no comments** — every non-blank line is a credential, so nothing can be silently discarded by a stray leading character. **Exactly one trailing newline is stripped per line and nothing else**, so `echo value > file` works while a stray leading space still fails loudly; a CRLF file leaves a `\r` on each value and is rejected as a control character. An **empty or all-blank file is no credential at all**, not an empty one, so the startup fence below still refuses a routable bind. A missing or unreadable file aborts startup naming the path, never the contents. Setting this *and* `DICON_AUTH_HEADER` is refused: precedence is what an operator gets wrong mid-rotation |
 | `DICON_KEYSTORE` | unset | optional issued-key store: `file` for local JSON storage or `table` for Azure Table Storage. It is additive to static fleet credentials and cannot satisfy the routable-bind startup fence |
@@ -148,6 +151,14 @@ Service variables:
 four neural slots; the setting limits downstream stable slot admission and ASR
 rows. Evidence and hysteresis prevent immediate deletion/replacement when the
 supplied count is wrong.
+
+Wiring note (SR-098): the three resume variables are parsed by
+`dicon_serve.service.config.resume_config_from_env`, but
+`server.build_app_from_env` does not read them yet — that file is owned by
+another lane and was deliberately not touched — so until that one-line hookup
+lands, resume is enabled programmatically via
+`ServiceConfig(resume_enabled=True)`. With it off, behaviour is byte-for-byte
+what it was before SR-098.
 
 ## 6. Choosing a configuration
 

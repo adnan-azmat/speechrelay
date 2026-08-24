@@ -464,31 +464,42 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     # the mechanics so nobody "simplifies" it to localhost.
     config_entry = next(e for e in enabled["write_files"]
                         if e["path"] == "/etc/cloudflared/config.yml")
-    service_lines = [ln.strip().lstrip("- ").strip()
-                     for ln in config_entry["content"].splitlines()
-                     if ln.strip().startswith("- service:")]
-    _check(service_lines[:1] == ["service: http://10.42.1.10:8000"],
-           f"ingress must route the private LB first; got {service_lines}")
+    # Parse the rules; do not match lines. Both properties here are structural
+    # -- which rule targets what, and in what ORDER -- and a line-shaped check
+    # can see neither. The previous line-based version also could not see a
+    # `service:` sitting on a continuation line under a `hostname:`, so it
+    # would have rejected the very hostname-pinned shape this file documents
+    # as the correct future hardening.
+    ingress_rules = yaml.safe_load(config_entry["content"]).get("ingress", [])
+    _check(isinstance(ingress_rules, list) and bool(ingress_rules),
+           "cloudflared config.yml declares no ingress rules")
+    ingress_rules = ingress_rules if isinstance(ingress_rules, list) else []
+    services = [str((rule or {}).get("service", "")) for rule in ingress_rules]
+    _check("http://10.42.1.10:8000" in services,
+           f"no ingress rule routes the private load balancer; got {services}")
+    for bad in ("localhost", "127.0.0.1"):
+        _check(all(bad not in svc for svc in services),
+               f"ingress targets {bad}: replicas do NOT load balance (measured "
+               f"2026-08-24), so local targets funnel every session onto one "
+               f"instance")
     # A rule with no `hostname:` IS the catch-all, so nothing may follow it --
     # cloudflared calls that fatal, not untidy. An earlier revision ended this
     # list with `http_status:404` believing a trailing catch-all was mandatory;
     # on a real host (RG sr-tunnel-proof, 2026-08-24) cloudflared refused to
     # start every time with "Rule #1 ... will match every hostname, meaning the
-    # rules which follow it will never be triggered." This assertion encoded
-    # that wrong belief and so ENFORCED the broken config -- hence the real
-    # binary check below, which uses the authoritative tool instead of a shape.
-    hostname_lines = [ln.strip() for ln in config_entry["content"].splitlines()
-                      if ln.strip().startswith("- hostname:")
-                      or ln.strip().startswith("hostname:")]
-    _check(len(service_lines) == 1 or hostname_lines,
-           f"ingress lists {len(service_lines)} rules with no hostname on any "
-           f"of them: everything after the first is unreachable and cloudflared "
-           f"will refuse to start; got {service_lines}")
-    for bad in ("localhost", "127.0.0.1"):
-        _check(all(bad not in ln for ln in service_lines),
-               f"ingress targets {bad}: replicas do NOT load balance (measured "
-               f"2026-08-24), so local targets funnel every session onto one "
-               f"instance")
+    # rules which follow it will never be triggered." The old assertion encoded
+    # that wrong belief and so ENFORCED the broken config -- hence this
+    # ordering property, and the real-binary check below which uses the
+    # authoritative tool rather than any shape at all.
+    catch_all = next((i for i, rule in enumerate(ingress_rules)
+                      if not (rule or {}).get("hostname")), None)
+    _check(catch_all is not None,
+           "ingress has no catch-all rule: cloudflared requires the last rule "
+           "to match every hostname")
+    _check(catch_all is None or catch_all == len(ingress_rules) - 1,
+           f"ingress rule {catch_all} has no hostname, so it is the catch-all, "
+           f"but {len(ingress_rules) - 1 - (catch_all or 0)} rule(s) follow it "
+           f"and can never fire; cloudflared treats that as fatal")
     results.append(("PASS", "ingress routes http://<privateLoadBalancerIp>:8000, "
                             "never localhost, with no rule stranded behind a "
                             "catch-all"))

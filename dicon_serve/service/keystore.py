@@ -158,7 +158,7 @@ class _CachingKeyStore(KeyStore):
             stored = cached[1]
             self._cache.move_to_end(key_id)
         else:
-            if not await self._take_lookup_token(now):
+            if not await self._take_lookup_token():
                 return None
             used_lookup_token = True
             stored = await self._get(key_id)
@@ -175,15 +175,28 @@ class _CachingKeyStore(KeyStore):
         self._note_last_used(key_id)
         return stored.record
 
-    async def _take_lookup_token(self, now: float) -> bool:
-        """Take one storage-read token without waiting; false means skip now."""
+    async def _take_lookup_token(self) -> bool:
+        """Take one storage-read token without waiting; false means skip now.
+
+        The clock is read *under the lock* and the refill point only ever moves
+        forward.  ``verify`` samples its own ``now`` before awaiting, so a
+        concurrent caller can reach this point holding a timestamp older than
+        one already recorded.  Honouring that older value would credit time
+        that had already been spent: measured before this was fixed, one stale
+        timestamp replenished a full burst with zero real time elapsed, which
+        left the sustained rate unbounded under exactly the concurrent load
+        this guard exists to bound.
+        """
         if not self._lookup_enabled:
             return True
         async with self._lookup_lock:
-            elapsed = max(0.0, now - self._lookup_refilled_at)
-            self._lookup_tokens = min(
-                self._lookup_burst, self._lookup_tokens + elapsed * self._lookup_rate)
-            self._lookup_refilled_at = now
+            now = self._clock()
+            if now > self._lookup_refilled_at:
+                self._lookup_tokens = min(
+                    self._lookup_burst,
+                    self._lookup_tokens
+                    + (now - self._lookup_refilled_at) * self._lookup_rate)
+                self._lookup_refilled_at = now
             if self._lookup_tokens < 1.0:
                 if not self._lookup_throttle_drained:
                     self._lookup_throttle_drained = True

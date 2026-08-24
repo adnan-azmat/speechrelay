@@ -230,6 +230,52 @@ def test_lookup_throttle_refills_and_admin_operations_bypass_it(tmp_path):
     run(check())
 
 
+def test_lookup_throttle_refill_point_never_moves_backwards(tmp_path):
+    """A stale timestamp must not replenish the bucket.
+
+    ``verify`` samples ``now`` before it awaits, so under concurrency a caller
+    can reach the bucket holding a timestamp older than one already recorded.
+    An earlier revision advanced the refill point to whatever it was handed;
+    a single backwards step then credited time that had already been spent and
+    handed out a FULL burst with zero real time elapsed, leaving the sustained
+    rate unbounded under exactly the concurrent load this guard exists to
+    bound. The bucket must only ever move forward.
+    """
+    clock = {"now": 100.0}
+    store = FileKeyStore(tmp_path / "backwards.json", clock=lambda: clock["now"],
+                         lookup_rate=10.0, lookup_burst=5.0)
+
+    async def take(count):
+        granted = 0
+        for _ in range(count):
+            if await store._take_lookup_token():
+                granted += 1
+        return granted
+
+    async def drain_then_step_back():
+        assert await take(5) == 5               # positive control: the bucket did work
+        assert await store._take_lookup_token() is False    # now empty
+
+        clock["now"] = 99.0                     # a concurrent caller's older sample
+        assert await store._take_lookup_token() is False
+
+        clock["now"] = 100.0                    # no real time has passed
+        return await take(10)
+
+    assert run(drain_then_step_back()) == 0
+    assert store._lookup_refilled_at == 100.0
+
+    async def real_time_still_refills():
+        clock["now"] = 100.5                    # half a second at 10/s == 5 tokens
+        granted = 0
+        for _ in range(10):
+            if await store._take_lookup_token():
+                granted += 1
+        return granted
+
+    assert run(real_time_still_refills()) == 5  # forward time is still honoured
+
+
 def test_lookup_throttle_can_be_disabled_and_env_parses_limits(tmp_path):
     class CountingStore(FileKeyStore):
         def __init__(self, *args, **kwargs):

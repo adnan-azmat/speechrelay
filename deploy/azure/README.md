@@ -1,16 +1,94 @@
 # Azure VM Scale Set deployment
 
 This template deploys the selected small-fleet topology: two zonal, warm VMSS
-instances behind a private Standard Load Balancer. Attach its static private
-VIP to an existing Application Gateway v2 for TLS, authentication/WAF policy,
-and WebSocket forwarding. Application Gateway sees the LB VIP, not individual
-workers; per-worker drain is therefore owned by the service and Standard LB
-readiness probe, not Application Gateway connection draining.
+instances behind a private Standard Load Balancer. Public ingress is Cloudflare
+Tunnel (see the next section); attaching the LB's static private VIP to an
+existing Application Gateway v2 remains the documented alternative for TLS,
+authentication/WAF policy, and WebSocket forwarding. Application Gateway sees
+the LB VIP, not individual workers; per-worker drain is therefore owned by the
+service and Standard LB readiness probe, not Application Gateway connection
+draining.
 
 Clients use the single-connection `/v1/stream` handshake, so the L4 load
 balancer selects one worker once and session creation plus streaming remain on
 that worker. The legacy POST-then-WebSocket API is not safe through this
 topology because separate connections can hash to different VMs.
+
+## Public ingress: Cloudflare Tunnel (SR-040 / issue #31) — UNVERIFIED ON A HOST
+
+    Internet → Cloudflare edge → cloudflared (one replica per worker instance,
+        only ONE actually receives traffic) → private LB 10.42.1.10:8000 →
+        any healthy worker
+
+Default OFF (`enableCloudflareTunnel=false`) and provably inert: both splice
+slots in `cloud-init.yaml` are YAML comment lines that stay comments, and
+`check_deploy_assets.py` renders the off-switch and asserts the host file set,
+runcmd count and every proven file byte are unchanged.
+
+Two findings measured against the live `speechrelay.online` zone on
+2026-08-24 with two healthy replicas — measured, not assumed:
+
+1. **Tunnel replicas do NOT load balance.** 28 of 28 WebSocket connections
+   (12 sequential, then 16 concurrent) were served by a single replica; zero
+   reached the other. Replicas are failover/HA only.
+2. **A graceful SIGTERM does not close WebSockets cleanly.** It drains for
+   ~30 s, then the long-lived WebSocket ends with code 1006 ("no close frame
+   received or sent"). The session does NOT migrate to the surviving replica;
+   TCP cannot migrate.
+
+Finding 1 is load-bearing and dictates the topology: each instance runs an
+unprivileged `cloudflared` whose ingress target is the **private load
+balancer, never localhost**. Pointing each replica at its own local worker
+would funnel every session onto whichever single instance holds the active
+tunnel and silently destroy the capacity model (one session per two physical
+cores); the private LB restores real spreading through its already-proven
+`/ready` probe. The unit's stop grace is 30 s to match the measured drain —
+it sizes the window, it does not make the close clean; clients reconnect and
+re-enroll.
+
+**Open item, documented not solved:** all ingress bandwidth funnels through
+whichever single replica's `cloudflared` the edge selected. That is audio-rate
+traffic, not compute, but it is unmeasured at fleet scale — no number is
+claimed for it anywhere in this repo, do not invent one.
+
+Setup (tunnel UUID is not a secret; the credential JSON is):
+
+```bash
+cloudflared tunnel login
+cloudflared tunnel create speechrelay          # prints the UUID -> tunnelId
+cloudflared tunnel route dns speechrelay <hostname>
+az keyvault secret set --vault-name kv-speechrelay-dev \
+  --name cloudflare-tunnel-credentials \
+  --file ~/.cloudflared/<uuid>.json            # VALUE = the credential JSON
+```
+
+Deploy with `--parameters enableCloudflareTunnel=true tunnelId=<uuid>` (the
+deployment fails if the UUID is omitted). The credential travels the SR-092
+path and nothing else: its URL rides in customData, the value is fetched at
+boot by the managed identity into `/etc/cloudflared/tunnel-credentials.json`
+(0640 root:cloudflared), covered by the SAME Key Vault Secrets User assignment
+— never customData, argv, env or a unit file. The tunnel and fleet credentials
+are deliberately isolated in separate directories and groups: cloudflared
+cannot read the fleet credential, and the network-facing worker container
+cannot read the tunnel credential.
+`cloudflared` is pinned (2026.8.2, SHA-256
+`fcfb02b575a52ca1af2e3267af4e1517bcdeb30ac48c834c69abaed3c0576ad2`, hashed
+from the tagged release artifact) and re-verified on every start; a mismatch
+fails the boot loudly. Rotation = update the vault secret, restart the units.
+
+**The tunnel is not auth.** TLS terminates at Cloudflare and plain HTTP
+reaches the LB; nothing changes about SR-020: `DICON_HOST=0.0.0.0` still
+requires the configured credential, `_authorize()` still runs on every route,
+and there is deliberately no bypass, allowlist or trusted-proxy exemption.
+`DICON_FORWARDED_ALLOW_IPS` stays unset — trusting forwarded headers would let
+a caller forge the loopback peer address that `/v1/admin/drain` exempts.
+
+Nothing above has been deployed: the Bicep and cloud-init changes are
+unverified on any real host, and the offline checks have historically passed
+while deployment-blocking defects were live. A first enabled deployment must
+re-prove the SR-092 smoke arms AND establish: tunnel up end-to-end, credential
+read by uid `cloudflared` through its own group 2001, a real WebSocket transcript over
+the tunnel, and the SIGTERM drain behavior described above.
 
 The VMSS managed identity receives read-only Blob Data Reader and private-ACR
 pull access. Each node

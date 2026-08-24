@@ -54,6 +54,36 @@ param keyVaultResourceGroupName string = resourceGroup().name
 accepted at once so a rotation costs no 401s.''')
 param authSecretName string = 'worker-auth-header'
 
+// The three parameters below are the Cloudflare Tunnel ingress switch
+// (SR-040 / issue #31). None of them is a secret, for the same reason
+// keyVaultName/authSecretName are not: no credential VALUE ever enters this
+// template -- the tunnel credential's URL does, and each instance fetches the
+// value itself with its managed identity (same path as the worker credential).
+
+@description('''Master switch for Cloudflare Tunnel ingress. Default FALSE and
+fully inert when false: the deployed resources and customData are today's
+twice-proven SR-092 path with two YAML comment lines added and nothing else.
+When true it requires a
+non-empty tunnelId (enabling without one fails the deployment outright) and
+starts an unprivileged cloudflared on every worker, pointed at the private
+load balancer -- see deploy/azure/README.md before enabling. UNVERIFIED ON A
+REAL HOST: nothing here has been deployed.''')
+param enableCloudflareTunnel bool = false
+
+@description('''UUID of the EXISTING Cloudflare tunnel cloudflared will serve,
+as created by `cloudflared tunnel create`. REQUIRED when
+enableCloudflareTunnel is true; the deployment fails otherwise. The UUID is
+not a secret and may appear in the template and in config.yml; the tunnel's
+credential JSON IS a secret and travels only through keyVaultName/
+tunnelSecretName.''')
+param tunnelId string = ''
+
+@description('''Secret in keyVaultName whose value is the cloudflared tunnel
+credential JSON (the credentials file Cloudflare issues for the tunnel).
+Resolved against the SAME existing vault as authSecretName and covered by the
+SAME Key Vault Secrets User role assignment -- no new vault, no new role.''')
+param tunnelSecretName string = 'cloudflare-tunnel-credentials'
+
 param location string = resourceGroup().location
 
 @description('''VM SKU for each worker instance. Defaults to Standard_F32s_v2
@@ -95,15 +125,58 @@ var cloudInitTemplate = loadTextContent('cloud-init.yaml')
 // itself is fetched at boot by the instance's managed identity and never
 // leaves the host.
 var authSecretUrl = 'https://${keyVaultName}${environment().suffixes.keyvaultDns}/secrets/${authSecretName}?api-version=7.4'
-var cloudInit = replace(replace(replace(replace(replace(replace(replace(
-  cloudInitTemplate,
+// Same shape, same vault, same api-version as authSecretUrl, and covered by
+// the same Key Vault Secrets User assignment -- a URL, never a value.
+var tunnelSecretUrl = 'https://${keyVaultName}${environment().suffixes.keyvaultDns}/secrets/${tunnelSecretName}?api-version=7.4'
+// Hash-pinned cloudflared (SR-040). Pinned by downloading the tagged release
+// artifact and hashing it on 2026-08-24 (version confirmed with `--version`);
+// never trust a remembered hash when bumping this. amd64 only: the int8
+// artifact is FBGEMM-packed x86 (invariant 7).
+var cloudflaredVersion = '2026.8.2'
+var cloudflaredSha256 = 'fcfb02b575a52ca1af2e3267af4e1517bcdeb30ac48c834c69abaed3c0576ad2'
+
+// Deployment-time assert: ARM has no assert(), so a misconfigured pair of
+// parameters raises the established array-index-out-of-bounds error instead
+// of booting a tunnel that cannot authenticate. The expression evaluates to
+// true in every legitimate case; enableCloudflareTunnel=true with an empty
+// tunnelId indexes [true][1], which fails the deployment before anything is
+// created. check_deploy_assets.py asserts this guard exists in the compiled
+// ARM.
+var tunnelGuard = [true][enableCloudflareTunnel && empty(tunnelId) ? 1 : 0]
+
+// cloud-init-tunnel.yaml carries BOTH splice halves separated by one marker
+// line ('# === runcmd ==='): everything before it joins write_files, everything
+// after it joins runcmd. The slots in cloud-init.yaml are YAML COMMENT lines
+// ('#__TUNNEL_*_SLOT__'), so the substitution is byte-clean in both states:
+// off  -> token replaced with nothing, the line stays a comment, and the file
+//         the host receives is pre-SR-040 plus two comment lines;
+// on   -> the files half needs an explicit leading newline (it lands directly
+//         after the '#'); the runcmd half already starts with one, because the
+//         marker line that split the fragment consumed its own newline.
+// check_deploy_assets.py proves the off-switch inertness offline.
+var tunnelFragmentPinned = replace(replace(loadTextContent('cloud-init-tunnel.yaml'),
+  '__CLOUDFLARED_VERSION__', cloudflaredVersion),
+  '__CLOUDFLARED_SHA256__', cloudflaredSha256)
+var tunnelFragments = split(tunnelFragmentPinned, '# === runcmd ===')
+var tunnelOff = ''
+var tunnelFilesBlock = enableCloudflareTunnel && tunnelGuard ? format('\n{0}', tunnelFragments[0]) : tunnelOff
+var tunnelBootstrapBlock = enableCloudflareTunnel && tunnelGuard ? tunnelFragments[1] : tunnelOff
+
+var cloudInitWithIngressSlots = replace(replace(cloudInitTemplate,
+  '__TUNNEL_FILES_SLOT__', tunnelFilesBlock),
+  '__TUNNEL_BOOTSTRAP_SLOT__', tunnelBootstrapBlock)
+var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
+  cloudInitWithIngressSlots,
   '__MODEL_URL__', modelUrl),
   '__CONTAINER_IMAGE__', containerImage),
   '__REGISTRY_SERVER__', registry.properties.loginServer),
   '__TENANT_ID__', tenant().tenantId),
   '__WORKER_CORES__', string(workerCores)),
   '__AUTH_SECRET_URL__', authSecretUrl),
-  '__IDENTITY_CLIENT_ID__', workerIdentity.properties.clientId)
+  '__IDENTITY_CLIENT_ID__', workerIdentity.properties.clientId),
+  '__TUNNEL_ID__', tunnelId),
+  '__TUNNEL_SECRET_URL__', tunnelSecretUrl),
+  '__LOAD_BALANCER_IP__', loadBalancerPrivateIp)
 
 // storageAccountName and keyVaultName are read only as strings above (the URL
 // substitutions do not need any property off the resources), so there is no
@@ -363,6 +436,11 @@ module secretsUserAssignment 'modules/vault-secrets-user.bicep' = {
     principalId: workerIdentity.properties.principalId
   }
 }
+// The assignment above also authorizes the Cloudflare Tunnel credential fetch
+// whenever enableCloudflareTunnel=true (SR-040): same vault, same Key Vault
+// Secrets User role, only the secret NAME differs (tunnelSecretName vs
+// authSecretName). That is deliberate -- no second vault, no second role --
+// which is why nothing tunnel-specific appears in the dependsOn list either.
 
 output privateLoadBalancerIp string = lb.properties.frontendIPConfigurations[0].properties.privateIPAddress
 output workerScaleSetName string = vmss.name

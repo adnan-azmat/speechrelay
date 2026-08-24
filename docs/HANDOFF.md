@@ -110,11 +110,17 @@ left):
   selection is untested; origins were trivial echo servers — **no capacity,
   RTF or accuracy claim** comes from this.
 
-**Implementation status: in review, not merged.** It is being written on
-branch `lane-b/ingress` in a separate worktree (`/home3/adnan/repos/SpeechRelay/wt-lane-b`,
-verified still at `765400e` — no ingress commits landed there yet as of this
-writing). Do not report it as done. `api.speechrelay.online` does not exist
-and must not be created until ingress actually serves.
+**Implementation status: MERGED, default OFF, and NEVER DEPLOYED.**
+`c618b82`, merged as `e3386ff` — local, unpushed. `enableCloudflareTunnel`
+defaults to false, and the off state differs from the twice-proven SR-092
+cloud-init by comment lines only (same `write_files`, same `runcmd`). Review
+found and fixed a credential cross-read in BOTH directions: cloudflared could
+read the fleet auth credential, and the worker container could read the tunnel
+credential (`/etc/dicon` is bind-mounted as a directory for atomic rotation).
+The tunnel credential now lives in `/etc/cloudflared` (GID 2001) and
+cloudflared holds no `dicon` group. **Nothing on a real host has been tested** —
+the 20 offline checks prove well-formedness only. `api.speechrelay.online` does
+not exist and must not be created until ingress actually serves.
 
 **Cloudflare state:** zone `speechrelay.online` active, nameservers
 ashley/greg.ns.cloudflare.com, **0 DNS records**. A DNS-edit-scoped API token
@@ -207,9 +213,9 @@ per-channel int8) → FastAPI/WebSocket, 320 ms chunks. English only. Checkpoint
 **Honest state: a working, heavily measured engine, with the commercial
 surface now actively under construction.** No customers, no traffic, no
 public endpoint yet. CI and the registry exist (the registry is the project's
-first recurring bill, ~$5/month). API-key issuance exists (#21, unpushed).
-Ingress is decided but not merged (#31). Nothing has been deployed with a
-public path.
+first recurring bill, ~$5/month). API-key issuance exists (#21) and
+tunnel ingress is merged default-off (#31) — both unpushed, neither deployed.
+Nothing has been deployed with a public path.
 
 ## Repository state
 
@@ -220,11 +226,9 @@ public path.
   RBAC-deadlock fix, `cff138f`, **is already on `origin`** — any doc or note
   saying `cff138f` is unpushed is stale. Verify with `git status` and `git
   log --oneline -5` rather than trusting any hash recorded here.
-- A second worktree, `/home3/adnan/repos/SpeechRelay/wt-lane-b`, holds branch
-  `lane-b/ingress` (SR-040/#31 implementation), owned by a separate agent —
-  do not edit files under it or under `deploy/azure/**` /
-  `scripts/check_deploy_assets.py` from this worktree while that work is in
-  flight.
+- Branch `lane-b/ingress` (SR-040/#31) was developed in a temporary worktree
+  on paths disjoint from #21, merged as `e3386ff`, and the worktree removed.
+  The branch is retained; there is only one worktree now.
 - **Remote: `origin` → `https://github.com/adnan-azmat/speechrelay`** (private,
   default branch `perf/engine-efficiency`). `se_dicon_en`, `spike/cow-lanes`
   and `spike/per-token-quant` are still local-only. Keep the repo private and
@@ -242,7 +246,8 @@ public path.
   Storage.
 - **Ingress path decided (#31) — see above.** Cloudflare Tunnel over the
   private LB; measured non-load-balancing, drain and failover behaviour on a
-  real (then torn-down) tunnel. Implementation not merged.
+  real (then torn-down) tunnel. Implementation merged, default off, never
+  deployed.
 - **Two real deployments — RG `sr-deploy-proof` then `sr-deploy-proof2`**
   (both 2026-08-22, `centralindia`, `Standard_F4als_v6 x1`), each deployed and
   deleted the same day, ≈$0.20 each. Together they satisfy the owner's
@@ -376,7 +381,8 @@ public path.
   that the worker will not bind a routable address in that state. On
   `sr-mt-01` the service listens on `127.0.0.1:8000` — reach it with
   `ssh -L 8000:127.0.0.1:8000`. Opening a public port remains a deliberate,
-  owner-approved act; TLS does not exist yet (#31 decided, not merged).
+  owner-approved act. TLS still terminates nowhere: #31's tunnel is merged but
+  default-off and has never run on a host.
 - **Never print the HF token, any Azure subscription/tenant ID, any
   credential value, or the Cloudflare API token in `.env`.** Vault/secret
   *names* are fine. Ask before creating billable cloud resources or exposing

@@ -875,12 +875,18 @@ Pricing, marketing copy and any customer-facing quality number must wait. This
 is not a polish item; it is the product's differentiating claim failing its own
 rule on the silicon it ships on.
 
-**What the result is NOT.** It does not yet prove AMD silicon is the cause, and
-must not be quoted as if it did. The hosts also differed in torch build
-(`2.6.0+cu124` vs `2.6.0+cpu`) and lhotse (1.32.2 vs 1.33.0). Note which side
-is the outlier: the AMD VM matches this repo's PINNED environment; the Slurm
-conda env does not. A matched `+cpu` Intel rerun is in flight to isolate
-silicon; attribution is unresolved until it lands.
+**Attribution: RESOLVED, and it IS the host (2026-08-24).** The environment
+skew was ruled out empirically. The Intel arm was re-run (job 3167) with every
+non-silicon variable matched: torch `2.6.0+cpu`, lhotse 1.33.0, meeteval 0.4.3,
+and a **rebuilt Intel artifact quantized under `2.6.0+cpu`** (job 3166 — forced,
+because `prequant.py:322` refuses an artifact whose torch build differs from the
+runtime's; FBGEMM packing is torch-version-specific, not just
+architecture-specific, and the original Intel artifact had been built under
+`+cu124`). The two Intel runs are **bit-identical**: different node, different
+torch build, different artifact, and **0 of 2620 sessions differ** in text,
+`cp_errors` or DER. The matched verdict is unchanged to every digit. Torch
+build, lhotse, artifact rebuild and node are all excluded; the regression
+belongs to the AMD host.
 
 **The one thing that IS settled.** DER is **bit-identical across all 2620
 sessions** — zero differ, components included. The fp32 streaming diarizer is

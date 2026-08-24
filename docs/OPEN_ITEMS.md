@@ -664,10 +664,11 @@ every target host is AMD.** #59 stays open at `P0`. Full account:
 
 Three things to keep straight about it:
 
-* **Attribution is unresolved.** The hosts also differed in torch build
-  (`2.6.0+cu124` vs `2.6.0+cpu`) and lhotse (1.32.2 vs 1.33.0). The AMD side is
-  the one matching this repo's pinned environment. A matched `+cpu` Intel rerun
-  is in flight; until it lands this is NOT an AMD-silicon result.
+* **Attribution is RESOLVED: it is the AMD host.** The torch/lhotse skew was
+  ruled out by re-running Intel fully matched (torch `2.6.0+cpu`, lhotse 1.33.0,
+  and a rebuilt artifact quantized under `+cpu`). The two Intel runs are
+  bit-identical — different node, different torch build, different artifact,
+  **0 of 2620 sessions differ** — and the verdict is unchanged to every digit.
 * **DER is bit-identical across all 2620 sessions**, components included, so the
   fp32 diarizer is deterministic across these two x86 hosts and the whole
   divergence is in the int8 ASR.

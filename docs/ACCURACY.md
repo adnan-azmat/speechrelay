@@ -576,18 +576,48 @@ noun degrading: `"rodful"` -> `"rudal"`.
 MT comes in at +0.173 pp — an order of magnitude worse. #59 predicted exactly
 this ("little headroom to assume a harder path behaves the same").
 
-### What this does NOT establish, and the experiment that would
+### Attribution: RESOLVED — it IS the silicon (2026-08-24)
 
-It does **not** prove AMD silicon is the cause, and it must not be quoted as if
-it did. The two hosts also differed in torch build (`2.6.0+cu124` vs
-`2.6.0+cpu`) and lhotse (1.32.2 vs 1.33.0), and int8 kernels are precisely
-where two torch builds could diverge. Note which side is the outlier: the AMD
-VM matches this repo's PINNED environment (`constraints-linux-py310.txt` pins
-torch 2.6.0+cpu and lhotse 1.33.0); the Slurm conda env does not.
+The environment skew above was ruled out empirically, not argued away. The
+Intel arm was re-run (job 3167) with **every** non-silicon variable matched to
+the AMD host:
 
-The isolating run is free and in progress: a matched `+cpu` venv on the cluster
-re-runs the Intel arm so that `+cpu` is compared against `+cpu`, leaving
-silicon as the only variable. **Until that lands, attribution is unresolved.**
+* torch `2.6.0+cpu` (matched venv `/home3/adnan/venvs/dicon-cpu-matched`, built
+  from this repo's own pinned `constraints-linux-py310.txt`), lhotse 1.33.0,
+  meeteval 0.4.3
+* a **rebuilt Intel int8 artifact** quantized under `2.6.0+cpu` (job 3166).
+  This step was forced: `dicon_serve/prequant.py:322` refuses to load an
+  artifact whose torch build differs from the runtime's, because FBGEMM-packed
+  quantized parameters are **torch-version-specific**, not merely
+  architecture-specific. The original Intel artifact had been built under
+  `2.6.0+cu124` and was never production-representative.
+
+**The two Intel runs are bit-identical.** Different node (node01 vs node08),
+different torch build (`+cu124` vs `+cpu`), different artifact — and **0 of 2620
+sessions differ** in text, `cp_errors` or DER.
+
+| Intel run | node | torch | artifact built under | cpWER micro | cp errors |
+|---|---|---|---|---:|---:|
+| 3047 | node01 | 2.6.0+cu124 | 2.6.0+cu124 | 9.1865% | 9,759 |
+| 3167 | node08 | 2.6.0+cpu | 2.6.0+cpu | 9.1865% | 9,759 |
+
+So torch build, lhotse version, artifact rebuild and node are **all** ruled out
+as causes. The matched verdict is unchanged from the unmatched one to every
+digit — Δ **+0.173 pp**, CI **[−0.019, +0.378] pp**, 861 differing sessions,
+`failed_noninferiority` (`mt_accuracy/verdict-matched-intel-vs-amd.json`).
+
+**Therefore the +0.173 pp regression is attributable to the AMD host**, i.e. to
+the silicon and/or the architecture-specific FBGEMM packing that running on AMD
+necessarily entails. Combined with DER being bit-identical, the cause is
+narrowed to **int8 ASR execution on AMD**.
+
+> **Historical note, kept deliberately.** When only the unmatched pair existed,
+> this section carried an explicit caveat that the result did **not** prove AMD
+> silicon was the cause, because the hosts also differed in torch build and
+> lhotse version. That caveat was right to make and is now discharged by the
+> matched run above — the confounds turned out to change nothing at all. Had
+> the result been reported as an AMD-silicon finding on the strength of the
+> first pair alone, it would have been correct by luck rather than by evidence.
 
 ### Two further caveats on these numbers
 

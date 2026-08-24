@@ -1537,11 +1537,11 @@ def test_authorize_compares_every_entry_rather_than_stopping_at_a_match():
 
     config = ServiceConfig(auth_headers=(_CREDENTIAL, _SECOND))
     with mock.patch.object(app_module.secrets, "compare_digest", counting):
-        app_module._authorize(config, _CREDENTIAL)     # the FIRST entry matches
+        asyncio.run(app_module._authorize(config, _CREDENTIAL))  # FIRST matches
         assert len(compared) == 2                      # both still compared
         compared.clear()
         with pytest.raises(Unauthorized):
-            app_module._authorize(config, "Bearer " + "z" * 20)
+            asyncio.run(app_module._authorize(config, "Bearer " + "z" * 20))
         assert len(compared) == 2
 
 

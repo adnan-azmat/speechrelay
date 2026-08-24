@@ -1,0 +1,394 @@
+"""Issued API keys and storage backends.
+
+Tokens contain 160 bits of uniformly random secret material.  SHA-256 with a
+per-key random salt is consequently the appropriate verifier: a slow KDF only
+protects low-entropy, human-chosen passwords, while its CPU cost here would be
+taken directly from realtime transcription and an offline table thief still
+cannot feasibly brute-force a 160-bit secret.  The entropy floor is therefore
+an invariant, enforced by ``issue``.
+
+The plaintext token is returned exactly once by ``issue`` and is never
+recoverable.  Verification results are cached for at most five seconds by
+default, so revocation takes effect within the cache TTL plus storage
+propagation.  Last-used timestamps are deliberately coarse (about 60 seconds)
+and can be disabled for read-only worker identities.
+
+``TableKeyStore`` is intentionally unverified against real Azure Table
+Storage.  Its Azure imports are lazy because the SDK is not part of this image.
+"""
+
+from __future__ import annotations
+
+import abc
+import asyncio
+import fcntl
+import hashlib
+import json
+import logging
+import os
+import secrets
+import tempfile
+from collections import OrderedDict
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+
+_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
+_KEY_ID_LENGTH = 16
+_SECRET_LENGTH = 32
+_PARTITION = "apikey"
+
+
+@dataclass(frozen=True)
+class KeyRecord:
+    key_id: str
+    label: str
+    created_at: datetime
+    revoked_at: datetime | None
+    last_used_at: datetime | None
+
+
+@dataclass(frozen=True)
+class IssuedKey:
+    record: KeyRecord
+    token: str
+
+
+@dataclass(frozen=True)
+class _StoredKey:
+    record: KeyRecord
+    salt: bytes
+    digest: bytes
+
+
+class KeyStore(abc.ABC):
+    @abc.abstractmethod
+    async def verify(self, presented: str) -> KeyRecord | None: ...
+
+    @abc.abstractmethod
+    async def issue(self, *, label: str) -> IssuedKey: ...
+
+    @abc.abstractmethod
+    async def revoke(self, key_id: str) -> bool: ...
+
+    @abc.abstractmethod
+    async def list_keys(self) -> list[KeyRecord]: ...
+
+    async def aclose(self) -> None:
+        """Release optional background resources."""
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _parse_token(presented: object) -> tuple[str, str] | None:
+    """Return key id and secret only for the exact fixed-width token format."""
+    if not isinstance(presented, str):
+        return None
+    token = presented.rsplit(" ", 1)[-1]
+    # Reject length before indexes or character work; malformed values never
+    # reach storage and thus cannot turn into a lookup oracle.
+    if len(token) != 4 + _KEY_ID_LENGTH + 1 + _SECRET_LENGTH:
+        return None
+    if not token.startswith("srk_") or token[20] != "_":
+        return None
+    key_id, secret = token[4:20], token[21:]
+    if any(char not in _ALPHABET for char in key_id + secret):
+        return None
+    return key_id, secret
+
+
+class _CachingKeyStore(KeyStore):
+    def __init__(self, *, cache_seconds: float = 5.0, cache_size: int = 4096,
+                 last_used_seconds: float = 60.0, track_last_used: bool = True,
+                 clock: Callable[[], float] | None = None) -> None:
+        self.cache_seconds = cache_seconds
+        self.cache_size = cache_size
+        self.last_used_seconds = last_used_seconds
+        self.track_last_used = track_last_used
+        self._clock = clock or __import__("time").monotonic
+        self._cache: OrderedDict[str, tuple[float, _StoredKey | None]] = OrderedDict()
+        self._pending_last_used: dict[str, datetime] = {}
+        self._last_flushed: dict[str, float] = {}
+        self._flush_task: asyncio.Task[None] | None = None
+        self._flush_lock = asyncio.Lock()
+        self._logger = logging.getLogger("dicon_serve.keystore")
+
+    async def verify(self, presented: str) -> KeyRecord | None:
+        parsed = _parse_token(presented)
+        if parsed is None:
+            return None
+        key_id, secret = parsed
+        now = self._clock()
+        cached = self._cache.get(key_id)
+        if cached is not None and cached[0] > now:
+            stored = cached[1]
+            self._cache.move_to_end(key_id)
+        else:
+            stored = await self._get(key_id)
+            self._cache[key_id] = (now + self.cache_seconds, stored)
+            self._cache.move_to_end(key_id)
+            while len(self._cache) > self.cache_size:
+                self._cache.popitem(last=False)
+        if stored is None or stored.record.revoked_at is not None:
+            return None
+        if not secrets.compare_digest(stored.digest, hashlib.sha256(
+                stored.salt + secret.encode("ascii")).digest()):
+            return None
+        self._note_last_used(key_id)
+        return stored.record
+
+    def _note_last_used(self, key_id: str) -> None:
+        if not self.track_last_used:
+            return
+        self._pending_last_used[key_id] = _utcnow()
+        if self._flush_task is None or self._flush_task.done():
+            self._flush_task = asyncio.create_task(self._flush_background())
+
+    async def _flush_background(self) -> None:
+        await asyncio.sleep(0)
+        await self.flush_last_used()
+
+    async def flush_last_used(self, *, force: bool = False) -> None:
+        """Best-effort coalesced flush; never let observability fail a request."""
+        async with self._flush_lock:
+            now = self._clock()
+            due = [(key_id, used_at) for key_id, used_at in self._pending_last_used.items()
+                   if force or now - self._last_flushed.get(key_id, float("-inf")) >= self.last_used_seconds]
+            for key_id, used_at in due:
+                try:
+                    await self._set_last_used(key_id, used_at)
+                except Exception:
+                    self._logger.exception("keystore.last_used_flush_failed",
+                                           extra={"fields": {"key_id": key_id}})
+                else:
+                    self._pending_last_used.pop(key_id, None)
+                    self._last_flushed[key_id] = now
+
+    async def aclose(self) -> None:
+        """Finish pending best-effort observability work before shutdown."""
+        task = self._flush_task
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await self.flush_last_used(force=True)
+
+    async def issue(self, *, label: str) -> IssuedKey:
+        key_id = "".join(secrets.choice(_ALPHABET) for _ in range(_KEY_ID_LENGTH))
+        secret = "".join(secrets.choice(_ALPHABET) for _ in range(_SECRET_LENGTH))
+        record = KeyRecord(key_id, label, _utcnow(), None, None)
+        stored = _StoredKey(record, secrets.token_bytes(16), b"")
+        stored = _StoredKey(record, stored.salt, hashlib.sha256(
+            stored.salt + secret.encode("ascii")).digest())
+        await self._put(stored)
+        self._cache.pop(key_id, None)
+        return IssuedKey(record, f"srk_{key_id}_{secret}")
+
+    async def revoke(self, key_id: str) -> bool:
+        revoked = await self._revoke(key_id, _utcnow())
+        self._cache.pop(key_id, None)
+        return revoked
+
+    @abc.abstractmethod
+    async def _get(self, key_id: str) -> _StoredKey | None: ...
+    @abc.abstractmethod
+    async def _put(self, stored: _StoredKey) -> None: ...
+    @abc.abstractmethod
+    async def _revoke(self, key_id: str, when: datetime) -> bool: ...
+    @abc.abstractmethod
+    async def _set_last_used(self, key_id: str, when: datetime) -> None: ...
+
+
+class FileKeyStore(_CachingKeyStore):
+    """Stdlib JSON key store for local development and tests (POSIX-only lock)."""
+    def __init__(self, path: str | Path, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.path = Path(path)
+        self._lock = asyncio.Lock()
+
+    async def _read(self) -> dict[str, _StoredKey]:
+        if not self.path.exists():
+            return {}
+        raw = json.loads(await asyncio.to_thread(self.path.read_text, encoding="utf-8"))
+        return {item["key_id"]: _decode(item) for item in raw}
+
+    async def _write(self, keys: dict[str, _StoredKey]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        data = json.dumps([_encode(item) for item in keys.values()], separators=(",", ":"))
+        def write() -> None:
+            fd, temp = tempfile.mkstemp(dir=self.path.parent, prefix=".keystore-", text=True)
+            try:
+                os.fchmod(fd, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(data)
+                os.replace(temp, self.path)
+                os.chmod(self.path, 0o600)
+            except BaseException:
+                try: os.unlink(temp)
+                except FileNotFoundError: pass
+                raise
+        await asyncio.to_thread(write)
+
+    async def _mutate(self, change: Callable[[dict[str, _StoredKey]], Any]) -> Any:
+        """Hold a process-wide POSIX lock across read, modify, and replace."""
+        def mutate() -> Any:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            lock_path = self.path.with_suffix(self.path.suffix + ".lock")
+            with lock_path.open("a+") as lock_file:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                try:
+                    raw = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else []
+                    keys = {item["key_id"]: _decode(item) for item in raw}
+                    result = change(keys)
+                    if result is not False:
+                        data = json.dumps(
+                            [_encode(item) for item in keys.values()], separators=(",", ":"))
+                        fd, temp = tempfile.mkstemp(
+                            dir=self.path.parent, prefix=".keystore-", text=True)
+                        try:
+                            os.fchmod(fd, 0o600)
+                            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                                handle.write(data)
+                            os.replace(temp, self.path)
+                            os.chmod(self.path, 0o600)
+                        except BaseException:
+                            try:
+                                os.unlink(temp)
+                            except FileNotFoundError:
+                                pass
+                            raise
+                    return result
+                finally:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        return await asyncio.to_thread(mutate)
+
+    async def _get(self, key_id: str) -> _StoredKey | None:
+        async with self._lock:
+            return (await self._read()).get(key_id)
+
+    async def _put(self, stored: _StoredKey) -> None:
+        async with self._lock:
+            await self._mutate(lambda keys: keys.__setitem__(stored.record.key_id, stored))
+
+    async def _revoke(self, key_id: str, when: datetime) -> bool:
+        def revoke(keys: dict[str, _StoredKey]) -> bool:
+            stored = keys.get(key_id)
+            if stored is None or stored.record.revoked_at is not None:
+                return False
+            keys[key_id] = _StoredKey(
+                _replace(stored.record, revoked_at=when), stored.salt, stored.digest)
+            return True
+        async with self._lock:
+            return await self._mutate(revoke)
+
+    async def _set_last_used(self, key_id: str, when: datetime) -> None:
+        def set_last_used(keys: dict[str, _StoredKey]) -> bool:
+            stored = keys.get(key_id)
+            if stored is None:
+                return False
+            keys[key_id] = _StoredKey(
+                _replace(stored.record, last_used_at=when), stored.salt, stored.digest)
+            return True
+        async with self._lock:
+            await self._mutate(set_last_used)
+
+    async def list_keys(self) -> list[KeyRecord]:
+        async with self._lock:
+            return [item.record for item in (await self._read()).values()]
+
+
+class TableKeyStore(_CachingKeyStore):
+    """Azure Table backend; unverified against real Azure Table Storage."""
+    def __init__(self, endpoint: str | None = None, table_name: str = "apikeys", *,
+                 table_client: Any = None, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        if table_client is None:
+            try:
+                from azure.data.tables import TableServiceClient, UpdateMode
+                from azure.identity import DefaultAzureCredential
+            except ImportError as exc:
+                raise RuntimeError(
+                    "TableKeyStore requires the azure-data-tables and azure-identity packages") from exc
+            if not endpoint:
+                raise ValueError("DICON_KEYSTORE_TABLE_ENDPOINT is required for table storage")
+            table_client = TableServiceClient(endpoint, credential=DefaultAzureCredential()).get_table_client(table_name)
+            self._update_mode = UpdateMode.MERGE
+        else:
+            # The in-memory fake accepts the SDK's wire spelling without Azure.
+            self._update_mode = "merge"
+        self._table = table_client
+
+    async def _get(self, key_id: str) -> _StoredKey | None:
+        try:
+            entity = await asyncio.to_thread(
+                self._table.get_entity, partition_key=_PARTITION, row_key=key_id)
+        except Exception as exc:
+            if getattr(exc, "status_code", None) == 404:
+                return None
+            raise
+        return _decode(entity)
+
+    async def _put(self, stored: _StoredKey) -> None:
+        await asyncio.to_thread(self._table.upsert_entity, _entity(stored), mode="replace")
+
+    async def _revoke(self, key_id: str, when: datetime) -> bool:
+        stored = await self._get(key_id)
+        if stored is None or stored.record.revoked_at is not None:
+            return False
+        entity = {"PartitionKey": _PARTITION, "RowKey": key_id, "revoked_at": _stamp(when)}
+        await asyncio.to_thread(self._table.update_entity, entity, mode=self._update_mode)
+        return True
+
+    async def _set_last_used(self, key_id: str, when: datetime) -> None:
+        entity = {"PartitionKey": _PARTITION, "RowKey": key_id, "last_used_at": _stamp(when)}
+        try:
+            await asyncio.to_thread(self._table.update_entity, entity, mode=self._update_mode)
+        except Exception as exc:
+            if getattr(exc, "status_code", None) != 404:
+                raise
+
+    async def list_keys(self) -> list[KeyRecord]:
+        entities = await asyncio.to_thread(lambda: list(self._table.list_entities(
+            query_filter="PartitionKey eq 'apikey'")))
+        return [_decode(entity).record for entity in entities]
+
+
+def _replace(record: KeyRecord, **changes: Any) -> KeyRecord:
+    return KeyRecord(record.key_id, record.label, record.created_at,
+                     changes.get("revoked_at", record.revoked_at),
+                     changes.get("last_used_at", record.last_used_at))
+
+
+def _stamp(value: datetime | None) -> str | None:
+    return None if value is None else value.isoformat()
+
+
+def _unstamp(value: str | None) -> datetime | None:
+    return None if value is None else datetime.fromisoformat(value)
+
+
+def _encode(stored: _StoredKey) -> dict[str, Any]:
+    record = stored.record
+    return {
+        "key_id": record.key_id,
+        "label": record.label,
+        "created_at": _stamp(record.created_at),
+        "revoked_at": _stamp(record.revoked_at),
+        "last_used_at": _stamp(record.last_used_at),
+        "salt": stored.salt.hex(),
+        "digest": stored.digest.hex(),
+    }
+
+
+def _entity(stored: _StoredKey) -> dict[str, Any]:
+    return {"PartitionKey": _PARTITION, "RowKey": stored.record.key_id, **_encode(stored)}
+
+
+def _decode(value: dict[str, Any]) -> _StoredKey:
+    record = KeyRecord(
+        value["key_id"], value["label"], _unstamp(value["created_at"]),
+        _unstamp(value.get("revoked_at")), _unstamp(value.get("last_used_at")))
+    return _StoredKey(record, bytes.fromhex(value["salt"]), bytes.fromhex(value["digest"]))

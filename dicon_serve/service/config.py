@@ -13,7 +13,8 @@ from dataclasses import dataclass
 # alphabet that is ~95 bits, which is past any online-guessing horizon, while
 # still being short enough to paste into a systemd unit by hand. It is a LENGTH
 # floor and nothing more; a sixteen-character English phrase still makes a bad
-# credential, and issuance that guarantees entropy is SR-021.
+# credential. Issued SR-021 keys have their own 160-bit entropy invariant in
+# ``service.keystore``; this validation remains for static fleet credentials.
 _MIN_AUTH_SECRET_CHARS = 16
 
 

@@ -9,6 +9,7 @@ enrolled speaker.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import sys
@@ -16,6 +17,41 @@ import sys
 import numpy as np
 
 from dicon_serve.pipeline import Pipeline, PipelineConfig
+
+
+def _keystore_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="dicon_serve key")
+    commands = parser.add_subparsers(dest="command", required=True)
+    issue = commands.add_parser("issue", help="issue a token (printed once)")
+    issue.add_argument("label")
+    revoke = commands.add_parser("revoke", help="revoke a key id")
+    revoke.add_argument("key_id")
+    commands.add_parser("list", help="list issued keys")
+    return parser
+
+
+async def _key_command(argv: list[str]) -> int:
+    from dicon_serve.service.server import build_key_store_from_env
+
+    args = _keystore_parser().parse_args(argv)
+    store = build_key_store_from_env(os.environ)
+    if store is None:
+        raise SystemExit("DICON_KEYSTORE must be configured for key administration")
+    if args.command == "issue":
+        issued = await store.issue(label=args.label)
+        print(issued.token)
+        print("This token cannot be recovered; save it now.")
+    elif args.command == "revoke":
+        if not await store.revoke(args.key_id):
+            raise SystemExit(f"unknown or already revoked key id: {args.key_id}")
+        print(f"revoked {args.key_id}")
+    else:
+        for record in await store.list_keys():
+            print("\t".join((record.key_id, record.label,
+                               record.created_at.isoformat(),
+                               "" if record.revoked_at is None else record.revoked_at.isoformat(),
+                               "" if record.last_used_at is None else record.last_used_at.isoformat())))
+    return 0
 
 
 def read_wav(path: str, sample_rate: int = 16000) -> np.ndarray:
@@ -86,7 +122,10 @@ def parse_enrollment(spec: str | None) -> tuple[str | None, np.ndarray | None]:
 
 
 def main(argv=None) -> int:
-    args = build_parser().parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] == "key":
+        return asyncio.run(_key_command(raw_argv[1:]))
+    args = build_parser().parse_args(raw_argv)
     if args.prequant_engine and not args.prequant_artifact:
         raise SystemExit("--prequant-engine requires --prequant-artifact")
 

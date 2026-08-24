@@ -20,6 +20,7 @@ from starlette.websockets import WebSocketDisconnect
 from dicon_serve import __version__
 from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.engine import InferenceEngine
+from dicon_serve.service.keystore import KeyStore
 from dicon_serve.service.errors import (
     InvalidRequest,
     NotReady,
@@ -52,14 +53,16 @@ _WS_CREATE = TypeAdapter(WebSocketSessionCreate)
 
 
 def create_app(engine_factory: Callable[[], InferenceEngine],
-               config: ServiceConfig | None = None) -> FastAPI:
+               config: ServiceConfig | None = None,
+               key_store: KeyStore | None = None) -> FastAPI:
     cfg = config or ServiceConfig()
+    auth_configured = bool(cfg.accepted_auth_headers) or key_store is not None
     scheduler = Scheduler(engine_factory, cfg)
     # Externally observable security posture. 0 means `_authorize()` is a no-op
     # and every route below is open. It is a constant for the life of the
     # process; scraping it is how a fleet notices one worker running open.
     scheduler.metrics.set("auth_configured",
-                          1.0 if cfg.accepted_auth_headers else 0.0)
+                          1.0 if auth_configured else 0.0)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -69,6 +72,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         finally:
             await scheduler.begin_drain()
             await scheduler.shutdown()
+            if key_store is not None:
+                await key_store.aclose()
 
     # The interactive docs and the OpenAPI schema are unauthenticated by
     # construction in FastAPI, and they publish the whole route surface
@@ -108,12 +113,12 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
 
     @app.get("/v1/metadata", response_model=MetadataResponse)
     async def metadata(authorization: str | None = Header(default=None)) -> MetadataResponse:
-        _authorize(cfg, authorization)
+        await _authorize(cfg, authorization, key_store)
         return MetadataResponse(
             service="dicon-serve", service_version=__version__,
             protocol_version=cfg.protocol_version, ready=scheduler.ready,
             draining=scheduler.draining,
-            auth_configured=bool(cfg.accepted_auth_headers),
+            auth_configured=auth_configured,
             model=scheduler.metadata,
             limits={
                 "max_sessions": cfg.max_sessions,
@@ -130,7 +135,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
 
     @app.get("/metrics")
     async def metrics(authorization: str | None = Header(default=None)) -> Response:
-        _authorize(cfg, authorization)
+        await _authorize(cfg, authorization, key_store)
         return Response(scheduler.metrics.render(), media_type="text/plain; version=0.0.4")
 
     @app.post("/v1/admin/drain")
@@ -143,8 +148,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         # loopback peer may drain, and server.py does not enable proxy headers
         # unless DICON_FORWARDED_ALLOW_IPS names who may set them.
         peer = request.client.host if request.client is not None else ""
-        if cfg.accepted_auth_headers:
-            _authorize(cfg, authorization)
+        if auth_configured:
+            await _authorize(cfg, authorization, key_store)
         elif peer not in {"127.0.0.1", "::1"}:
             raise Unauthorized("remote drain is disabled")
         await scheduler.begin_drain()
@@ -161,7 +166,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     @app.post("/v1/sessions")
     async def create_session(request: SessionCreate,
                              authorization: str | None = Header(default=None)):
-        _authorize(cfg, authorization)
+        await _authorize(cfg, authorization, key_store)
         if not scheduler.ready:
             raise NotReady("worker is not ready")
         return await scheduler.create(request)
@@ -169,7 +174,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     @app.websocket("/v1/sessions/{session_id}/stream")
     async def stream(websocket: WebSocket, session_id: str) -> None:
         try:
-            _authorize(cfg, websocket.headers.get("authorization"))
+            await _authorize(cfg, websocket.headers.get("authorization"), key_store)
         except ServiceError as exc:
             await _deny_websocket(websocket, exc)
             return
@@ -182,7 +187,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     async def create_and_stream(websocket: WebSocket) -> None:
         """Create and stream on one connection; horizontal affinity is unnecessary."""
         try:
-            _authorize(cfg, websocket.headers.get("authorization"))
+            await _authorize(cfg, websocket.headers.get("authorization"), key_store)
         except ServiceError as exc:
             await _deny_websocket(websocket, exc)
             return
@@ -234,7 +239,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         authorization: str | None = Header(default=None),
     ) -> dict:
         """Compatibility endpoint; it feeds the same live scheduler in chunks."""
-        _authorize(cfg, authorization)
+        await _authorize(cfg, authorization, key_store)
         try:
             expected = "auto" if expected_num_speakers == "auto" else int(expected_num_speakers)
             create = SessionCreate(mode=mode, expected_num_speakers=expected)
@@ -421,7 +426,8 @@ async def _deny_websocket(websocket: WebSocket, exc: ServiceError) -> None:
         await websocket.close(code=4401, reason="unauthorized")
 
 
-def _authorize(config: ServiceConfig, authorization: str | None) -> None:
+async def _authorize(config: ServiceConfig, authorization: str | None,
+                     key_store: KeyStore | None = None) -> None:
     """Compare the whole header value in constant time, against every credential.
 
     Starlette decodes request headers as latin-1, so a single byte >= 0x80
@@ -434,19 +440,33 @@ def _authorize(config: ServiceConfig, authorization: str | None) -> None:
     make the response time depend on *which* credential the caller presented,
     handing an attacker a way to learn the ordering, and would make a match
     measurably cheaper than a miss. Every entry is compared on every request,
-    and the results are accumulated.
+    and the results are accumulated. A static credential match now returns
+    before a key-store lookup, so an observer can distinguish those credential
+    classes. That deliberate trade does not reveal which static credential (or
+    which key) matched within either class.
     """
     expected = config.accepted_auth_headers
-    if not expected:
-        return
     presented = b"" if authorization is None else authorization.encode(
         "utf-8", "surrogateescape")
     matched = False
     for candidate in expected:
         matched |= secrets.compare_digest(
             presented, candidate.encode("utf-8", "surrogateescape"))
-    if not matched:
-        raise Unauthorized("authorization failed")
+    if matched:
+        return
+    if key_store is not None:
+        try:
+            if await key_store.verify(authorization):
+                return
+        except Exception:
+            # Static fleet credentials were compared above and remain available
+            # during key-store outages; all key-store failures fail closed.
+            logging.getLogger("dicon_serve.auth").error("keystore.verify_failed")
+    # Preserve the historical no-credentials no-op only when no additive key
+    # store is configured.
+    if not expected and key_store is None:
+        return
+    raise Unauthorized("authorization failed")
 
 
 def _read_wav(payload: bytes, sample_rate: int) -> np.ndarray:

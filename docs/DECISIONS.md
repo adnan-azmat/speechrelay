@@ -12,6 +12,9 @@ under *Owner decisions*. They are durable and they bind the same way.
 
 ## Adopted
 
+### Issued-key store defaults
+Issued tokens use a 160-bit random secret, verified with SHA-256 plus a per-key salt. A slow KDF was rejected: these are high-entropy generated secrets, and its CPU cost would compete with inference. Verification caches for 5 s to bound revocation delay, while `last_used_at` is coalesced for 60 s to keep storage writes off the request path.
+
 ### Batch ready speaker rows into one encoder pass
 `batched=True`. A streaming step is dominated by fixed per-step cost, so the
 first speaker costs ~152 ms and each additional one 10–20 ms. Sequential

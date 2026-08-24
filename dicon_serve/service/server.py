@@ -14,6 +14,7 @@ from dicon_serve.pipeline import PipelineConfig
 from dicon_serve.service.app import create_app
 from dicon_serve.service.config import ServiceConfig, validate_auth_credential
 from dicon_serve.service.logging import configure_logging
+from dicon_serve.service.keystore import FileKeyStore, KeyStore, TableKeyStore
 from dicon_serve.service.real_engine import (
     RealEngineConfig,
     RealStreamingEngine,
@@ -63,7 +64,29 @@ def build_app_from_env():
         target_prefill_chunk_frames=_int("DICON_TARGET_PREFILL_CHUNK_FRAMES", 192),
         enrollment_cache_entries=_int("DICON_ENROLLMENT_CACHE_ENTRIES", 0),
     )
-    return create_app(lambda: RealStreamingEngine(engine), service)
+    return create_app(lambda: RealStreamingEngine(engine), service,
+                      build_key_store_from_env(os.environ))
+
+
+def build_key_store_from_env(env: Mapping[str, str]) -> KeyStore | None:
+    """Construct the optional additive issued-key store from service env vars."""
+    kind = env.get("DICON_KEYSTORE", "").strip().lower()
+    common = {
+        "cache_seconds": _float_from(env, "DICON_KEYSTORE_CACHE_SECONDS", 5),
+        "last_used_seconds": _float_from(env, "DICON_KEYSTORE_LAST_USED_SECONDS", 60),
+        "track_last_used": not _is_false(env.get("DICON_KEYSTORE_TRACK_LAST_USED", "1")),
+    }
+    if not kind:
+        return None
+    if kind == "file":
+        path = env.get("DICON_KEYSTORE_PATH")
+        if not path:
+            raise RuntimeError("DICON_KEYSTORE_PATH is required when DICON_KEYSTORE=file")
+        return FileKeyStore(path, **common)
+    if kind == "table":
+        return TableKeyStore(env.get("DICON_KEYSTORE_TABLE_ENDPOINT"),
+                             env.get("DICON_KEYSTORE_TABLE_NAME", "apikeys"), **common)
+    raise RuntimeError("DICON_KEYSTORE must be unset, 'file', or 'table'")
 
 
 AUTH_ENV = "DICON_AUTH_HEADER"
@@ -159,6 +182,9 @@ def resolve_bind_host(env: Mapping[str, str]) -> str:
     """
     host = env.get("DICON_HOST", "127.0.0.1")
     credentials = resolve_auth_credentials(env)   # validates, before any bind
+    # The SR-020 fence intentionally considers only static credentials: an
+    # empty, unreachable, or misconfigured additive key store must never make
+    # a routable worker appear protected. Production has the fleet credential.
     if _is_loopback(host) or credentials:
         return host
     if _is_truthy(env.get("DICON_AUTH_DISABLED", "")):
@@ -184,6 +210,20 @@ def resolve_bind_host(env: Mapping[str, str]) -> str:
 
 def _is_truthy(value: str) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _is_false(value: str) -> bool:
+    return str(value).strip().lower() in {"0", "false", "no", "off"}
+
+
+def _float_from(env: Mapping[str, str], name: str, default: float) -> float:
+    try:
+        value = float(env.get(name, str(default)))
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a number") from exc
+    if value <= 0:
+        raise ValueError(f"{name} must be positive")
+    return value
 
 
 def _is_loopback(host: str) -> bool:

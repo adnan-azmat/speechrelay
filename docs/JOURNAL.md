@@ -10,7 +10,64 @@ wrong, the correction goes in the later entry.
 
 ---
 
-## 2026-08-22/23 (latest) — SR-093 fixed: the worker identity now deploys before the VMSS, and a second real deployment proves it
+## 2026-08-24 (latest) — key-store lookups throttled, Table pins merged, and the tunnel's first real deployment
+
+Three tickets landed on `perf/engine-efficiency` (local, not pushed; HEAD
+`8c7232e`, 10 commits ahead of `origin`). Fast tier **312 passed / 13
+skipped**; `scripts/check_deploy_assets.py` **22 checks, exit 0** — both
+independently re-run.
+
+**#65/SR-097, CLOSED (`ebe510d`).** A global token bucket now bounds key-store
+lookups that reach storage — cache hits are free, a successful verify is
+refunded, an exhausted budget returns `None` (the existing 401), never a
+per-source-IP throttle (rejected — see `docs/DECISIONS.md`). Three defects
+found and fixed pre-merge: a backwards refill timestamp granting a full burst
+at zero elapsed time, a sub-1 burst that 401s every key forever while looking
+configured, and non-finite (`nan`/`inf`) limits bypassing validation. Bounds
+storage reads only, not request volume; defaults are a judgement call, not
+measured.
+
+**#67/SR-099, CLOSED (`adbcab7`).** `azure-data-tables`/`azure-identity` and
+their closure are now hash-pinned (188 → **196** constraint pins), so
+`TableKeyStore`'s previously-lazy imports are installable under
+`--require-hashes`. Verified independently: Slurm jobs `3346`/`3347`, both
+COMPLETED, 196/196 matched, in-image tier 301/16, archives `cmp`
+byte-identical over the full 717,240,320 B (`07f5412e…`) — byte
+reproducibility survives the new pins. Job `3350` imported both packages
+inside the image. **Reachability only** — `TableKeyStore` remains unverified
+against real Azure Table Storage.
+
+**#31/SR-040 — first real deployment of the tunnel assets, and it failed.**
+RG `sr-tunnel-proof`, `centralindia`, `Standard_F4als_v6 x1`, deployed and
+deleted the same day; zone back to 0 DNS records, tunnel/secrets removed.
+Four defects, full account on the issue (`gh issue view 31 --comments`):
+(1) `status=217/USER` self-deadlock — systemd resolves `User=` before any
+`ExecStartPre`, so the account-creation step could never run; **fixed**
+`ffcdb65`. (2) An ingress rule stranded behind the catch-all, which
+`check_deploy_assets.py` had asserted literally — the checker *enforced* the
+defect; **fixed** `e9e37a1`, checker hardened to parse rule structure instead
+of matching lines, `8c7232e`. (3) **`cloudflared` on a worker cannot reach the
+private LB — Azure's internal Standard LB does not hairpin.** Opening the NSG
+did not help (3/3 timeouts to the LB while `localhost` and the LB health probe
+both worked). **Not fixed.** Owner decision: move `cloudflared` to a separate
+ingress tier in `10.42.2.0/24` — the subnet the NSG's `ingressSourcePrefix`
+default was always written for but never created (`docs/DECISIONS.md`).
+(4) `instanceCount=1` + Rolling upgrade + `maxUnhealthyInstancePercent=50`
+means one unhealthy instance blocks every future template update; same class
+as the RBAC deadlock on `sr-deploy-proof`. With ingress temporarily retargeted
+at `localhost` (diagnostic only, reverted, never committed) the rest of the
+path proved out for the first time on a real host: NAT download + checksum
+gate on the 2026.8.2 pin, Key Vault → `/etc/cloudflared` fetch, secret
+isolation (`uid=997(cloudflared)`, no `dicon` group), QUIC egress, the ARM
+empty-`tunnelId` guard actually firing, auth enforced through the tunnel
+(401/200), and a real MT transcript over WebSocket with a clean
+`session.completed`. Read narrowly: 13.7 s single-speaker clip, one client,
+one source IP, `instanceCount=1` — **no capacity, RTF or accuracy claim**.
+**#31 stays OPEN**; the LB hop is proven broken, not proven working.
+
+---
+
+## 2026-08-22/23 — SR-093 fixed: the worker identity now deploys before the VMSS, and a second real deployment proves it
 
 **The RBAC ordering deadlock recorded in the entry below is FIXED.** Commit
 `cff138f`, "Deploy the worker identity before the VMSS that needs it (#61)".

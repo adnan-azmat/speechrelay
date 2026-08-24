@@ -757,67 +757,49 @@ deleted the same day): `az deployment group create` into a clean RG succeeded
 end to end with no manual role assignment. See above and
 `docs/OPEN_ITEMS.md`/`docs/DECISIONS.md` for the fix and its two-part lesson.
 
-**#12's two items are: hash pinning, now DONE and proven by a real build;
-byte reproducibility, still NOT achieved.**
+**#12's two items are both DONE: hash pinning, and byte reproducibility within
+a fixed builder type.** (This paragraph superseded an earlier, stale
+"byte reproducibility still NOT achieved" claim — that was true only through
+2026-08-22; corrected here 2026-08-24.)
 
-**Hash pinning.** `constraints-linux-py310.txt` carries a
-`--hash=sha256:...` on 187 of its 188 pins (`nemo-toolkit==2.8.0rc0` is not on
-any index — its hash lives on its own direct-URL line in
-`docker/Dockerfile` instead). That alone auto-enables pip's hash-checking mode
-globally for the whole build, the moment `PIP_CONSTRAINT`/`PIP_BUILD_CONSTRAINT`
-point at the file — the `--require-hashes` flags on the pip-bootstrap/torch/NeMo
-`RUN` lines are assertions of that fact, not what turns it on (job `2997`
-proved this the hard way: see `docs/DECISIONS.md`). Two lines that resolve
-nothing the constraints file covers — the final local-source
-`pip install --no-deps .` and the development stage's `pytest` install —
-clear both variables for themselves, because hash-checking mode can never be
-satisfied for a local directory or for a package the file doesn't pin. **Job
-`2998` proved this builds with hash-checking mode ACTIVE**: `complete: true`,
-all five gates true, `188/188` constraint pins matched, and the 188 pinned
-versions are identical to the pre-hashing build (zero version drift). Every
-build since — `2999`, `3004`, `3005`, `3008`, `3009` — has repeated the
-`188/188` match. See `docs/OPEN_ITEMS.md` for exactly what is and is not
-hash-verified, and why.
+**Hash pinning.** `constraints-linux-py310.txt` is consumed under pip's
+hash-checking mode (`PIP_CONSTRAINT`/`PIP_BUILD_CONSTRAINT`, asserted by
+`--require-hashes` on the pip-bootstrap/torch/NeMo `RUN` lines — job `2997`
+proved the constraint-pointing is what turns hash-checking on, not the flag
+itself; see `docs/DECISIONS.md`). Two lines that resolve nothing the file
+covers — the final local-source `pip install --no-deps .` and the dev stage's
+`pytest` install — clear both variables for themselves. Pin count is
+**196 of 196 hashed** (`nemo-toolkit==2.8.0rc0` via its own direct-URL
+`#sha256=` fragment): the original 188 plus 8 added 2026-08-24 for
+`azure-data-tables`/`azure-identity` and their closure (SR-099, #67), so
+`TableKeyStore`'s lazy imports are now installable in the shipped image —
+reachability only, `TableKeyStore` is still **not** verified against real
+Azure Table Storage. Jobs `2998`–`3009` repeated 188/188; jobs `3346`/`3347`
+(2026-08-24) repeated 196/196 with zero drift on the pre-existing 188. See
+`docs/OPEN_ITEMS.md` for exactly what is and is not hash-verified.
 
-**Byte reproducibility is narrowed in scope but NOT achieved.** The owner
-narrowed scope on 2026-08-22 (`docs/DECISIONS.md`) to "reproducible within a
-fixed builder type" — cross-builder-type reproducibility (rootless
-single-mapping vs. subuid-capable) is deferred to SR-094/#62.
-`slurm/build_container.sbatch` passes `--timestamp` (the source commit's
-epoch) to both `podman build` invocations and records it in `result.json` as
-`source_timestamp`, alongside `subid_mode`, so pairs of builds can be
-compared. Three root causes were found and fixed this way, each by a failed
-or diffing build, not by reasoning ahead of time: (1) job `2997` failed
-outright because pip's hash-checking mode is a global switch, not scoped
-per-`RUN` (fixed by clearing `PIP_CONSTRAINT`/`PIP_BUILD_CONSTRAINT` on the
-two lines above); (2) `2998` vs `2999` differed in 409 `.pyc` files because
-`--timestamp` cannot reach the SOURCE mtime baked into a compiled `.pyc`
-header, fixed with a `SOURCE_DATE_EPOCH` build `ARG` (409 → 30); (3) `3004`
-vs `3005` still differed in those 30 `.pyc` files — byte-diffing
-`typing.cpython-310.pyc` found the difference 33085 bytes into the
-code-object body, from frozenset constants marshalled under randomised string
-hashing, fixed with a `PYTHONHASHSEED=0` build `ARG` (30 → 6).
-`PYTHONHASHSEED=0` is deliberately an `ARG`, not a persistent image `ENV`:
-baking it into the runtime would disable hash-randomisation DoS hardening for
-a network-facing service. **Verified absent from the production image's
-`Config.Env`.**
-
-**Current state: NOT reproducible.** Jobs `3008` and `3009` (both `node08`,
-same `HEAD`, same `source_timestamp`, same `subid_mode single`, both
-`complete: true`, identical `size_bytes`) still differ in `image_digest` and
-`oci_archive_sha256` — 6 files across layers 7, 8 and 11 (1 stray `sympy`
-test `.pyc`, plus pip's own HTTP cache written into the two sdist-install
-layers despite `--no-cache-dir`, because PEP 517 build-isolation subprocesses
-never see that flag). Neither fix is applied yet — see `docs/OPEN_ITEMS.md`
-for the two untested next actions. Separately, an earlier cross-node pair
-(`3006` on `node08` vs `3007` on `node01`) showed one layer differing only in
-member ORDER with zero content differences; that vanished on the same-node
-pair, so it is recorded as a node-dependent filesystem ordering effect, not
-build nondeterminism, and is not one of the 6 files above.
+**Byte reproducibility: ACHIEVED for a fixed builder type, 2026-08-23, and
+re-verified to survive the new pins, 2026-08-24.** Scope is "reproducible
+within a fixed builder type" (owner-narrowed 2026-08-22, `docs/DECISIONS.md`);
+cross-builder-type (rootless single-mapping vs. subuid-capable) stays deferred
+to SR-094/#62. Three root causes (pip's HTTP cache reaching the image through
+PEP 517 subprocesses, `.pyc` mtime headers, ASLR-affected marshalled
+frozensets) were found and fixed via `PIP_NO_CACHE_DIR=1`, `SOURCE_DATE_EPOCH`
+and `PYTHONHASHSEED=0` build `ARG`s — full forensic account in
+`docs/JOURNAL.md` (2026-08-23) and `docs/DECISIONS.md`. Three cold builds at
+that fix (`3025`/`3026` node08, `3028` node02) produced the identical archive
+`614b973d…3d8072f1`, confirmed with `cmp` over the full bytes. After SR-099's
+8 new pins, two more cold builds (`3346`/`3347`, node01, 2026-08-24) repeated
+this: 196/196 matched, in-image tier 301 passed / 16 skipped, archives
+byte-identical (`cmp` over 717,240,320 B, `oci_archive_sha256
+07f5412e070e0e81d8ea63ca9578f0b76b7da0e68f38e7cd1a0b6befd3e007f0`,
+`oci_manifest_digest sha256:981097b5…`). **Compare `oci_archive_sha256` /
+`oci_manifest_digest`, never `image_digest`** — the latter reads podman's
+local `--format docker` store, which differs between identical builds by
+design.
 
 The two ownership divergences under rootless single mapping (`/home/serve`,
 `etc/shadow`/`etc/gshadow`) stay deferred to SR-094/#62, and the
-currently-published production image (job `2892`) already carries both.
-Creating the registry, pushing the image by digest, two proof deployments,
-and fixing the RBAC deadlock did not close #12 by themselves; hash pinning is
-now done, but byte reproducibility is not, so #12 stays open.
+currently-published production image (job `2892`) predates all of this —
+it still carries 188 pins and is not one of the reproducible builds above.
+**No capacity, RTF or accuracy number comes from any build job cited here.**

@@ -1515,3 +1515,50 @@ No host has yet executed that file end to end. Deferred to **SR-086**: baking
 the two env vars into `docker/Dockerfile`, which is their durable home, on the
 next legitimate rebuild. Full evidence: `OPEN_ITEMS.md`; ticket: `BACKLOG.md`
 SR-085.
+
+### Key-store lookup throttle: global token bucket, not per-source-IP (SR-097, #65, 2026-08-24)
+
+`DICON_KEYSTORE=table` behind a routable address lets an unauthenticated
+caller defeat the negative cache with fresh random-but-well-formed tokens,
+forcing one Azure Table point read per request on a CPU-bound inference host.
+
+**Rejected: per-source-IP throttling.** Behind the chosen ingress (#31,
+Cloudflare Tunnel), the worker sees a near-constant client address — the
+tunnel is the peer — and the real client IP would have to arrive as
+`CF-Connecting-IP`, unvalidated client-supplied input. A per-IP control built
+on that header would look effective in review and do nothing in production;
+worse, it adds a spoofable input to the auth path. Not merely deferred —
+rejected as the wrong mechanism for this ingress shape.
+
+**Adopted: a single global token bucket** around lookups that actually reach
+storage (`_CachingKeyStore.verify`, `dicon_serve/service/keystore.py`). Cache
+hits cost nothing; a successful verification is refunded; an exhausted budget
+skips the storage read and returns `None`, which `_authorize` already turns
+into a 401. `DICON_KEYSTORE_LOOKUP_RATE` (100/s) / `_BURST` (200), either 0
+disables it. Bounds storage reads, not request volume; response time is still
+throttle-state-dependent (timing-distinguishable); the defaults are a
+judgement call, not measured against any real workload.
+
+### Ingress: `cloudflared` moves to its own subnet tier, `10.42.2.0/24` (SR-040, #31, 2026-08-24)
+
+The first real deployment of the tunnel assets (RG `sr-tunnel-proof`) found
+`cloudflared`, running on a worker in the `workers` subnet
+(`10.42.1.0/24`), cannot reach the private LB frontend
+(`10.42.1.10:8000`): Azure's internal Standard load balancer does not
+hairpin a backend VM back to itself through the frontend. Opening the NSG
+to the whole `10.42.1.0/24` range did not fix it — 3/3 attempts still timed
+out while `localhost:8000/ready` and the LB health probe both worked, which
+rules out the NSG and points at the LB itself.
+
+**Decision: give `cloudflared` its own ingress-tier subnet,
+`10.42.2.0/24`, separate from the workers.** This is not a new mechanism —
+`main.bicep`'s NSG rule already restricts worker port 8000 to
+`ingressSourcePrefix`, defaulted to `10.42.2.0/24` since SR-092, anticipating
+exactly this split. The subnet itself was never created and the tunnel was
+attached to the wrong tier. From a separate subnet, `cloudflared` reaches the
+LB as an external client of the VNet topology rather than a backend member
+of it, which is the shape internal Standard LB actually supports.
+**Not yet implemented** — `main.bicep` and `cloud-init-tunnel.yaml` still
+place `cloudflared` on the worker instance itself. Full defect list and the
+diagnostic that isolated the LB (not the NSG) as the cause: issue #31
+(`gh issue view 31 --comments`), `docs/JOURNAL.md` 2026-08-24.

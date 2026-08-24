@@ -54,8 +54,9 @@ issue #59 comments.
 
 ### #21 (SR-021) — API keys: LANDED, minimum viable
 
-Commit `728afb6`, **committed on `perf/engine-efficiency`, not yet pushed**
-(the branch is 1 commit ahead of `origin`). Tokens `srk_<key_id>_<secret>`,
+Commit `728afb6` (base issuance), **committed on `perf/engine-efficiency`, not
+pushed** — see Repository state below for the full unpushed set. Tokens
+`srk_<key_id>_<secret>`,
 160-bit secret, SHA-256 + per-key salt — deliberately **not** a slow KDF:
 these are high-entropy generated secrets, and a slow hash would spend CPU
 that competes with inference for no real gain against an offline attacker.
@@ -70,22 +71,26 @@ Purely **additive**: static credentials are still checked first by the same
 non-short-circuiting constant-time loop, so the SR-092 fleet credential is
 unchanged and the SR-020 startup fence still keys on static credentials only.
 
-Verified 2026-08-24: fast tier **304 passed / 13 skipped** (independently
-re-run; the commit message's own figure, "was 292/13," is not what this repo's
-tier showed before SR-092 — see the corrected baseline under Hard constraints
-below). Also verified end-to-end: issued token accepted, bogus /
-well-formed-unknown / missing / empty / bare-scheme all rejected, revocation
-effective, store file mode `0600`, no plaintext secret in storage.
+Verified 2026-08-24: fast tier **312 passed / 13 skipped** (independently
+re-run on the merged tree). Also verified end-to-end: issued token accepted,
+bogus / well-formed-unknown / missing / empty / bare-scheme all rejected,
+revocation effective, store file mode `0600`, no plaintext secret in storage.
 
-**Not verified:** `TableKeyStore` against real Azure Table Storage — the SDK
-is not installed here, so its coverage is a merge-faithful fake only, and
-`azure-data-tables` is deliberately **not** in `requirements.txt` (that file
-is `--require-hashes` at 188/188 pins with byte-reproducible builds; an
-unpinned dependency would break both). Revocation is bounded by cache TTL
+Failed-lookup storage reads are now throttled (SR-097, #65, CLOSED,
+`ebe510d`) — a global token bucket, deliberately **not** per-source-IP (the
+tunnel ingress hides the real client address behind `CF-Connecting-IP`, which
+is unvalidated client input). See `docs/DECISIONS.md`.
+
+**Not verified:** `TableKeyStore` against real Azure Table Storage. It IS now
+reachable in the shipped image (SR-099, #67, CLOSED, `adbcab7`) —
+`azure-data-tables`/`azure-identity` and their closure are hash-pinned
+(188 → **196/196** pins, re-verified byte-reproducible, `docs/DEPLOYMENT.md`)
+— but its coverage is still a merge-faithful in-memory fake only; nothing has
+talked to real Azure Table Storage. Revocation is bounded by cache TTL
 (default 5 s) plus propagation, not instant; `last_used_at` coalesces at
 ~60 s. **#21 stays open** — per-project scoping is deliberately deferred.
 
-### #31 (SR-040) — ingress: DECIDED, implementation NOT merged
+### #31 (SR-040) — ingress: DECIDED, MERGED default-off, deployed once and NOT working
 
 **Decision, recorded on the issue 2026-08-24: Cloudflare Tunnel, not public
 443.** Public 443 was authorized as a fallback and not taken. Measured on a
@@ -110,17 +115,51 @@ left):
   selection is untested; origins were trivial echo servers — **no capacity,
   RTF or accuracy claim** comes from this.
 
-**Implementation status: MERGED, default OFF, and NEVER DEPLOYED.**
-`c618b82`, merged as `e3386ff` — local, unpushed. `enableCloudflareTunnel`
-defaults to false, and the off state differs from the twice-proven SR-092
-cloud-init by comment lines only (same `write_files`, same `runcmd`). Review
-found and fixed a credential cross-read in BOTH directions: cloudflared could
-read the fleet auth credential, and the worker container could read the tunnel
-credential (`/etc/dicon` is bind-mounted as a directory for atomic rotation).
-The tunnel credential now lives in `/etc/cloudflared` (GID 2001) and
-cloudflared holds no `dicon` group. **Nothing on a real host has been tested** —
-the 20 offline checks prove well-formedness only. `api.speechrelay.online` does
-not exist and must not be created until ingress actually serves.
+**Implementation status: MERGED, default OFF, deployed once — and it did NOT
+work.** First real deployment 2026-08-24, RG `sr-tunnel-proof` (`centralindia`,
+`Standard_F4als_v6 x1`), deployed and deleted the same day. Four defects, three
+fixed:
+
+1. `status=217/USER` self-deadlock (systemd resolves `User=` before any
+   `ExecStartPre`, so the account-creation step could never run) — **fixed**
+   `ffcdb65`.
+2. An ingress rule stranded behind the catch-all, a shape
+   `check_deploy_assets.py` had asserted literally — the checker *enforced*
+   the defect rather than catching it — **fixed** `e9e37a1`, checker rewritten
+   to parse rule structure `8c7232e`.
+3. **`cloudflared` on a worker cannot reach the private LB — Azure's internal
+   Standard LB does not hairpin a backend back to itself.** Opening the NSG
+   did not help (3/3 timeouts to the LB while `localhost` and the LB health
+   probe both worked). **NOT fixed.** Owner decision: a separate ingress-tier
+   subnet, `10.42.2.0/24` — the subnet the NSG's `ingressSourcePrefix` default
+   was always written for but never created. Not yet implemented. See
+   `docs/DECISIONS.md`.
+4. `instanceCount=1` + Rolling upgrade + `maxUnhealthyInstancePercent=50`
+   means one unhealthy instance blocks every future template update — same
+   class as the RBAC deadlock on `sr-deploy-proof`.
+
+With ingress temporarily retargeted at `localhost` (diagnostic only, reverted,
+never committed) the rest of the path proved out for the first time on a real
+host: NAT download + checksum gate on the cloudflared 2026.8.2 pin, Key
+Vault → `/etc/cloudflared` fetch, secret isolation
+(`uid=997(cloudflared) groups=2001(cloudflared)`, no `dicon` group), QUIC
+egress, the ARM empty-`tunnelId` guard actually firing, auth enforced through
+the tunnel (401/200), and a real MT transcript over WebSocket with a clean
+`session.completed`. **Read narrowly: 13.7 s single-speaker clip, one client,
+one source IP, `instanceCount=1` — no capacity, RTF or accuracy claim.** The
+LB hop is proven BROKEN, not merely unproven. Full account: issue #31
+(`gh issue view 31 --comments`), `docs/JOURNAL.md` 2026-08-24.
+
+Fixed but unchanged in shape: `enableCloudflareTunnel` still defaults to
+false; the off state still differs from the twice-proven SR-092 cloud-init by
+comment lines only; the credential cross-read fix (tunnel credential in
+`/etc/cloudflared`, GID 2001, cloudflared holds no `dicon` group) stands.
+`api.speechrelay.online` does not exist and must not be created until ingress
+actually serves. New offline check count: **22**, all passing.
+
+**Also opened from this work: #66 (SR-098, P1)** — every in-flight WebSocket
+dies 1006 when its serving path goes away (SIGTERM drains ~30 s then 1006,
+SIGKILL closes in ~5 s then 1006); no session resume exists.
 
 **Cloudflare state:** zone `speechrelay.online` active, nameservers
 ashley/greg.ns.cloudflare.com, **0 DNS records**. A DNS-edit-scoped API token
@@ -132,7 +171,8 @@ Notable `P1`s not on the critical path: **#58** (SR-090, no graceful
 degradation at the overload boundary), **#64** (SR-096, short-tail crash —
 fixed, ticket open for the service-level test), **#63** (SR-095,
 design-partner proposal awaiting an owner decision), **#30** (SR-033, pricing
-— unblocked since SR-008 landed).
+— unblocked since SR-008 landed), **#66** (SR-098, no session resume — see
+above).
 
 ## Security posture: the fence holds, the key is delivered, keys can now be issued
 
@@ -154,8 +194,9 @@ and the SR-020 startup fence still keys on static credentials only.
 
 **What still does not exist.** Per-project key scoping (#21, remaining
 scope). **No TLS** — the load balancer fronts plain TCP/8000
-(`main.bicep:190`); the fix is decided (#31, Cloudflare Tunnel) but not
-merged.
+(`main.bicep:190`); the fix is decided and merged (#31, Cloudflare Tunnel,
+default off) but its one real deployment found the private-LB hop broken —
+see above.
 
 **Nothing is exposed.** No NSG rule has been opened. `main.bicep`'s NSG rule
 `service-from-vnet` (`:146-158`) restricts TCP/8000 to `ingressSourcePrefix`
@@ -182,8 +223,12 @@ any other SKU/region/fleet number. `DECISIONS.md` states the split precisely
 - **2026-08-24: #12 is done**, per the owner (issue remains open on GitHub as
   of this writing — that is a GitHub-state fact, not a claim about the
   underlying work).
-- **2026-08-22: CI covers the fast tier only** — 304-test tier plus
-  `scripts/check_deploy_assets.py`, on GitHub Actions. The image build is not
+- **2026-08-24: `cloudflared` moves to its own ingress-tier subnet,
+  `10.42.2.0/24`**, after the private LB was proven unreachable from the
+  workers subnet (#31). Not yet implemented. See `docs/DECISIONS.md`.
+- **2026-08-22: CI covers the fast tier only** — the pytest fast tier (312
+  passed / 13 skipped as of 2026-08-24) plus `scripts/check_deploy_assets.py`
+  (22 checks), on GitHub Actions. The image build is not
   attempted in CI; a self-hosted Slurm runner was rejected (Slurm is local
   convenience, not part of the production story). ACR Tasks is the intended
   direction, ticketed as SR-094/#62 (`P1`), not started.
@@ -213,22 +258,24 @@ per-channel int8) → FastAPI/WebSocket, 320 ms chunks. English only. Checkpoint
 **Honest state: a working, heavily measured engine, with the commercial
 surface now actively under construction.** No customers, no traffic, no
 public endpoint yet. CI and the registry exist (the registry is the project's
-first recurring bill, ~$5/month). API-key issuance exists (#21) and
-tunnel ingress is merged default-off (#31) — both unpushed, neither deployed.
+first recurring bill, ~$5/month). API-key issuance exists (#21, throttled by
+#65) and tunnel ingress is merged default-off (#31) — unpushed, and its one
+real deployment found the private-LB hop does not work yet (see above).
 Nothing has been deployed with a public path.
 
 ## Repository state
 
 - `/home3/adnan/repos/SpeechRelay/dicon_serve`, branch
-  **`perf/engine-efficiency`**. HEAD is `728afb6` ("Issue, revoke and verify
-  hashed API keys behind a KeyStore interface (#21)"), **1 commit ahead of
-  `origin/perf/engine-efficiency`, not pushed**. The earlier SR-093
-  RBAC-deadlock fix, `cff138f`, **is already on `origin`** — any doc or note
-  saying `cff138f` is unpushed is stale. Verify with `git status` and `git
-  log --oneline -5` rather than trusting any hash recorded here.
-- Branch `lane-b/ingress` (SR-040/#31) was developed in a temporary worktree
-  on paths disjoint from #21, merged as `e3386ff`, and the worktree removed.
-  The branch is retained; there is only one worktree now.
+  **`perf/engine-efficiency`**. HEAD is `8c7232e` ("Check ingress rules by
+  parsing them, not by matching lines (#31)"), **10 commits ahead of
+  `origin/perf/engine-efficiency`, not pushed** — the RBAC-deadlock fix
+  `cff138f` **is already on `origin`**; everything from `728afb6` (#21)
+  through `8c7232e` (#65, #67, #31 fixes) is not. Verify with `git status`
+  and `git log --oneline -12` rather than trusting any hash recorded here.
+- Branches `lane-b/ingress`, `lane-c/keystore-throttle`, `lane-e/table-pins`
+  were each developed in a temporary worktree on disjoint paths and merged
+  (`e3386ff`, `ebe510d`, `adbcab7`); worktrees removed, branches retained.
+  There is only one worktree now.
 - **Remote: `origin` → `https://github.com/adnan-azmat/speechrelay`** (private,
   default branch `perf/engine-efficiency`). `se_dicon_en`, `spike/cow-lanes`
   and `spike/per-token-quant` are still local-only. Keep the repo private and
@@ -241,13 +288,18 @@ Nothing has been deployed with a public path.
 ## Done, with evidence
 
 - **API key issuance (#21) — see above.** Additive `KeyStore` behind CLI
-  administration, hashed at rest, static credential untouched. Fast tier 304
-  passed / 13 skipped. `TableKeyStore` unverified against real Azure Table
+  administration, hashed at rest, static credential untouched. Fast tier 312
+  passed / 13 skipped. `TableKeyStore` reachable in the shipped image
+  (SR-099, #67, CLOSED) but still unverified against real Azure Table
   Storage.
+- **Key-store lookup throttle (#65, SR-097, CLOSED) — see above.** Global
+  token bucket bounding storage reads; per-source-IP rejected as unsuitable
+  behind the tunnel ingress.
 - **Ingress path decided (#31) — see above.** Cloudflare Tunnel over the
   private LB; measured non-load-balancing, drain and failover behaviour on a
-  real (then torn-down) tunnel. Implementation merged, default off, never
-  deployed.
+  real (then torn-down) tunnel. Implementation merged, default off, deployed
+  once (`sr-tunnel-proof`, 2026-08-24) — three of four defects fixed, the LB
+  hairpin defect is NOT, ticket stays **OPEN**.
 - **Two real deployments — RG `sr-deploy-proof` then `sr-deploy-proof2`**
   (both 2026-08-22, `centralindia`, `Standard_F4als_v6 x1`), each deployed and
   deleted the same day, ≈$0.20 each. Together they satisfy the owner's
@@ -270,18 +322,23 @@ Nothing has been deployed with a public path.
   deployment (nothing benchmarked, `instanceCount=1` both times). Full
   account: `docs/JOURNAL.md`, 2026-08-22/23; full defect list in
   `docs/OPEN_ITEMS.md` and `docs/DECISIONS.md`.
-- **Byte-reproducible builds, hash-pinned (2026-08-23).** Three cold builds
-  (`3025`/`3026` node08, `3028` node02, all `subid_mode single`) produced the
-  identical OCI archive `614b973d…`, verified by `cmp` over full bytes. All
-  188 dependency pins carry `--hash=sha256`. Cross-builder-type identity
-  (single-mapping vs subuid-capable) is deferred to #62. Compare
-  `oci_archive_sha256` / `oci_manifest_digest`, never `image_digest` (a local
-  `--format docker` store field that differs between identical builds by
-  design).
-- **Container image builds and runs as a service.** Authoritative build:
-  Slurm job `2892` (2026-08-22, source `6f75873`) — amd64, 2.196 GiB
-  uncompressed, 13 layers, 204 s, 188/188 pins matched, in-image fast tier
-  288/16, all five gates true. Authoritative smoke: job `2893`, all 36 gates
+- **Byte-reproducible builds, hash-pinned, and re-verified after new pins.**
+  Three cold builds (2026-08-23: `3025`/`3026` node08, `3028` node02, all
+  `subid_mode single`) produced the identical OCI archive `614b973d…` at
+  188/188 pins, verified by `cmp` over full bytes. SR-099 (#67, 2026-08-24)
+  added 8 pins for `azure-data-tables`/`azure-identity` (188 → **196/196**);
+  two more cold builds (`3346`/`3347`, node01) repeated byte-identical
+  (`07f5412e…`, `cmp` over 717,240,320 B) at the new count, zero drift on the
+  original 188. Cross-builder-type identity (single-mapping vs
+  subuid-capable) is deferred to #62. Compare `oci_archive_sha256` /
+  `oci_manifest_digest`, never `image_digest` (a local `--format docker`
+  store field that differs between identical builds by design). Full detail:
+  `docs/DEPLOYMENT.md`.
+- **Container image builds and runs as a service.** Authoritative *published*
+  build: Slurm job `2892` (2026-08-22, source `6f75873`, predates SR-099's
+  pins) — amd64, 2.196 GiB uncompressed, 13 layers, 204 s, 188/188 pins
+  matched, in-image fast tier 288/16, all five gates true. Authoritative
+  smoke: job `2893`, all 36 gates
   true — three arms (bare, `--read-only` production hardening, uid 1000 with
   a mounted credential file) load both models, serve `/v1/metadata`, return a
   real MT transcript over WebSocket, byte-identical across arms. Read
@@ -326,11 +383,17 @@ Nothing has been deployed with a public path.
   harness (enrollment, target-lock, false-accept/false-reject).
 - **An oracle-STNO arm** to separate real-diarizer cost from int8 cost on the
   same 2620 cuts.
-- **`TableKeyStore` (#21) against real Azure Table Storage.** Coverage is a
-  merge-faithful fake only; the SDK is not installed in this environment.
+- **`TableKeyStore` (#21) against real Azure Table Storage.** The SDK is now
+  installed and hash-pinned in the shipped image (SR-099, #67), so the import
+  path is reachable — coverage is still a merge-faithful fake only; nothing
+  has talked to real Azure Table Storage.
 - **The rolling-upgrade path, multi-instance behaviour, and credential
-  rotation at runtime** on the Azure template — `instanceCount` was 1 in both
-  real deployments.
+  rotation at runtime** on the Azure template — `instanceCount` was 1 in
+  every real deployment, including `sr-tunnel-proof`.
+- **`cloudflared` reaching the private LB from the workers subnet — proven
+  BROKEN, not merely unproven** (#31, 2026-08-24). Azure's internal Standard
+  LB does not hairpin. Fix decided (separate `10.42.2.0/24` ingress tier),
+  not implemented.
 - **Accuracy from the built container image.** The smoke jobs gate that a
   transcript comes back, not that it is right, and they served the Intel
   artifact.
@@ -381,8 +444,9 @@ Nothing has been deployed with a public path.
   that the worker will not bind a routable address in that state. On
   `sr-mt-01` the service listens on `127.0.0.1:8000` — reach it with
   `ssh -L 8000:127.0.0.1:8000`. Opening a public port remains a deliberate,
-  owner-approved act. TLS still terminates nowhere: #31's tunnel is merged but
-  default-off and has never run on a host.
+  owner-approved act. TLS still terminates nowhere in production: #31's
+  tunnel ran once diagnostically (`sr-tunnel-proof`, localhost-targeted, not
+  the LB path) and the LB hop it needs is proven broken.
 - **Never print the HF token, any Azure subscription/tenant ID, any
   credential value, or the Cloudflare API token in `.env`.** Vault/secret
   *names* are fine. Ask before creating billable cloud resources or exposing
@@ -391,8 +455,9 @@ Nothing has been deployed with a public path.
   Use a node-local `--root`/`--runroot` under `$TMPDIR`. Never run checkpoint
   tests or benchmarks on a login node — use `slurm/`.
 - **Test tier:** `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`
-  → **304 passed / 13 skipped** (independently re-run 2026-08-24, 105.88 s
-  wall on the login node). Must pass on every commit (SR-081). That
+  → **312 passed / 13 skipped** (independently re-run 2026-08-24 on the merged
+  tree, 18.4 s wall this session — CLAUDE.md's 159–198 s figure is dominated by
+  a cold NeMo import, not test cost). Must pass on every commit (SR-081). That
   interpreter, not the base conda python (3.9, cannot import the stack).
 - Engine invariants, all measured, detail in `CLAUDE.md`: 4 speaker slots;
   `max_asr_batch_rows = 2`; int8 per-channel on the ASR only and **never
@@ -416,7 +481,8 @@ Nothing has been deployed with a public path.
   characters — never print or commit it). Billing is operations-only.
 - **`speechrelay.online`** — registered at Spaceship, DNS delegated to
   Cloudflare (zone active, 0 records). Ingress decided (Cloudflare Tunnel,
-  #31) but not yet built.
+  #31), merged and deployed once (`sr-tunnel-proof`) — the private-LB hop it
+  needs is proven broken, not yet fixed.
 - **`.env`** at repo root holds a live Cloudflare DNS-edit-scoped API token —
   gitignored as of `765400e`. Never commit or print it.
 

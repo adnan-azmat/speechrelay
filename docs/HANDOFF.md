@@ -21,13 +21,59 @@ why before writing anything.
 | #46 | SR-060 | privacy policy, ToS, DPA |
 | #47 | SR-061 | data retention and deletion |
 | #10 | SR-003 | raise regional vCPU quota — **deferred by owner** |
-| #9 | SR-002 | move off VS Enterprise — **deferred by owner** |
+| #9 | SR-002 | move off VS Enterprise — **deferred by owner** (owner said 2026-08-24 he is handling #9 and #10 himself) |
+| #59 | SR-091 | **PROMOTED to `P0` 2026-08-24. MT accuracy on AMD FAILED its non-inferiority gate** — see below |
 
-Notable `P1`s: **#59** (SR-091, MT/TS accuracy on AMD still ungated — owner
-decided on 2026-08-22 that this stays `P1`), **#58** (SR-090, no graceful
-degradation at the overload boundary).
+Notable `P1`s: **#58** (SR-090, no graceful degradation at the overload
+boundary), **#64** (SR-096, the short-tail crash — fixed, ticket open for the
+service-level test), **#63** (SR-095, design-partner proposal awaiting an owner
+decision), **#30** (SR-033, pricing — **unblocked** 2026-08-24, SR-008 landed).
 
-**#12 (SR-004 remnants) is the active ticket, in progress but not closed.**
+## The live ticket is #59, and it FAILED (2026-08-24)
+
+**MT accuracy on AMD is not gated and no MT claim may be published for AMD
+hosts — which is every target host.** Full account in `docs/ACCURACY.md` §9b
+and `docs/DECISIONS.md`; ticket comments on #59 carry the same.
+
+* Harness: `scripts/evaluate_mt_accuracy.py` + `slurm/mt_accuracy.sbatch`. It
+  drives `Pipeline.transcribe()` so ASR is conditioned on **live** Sortformer
+  STNO. The old `scripts/diagnose_asr_batch.py` pins a constant all-target mask
+  and rejects multi-speaker cuts, which is why none of this was ever covered.
+* Corpus: full LibriSpeechMix `test-clean-2mix`, **2620 cuts / 523.2 min**.
+* Verdict: **Δ +0.173 pp cpWER**, 95% CI **[−0.019, +0.378] pp** against the
+  **+0.10 pp** rule → `failed_noninferiority`. Intel 9.1865% vs AMD 9.3597%,
+  861 of 2620 sessions differing in text.
+* **Attribution is RESOLVED: the AMD host.** Torch build, lhotse, node and
+  artifact-rebuild were all excluded by re-running Intel fully matched — the
+  two Intel runs are **bit-identical**, 0 of 2620 sessions differ.
+* **DER is bit-identical across all 2620 sessions**, so the fp32 diarizer is
+  deterministic across both hosts and the divergence is entirely **int8 ASR**.
+* Honest N for the difference distribution is **596 discordant sessions**, not
+  2620, and the CI lower bound is slightly negative — direction is solid
+  (p≈0.96), magnitude is not tightly pinned.
+
+**Next, in priority order — none started:**
+
+1. **Chase the int8 divergence on AMD** (FBGEMM kernel selection vs the
+   AMD-built artifact's packing). This is the actual fix for #59 and the search
+   space is now small: diarizer, fp32 path, torch version, lhotse, node and
+   artifact rebuild are all excluded.
+2. **The TS arm.** #59 covers MT *and* TS; only MT was measured. TS needs
+   enrollment, target-lock, false-accept/false-reject — a second harness.
+3. **An oracle-STNO arm** on the same 2620 cuts, to quantify what the real
+   diarizer costs versus oracle masks. Without it, §9b's numbers cannot be
+   compared to `ACCURACY.md` §4's 6.80%.
+
+**Reusable assets built for this:** matched venv
+`/home3/adnan/venvs/dicon-cpu-matched` (torch 2.6.0+cpu, lhotse 1.33.0,
+meeteval 0.4.3 — this repo's pinned environment, which the Slurm conda env is
+NOT), and an Intel int8 artifact built under `+cpu` at
+`.../mt_accuracy/artifact-intel-cpu`. **Note `dicon_serve/prequant.py:322`:
+FBGEMM-packed artifacts are torch-VERSION-specific, not just
+architecture-specific — an artifact built under a different torch build will
+refuse to load.**
+
+**#12 (SR-004 remnants) is no longer the active ticket.**
 The published image (`2733`) predated SR-020 and SR-092 entirely — job `2874`
 measured its `/v1/metadata` returning 200 unauthenticated, no `auth_configured`
 key at all. Build job `2892` and smoke job `2893` (2026-08-22, all 36 gates

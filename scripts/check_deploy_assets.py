@@ -459,18 +459,51 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     service_lines = [ln.strip().lstrip("- ").strip()
                      for ln in config_entry["content"].splitlines()
                      if ln.strip().startswith("- service:")]
-    _check(service_lines[:2] == ["service: http://10.42.1.10:8000",
-                                 "service: http_status:404"],
-           f"ingress must route the private LB first and end in the 404 "
-           f"catch-all; got {service_lines}")
+    _check(service_lines[:1] == ["service: http://10.42.1.10:8000"],
+           f"ingress must route the private LB first; got {service_lines}")
+    # A rule with no `hostname:` IS the catch-all, so nothing may follow it --
+    # cloudflared calls that fatal, not untidy. An earlier revision ended this
+    # list with `http_status:404` believing a trailing catch-all was mandatory;
+    # on a real host (RG sr-tunnel-proof, 2026-08-24) cloudflared refused to
+    # start every time with "Rule #1 ... will match every hostname, meaning the
+    # rules which follow it will never be triggered." This assertion encoded
+    # that wrong belief and so ENFORCED the broken config -- hence the real
+    # binary check below, which uses the authoritative tool instead of a shape.
+    hostname_lines = [ln.strip() for ln in config_entry["content"].splitlines()
+                      if ln.strip().startswith("- hostname:")
+                      or ln.strip().startswith("hostname:")]
+    _check(len(service_lines) == 1 or hostname_lines,
+           f"ingress lists {len(service_lines)} rules with no hostname on any "
+           f"of them: everything after the first is unreachable and cloudflared "
+           f"will refuse to start; got {service_lines}")
     for bad in ("localhost", "127.0.0.1"):
         _check(all(bad not in ln for ln in service_lines),
                f"ingress targets {bad}: replicas do NOT load balance (measured "
                f"2026-08-24), so local targets funnel every session onto one "
                f"instance")
-    results.append(("PASS", "ingress routes http://<privateLoadBalancerIp>:8000 "
-                            "with a final http_status:404 catch-all, never "
-                            "localhost"))
+    results.append(("PASS", "ingress routes http://<privateLoadBalancerIp>:8000, "
+                            "never localhost, with no rule stranded behind a "
+                            "catch-all"))
+
+    # Validate with the PINNED BINARY ITSELF rather than by matching a shape.
+    # This is the check that would have caught the unreachable-rule defect
+    # before it ever reached a host.
+    cloudflared = shutil.which("cloudflared")
+    if cloudflared is None:
+        results.append(("SKIP", "cloudflared not installed: ingress rules were "
+                                "not validated by the real binary"))
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "config.yml"
+            cfg.write_text(config_entry["content"], encoding="utf-8")
+            validated = subprocess.run(
+                [cloudflared, "--config", str(cfg), "tunnel", "ingress", "validate"],
+                capture_output=True, text=True)
+        _check(validated.returncode == 0,
+               "cloudflared rejects the rendered ingress rules: "
+               f"{(validated.stdout + validated.stderr).strip()[:300]}")
+        results.append(("PASS", "the pinned cloudflared binary validates the "
+                                "rendered ingress rules"))
 
     unit = next(e["content"] for e in enabled["write_files"]
                 if e["path"] == "/etc/systemd/system/cloudflared-tunnel.service")

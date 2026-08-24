@@ -135,8 +135,27 @@
       # Hostname routing happens Cloudflare-side (the dashboard/DNS CNAME
       # maps the public hostname onto this tunnel), so this config
       # intentionally accepts ANY hostname the tunnel receives and forwards
-      # it to the LB; the http_status:404 catch-all is mandatory cloudflared
-      # config hygiene, not a policy decision.
+      # it to the LB.
+      #
+      # There is exactly ONE rule, and that is deliberate. A rule with no
+      # `hostname:` IS the catch-all, so any rule after it can never fire --
+      # and cloudflared treats that as a FATAL config error, not a warning.
+      # An earlier revision ended this list with `http_status:404` in the
+      # belief that a trailing catch-all was mandatory hygiene. It is not.
+      # MEASURED 2026-08-24 on a real host (RG sr-tunnel-proof): the binary
+      # installed and checksum-verified, the Key Vault credential arrived,
+      # and cloudflared then refused to start every time with
+      #   Couldn't start tunnel error="Rule #1 is matching the hostname '',
+      #   but this will match every hostname, meaning the rules which follow
+      #   it will never be triggered."
+      # Reproduced offline with the pinned binary itself:
+      # `cloudflared --config <file> tunnel ingress validate` exits 1 on the
+      # two-rule form and prints OK on this one. check_deploy_assets.py now
+      # runs exactly that validation, so this cannot regress silently.
+      #
+      # If this ever needs to serve only one hostname, add `hostname:` to the
+      # rule ABOVE a trailing `http_status:404` -- that is the shape in which
+      # a 404 fallback is reachable and correct.
       #
       # KNOWN LIMITATION, documented rather than solved: all ingress
       # bandwidth funnels through whichever single instance's cloudflared
@@ -146,7 +165,6 @@
       # number for it.
       ingress:
         - service: http://__LOAD_BALANCER_IP__:8000
-        - service: http_status:404
   - path: /etc/systemd/system/cloudflared-tunnel.service
     permissions: '0644'
     content: |

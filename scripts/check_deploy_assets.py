@@ -44,8 +44,16 @@ did run end to end on a real VM on 2026-08-22, but these checks did not
 establish that and could not have — all nine passed while three
 deployment-blocking defects were live (resource-group scope, health-extension
 version, and an RBAC ordering deadlock that was later fixed). The SR-040
-tunnel assets have NEVER been deployed anywhere: every tunnel assertion here
-is a static well-formedness proof. See ``docs/OPEN_ITEMS.md``.
+tunnel assets ran on a real host for the first time on 2026-08-24 (RG
+``sr-tunnel-proof``, deployed and deleted the same day) and did NOT work:
+these checks all passed against a unit that deadlocked itself on
+``status=217/USER``, and check 7 asserted the two-rule ingress shape
+LITERALLY, so it did not merely miss the unreachable-rule defect -- it
+enforced it. Both are now asserted as properties, and the ingress rules are
+validated by the pinned cloudflared binary itself. cloudflared reaching the
+private load balancer is still UNPROVEN and is known broken from the workers
+subnet (Azure internal LB does not hairpin) -- see issue #31 and
+``docs/OPEN_ITEMS.md``.
 
     python3 scripts/check_deploy_assets.py       # needs PyYAML, bash, az bicep
 
@@ -641,8 +649,10 @@ def main() -> int:
     for status, message in results:
         print(f"{status}: {message}")
     print(f"deployment assets OK ({len(results)} checks; offline well-formedness "
-          f"only -- none of this proves anything works on a host; the SR-040 "
-          f"tunnel assets have never been deployed)")
+          f"only -- none of this proves anything works on a host. The SR-040 "
+          f"tunnel served a real WebSocket transcript on 2026-08-24 only with "
+          f"ingress retargeted at localhost; targeting the private LB from the "
+          f"workers subnet remains broken, see issue #31)")
     return 0
 
 

@@ -1590,7 +1590,14 @@ exactly this split. The subnet itself was never created and the tunnel was
 attached to the wrong tier. From a separate subnet, `cloudflared` reaches the
 LB as an external client of the VNet topology rather than a backend member
 of it, which is the shape internal Standard LB actually supports.
-**Not yet implemented** — `main.bicep` and `cloud-init-tunnel.yaml` still
-place `cloudflared` on the worker instance itself. Full defect list and the
-diagnostic that isolated the LB (not the NSG) as the cause: issue #31
-(`gh issue view 31 --comments`), `docs/JOURNAL.md` 2026-08-24.
+**Implemented 2026-08-25** (`3764fe6`). `cloudflared` now runs on its own
+conditional `dicon-ingress` VMSS in the new `ingress` subnet, configured by a
+standalone `cloud-init-ingress.yaml`; the two-half `cloud-init-tunnel.yaml`
+splice fragment is deleted and the worker cloud-init is back to the
+twice-proven SR-092 bytes minus two comment lines. The same change scopes Key
+Vault access per secret and opens the rolling-upgrade health gate below three
+instances. **Verified offline only — the LB hop this exists to fix is still
+UNPROVEN on a host**, and `enableCloudflareTunnel` still defaults to false.
+Full defect list and the diagnostic that isolated the LB (not the NSG) as the
+cause: issue #31 (`gh issue view 31 --comments`), `docs/JOURNAL.md`
+2026-08-24.

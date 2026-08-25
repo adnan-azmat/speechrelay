@@ -55,7 +55,7 @@ from dicon_serve.service.server import (
 )
 from dicon_serve.service.session import Session, SessionState
 from dicon_serve.service.speaker import SpeakerCountSelector, TargetSlotMatcher
-from dicon_serve.streaming.asr_batch import RowRef
+from dicon_serve.streaming.asr_batch import AsrEmission, RowRef
 from dicon_serve.streaming.timeline import FloatAudioRing, ProbabilityRing
 
 
@@ -1574,6 +1574,122 @@ def test_tail_below_one_encoder_frame_declines_a_sub_subsampling_flush():
     assert tail(0) is True
     # One sample short of a window is still unusable.
     assert tail(window - 1) is True
+
+
+class _RecordingAsr:
+    """Fake ASR scheduler for driving `_asr_round` without a model.
+
+    Records `submit_owned`/`finalize_without_audio` calls instead of running
+    an encoder, and exposes just the surface `_asr_round` touches:
+    `model.encoder.streaming_cfg`, `ready_rows`, `submit_owned`, `tick`, and
+    `finalize_without_audio`.
+    """
+
+    def __init__(self, streaming_cfg):
+        self.model = SimpleNamespace(encoder=SimpleNamespace(streaming_cfg=streaming_cfg))
+        self.submitted = []
+        self.finalized = []
+        self.ready_rows = ()
+
+    def submit_owned(self, work):
+        self.submitted.append(work)
+
+    def tick(self):
+        return []
+
+    def finalize_without_audio(self, row, audio_time):
+        self.finalized.append((row, audio_time))
+        return AsrEmission(row=row, words=(), partial_tokens=(), emitted_frames=0, final=True)
+
+
+def test_asr_round_forces_finalisation_and_clears_the_row_for_a_short_final_tail():
+    """SR-096 / #64: declining sub-window work must pair with forced finalisation.
+
+    `_prepare_asr_work` DECLINES a final flush whose tail cannot fill one
+    encoder frame (the crash fixed in 7cb9071, `_tail_below_one_encoder_frame`).
+    If `_asr_round` did not also force `finalize_without_audio` for that exact
+    row, the row would sit in `state.rows` forever -- no more audio is ever
+    coming for a diar-final, diar-done session -- turning the crash into a
+    hang, which is worse. This asserts the two halves are actually wired
+    together: no ASR work submitted, `finalize_without_audio` called with the
+    right `audio_time`, a `final` event emitted, and -- the anti-hang property
+    -- the row removed from `state.rows`.
+    """
+    streaming_cfg = SimpleNamespace(chunk_size=8, pre_encode_cache_size=2, shift_size=6)
+
+    class _NoPreprocessor:
+        def __call__(self, *, input_signal, length):
+            pytest.fail("a declined short tail must never reach feature extraction")
+
+    engine = object.__new__(RealStreamingEngine)
+    engine.asr = _RecordingAsr(streaming_cfg)
+    engine.pipeline = SimpleNamespace(
+        cfg=SimpleNamespace(device="cpu", diar_mask_mode="hard"),
+        aligner=SimpleNamespace(hop_samples=160, n_fft=0, subsampling_factor=8),
+        model=SimpleNamespace(preprocessor=_NoPreprocessor()))
+    audio = FloatAudioRing()
+    audio.append(np.zeros(64, dtype=np.float32))  # far below the 1280-sample window
+    row = RowRef("s", 1, 0)
+    transcript = _Transcript(row=row, mel_index=0, frame_cursor=0)
+    state = SimpleNamespace(
+        session_id="s", audio=audio, probabilities=ProbabilityRing(),
+        diar_done=True, diar_final=True, mode=Mode.MT, rows={0: transcript})
+    engine.sessions = {"s": state}
+
+    events = {"s": []}
+    result = engine._asr_round(events, {})
+
+    assert engine.asr.submitted == []
+    assert engine.asr.finalized == [(row, 64 / 16_000)]
+    assert [event.kind for event in events["s"]] == ["final"]
+    # The anti-hang property: the row is closed, not left open with no more
+    # audio ever coming to trigger another attempt.
+    assert 0 not in state.rows
+    assert result is True
+
+
+def test_asr_round_submits_work_for_a_full_window_tail_and_skips_forced_finalisation():
+    """Negative control for the SR-096 pairing above.
+
+    A tail that clears one whole encoder window (>= `subsampling_factor *
+    hop_samples`) must NOT be declined -- this proves the guard is not
+    silently over-declining every final flush. Real ASR work must be
+    submitted and the forced-finalisation branch must not fire for this row.
+    """
+    streaming_cfg = SimpleNamespace(chunk_size=8, pre_encode_cache_size=2, shift_size=6)
+
+    class _StackPreprocessor:
+        def __call__(self, *, input_signal, length):
+            # Deterministic two-bin mel with no padding-sensitive operation,
+            # matching the idiom used by the ASR-preprocessing tests above.
+            return torch.stack((input_signal, input_signal + 1), dim=1), length
+
+    engine = object.__new__(RealStreamingEngine)
+    engine.asr = _RecordingAsr(streaming_cfg)
+    engine.pipeline = SimpleNamespace(
+        cfg=SimpleNamespace(device="cpu", diar_mask_mode="hard"),
+        aligner=SimpleNamespace(hop_samples=160, n_fft=0, subsampling_factor=8),
+        model=SimpleNamespace(preprocessor=_StackPreprocessor()))
+    window = 8 * 160  # subsampling_factor * hop_samples -- exactly one encoder window
+    audio = FloatAudioRing()
+    audio.append(np.arange(window, dtype=np.float32))
+    row = RowRef("s", 1, 0)
+    transcript = _Transcript(row=row, mel_index=0, frame_cursor=0)
+    probabilities = ProbabilityRing()
+    values = np.zeros((8, 4), dtype=np.float32)
+    values[:, :2] = .75
+    probabilities.append(values)
+    state = SimpleNamespace(
+        session_id="s", audio=audio, probabilities=probabilities,
+        diar_done=True, diar_final=True, mode=Mode.MT, rows={0: transcript})
+    engine.sessions = {"s": state}
+
+    events = {"s": []}
+    engine._asr_round(events, {})
+
+    assert len(engine.asr.submitted) == 1
+    assert engine.asr.submitted[0].row == row
+    assert engine.asr.finalized == []
 
 
 # --- SR-098 (#66): clean drain close and same-instance session resume --------

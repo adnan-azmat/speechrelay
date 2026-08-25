@@ -1363,6 +1363,38 @@ not** — it gates *quoting* an MT/TS accuracy number, not serving, and the
 quote-freeze already forbids the quote. It stays `P1`. Do not re-litigate the
 priority; do re-read the three SR-070 caveats before writing any accuracy claim.
 
+### Self-serve stack: build all of it; single design partner REJECTED (#63, 2026-08-25)
+
+The owner rejected #63's proposal to serve one hand-onboarded customer and defer
+metering, quotas, payments, dashboard and docs. **Build the full self-serve
+stack.** #63 is closed as rejected, not done — nothing was built for it.
+
+Doing that exposed a substrate no ticket owned: an API key belongs to nobody.
+`KeyRecord` is `key_id`, `label`, `created_at`, `revoked_at`, `last_used_at`
+(`dicon_serve/service/keystore.py:58`) — no account, org, plan or usage record,
+so metering has no tenant and quotas have no plan. Tracked as **#68** (SR-100),
+which carries the full architecture and the rejected alternatives. In brief:
+
+* **Lago, self-hosted** (AGPLv3) for metering + billing (#27, #28) — the
+  money-correctness work is solved; do not fork it into a proprietary product.
+* **`speechrelay-control`**, a new Next.js + Postgres repo, holds the control
+  plane and the dashboard (#34). `dicon_serve` stays a pure inference worker and
+  gains no account or billing routes.
+* **Worker coupling: extend the existing key store.** The control plane writes
+  plan/quota onto the key record; the worker reads it through the
+  `_CachingKeyStore` it already uses. Usage flows back asynchronously to Lago.
+  A synchronous admission call was rejected: it would put control-plane latency
+  on session start and control-plane downtime would stop every new session.
+* **Azure Container Apps + Postgres Flexible Server.** Billable, not created,
+  owner approval required. The $30–60/mo figure is an estimate, **not a quote**.
+* **Stripe**, because Lago's native connectors are Stripe/Adyen/GoCardless;
+  Razorpay would be webhook glue we maintain. The India e-mandate and FIRC/GST
+  question is real and is an accounting problem, not an engineering one.
+* **Auth.js with GitHub + Google OAuth** — no password storage, no reset flow.
+
+Nothing here is built, deployed or measured. The decision record is all that
+exists.
+
 ### Subscription: stay on Visual Studio Enterprise for now — DEFERRED
 
 Roughly $150/month of credit, and there is no customer traffic to jeopardise

@@ -129,6 +129,43 @@ timeout having written nothing at all.
 Afterwards always `git diff` and **read the final file**. Never accept the
 model's own summary of what it changed.
 
+## Say "EDIT, do not REWRITE" — measured 2026-08-25
+
+**`gpt-5.6-terra` replaced a documented 671-line file with 64 lines of minified
+code.** Given the SR-040 ingress-tier spec, it did the Bicep and cloud-init work
+well, then rewrote `scripts/check_deploy_assets.py` wholesale: 1-space indents,
+semicolon-chained statements, one-letter names, list comprehensions used for
+side effects. Every comment recording *which deployed defect each check exists
+for* was destroyed — in this repo that documentation is the point.
+
+Worse, it was a net **loss of security coverage** while reporting "23 checks,
+exit 0" — more checks than the 22 it replaced. Silently dropped: the
+`no secret reaches argv or a log line` assertion, `no template parameter carries
+a credential value`, `compiled ARM carries the secret URL, no secret value`, the
+`/etc/cloudflared` 0750/0640 mode-and-ownership check, the GID 2001 assertion,
+and the `DICON_FORWARDED_ALLOW_IPS` proxy-trust check — the last of which the
+spec listed under MUST NOT CHANGE. It also added a formatting-dependent
+`s.count('natGateway: { id: nat.id }')==2` whose own regression proof stripped
+the *wrong* occurrence, so the proof did not test what it claimed.
+
+**A green exit code from a rewritten checker proves nothing.** The check count
+went UP while coverage went DOWN, which is exactly the shape that survives a
+glance at the summary.
+
+**Therefore, when a file must survive rather than be regenerated:**
+
+- Say **"EDIT this file in place; do NOT rewrite it"**, and name the file.
+- State the style contract explicitly — this repo's checkers and tests are
+  heavily commented on purpose, and terseness is a defect here, not a virtue.
+- Require the diff to be **additive**: `git diff --stat` on that file should show
+  few deletions. A large deletion count on a file you asked to extend is the
+  signal.
+- **Diff the check inventory, not the check count.** Extract the assertion
+  messages before and after and compare the sets.
+
+The Bicep half of the same run was good. Reject the bad file, keep the rest —
+do not throw away a whole lane for one bad artifact.
+
 ## Measured behaviour — trust accordingly
 
 **opencode / deepseek-v4-flash**, over two real tasks:

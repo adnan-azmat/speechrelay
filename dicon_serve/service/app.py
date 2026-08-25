@@ -45,7 +45,11 @@ from dicon_serve.service.protocol import (
     WebSocketSessionAccepted,
     WebSocketSessionCreate,
 )
-from dicon_serve.service.scheduler import Scheduler, decode_audio_b64
+from dicon_serve.service.scheduler import (
+    ResumeUnavailable,
+    Scheduler,
+    decode_audio_b64,
+)
 
 
 _CLIENT_MESSAGE = TypeAdapter(ClientMessage)
@@ -174,11 +178,18 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         return await scheduler.create(request)
 
     @app.websocket("/v1/sessions/{session_id}/stream")
-    async def stream(websocket: WebSocket, session_id: str) -> None:
+    async def stream(websocket: WebSocket, session_id: str,
+                     last_seq: int | None = Query(default=None, ge=0)) -> None:
         try:
             await _authorize(cfg, websocket.headers.get("authorization"), key_store)
         except ServiceError as exc:
             await _deny_websocket(websocket, exc)
+            return
+        if last_seq is not None:
+            # SR-098 same-instance resume. Authorization above ran exactly as
+            # it does for a fresh connection: the session id in the URL is a
+            # public identifier, never a bearer token.
+            await _stream_resumed(websocket, scheduler, session_id, last_seq, cfg)
             return
         if not scheduler.claim(session_id):
             await websocket.close(code=4409, reason="unknown or already connected session")
@@ -286,7 +297,23 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
 async def _serve_claimed_websocket(websocket: WebSocket, scheduler: Scheduler,
                                    session_id: str, cfg: ServiceConfig, *,
                                    already_accepted: bool = False) -> None:
+    """Own one live transport until the session completes or the client leaves.
+
+    SR-098 Part 1: when the terminal event arrives because an intentional
+    drain cancelled the session, the WebSocket is closed here with a real
+    close frame — 1001 (going away), reason ``server draining`` — instead of
+    being left to die as an abrupt 1006. Be honest about the limit: this makes
+    only the INTENTIONAL path clean. A SIGKILL, a host that disappears, or a
+    network partition can never deliver a close frame from this process, so
+    those remain abrupt on the wire. Instance replacement is therefore not
+    transparent to clients; see docs/API.md.
+
+    With resume enabled (cfg.resume_enabled) an abrupt transport loss hands
+    the session to the scheduler's grace window via ``detach_transport``
+    instead of cancelling it, so the same worker may be reattached.
+    """
     terminal = False
+    lost_transport = False
     receiver = sender = None
     try:
         if not already_accepted:
@@ -298,11 +325,36 @@ async def _serve_claimed_websocket(websocket: WebSocket, scheduler: Scheduler,
             (receiver, sender), return_when=asyncio.FIRST_COMPLETED)
         if sender in done:
             terminal = sender.result()
+            if terminal and scheduler.draining:
+                try:
+                    await websocket.close(code=1001, reason="server draining")
+                except RuntimeError:
+                    pass
         else:
             receiver.result()
     except (WebSocketDisconnect, RuntimeError):
         if not terminal:
-            await _cancel_quietly(scheduler, session_id, "websocket disconnect")
+            if cfg.resume_enabled:
+                # Decided BEFORE any await: if this task is cancelled while
+                # the detach is in flight, falling through to release() below
+                # would destroy mailbox/ring state a reattaching transport may
+                # already own. Worst case nobody reattaches and the model
+                # owner's idle timeout reaps the session.
+                lost_transport = True
+                # Kill the dying transport's sender BEFORE freeing the claim:
+                # the claim means exclusive mailbox ownership, and a living
+                # sender would otherwise drain events a resumed transport is
+                # meant to receive.
+                for task in (receiver, sender):
+                    if task is not None and not task.done():
+                        task.cancel()
+                await asyncio.gather(
+                    *(task for task in (receiver, sender)
+                      if task is not None),
+                    return_exceptions=True)
+                await scheduler.detach_transport(session_id)
+            else:
+                await _cancel_quietly(scheduler, session_id, "websocket disconnect")
     except (ServiceError, ValidationError, json.JSONDecodeError) as exc:
         code = exc.code if isinstance(exc, ServiceError) else "validation"
         retryable = exc.retryable if isinstance(exc, ServiceError) else False
@@ -335,7 +387,53 @@ async def _serve_claimed_websocket(websocket: WebSocket, scheduler: Scheduler,
         await asyncio.gather(
             *(task for task in (receiver, sender) if task is not None),
             return_exceptions=True)
-        scheduler.release(session_id)
+        if lost_transport:
+            # The mailbox, ring buffer and admission slot survive for the
+            # grace window; the model owner cancels the session if nobody
+            # reattaches. Releasing here would destroy the resumable state.
+            pass
+        else:
+            scheduler.release(session_id)
+
+
+_RESUME_CLOSE_CODES = {
+    "disabled": (4400, "validation"),
+    "unknown_session": (4404, "not_found"),
+    "already_connected": (4409, "conflict"),
+    "gap": (4410, "validation"),
+}
+
+
+async def _stream_resumed(websocket: WebSocket, scheduler: Scheduler,
+                          session_id: str, last_seq: int,
+                          cfg: ServiceConfig) -> None:
+    """SR-098 reattach handshake: replay what the client missed, then serve.
+
+    Every refusal accepts the socket first, says why with a normal error
+    event, and then closes with the documented resume close code — closing
+    before ``accept()`` would collapse into a bare HTTP rejection that discards
+    the reason (see ``_deny_websocket``). A refused resume never replays a
+    partial history: the client is told to start a new session.
+    """
+    try:
+        await scheduler.begin_resume(session_id, last_seq)
+    except ResumeUnavailable as exc:
+        close_code, event_code = _RESUME_CLOSE_CODES[exc.reason]
+        try:
+            await websocket.accept(subprotocol="dicon.v1")
+            await websocket.send_json({
+                "type": "error", "session_id": session_id,
+                "request_id": session_id, "seq": 0, "code": event_code,
+                "message": exc.message, "retryable": False})
+            # Close reasons are bounded (123 bytes); the error event above
+            # already carries the full message.
+            await websocket.close(code=close_code, reason=exc.message[:120])
+        except RuntimeError:
+            pass
+        return
+    await websocket.accept(subprotocol="dicon.v1")
+    await _serve_claimed_websocket(
+        websocket, scheduler, session_id, cfg, already_accepted=True)
 
 
 async def _read_limited_body(request: Request, limit: int) -> bytes:

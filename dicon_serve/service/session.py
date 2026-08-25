@@ -57,6 +57,11 @@ class Session:
     event_seq: int = 0
     slow_consumer: bool = False
     backend_state: Any = None
+    # SR-098 same-instance resume. Set while the transport is gone and nobody
+    # has reattached yet; the session survives the grace window instead of
+    # being cancelled at disconnect. Not a lifecycle state on purpose: it is
+    # transport bookkeeping, never visible in the client-facing protocol.
+    detached_monotonic: float | None = None
 
     def transition(self, target: SessionState) -> None:
         if target not in _ALLOWED[self.state]:
@@ -66,6 +71,18 @@ class Session:
 
     def touch(self) -> None:
         self.last_activity_monotonic = time.monotonic()
+
+    def mark_detached(self, now: float) -> None:
+        """Record that the transport is gone and the grace window has begun."""
+        self.detached_monotonic = now
+
+    def clear_detached(self) -> None:
+        self.detached_monotonic = None
+
+    def detached_beyond_grace(self, now: float, grace_seconds: float) -> bool:
+        """Whether an unreattached, detached session may now be cancelled."""
+        return (self.detached_monotonic is not None
+                and now - self.detached_monotonic > grace_seconds)
 
     def next_event_seq(self) -> int:
         seq = self.event_seq

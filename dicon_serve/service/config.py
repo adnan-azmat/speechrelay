@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Mapping
 
 
 # The credential is a shared secret presented verbatim as the `Authorization`
@@ -82,6 +83,17 @@ class ServiceConfig:
     idle_timeout_seconds: float = 30.0
     batch_wait_ms: float = 8.0
     drain_timeout_seconds: float = 45.0
+    # SR-098 same-instance resume. DEFAULT OFF deliberately: a session that
+    # outlives its transport keeps holding its worker slot, and this repo's
+    # capacity model is one session per two physical cores — a grace window
+    # that is on by default would let dropped transports silently consume
+    # admission capacity, and nothing in the fast tier can measure that (no
+    # model, no audio). Enable after a slow-tier or real-host run.
+    resume_enabled: bool = False
+    # Bounded by COUNT, not bytes or seconds: replay state must have a hard
+    # ceiling regardless of event size.
+    resume_buffer_events: int = 256
+    resume_grace_seconds: float = 10.0
     # One credential, the historical single-value form. `auth_headers` is the
     # multi-value form a credential FILE produces; set one or the other, never
     # both. Read `accepted_auth_headers` — never these two fields — when
@@ -106,6 +118,8 @@ class ServiceConfig:
             "idle_timeout_seconds": self.idle_timeout_seconds,
             "batch_wait_ms": self.batch_wait_ms,
             "drain_timeout_seconds": self.drain_timeout_seconds,
+            "resume_buffer_events": self.resume_buffer_events,
+            "resume_grace_seconds": self.resume_grace_seconds,
         }
         bad = [name for name, value in positive.items() if value <= 0]
         if bad:
@@ -145,3 +159,49 @@ class ServiceConfig:
     @property
     def max_queued_audio_samples(self) -> int:
         return int(self.max_queued_audio_seconds * self.sample_rate)
+
+
+RESUME_ENV = "DICON_SESSION_RESUME"
+RESUME_BUFFER_ENV = "DICON_RESUME_BUFFER_EVENTS"
+RESUME_GRACE_ENV = "DICON_RESUME_GRACE_SECONDS"
+
+
+def _env_truthy(value: str | None) -> bool:
+    return value is not None and value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def resume_config_from_env(env: Mapping[str, str]) -> dict:
+    """Parse the SR-098 resume env knobs into ``ServiceConfig`` keyword args.
+
+    Everything defaults to the off switch: an unset or falsy
+    ``DICON_SESSION_RESUME`` yields an empty dict, so a worker built from this
+    mapping behaves byte-for-byte like a pre-resume worker. Invalid numbers
+    raise ``ValueError`` naming the variable and never a value an operator did
+    not type itself.
+
+    Wiring note: ``server.build_app_from_env`` is owned by another lane and was
+    deliberately not edited to call this, so until that one-line hookup lands,
+    resume is enabled programmatically via ``ServiceConfig(resume_enabled=...)``
+    (tests do exactly that). The parser is here and tested so the hookup cannot
+    drift from the documented names.
+    """
+    if not _env_truthy(env.get(RESUME_ENV)):
+        return {}
+    overrides: dict = {"resume_enabled": True}
+    raw_buffer = env.get(RESUME_BUFFER_ENV)
+    if raw_buffer:
+        try:
+            overrides["resume_buffer_events"] = int(raw_buffer)
+        except ValueError as exc:
+            raise ValueError(f"{RESUME_BUFFER_ENV} must be an integer") from exc
+        if overrides["resume_buffer_events"] <= 0:
+            raise ValueError(f"{RESUME_BUFFER_ENV} must be positive")
+    raw_grace = env.get(RESUME_GRACE_ENV)
+    if raw_grace:
+        try:
+            overrides["resume_grace_seconds"] = float(raw_grace)
+        except ValueError as exc:
+            raise ValueError(f"{RESUME_GRACE_ENV} must be a number") from exc
+        if overrides["resume_grace_seconds"] <= 0:
+            raise ValueError(f"{RESUME_GRACE_ENV} must be positive")
+    return overrides

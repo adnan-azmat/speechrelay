@@ -19,6 +19,23 @@ non-leaky Libri2Mix sessions (job `617791`) it produced
 absent false accepts. The absent sample is small (zero of eight is not proof of
 zero population FAR), and far-field external-enrollment validation remains.
 
+**Same-instance resume shipped default OFF, and cross-instance resume is NOT
+solved (SR-098, #66).** What landed: an intentional drain now emits
+`drain.notice` and closes live sessions with WebSocket 1001 instead of the
+measured 1006 (SIGKILL and host loss still end abruptly — no close frame can
+exist then), and behind `DICON_SESSION_RESUME` a client may reattach to the
+SAME worker within `DICON_RESUME_GRACE_SECONDS` and receive everything after
+the `seq` it holds. Default off deliberately: a detached session keeps holding
+its worker slot, the capacity model is one session per two physical cores, and
+nothing in the fast tier can measure that cost. **Not solved, and not claimed:
+resuming on a different instance.** That would require serialising live
+Sortformer diarizer state, RNNT decoder state and TS enrollment across hosts;
+none of that exists, so instance replacement remains a hard client-visible
+failure and #66 stays open for it. The three env knobs are parsed
+(`config.resume_config_from_env`) but `server.build_app_from_env` does not read
+them yet — another lane owns that file — so until wired, resume is enabled
+programmatically.
+
 **MT and TS accuracy on AMD are ungated (SR-091, issue #59).** SR-070 closed
 2026-08-21: the published AMD artifact (`32e7ef59…`) is non-inferior to the
 Intel build over the full 2,620-cut corpus — worst arm +0.0207 pp, 95% CI

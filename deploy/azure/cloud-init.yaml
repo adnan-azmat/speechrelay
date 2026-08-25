@@ -258,15 +258,6 @@ write_files:
 
       [Install]
       WantedBy=multi-user.target
-  # Conditional public-ingress block (SR-040). Each slot below is a plain
-  # YAML comment until main.bicep substitutes it: enableCloudflareTunnel=false
-  # replaces the token with nothing (the line stays a comment, so the host
-  # gets the twice-proven SR-092 file plus only these comment lines -- same
-  # write_files and runcmd, nothing executable added), true splices
-  # the matching half of deploy/azure/cloud-init-tunnel.yaml in below the
-  # comment. Read that fragment before "simplifying" anything here.
-  #__TUNNEL_FILES_SLOT__
 runcmd:
   - [systemctl, daemon-reload]
   - [systemctl, enable, --now, dicon-serve.service]
-  #__TUNNEL_BOOTSTRAP_SLOT__

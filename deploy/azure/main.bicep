@@ -54,20 +54,18 @@ param keyVaultResourceGroupName string = resourceGroup().name
 accepted at once so a rotation costs no 401s.''')
 param authSecretName string = 'worker-auth-header'
 
-// The three parameters below are the Cloudflare Tunnel ingress switch
+// The parameters below are the Cloudflare Tunnel ingress switch
 // (SR-040 / issue #31). None of them is a secret, for the same reason
 // keyVaultName/authSecretName are not: no credential VALUE ever enters this
 // template -- the tunnel credential's URL does, and each instance fetches the
 // value itself with its managed identity (same path as the worker credential).
 
 @description('''Master switch for Cloudflare Tunnel ingress. Default FALSE and
-fully inert when false: the deployed resources and customData are today's
-twice-proven SR-092 path with two YAML comment lines added and nothing else.
-When true it requires a
-non-empty tunnelId (enabling without one fails the deployment outright) and
-starts an unprivileged cloudflared on every worker, pointed at the private
-load balancer -- see deploy/azure/README.md before enabling. UNVERIFIED ON A
-REAL HOST: nothing here has been deployed.''')
+fully inert when false for compute: the ingress subnet and its NSG are still
+created because they cost nothing and the worker NSG must reference a prefix
+that really exists, but no ingress VMSS, ingress identity, or ingress role
+assignment is created. When true it requires non-empty tunnelId and
+tunnelHostname and starts cloudflared in its own ingress tier.''')
 param enableCloudflareTunnel bool = false
 
 @description('''UUID of the EXISTING Cloudflare tunnel cloudflared will serve,
@@ -79,10 +77,11 @@ tunnelSecretName.''')
 param tunnelId string = ''
 
 @description('''Secret in keyVaultName whose value is the cloudflared tunnel
-credential JSON (the credentials file Cloudflare issues for the tunnel).
-Resolved against the SAME existing vault as authSecretName and covered by the
-SAME Key Vault Secrets User role assignment -- no new vault, no new role.''')
+credential JSON (the credentials file Cloudflare issues for the tunnel).''')
 param tunnelSecretName string = 'cloudflare-tunnel-credentials'
+
+@description('Public hostname served by the Cloudflare tunnel. Required when enableCloudflareTunnel is true.')
+param tunnelHostname string = ''
 
 param location string = resourceGroup().location
 
@@ -113,20 +112,26 @@ instanceCount=2) is NOT sized to fit a 20 vCPU regional quota; override one or
 both before deploying into a quota-constrained subscription.''')
 param instanceCount int = 2
 param adminUsername string = 'diconops'
-param ingressSourcePrefix string = '10.42.2.0/24'
+param ingressSubnetPrefix string = '10.42.2.0/24'
+param ingressSourcePrefix string = ingressSubnetPrefix
 param loadBalancerPrivateIp string = '10.42.1.10'
+
+@description('VM SKU for the ingress-only cloudflared tier; it pulls no model or container.')
+param ingressVmSku string = 'Standard_B2ts_v2'
+
+@description('''Ingress replicas are failover/HA only, not throughput: measured tunnel replicas do not load balance, so a second replica buys availability rather than capacity.''')
+param ingressInstanceCount int = 2
 
 var prefix = 'dicon'
 var modelUrl = 'https://${storageAccountName}.blob.${environment().suffixes.storage}/${modelContainerName}/${modelVersion}'
 var cloudInitTemplate = loadTextContent('cloud-init.yaml')
+var ingressCloudInitTemplate = loadTextContent('cloud-init-ingress.yaml')
 // A URL, not a value. customData is retained in deployment history and is
 // readable by anyone holding Microsoft.Resources/deployments/read, so the only
 // thing that may travel this way is the ADDRESS of the credential; the value
 // itself is fetched at boot by the instance's managed identity and never
 // leaves the host.
 var authSecretUrl = 'https://${keyVaultName}${environment().suffixes.keyvaultDns}/secrets/${authSecretName}?api-version=7.4'
-// Same shape, same vault, same api-version as authSecretUrl, and covered by
-// the same Key Vault Secrets User assignment -- a URL, never a value.
 var tunnelSecretUrl = 'https://${keyVaultName}${environment().suffixes.keyvaultDns}/secrets/${tunnelSecretName}?api-version=7.4'
 // Hash-pinned cloudflared (SR-040). Pinned by downloading the tagged release
 // artifact and hashing it on 2026-08-24 (version confirmed with `--version`);
@@ -139,44 +144,37 @@ var cloudflaredSha256 = 'fcfb02b575a52ca1af2e3267af4e1517bcdeb30ac48c834c69abaed
 // parameters raises the established array-index-out-of-bounds error instead
 // of booting a tunnel that cannot authenticate. The expression evaluates to
 // true in every legitimate case; enableCloudflareTunnel=true with an empty
-// tunnelId indexes [true][1], which fails the deployment before anything is
+// tunnelId or tunnelHostname indexes [true][1], which fails the deployment before anything is
 // created. check_deploy_assets.py asserts this guard exists in the compiled
 // ARM.
-var tunnelGuard = [true][enableCloudflareTunnel && empty(tunnelId) ? 1 : 0]
-
-// cloud-init-tunnel.yaml carries BOTH splice halves separated by one marker
-// line ('# === runcmd ==='): everything before it joins write_files, everything
-// after it joins runcmd. The slots in cloud-init.yaml are YAML COMMENT lines
-// ('#__TUNNEL_*_SLOT__'), so the substitution is byte-clean in both states:
-// off  -> token replaced with nothing, the line stays a comment, and the file
-//         the host receives is pre-SR-040 plus two comment lines;
-// on   -> the files half needs an explicit leading newline (it lands directly
-//         after the '#'); the runcmd half already starts with one, because the
-//         marker line that split the fragment consumed its own newline.
-// check_deploy_assets.py proves the off-switch inertness offline.
-var tunnelFragmentPinned = replace(replace(loadTextContent('cloud-init-tunnel.yaml'),
+var tunnelGuard = [true][enableCloudflareTunnel && (empty(tunnelId) || empty(tunnelHostname)) ? 1 : 0]
+var ingressCloudInitPinned = replace(replace(ingressCloudInitTemplate,
   '__CLOUDFLARED_VERSION__', cloudflaredVersion),
   '__CLOUDFLARED_SHA256__', cloudflaredSha256)
-var tunnelFragments = split(tunnelFragmentPinned, '# === runcmd ===')
-var tunnelOff = ''
-var tunnelFilesBlock = enableCloudflareTunnel && tunnelGuard ? format('\n{0}', tunnelFragments[0]) : tunnelOff
-var tunnelBootstrapBlock = enableCloudflareTunnel && tunnelGuard ? tunnelFragments[1] : tunnelOff
-
-var cloudInitWithIngressSlots = replace(replace(cloudInitTemplate,
-  '__TUNNEL_FILES_SLOT__', tunnelFilesBlock),
-  '__TUNNEL_BOOTSTRAP_SLOT__', tunnelBootstrapBlock)
-var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
-  cloudInitWithIngressSlots,
+var cloudInit = replace(replace(replace(replace(replace(replace(replace(
+  cloudInitTemplate,
   '__MODEL_URL__', modelUrl),
   '__CONTAINER_IMAGE__', containerImage),
   '__REGISTRY_SERVER__', registry.properties.loginServer),
   '__TENANT_ID__', tenant().tenantId),
   '__WORKER_CORES__', string(workerCores)),
   '__AUTH_SECRET_URL__', authSecretUrl),
-  '__IDENTITY_CLIENT_ID__', workerIdentity.properties.clientId),
+  '__IDENTITY_CLIENT_ID__', workerIdentity.properties.clientId)
+var ingressCloudInit = replace(replace(replace(replace(replace(
+  ingressCloudInitPinned,
   '__TUNNEL_ID__', tunnelId),
+  '__TUNNEL_HOSTNAME__', tunnelHostname),
   '__TUNNEL_SECRET_URL__', tunnelSecretUrl),
+  '__IDENTITY_CLIENT_ID__', ingressIdentity!.properties.clientId),
   '__LOAD_BALANCER_IP__', loadBalancerPrivateIp)
+// At capacity 1-2 there is no such thing as a safe rolling upgrade -- a single
+// unhealthy instance is already 50-100% of the fleet, so a 50% gate makes the
+// scale set permanently un-updatable (measured on RG sr-tunnel-proof,
+// 2026-08-24: MaxUnhealthyInstancePercentExceededBeforeRollingUpgrade, recovery
+// required deleting the VMSS by hand). Below three instances the gate is
+// therefore opened rather than pretending it protects anything.
+var rollingUnhealthyPercent = instanceCount < 3 ? 100 : 50
+var ingressRollingUnhealthyPercent = ingressInstanceCount < 3 ? 100 : 50
 
 // storageAccountName and keyVaultName are read only as strings above (the URL
 // substitutions do not need any property off the resources), so there is no
@@ -207,6 +205,14 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-01-01' = {
           natGateway: { id: nat.id }
         }
       }
+      {
+        name: 'ingress'
+        properties: {
+          addressPrefix: ingressSubnetPrefix
+          networkSecurityGroup: { id: ingressNsg.id }
+          natGateway: { id: nat.id }
+        }
+      }
     ]
   }
 }
@@ -227,6 +233,30 @@ resource nsg 'Microsoft.Network/networkSecurityGroups@2024-01-01' = {
           sourcePortRange: '*'
           destinationAddressPrefix: '*'
           destinationPortRange: '8000'
+        }
+      }
+    ]
+  }
+}
+
+resource ingressNsg 'Microsoft.Network/networkSecurityGroups@2024-01-01' = {
+  name: '${prefix}-ingress-nsg'
+  location: location
+  properties: {
+    securityRules: [
+      // Overrides Azure's default AllowVnetInBound. Debug both private tiers
+      // through az vmss run-command invoke: neither has a public IP or SSH rule.
+      {
+        name: 'deny-inbound-all'
+        properties: {
+          priority: 4096
+          access: 'Deny'
+          direction: 'Inbound'
+          protocol: '*'
+          sourceAddressPrefix: '*'
+          sourcePortRange: '*'
+          destinationAddressPrefix: '*'
+          destinationPortRange: '*'
         }
       }
     ]
@@ -303,6 +333,11 @@ resource workerIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-0
   location: location
 }
 
+resource ingressIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = if (enableCloudflareTunnel) {
+  name: '${prefix}-ingress-identity'
+  location: location
+}
+
 resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = {
   name: '${prefix}-workers'
   location: location
@@ -331,8 +366,8 @@ resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = {
       mode: 'Rolling'
       rollingUpgradePolicy: {
         maxBatchInstancePercent: 50
-        maxUnhealthyInstancePercent: 50
-        maxUnhealthyUpgradedInstancePercent: 0
+        maxUnhealthyInstancePercent: rollingUnhealthyPercent
+        maxUnhealthyUpgradedInstancePercent: rollingUnhealthyPercent
         pauseTimeBetweenBatches: 'PT1M'
         maxSurge: true
       }
@@ -390,6 +425,73 @@ resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = {
   }
 }
 
+resource ingressVmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = if (enableCloudflareTunnel && tunnelGuard) {
+  name: '${prefix}-ingress'
+  location: location
+  zones: ['1', '2']
+  sku: { name: ingressVmSku, tier: 'Standard', capacity: ingressInstanceCount }
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: { '${ingressIdentity.id}': {} }
+  }
+  dependsOn: [ ingressSecretsUserAssignment ]
+  properties: {
+    orchestrationMode: 'Uniform'
+    overprovision: false
+    upgradePolicy: {
+      mode: 'Rolling'
+      rollingUpgradePolicy: {
+        maxBatchInstancePercent: 50
+        maxUnhealthyInstancePercent: ingressRollingUnhealthyPercent
+        maxUnhealthyUpgradedInstancePercent: ingressRollingUnhealthyPercent
+        pauseTimeBetweenBatches: 'PT1M'
+        maxSurge: true
+      }
+    }
+    automaticRepairsPolicy: { enabled: true, gracePeriod: 'PT15M' }
+    virtualMachineProfile: {
+      osProfile: {
+        computerNamePrefix: '${prefix}ing'
+        adminUsername: adminUsername
+        customData: base64(ingressCloudInit)
+        linuxConfiguration: {
+          disablePasswordAuthentication: true
+          ssh: { publicKeys: [{ path: '/home/${adminUsername}/.ssh/authorized_keys', keyData: sshPublicKey }] }
+        }
+      }
+      storageProfile: {
+        imageReference: { publisher: 'Canonical', offer: '0001-com-ubuntu-server-jammy', sku: '22_04-lts-gen2', version: 'latest' }
+        osDisk: { createOption: 'FromImage', managedDisk: { storageAccountType: 'Premium_LRS' }, diskSizeGB: 64 }
+      }
+      networkProfile: {
+        networkInterfaceConfigurations: [
+          {
+            name: 'ingress-nic'
+            properties: {
+              primary: true
+              ipConfigurations: [{ name: 'ingress-ip', properties: { subnet: { id: vnet.properties.subnets[1].id } } }]
+            }
+          }
+        ]
+      }
+      extensionProfile: {
+        extensions: [
+          {
+            name: 'ready-health'
+            properties: {
+              publisher: 'Microsoft.ManagedServices'
+              type: 'ApplicationHealthLinux'
+              typeHandlerVersion: '2.0'
+              autoUpgradeMinorVersion: true
+              settings: { protocol: 'http', port: 2000, requestPath: '/ready', intervalInSeconds: 10, numberOfProbes: 3, gracePeriod: 300 }
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+
 // The three role assignments below each need their target resource's OWN
 // resource group as the deployment scope (Microsoft.Authorization/
 // roleAssignments must be deployed at the scope it applies to -- BCP139 rules
@@ -434,13 +536,23 @@ module secretsUserAssignment 'modules/vault-secrets-user.bicep' = {
     keyVaultName: keyVaultName
     seedId: workerIdentity.id
     principalId: workerIdentity.properties.principalId
+    secretName: authSecretName
   }
 }
-// The assignment above also authorizes the Cloudflare Tunnel credential fetch
-// whenever enableCloudflareTunnel=true (SR-040): same vault, same Key Vault
-// Secrets User role, only the secret NAME differs (tunnelSecretName vs
-// authSecretName). That is deliberate -- no second vault, no second role --
-// which is why nothing tunnel-specific appears in the dependsOn list either.
+
+// The worker identity is scoped only to authSecretName. When enabled, the
+// separate ingress identity gets a second, per-secret assignment only for
+// tunnelSecretName; it receives neither registry pull nor blob-reader access.
+module ingressSecretsUserAssignment 'modules/vault-secrets-user.bicep' = if (enableCloudflareTunnel) {
+  name: 'dicon-ingress-secrets-user-assignment'
+  scope: resourceGroup(keyVaultResourceGroupName)
+  params: {
+    keyVaultName: keyVaultName
+    seedId: ingressIdentity!.id
+    principalId: ingressIdentity!.properties.principalId
+    secretName: tunnelSecretName
+  }
+}
 
 output privateLoadBalancerIp string = lb.properties.frontendIPConfigurations[0].properties.privateIPAddress
 output workerScaleSetName string = vmss.name

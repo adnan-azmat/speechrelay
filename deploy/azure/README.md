@@ -16,14 +16,15 @@ topology because separate connections can hash to different VMs.
 
 ## Public ingress: Cloudflare Tunnel (SR-040 / issue #31) — UNVERIFIED ON A HOST
 
-    Internet → Cloudflare edge → cloudflared (one replica per worker instance,
+    Internet → Cloudflare edge → cloudflared (two ingress-tier replicas,
         only ONE actually receives traffic) → private LB 10.42.1.10:8000 →
         any healthy worker
 
-Default OFF (`enableCloudflareTunnel=false`) and provably inert: both splice
-slots in `cloud-init.yaml` are YAML comment lines that stay comments, and
-`check_deploy_assets.py` renders the off-switch and asserts the host file set,
-runcmd count and every proven file byte are unchanged.
+Default OFF (`enableCloudflareTunnel=false`): the `ingress` subnet
+(`10.42.2.0/24`) and its deny-all-inbound NSG are still created because they
+cost nothing and the worker NSG must reference a prefix that really exists;
+no ingress VMSS, identity, or role assignment is created. Workers always
+receive the unchanged SR-092 cloud-init and never run cloudflared.
 
 Two findings measured against the live `speechrelay.online` zone on
 2026-08-24 with two healthy replicas — measured, not assumed:
@@ -36,9 +37,10 @@ Two findings measured against the live `speechrelay.online` zone on
    received or sent"). The session does NOT migrate to the surviving replica;
    TCP cannot migrate.
 
-Finding 1 is load-bearing and dictates the topology: each instance runs an
-unprivileged `cloudflared` whose ingress target is the **private load
-balancer, never localhost**. Pointing each replica at its own local worker
+Finding 1 is load-bearing and dictates the topology: unprivileged
+`cloudflared` runs only in the separate ingress VMSS in `10.42.2.0/24`, whose
+instances are not LB backends, and targets the **private load balancer, never
+localhost**. Pointing each replica at its own local worker
 would funnel every session onto whichever single instance holds the active
 tunnel and silently destroy the capacity model (one session per two physical
 cores); the private LB restores real spreading through its already-proven
@@ -62,11 +64,11 @@ az keyvault secret set --vault-name kv-speechrelay-dev \
   --file ~/.cloudflared/<uuid>.json            # VALUE = the credential JSON
 ```
 
-Deploy with `--parameters enableCloudflareTunnel=true tunnelId=<uuid>` (the
-deployment fails if the UUID is omitted). The credential travels the SR-092
+Deploy with `--parameters enableCloudflareTunnel=true tunnelId=<uuid> tunnelHostname=<hostname>`
+(the deployment fails if either is omitted). The credential travels the SR-092
 path and nothing else: its URL rides in customData, the value is fetched at
 boot by the managed identity into `/etc/cloudflared/tunnel-credentials.json`
-(0640 root:cloudflared), covered by the SAME Key Vault Secrets User assignment
+(`0640 root:cloudflared`), covered by a separate Key Vault Secrets User assignment
 — never customData, argv, env or a unit file. The tunnel and fleet credentials
 are deliberately isolated in separate directories and groups: cloudflared
 cannot read the fleet credential, and the network-facing worker container
@@ -227,7 +229,7 @@ The path the value takes:
    deleted vault name for 90 days, so a template that owned the vault could not
    redeploy after any deletion).
 2. `main.bicep` grants the VMSS identity **Key Vault Secrets User** scoped to
-   the vault, and substitutes the secret's **URL** — never its value — into
+   `authSecretName` only, and substitutes the secret's **URL** — never its value — into
    `__AUTH_SECRET_URL__` in `customData`.
 3. `start-dicon`'s `fetch_credential()` runs **inside** the existing 60 × 10 s
    retry loop, which is what absorbs identity/RBAC propagation on a fresh

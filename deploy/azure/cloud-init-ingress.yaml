@@ -1,0 +1,84 @@
+#cloud-config
+write_files:
+  - path: /usr/local/sbin/install-cloudflared
+    permissions: '0750'
+    content: |
+      #!/bin/bash
+      set -euo pipefail
+      version='__CLOUDFLARED_VERSION__'
+      expected='__CLOUDFLARED_SHA256__'
+      installed=/usr/local/bin/cloudflared
+      if [ -x "$installed" ] && [ "$(sha256sum "$installed" | awk '{print $1}')" = "$expected" ]; then
+        exit 0
+      fi
+      archive=$(mktemp)
+      trap 'rm -f "$archive"' EXIT
+      curl -fsSL --retry 5 --retry-delay 5 -o "$archive" "https://github.com/cloudflare/cloudflared/releases/download/${version}/cloudflared-linux-amd64"
+      actual=$(sha256sum "$archive" | awk '{print $1}')
+      if [ "$actual" != "$expected" ]; then
+        echo "cloudflared.checksum_mismatch version=$version expected=$expected got=$actual -- refusing to install" >&2
+        exit 1
+      fi
+      install -m 0755 "$archive" "$installed"
+  - path: /usr/local/sbin/fetch-tunnel-credentials
+    permissions: '0750'
+    content: |
+      #!/bin/bash
+      # Do not enable shell tracing: credential values must never reach logs.
+      set -euo pipefail
+      fetch_once() {
+        local token_json vault_token secret_json payload tmp
+        token_json=$(curl -fsS -H Metadata:true 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2019-08-01&resource=https%3A%2F%2Fvault.azure.net&client_id=__IDENTITY_CLIENT_ID__') || return 1
+        vault_token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])' <<<"$token_json") || return 1
+        secret_json=$(printf 'Authorization: Bearer %s\n' "$vault_token" | curl -fsS -H @- '__TUNNEL_SECRET_URL__') || return 1
+        payload=$(python3 -c 'import json,sys; sys.stdout.write(json.load(sys.stdin)["value"])' <<<"$secret_json") || return 1
+        [ -n "$payload" ] || return 1
+        python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if {"AccountTag","TunnelSecret","TunnelID"} <= set(d) else 1)' <<<"$payload" || return 1
+        install -d -m 0750 -o root -g cloudflared /etc/cloudflared
+        tmp=$(mktemp /etc/cloudflared/.tunnel-credentials.XXXXXX)
+        printf '%s\n' "$payload" > "$tmp"
+        chown root:cloudflared "$tmp"
+        chmod 0640 "$tmp"
+        mv -f "$tmp" /etc/cloudflared/tunnel-credentials.json
+      }
+      for _ in $(seq 1 60); do fetch_once && exit 0; sleep 10; done
+      exit 1
+  - path: /etc/cloudflared/config.yml
+    permissions: '0644'
+    content: |
+      tunnel: __TUNNEL_ID__
+      credentials-file: /etc/cloudflared/tunnel-credentials.json
+      ingress:
+        - hostname: __TUNNEL_HOSTNAME__
+          service: http://__LOAD_BALANCER_IP__:8000
+        - service: http_status:404
+  - path: /etc/systemd/system/cloudflared-tunnel.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=cloudflared tunnel ingress
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=simple
+      User=cloudflared
+      Group=cloudflared
+      ExecStartPre=+/usr/local/sbin/install-cloudflared
+      ExecStartPre=+/usr/local/sbin/fetch-tunnel-credentials
+      ExecStart=/usr/local/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:2000 --config /etc/cloudflared/config.yml run
+      Restart=always
+      RestartSec=5
+      TimeoutStartSec=600
+      KillSignal=SIGTERM
+      TimeoutStopSec=30
+      NoNewPrivileges=true
+      PrivateTmp=true
+      RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  # This must precede enable: systemd resolves User= before ExecStartPre.
+  - [bash, -c, 'groupadd -f -g 2001 cloudflared && (id cloudflared >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -g cloudflared -c "cloudflared tunnel daemon" cloudflared)']
+  - [bash, -c, 'systemctl daemon-reload && systemctl enable --now cloudflared-tunnel.service']

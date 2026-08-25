@@ -12,14 +12,15 @@ which issue you are taking and why before writing anything.
 ## Priority reset (2026-08-24, widened 2026-08-25) — read this before picking a ticket
 
 **Phase-1 engineering polish is STOPPED.** The commercial critical path is
-**#31** (SR-040, ingress/TLS/DNS), **#21** (SR-021, API keys, landed) and now
-**#68** (SR-100, control-plane epic). The owner rejected the single-design-partner
-shortcut (#63) on 2026-08-25 and chose to build the full self-serve stack
-instead — that decision is what opened #68: metering, quotas and billing all
-need a tenant, and nothing today owns one. All three are `P1` on GitHub — the
-owner is prioritizing them over the remaining `P0` backlog by direct
-instruction, not by relabeling. Do not treat GitHub's label alone as the
-priority signal right now.
+**#31** (SR-040, ingress/TLS/DNS), **#21** (SR-021, API keys, landed) and
+**#68** (SR-100, control-plane epic — sub-project 0 taken and built
+2026-08-25, see below). The owner rejected the single-design-partner shortcut
+(#63) on 2026-08-25 and chose to build the full self-serve stack instead —
+that decision is what opened #68: metering, quotas and billing all need a
+tenant, and nothing today owns one. All three are `P1` on GitHub — the owner
+is prioritizing them over the remaining `P0` backlog by direct instruction,
+not by relabeling. Do not treat GitHub's label alone as the priority signal
+right now.
 
 **Open `P0` on GitHub** (`gh issue list --label P0 --state open`, verified
 2026-08-24): **#12** (SR-004, owner says done — see below, issue still open on
@@ -76,7 +77,8 @@ unchanged and the SR-020 startup fence still keys on static credentials only.
 
 Verified 2026-08-24: fast tier 312 passed / 13 skipped (independently re-run
 on the merged tree); re-verified 2026-08-25 at **331 passed / 13 skipped**
-after the #31 ingress-tier work landed. Also verified end-to-end: issued token accepted,
+after the #31 ingress-tier work landed, then **337 passed / 13 skipped** after
+#68's vendor-pin test file was added (see below). Also verified end-to-end: issued token accepted,
 bogus / well-formed-unknown / missing / empty / bare-scheme all rejected,
 revocation effective, store file mode `0600`, no plaintext secret in storage.
 
@@ -214,6 +216,44 @@ plan/quota carried on the existing key store, read by the worker's existing
 Apps + Postgres Flexible Server; Stripe; Auth.js with GitHub/Google.
 **Nothing built, nothing deployed — no cost figure ($30–60/mo idle estimate)
 is a quote.** #27, #28, #29, #34, #33 all now depend on #68's sub-project 0.
+**Sub-project 0 was taken and built the same day — see below.**
+
+### #68 (SR-100) — control-plane substrate: sub-project 0 built, not yet committed
+
+A new private repo `speechrelay-control` (issues disabled, one ticket queue
+stays on `speechrelay`) now exists: Next.js 15/16 App Router + Postgres +
+Drizzle + Auth.js v5, a tenancy schema (plans → organizations →
+memberships/projects → api_keys, **plan at the organisation level**),
+GitHub+Google OAuth with database sessions, HTTP key issuance. Tests run
+against PGlite (in-process real Postgres), needing no service container.
+**Committed and pushed** (`1478cee`); its gates were each re-run to exit 0
+independently of the implementing model — install (frozen lockfile), audit
+(no known vulnerabilities), format, lint, typecheck, **16 tests**, build, and
+`db:generate` reporting no schema changes.
+
+The only change to *this* repo: `speechrelay-control` vendors
+`dicon_serve/service/keystore.py` byte-for-byte and runs the real verifier
+against key records it writes, in its own test tier. New file
+`tests/test_control_plane_vendor_pin.py` (6 tests, 0.36 s) pins the source
+hash plus the wire-format properties the control plane reimplements —
+falsified against broken input first (wrong pin → 1 failed, 5 passed). Fast
+tier after adding it: **337 passed, 13 skipped, 246 s** (shared the login node
+with an unrelated `pnpm install`, so no isolated test-cost figure came out of
+this run — the ~141 s NeMo-import figure still dates from 2026-08-22).
+`check_deploy_assets.py`: 27 checks, exit 0, unaffected. Full architecture,
+rejected alternatives and the two pinned `keystore.py` limits (ISO-timestamp
+format, `FileKeyStore` dropping unknown fields on mutation): `docs/DECISIONS.md`'s
+"Control plane" entry (2026-08-25) and issue #68.
+
+**Not built, and not to be implied as built:** Lago, Stripe, metering (#27),
+quotas (#29), the dashboard (#34), the playground (#33) — all explicitly out
+of scope for #68. No Azure resource created for the control plane — Container
+Apps + Postgres Flexible Server is the decided target, the $30–60/mo figure is
+an **estimate**, not a quote, and needs owner approval before anything is
+provisioned. Real GitHub/Google OAuth is wired but **unproven** — no OAuth app
+credentials exist, so tests authenticate by seeding a session row, not through
+a live provider. `TableKeyStore` remains unverified against real Azure Table
+Storage on both sides of this coupling.
 
 Notable `P1`s not on the critical path: **#58** (SR-090, no graceful
 degradation at the overload boundary), **#30** (SR-033, pricing — unblocked
@@ -272,7 +312,7 @@ any other SKU/region/fleet number. `DECISIONS.md` states the split precisely
   `10.42.2.0/24`**, after the private LB was proven unreachable from the
   workers subnet (#31). **Implemented 2026-08-25**, unproven on a host. See
   `docs/DECISIONS.md`.
-- **2026-08-22: CI covers the fast tier only** — the pytest fast tier (331
+- **2026-08-22: CI covers the fast tier only** — the pytest fast tier (337
   passed / 13 skipped as of 2026-08-25) plus `scripts/check_deploy_assets.py`
   (27 checks as of 2026-08-25), on GitHub Actions. The image build is not
   attempted in CI; a self-hosted Slurm runner was rejected (Slurm is local
@@ -314,17 +354,22 @@ public endpoint yet. CI and the registry exist (the registry is the project's
 first recurring bill, ~$5/month). API-key issuance exists (#21, throttled by
 #65) and tunnel ingress is merged default-off (#31, pushed) — the
 LB-hairpin fix now has code (#31, see above) but is unproven on any host. The
-control-plane substrate for self-serve billing (#68) is decided, not built.
-Nothing has been deployed with a public path.
+control-plane substrate for self-serve billing (#68) has its sub-project 0
+built in a separate repo, `speechrelay-control` (not yet committed/pushed,
+verification still finishing, see above) — metering, quotas, billing and the
+dashboard on top of it are still unbuilt. Nothing has been deployed with a
+public path.
 
 ## Repository state
 
 - `/home3/adnan/repos/SpeechRelay/dicon_serve`, branch
-  **`perf/engine-efficiency`**, HEAD `c4e8962` ("Record the ingress tier as
-  implemented, still unproven on a host (#31)"), **pushed and up to date with
-  `origin/perf/engine-efficiency`** as of 2026-08-25. Working tree clean.
-  Verify with `git status` and `git log --oneline -12` rather than trusting
-  any hash recorded here.
+  **`perf/engine-efficiency`**, with #68's vendor-pin test and doc updates
+  committed on top of `0a63c53`. **Verify with `git status` and
+  `git log --oneline -12` rather than trusting any hash or file-state recorded
+  here.**
+- `/home3/adnan/repos/SpeechRelay/speechrelay-control` — the control plane
+  (#68), branch `main`, first commit `1478cee`, pushed. Private, issues
+  disabled; the ticket queue stays on `speechrelay`.
 - Branches `lane-b/ingress`, `lane-c/keystore-throttle`, `lane-e/table-pins`
   were each developed in a temporary worktree on disjoint paths and merged
   (`e3386ff`, `ebe510d`, `adbcab7`); worktrees removed, branches retained.
@@ -341,10 +386,14 @@ Nothing has been deployed with a public path.
 ## Done, with evidence
 
 - **API key issuance (#21) — see above.** Additive `KeyStore` behind CLI
-  administration, hashed at rest, static credential untouched. Fast tier 331
-  passed / 13 skipped. `TableKeyStore` reachable in the shipped image
-  (SR-099, #67, CLOSED) but still unverified against real Azure Table
-  Storage.
+  administration, hashed at rest, static credential untouched. Fast tier 337
+  passed / 13 skipped (includes #68's vendor-pin test — see above).
+  `TableKeyStore` reachable in the shipped image (SR-099, #67, CLOSED) but
+  still unverified against real Azure Table Storage.
+- **Control-plane substrate (#68, SR-100) — see above.** New repo
+  `speechrelay-control` built, not yet committed/pushed; this repo's only
+  change is the vendor-pin test proving `keystore.py` stays byte-identical to
+  what the control plane vendors.
 - **Key-store lookup throttle (#65, SR-097, CLOSED) — see above.** Global
   token bucket bounding storage reads; per-source-IP rejected as unsuitable
   behind the tunnel ingress.
@@ -516,10 +565,13 @@ Nothing has been deployed with a public path.
   Use a node-local `--root`/`--runroot` under `$TMPDIR`. Never run checkpoint
   tests or benchmarks on a login node — use `slurm/`.
 - **Test tier:** `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`
-  → **331 passed / 13 skipped** (independently re-run 2026-08-25 on
-  `perf/engine-efficiency` HEAD `c4e8962`, 188.2 s wall this run — a cold NeMo
-  import dominates that figure, not test cost; CLAUDE.md's 159–198 s range and
-  the ~18 s warm-import figure both still apply). Must pass on every commit
+  → **331 passed / 13 skipped** on `perf/engine-efficiency` HEAD `c4e8962`
+  (188.2 s wall that run — a cold NeMo import dominates that figure, not test
+  cost; CLAUDE.md's 159–198 s range and the ~18 s warm-import figure both
+  still apply), then **337 passed / 13 skipped, 246 s** once #68's
+  `tests/test_control_plane_vendor_pin.py` was added on top (uncommitted; that
+  run shared the node with a `pnpm install`, so no new cost figure was
+  isolated from it). Must pass on every commit
   (SR-081). That
   interpreter, not the base conda python (3.9, cannot import the stack).
 - Engine invariants, all measured, detail in `CLAUDE.md`: 4 speaker slots;

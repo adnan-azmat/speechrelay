@@ -36,6 +36,28 @@ failure and #66 stays open for it. The three env knobs are parsed
 them yet — another lane owns that file — so until wired, resume is enabled
 programmatically.
 
+**The control plane's coupling to `keystore.py` has two pinned limits (SR-100,
+issue #68).** `speechrelay-control` (a separate repo) vendors
+`dicon_serve/service/keystore.py` byte-for-byte and writes key records this
+worker must parse; `tests/test_control_plane_vendor_pin.py` pins both. (1)
+**Timestamps must be `+00:00` with exactly 6 fractional digits, never `Z`.**
+The image is `python:3.10-slim-bullseye`, and 3.10's `datetime.fromisoformat`
+rejects a `Z` suffix and accepts only 0/3/6 fractional digits; JavaScript's
+`Date.prototype.toISOString()` emits `Z` with 3, which this worker cannot
+parse — `speechrelay-control`'s CI deliberately pins `setup-python` to 3.10 so
+this trap stays covered (3.11+ accepts `Z` and would silently stop testing
+it). (2) **Unknown extra fields survive verification but not a `FileKeyStore`
+mutation.** `_decode` ignores unknown keys, so the `plan_code`/quota fields
+#27/#29 will attach do not break auth — but `FileKeyStore` rewrites the whole
+record through `_encode` on every mutation, including the routine
+`last_used_at` flush, and drops them; `TableKeyStore` patches with MERGE and
+preserves them. Production is Azure Table, so this is safe today; the file
+backend is **not** a faithful stand-in for production. Neither the control
+plane's OAuth login (GitHub/Google, wired but no real OAuth app credentials
+exist — tests seed a session row instead) nor `TableKeyStore` against real
+Azure Table Storage is verified. Full account: `docs/DECISIONS.md`'s "Control
+plane" entry, `docs/HANDOFF.md`, issue #68.
+
 **MT and TS accuracy on AMD are ungated (SR-091, issue #59).** SR-070 closed
 2026-08-21: the published AMD artifact (`32e7ef59…`) is non-inferior to the
 Intel build over the full 2,620-cut corpus — worst arm +0.0207 pp, 95% CI

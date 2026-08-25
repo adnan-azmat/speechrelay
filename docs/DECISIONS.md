@@ -1601,3 +1601,41 @@ UNPROVEN on a host**, and `enableCloudflareTunnel` still defaults to false.
 Full defect list and the diagnostic that isolated the LB (not the NSG) as the
 cause: issue #31 (`gh issue view 31 --comments`), `docs/JOURNAL.md`
 2026-08-24.
+
+### Control plane: a separate repo coupled by the key-record format, not a call (SR-100, #68, 2026-08-25)
+
+An API key belonged to nobody — `KeyRecord` is five fields with no account,
+org, plan or project — so metering (#27) had no tenant and quotas (#29) had no
+plan. Owner decision: build the full self-serve stack (#63 rejected), with the
+control plane in a **new repo, `speechrelay-control`** (Next.js + Postgres +
+Drizzle + Auth.js), metering and billing on **self-hosted Lago**, payments via
+**Stripe**. `dicon_serve` stays a pure inference worker and gains no account or
+billing routes. Full architecture and the rejected alternatives: issue #68.
+
+**The coupling is the shared key-record format, not a network call.** The
+control plane writes the record; the worker verifies it with its own
+`_CachingKeyStore` behind the existing 5 s cache. A synchronous admission call
+was rejected — it would put control-plane latency on session start and its
+downtime would stop every new session fleet-wide. Consequence, stated plainly: a
+control-plane outage makes key data **stale**; it does not stop sessions.
+
+Two properties of `keystore.py` this depends on, both now pinned by
+`tests/test_control_plane_vendor_pin.py` (6 tests, 0.36 s):
+
+* **Timestamps must be `+00:00` with 6 fractional digits, never `Z`.** The image
+  is `python:3.10-slim-bullseye`, and 3.10's `datetime.fromisoformat` rejects a
+  `Z` suffix and accepts only 0/3/6 fractional digits. JavaScript's
+  `Date.prototype.toISOString()` emits `Z` with 3 — the obvious default on the
+  writing side produces records this worker cannot parse.
+* **Unknown extra fields survive verification, but not a `FileKeyStore`
+  mutation.** `_decode` ignores unknown keys, so the `plan_code`/quota fields
+  #27–#29 will attach do not break auth. But `FileKeyStore` rewrites the whole
+  file through `_encode` on every mutation — including the routine `last_used_at`
+  flush — and drops them. `TableKeyStore` patches with MERGE and preserves them.
+  Production is Azure Table, so this is safe; the file backend is **not** a
+  faithful stand-in for it.
+
+`speechrelay-control` vendors `keystore.py` byte-for-byte at
+`interop/dicon_serve_keystore.py` and runs it against records it writes; the pin
+test above fails here if the source drifts, so re-vendoring is forced into the
+same change.

@@ -176,6 +176,34 @@ jobs:
       - name: Install PyYAML
         run: pip install "PyYAML==6.0.3"
 
+      # check_deploy_assets.py validates the rendered cloudflared ingress rules
+      # with the REAL binary, and emits a SKIP without it -- which the assertion
+      # below turns red, deliberately. That check is the one that would have
+      # caught the unreachable-rule defect found on a real host on 2026-08-24,
+      # so CI must actually run it rather than fall back to a shape guess.
+      #
+      # The version and hash are READ FROM main.bicep, not restated here: a
+      # second copy is a second thing to forget. The hash gate is the same one
+      # the deployed host applies, so a substituted release fails CI too.
+      - name: Install pinned cloudflared
+        run: |
+          set -euo pipefail
+          version=$(grep -oP "var cloudflaredVersion = '\K[^']+" deploy/azure/main.bicep)
+          expected=$(grep -oP "var cloudflaredSha256 = '\K[^']+" deploy/azure/main.bicep)
+          if [ -z "$version" ] || [ -z "$expected" ]; then
+            echo "error: could not read the cloudflared pin out of main.bicep" >&2
+            exit 1
+          fi
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/cloudflared \
+            "https://github.com/cloudflare/cloudflared/releases/download/${version}/cloudflared-linux-amd64"
+          actual=$(sha256sum /tmp/cloudflared | awk '{print $1}')
+          if [ "$actual" != "$expected" ]; then
+            echo "error: cloudflared checksum mismatch for $version: expected $expected, got $actual" >&2
+            exit 1
+          fi
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          cloudflared --version
+
       # The SKIP assertion is what closes the false-green hole.
       - name: Check deploy assets
         run: |

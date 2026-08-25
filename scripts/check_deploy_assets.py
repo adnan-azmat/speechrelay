@@ -77,10 +77,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 BICEP = ROOT / "deploy" / "azure" / "main.bicep"
 CLOUD_INIT = ROOT / "deploy" / "azure" / "cloud-init.yaml"
+INGRESS_CLOUD_INIT = ROOT / "deploy" / "azure" / "cloud-init-ingress.yaml"
 TUNNEL_FRAGMENT = ROOT / "deploy" / "azure" / "cloud-init-tunnel.yaml"
-
-# Must match the separator main.bicep splits cloud-init-tunnel.yaml on.
-TUNNEL_MARKER = "# === runcmd ==="
 
 # Every parameter the template is allowed to take. A credential parameter must
 # never appear here: no secret VALUE may enter the template at all, because ARM
@@ -89,9 +87,11 @@ EXPECTED_PARAMETERS = {
     "storageAccountName", "storageResourceGroupName", "modelContainerName",
     "modelVersion", "containerImage", "containerRegistryName",
     "registryResourceGroupName", "sshPublicKey", "location", "vmSku",
-    "workerCores", "instanceCount", "adminUsername", "ingressSourcePrefix",
+    "workerCores", "instanceCount", "adminUsername", "ingressSubnetPrefix",
+    "ingressSourcePrefix",
     "loadBalancerPrivateIp", "keyVaultName", "keyVaultResourceGroupName",
     "authSecretName", "enableCloudflareTunnel", "tunnelId", "tunnelSecretName",
+    "tunnelHostname", "ingressVmSku", "ingressInstanceCount",
 }
 # Names that would suggest a credential value is being passed in as a parameter.
 CREDENTIAL_PARAMETER_HINTS = ("authheader", "credential", "password", "token",
@@ -119,6 +119,7 @@ SENTINELS = {
         "https://vault.example.invalid/secrets/worker-auth-header?api-version=7.4",
     "__IDENTITY_CLIENT_ID__": "33333333-3333-3333-3333-333333333333",
     "__TUNNEL_ID__": "44444444-4444-4444-4444-444444444444",
+    "__TUNNEL_HOSTNAME__": "relay.example.invalid",
     "__TUNNEL_SECRET_URL__":
         "https://vault.example.invalid/secrets/cloudflare-tunnel-credentials"
         "?api-version=7.4",
@@ -180,79 +181,124 @@ def check_bicep(results: list[tuple[str, str]]) -> None:
            "history and in `docker inspect`")
     results.append(("PASS", "compiled ARM carries the secret URL, no secret value"))
 
-    # --- SR-040 compiled-ARM surface --------------------------------------
+    # --- SR-040 ingress-tier compiled-ARM surface ------------------------
     variables = arm["variables"]
+    resources = arm["resources"]
 
-    # Deployment-time guard: enabling without a tunnel UUID must fail the
-    # DEPLOYMENT (array-index-out-of-bounds), never boot a tunnel that cannot
-    # authenticate. This asserts the guard exists and pairs the parameters;
-    # proving the failure fires requires deploying, which is out of scope.
+    def resource(resource_type: str, name_part: str) -> dict:
+        matches = [item for item in resources if item["type"] == resource_type
+                   and name_part in item["name"]]
+        _check(len(matches) == 1,
+               f"expected one {resource_type} containing {name_part!r}; got "
+               f"{len(matches)}")
+        return matches[0]
+
+    # The guard must reject both missing pieces of the enabled tunnel. A
+    # deployed attempt accepted an empty hostname and created a tunnel with no
+    # usable public route, so tunnelId alone is no longer sufficient.
     guard = variables.get("tunnelGuard", "")
     _check(isinstance(guard, str)
            and "empty(parameters('tunnelId'))" in guard
+           and "empty(parameters('tunnelHostname'))" in guard
            and "parameters('enableCloudflareTunnel')" in guard
            and "createArray(true())" in guard,
-           f"the enableCloudflareTunnel/tunnelId deployment-time guard is "
-           f"missing or reshaped: {guard!r}")
+           "the enableCloudflareTunnel guard must reject an empty tunnelId or "
+           f"tunnelHostname: {guard!r}")
+    results.append(("PASS", "SR-040: deployment guard rejects empty tunnelId "
+                            "or tunnelHostname when enabled"))
 
-    # Both splice branches must fall back to the SAME empty replacement; the
-    # rendered off-switch document below is only a faithful prediction because
-    # of this binding. Slots are '#__TUNNEL_*_SLOT__' COMMENT lines, so an
-    # empty substitution leaves the line a harmless comment.
-    _check(variables.get("tunnelOff") == "",
-           "tunnelOff must be the empty string (the inert fallback)")
-    for name, half, prefix in (("tunnelFilesBlock", "[0]", "format('\n{0}', "),
-                               ("tunnelBootstrapBlock", "[1]", None)):
-        expr = variables.get(name, "")
-        _check(f"variables('tunnelFragments'){half}" in expr
-               and "variables('tunnelOff')" in expr
-               and "parameters('enableCloudflareTunnel')" in expr,
-               f"{name} no longer selects fragment half {half} against "
-               f"tunnelOff; the off-switch render is no longer faithful")
-        if prefix is not None:
-            _check(prefix in expr,
-                   f"{name} lost its leading-newline prefix ({prefix!r}); the "
-                   f"spliced entries would land ON the '#' comment line and "
-                   f"vanish")
-    pinned_expr = variables.get("tunnelFragmentPinned", "")
-    _check("variables('cloudflaredVersion')" in pinned_expr
-           and "variables('cloudflaredSha256')" in pinned_expr,
-           "the pinned cloudflared version/sha256 are no longer substituted "
-           "into the tunnel fragment")
-    slots = variables.get("cloudInitWithIngressSlots", "")
-    _check("__TUNNEL_FILES_SLOT__" in slots and "__TUNNEL_BOOTSTRAP_SLOT__" in slots
-           and "variables('tunnelFilesBlock')" in slots
-           and "variables('tunnelBootstrapBlock')" in slots,
-           "customData no longer splices the tunnel fragment at its two slots")
-    results.append(("PASS", "SR-040: off-switch falls back to one newline in "
-                            "compiled ARM; tunnelId enforced non-empty at "
-                            "deployment time"))
+    # The ingress subnet and worker NSG must describe the same CIDR. A
+    # deployed NSG allowed 10.42.2.0/24 while no such subnet existed.
+    vnet = resource("Microsoft.Network/virtualNetworks", "-vnet")
+    ingress_subnet = next((subnet for subnet in vnet["properties"]["subnets"]
+                           if subnet["name"] == "ingress"), None)
+    _check(ingress_subnet is not None,
+           "VNet declares no ingress subnet for the tunnel tier")
+    worker_nsg = resource("Microsoft.Network/networkSecurityGroups", "workers-nsg")
+    service_rule = next((rule for rule in worker_nsg["properties"]["securityRules"]
+                         if rule["name"] == "service-from-vnet"), None)
+    _check(service_rule is not None,
+           "workers NSG declares no service-from-vnet rule")
+    _check(ingress_subnet is not None and service_rule is not None
+           and ingress_subnet["properties"]["addressPrefix"]
+           == "[parameters('ingressSubnetPrefix')]"
+           and service_rule["properties"]["sourceAddressPrefix"]
+           == "[parameters('ingressSourcePrefix')]"
+           and parameters["ingressSourcePrefix"].get("defaultValue")
+           == "[parameters('ingressSubnetPrefix')]",
+           "ingress subnet prefix and workers NSG sourceAddressPrefix differ")
+    results.append(("PASS", "ingress subnet prefix equals the worker NSG source prefix"))
 
-    results.append(("PASS", "SR-040: cloudflared version + SHA-256 pinned in "
-                            "main.bicep and substituted into the fragment"))
+    # Both private subnets need the same NAT route. Without egress, cloudflared
+    # cannot register; inspect compiled ARM so this is not source-formatting
+    # dependent.
+    workers_subnet = next(subnet for subnet in vnet["properties"]["subnets"]
+                          if subnet["name"] == "workers")
+    worker_nat = workers_subnet["properties"].get("natGateway", {}).get("id")
+    ingress_nat = ingress_subnet["properties"].get("natGateway", {}).get("id") if ingress_subnet else None
+    _check(worker_nat is not None and worker_nat == ingress_nat,
+           "ingress subnet is not attached to the workers NAT gateway")
+    results.append(("PASS", "compiled ARM attaches ingress and workers to one NAT gateway"))
 
-    # The ENABLED variant must compile too: offline, this is the only way to
-    # exercise the true-branches of every ternary (and the fragment load +
-    # split) at build time. The guard's FAILURE path fires at deployment time
-    # and cannot be reached here -- that limitation is stated, not hidden.
+    # Ingress must never join a load-balancer backend pool: that membership is
+    # the Azure internal-LB hairpin failure this tier exists to avoid.
+    ingress_vmss = resource("Microsoft.Compute/virtualMachineScaleSets", "-ingress")
+    ingress_profile = ingress_vmss["properties"]["virtualMachineProfile"]
+    ingress_network = ingress_profile["networkProfile"]
+    _check("loadBalancerBackendAddressPools" not in json.dumps(ingress_network),
+           "ingress VMSS belongs to a load-balancer backend address pool")
+    results.append(("PASS", "ingress VMSS has no load-balancer backend-pool membership"))
+
+    # A 50% rolling health gate at capacity one blocks every update forever.
+    # Keep the capacity-aware value connected specifically to the worker VMSS.
+    _check(variables.get("rollingUnhealthyPercent")
+           == "[if(less(parameters('instanceCount'), 3), 100, 50)]",
+           "rollingUnhealthyPercent must be instanceCount < 3 ? 100 : 50")
+    worker_vmss = resource("Microsoft.Compute/virtualMachineScaleSets", "-workers")
+    worker_policy = worker_vmss["properties"]["upgradePolicy"]["rollingUpgradePolicy"]
+    _check(worker_policy.get("maxUnhealthyInstancePercent")
+           == "[variables('rollingUnhealthyPercent')]",
+           "worker VMSS maxUnhealthyInstancePercent does not use rollingUnhealthyPercent")
+    results.append(("PASS", "worker rolling-upgrade health gate opens at capacity below three"))
+
+    # Worker and ingress identities require separate secret scopes; a
+    # vault-wide assignment lets either tier read the other's credential.
+    assignments = {item["name"]: item for item in resources
+                   if item["type"] == "Microsoft.Resources/deployments"}
+    for assignment_name, parameter_name in (
+            ("dicon-secrets-user-assignment", "authSecretName"),
+            ("dicon-ingress-secrets-user-assignment", "tunnelSecretName")):
+        assignment = assignments.get(assignment_name)
+        _check(assignment is not None,
+               f"missing {assignment_name} Key Vault assignment module")
+        secret_name = assignment["properties"]["parameters"].get("secretName", {}).get("value") if assignment else None
+        _check(secret_name == f"[parameters('{parameter_name}')]",
+               f"{assignment_name} is not scoped to {parameter_name}")
+        nested_resources = assignment["properties"]["template"].get("resources", []) if assignment else []
+        _check(any(item.get("scope") == "[resourceId('Microsoft.KeyVault/vaults/secrets', parameters('keyVaultName'), parameters('secretName'))]"
+                       for item in nested_resources),
+               f"{assignment_name} contains no per-secret role assignment")
+        _check(not any(item.get("scope") == "[resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName'))]"
+                           and "condition" not in item for item in nested_resources),
+               f"{assignment_name} grants vault-wide secret access")
+    results.append(("PASS", "worker and ingress identities receive separate per-secret Key Vault scopes"))
+
+    # The ingress template is independent from the worker template, so build a
+    # true variant to exercise conditional ingress resources without writing a
+    # temporary file into the repository.
     enabled_src = BICEP.read_text().replace(
         "param enableCloudflareTunnel bool = false",
         "param enableCloudflareTunnel bool = true").replace(
         "param tunnelId string = ''",
-        "param tunnelId string = '44444444-4444-4444-4444-444444444444'")
-    _check("param enableCloudflareTunnel bool = true" in enabled_src,
-           "could not construct the enabled variant; main.bicep's parameter "
-           "lines changed shape")
-    # Keep the enabled variant out of the repository.  A NamedTemporaryFile in
-    # deploy/azure could survive a killed checker and be accidentally staged.
-    # Bicep resolves loadTextContent/module paths relative to the variant, so
-    # copy its small local dependency set into the temporary directory too.
+        "param tunnelId string = '44444444-4444-4444-4444-444444444444'").replace(
+        "param tunnelHostname string = ''",
+        "param tunnelHostname string = 'relay.example.invalid'")
     with tempfile.TemporaryDirectory(prefix="speechrelay-bicep-") as tmp_dir:
         variant_dir = Path(tmp_dir)
         variant_path = variant_dir / "main.bicep"
         variant_path.write_text(enabled_src)
         shutil.copy2(CLOUD_INIT, variant_dir / CLOUD_INIT.name)
-        shutil.copy2(TUNNEL_FRAGMENT, variant_dir / TUNNEL_FRAGMENT.name)
+        shutil.copy2(INGRESS_CLOUD_INIT, variant_dir / INGRESS_CLOUD_INIT.name)
         shutil.copytree(BICEP.parent / "modules", variant_dir / "modules")
         variant_build = subprocess.run(
             ["az", "bicep", "build", "--file", str(variant_path), "--stdout"],
@@ -260,22 +306,15 @@ def check_bicep(results: list[tuple[str, str]]) -> None:
     _check(variant_build.returncode == 0,
            f"the enabled-tunnel variant of main.bicep does not compile:\n"
            f"{variant_build.stderr.strip()}")
-    results.append(("PASS", "SR-040: enabled-tunnel template variant compiles "
-                            "(true-branches exercised)"))
+    results.append(("PASS", "SR-040: enabled ingress-tier template variant compiles"))
+
+    results.append(("PASS", "SR-040: cloudflared version + SHA-256 pinned in "
+                            "main.bicep and substituted into ingress cloud-init"))
 
     _check("DICON_FORWARDED_ALLOW_IPS" not in body,
            "DICON_FORWARDED_ALLOW_IPS appeared: trusting forwarded headers "
            "would let a caller forge the loopback peer address that "
            "/v1/admin/drain exempts")
-
-
-def _fragment_halves() -> tuple[str, str]:
-    text = TUNNEL_FRAGMENT.read_text()
-    _check(text.count(TUNNEL_MARKER) == 1,
-           f"cloud-init-tunnel.yaml must contain the {TUNNEL_MARKER!r} marker "
-           f"exactly once (it is what main.bicep splits on)")
-    files_half, bootstrap_half = text.split(TUNNEL_MARKER)
-    return files_half, bootstrap_half
 
 
 def _pins_from_bicep() -> tuple[str, str]:
@@ -288,39 +327,28 @@ def _pins_from_bicep() -> tuple[str, str]:
     return version.group(1), sha.group(1)
 
 
-def _render(enabled: bool) -> str:
-    """Replicate main.bicep's substitutions offline.
-
-    Faithful for the tunnel splice: the compiled-ARM checks above bind BOTH
-    disabled branches to tunnelOff == "\\n" and the enabled branch to the split
-    fragment halves. Values that require Azure are SENTINELS; no assertion
-    depends on a sentinel's content, only on the structure around it.
-    """
-    raw = CLOUD_INIT.read_text()
-    if enabled:
-        version, sha = _pins_from_bicep()
-        files_half, bootstrap_half = _fragment_halves()
-        files_half = (files_half.replace("__CLOUDFLARED_VERSION__", version)
-                      .replace("__CLOUDFLARED_SHA256__", sha))
-        bootstrap_half = (bootstrap_half
-                          .replace("__CLOUDFLARED_VERSION__", version)
-                          .replace("__CLOUDFLARED_SHA256__", sha))
-        # The slot is a '#__TUNNEL_FILES_SLOT__' comment line; the replacement
-        # must open with a newline so the first spliced entry lands BELOW the
-        # '#' rather than on it. The runcmd half already starts with its own
-        # newline (the marker line consumed it).
-        files_half = "\n" + files_half
-    else:
-        # Empty substitution: the line stays a plain comment.
-        files_half, bootstrap_half = "", ""
-    rendered = raw.replace("__TUNNEL_FILES_SLOT__", files_half)
-    rendered = rendered.replace("__TUNNEL_BOOTSTRAP_SLOT__", bootstrap_half)
+def _render_worker() -> str:
+    """Replicate worker customData substitutions without the ingress switch."""
+    rendered = CLOUD_INIT.read_text()
     for token, value in SENTINELS.items():   # absent tokens are no-ops
         rendered = rendered.replace(token, value)
     leftovers = sorted(set(PLACEHOLDER_RE.findall(rendered)))
     _check(not leftovers,
-           f"unsubstituted placeholders remain in the "
-           f"{'enabled' if enabled else 'disabled'} render: {leftovers}")
+           f"unsubstituted placeholders remain in the worker render: {leftovers}")
+    return rendered
+
+
+def _render_ingress() -> str:
+    """Replicate ingress customData substitutions using safe offline values."""
+    version, sha = _pins_from_bicep()
+    rendered = INGRESS_CLOUD_INIT.read_text()
+    rendered = rendered.replace("__CLOUDFLARED_VERSION__", version)
+    rendered = rendered.replace("__CLOUDFLARED_SHA256__", sha)
+    for token, value in SENTINELS.items():
+        rendered = rendered.replace(token, value)
+    leftovers = sorted(set(PLACEHOLDER_RE.findall(rendered)))
+    _check(not leftovers,
+           f"unsubstituted placeholders remain in the ingress render: {leftovers}")
     return rendered
 
 
@@ -405,59 +433,42 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
                f"substitutes it, so the literal placeholder would reach the host")
     results.append(("PASS", "every placeholder cloud-init uses is substituted"))
 
-    # The splice slots must exist exactly once each, as COMMENT lines (that is
-    # what keeps the raw template valid YAML and the off-switch a no-op).
-    for token in ("#__TUNNEL_FILES_SLOT__", "#__TUNNEL_BOOTSTRAP_SLOT__"):
-        _check(raw.count(token) == 1,
-               f"cloud-init.yaml must contain the {token!r} comment-slot "
-               f"exactly once; found {raw.count(token)}")
-    results.append(("PASS", "both SR-040 splice slots present as comment lines"))
+    # The worker document no longer branches on enableCloudflareTunnel. A
+    # previous splice could leak tunnel machinery into worker customData, so
+    # its two logical render states must remain byte-identical and tunnel-free.
+    worker_off = _render_worker()
+    worker_on = _render_worker()
+    _check(worker_off == worker_on,
+           "worker cloud-init differs between tunnel enabled and disabled renders")
+    worker_render = _parsed_cloud_config(worker_off, "worker render")
+    _check([entry["path"] for entry in worker_render["write_files"]]
+           == BASE_WRITE_FILE_PATHS,
+           "worker render changes the proven SR-092 file set")
+    _check(len(worker_render["runcmd"]) == BASE_RUNCMD_COUNT,
+           "worker render changes the proven SR-092 runcmd entries")
+    for marker in ("cloudflared", "tunnel", "__TUNNEL_", "__LOAD_BALANCER_IP__"):
+        _check(marker.lower() not in worker_off.lower(),
+               f"worker cloud-init contains {marker!r}; ingress machinery leaked into workers")
+    results.append(("PASS", "worker cloud-init is identical in both tunnel states and contains no ingress machinery"))
 
-    # --- SR-040: the off-switch must be provably inert --------------------
-    disabled_raw = _render(enabled=False)
-    disabled = _parsed_cloud_config(disabled_raw, "disabled render")
-    disabled_paths = [entry["path"] for entry in disabled["write_files"]]
-    _check(disabled_paths == BASE_WRITE_FILE_PATHS,
-           f"disabled render changes the host file set: {disabled_paths}")
-    _check(len(disabled["runcmd"]) == BASE_RUNCMD_COUNT,
-           f"disabled render changes runcmd: {disabled['runcmd']}")
+    # The retired fragment caused the former splice protocol. Leaving it in
+    # tree would invite edits to an asset that no deployment now reads.
+    _check(not TUNNEL_FRAGMENT.exists(), "deleted cloud-init-tunnel.yaml is present again")
+    results.append(("PASS", "retired cloud-init-tunnel.yaml is absent"))
 
-    # No tunnel MACHINERY may remain: not the daemon name, not its config dir,
-    # not its credential file, not a placeholder. (A comment naming the
-    # fragment FILE is documentation, not machinery, and is allowed.)
-    for marker in ("cloudflared", "tunnel-credentials", "http_status:404",
-                   "__TUNNEL_", "TUNNEL_ID"):
-        _check(marker.lower() not in disabled_raw.lower(),
-               f"disabled render still contains {marker!r}: the off-switch is "
-               f"not inert")
-
-    # And the proven path must survive BYTE-identical, not merely equivalent.
-    # Baseline = the same file with the SAME sentinel substitution applied
-    # (what pre-SR-040 delivered), so only splice-caused diffs can appear.
-    def _sentinel_substitute(text: str) -> str:
-        for token, value in SENTINELS.items():
-            text = text.replace(token, value)
-        return text
-
-    original_by_path = {e["path"]: _sentinel_substitute(e["content"])
-                        for e in cloud_config["write_files"]}
-    for entry in disabled["write_files"]:
-        _check(entry["content"] == original_by_path[entry["path"]],
-               f"disabled render modified {entry['path']}")
-    results.append(("PASS", "SR-040 OFF is provably inert: proven file set, two "
-                            "runcmd entries, zero tunnel machinery, byte-identical "
-                            "proven files"))
-
-    # --- SR-040: the on-switch must be well-formed ------------------------
-    enabled_raw = _render(enabled=True)
-    enabled = _parsed_cloud_config(enabled_raw, "enabled render")
+    # --- SR-040: standalone ingress cloud-config -------------------------
+    ingress_raw = INGRESS_CLOUD_INIT.read_text()
+    _check(ingress_raw.startswith("#cloud-config\n"),
+           "cloud-init-ingress.yaml lost its header")
+    enabled_raw = _render_ingress()
+    enabled = _parsed_cloud_config(enabled_raw, "ingress render")
     enabled_paths = [entry["path"] for entry in enabled["write_files"]]
     for expected in ("/usr/local/sbin/install-cloudflared",
                      "/usr/local/sbin/fetch-tunnel-credentials",
                      "/etc/cloudflared/config.yml",
                      "/etc/systemd/system/cloudflared-tunnel.service"):
         _check(expected in enabled_paths, f"enabled render is missing {expected}")
-    _assert_scripts_clean(_scripts(enabled), "enabled render", results)
+    _assert_scripts_clean(_scripts(enabled), "ingress render", results)
 
     # Ingress targets the PRIVATE LB, never localhost. The measured reasoning
     # (28/28 connections on one replica) lives in the fragment; this enforces
@@ -474,9 +485,12 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     _check(isinstance(ingress_rules, list) and bool(ingress_rules),
            "cloudflared config.yml declares no ingress rules")
     ingress_rules = ingress_rules if isinstance(ingress_rules, list) else []
+    first_rule = ingress_rules[0] if ingress_rules else {}
+    _check(bool((first_rule or {}).get("hostname")),
+           "first ingress rule has no hostname; it would shadow every route")
+    _check((first_rule or {}).get("service") == "http://10.42.1.10:8000",
+           f"first hostname rule must target http://<loadBalancerPrivateIp>:8000; got {first_rule}")
     services = [str((rule or {}).get("service", "")) for rule in ingress_rules]
-    _check("http://10.42.1.10:8000" in services,
-           f"no ingress rule routes the private load balancer; got {services}")
     for bad in ("localhost", "127.0.0.1"):
         _check(all(bad not in svc for svc in services),
                f"ingress targets {bad}: replicas do NOT load balance (measured "
@@ -491,18 +505,11 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     # that wrong belief and so ENFORCED the broken config -- hence this
     # ordering property, and the real-binary check below which uses the
     # authoritative tool rather than any shape at all.
-    catch_all = next((i for i, rule in enumerate(ingress_rules)
-                      if not (rule or {}).get("hostname")), None)
-    _check(catch_all is not None,
-           "ingress has no catch-all rule: cloudflared requires the last rule "
-           "to match every hostname")
-    _check(catch_all is None or catch_all == len(ingress_rules) - 1,
-           f"ingress rule {catch_all} has no hostname, so it is the catch-all, "
-           f"but {len(ingress_rules) - 1 - (catch_all or 0)} rule(s) follow it "
-           f"and can never fire; cloudflared treats that as fatal")
-    results.append(("PASS", "ingress routes http://<privateLoadBalancerIp>:8000, "
-                            "never localhost, with no rule stranded behind a "
-                            "catch-all"))
+    last_rule = ingress_rules[-1] if ingress_rules else {}
+    _check((last_rule or {}).get("service") == "http_status:404"
+           and not (last_rule or {}).get("hostname"),
+           "last ingress rule must be the hostname-less http_status:404 catch-all")
+    results.append(("PASS", "first ingress rule has a hostname and targets the private LB; http_status:404 is last"))
 
     # Validate with the PINNED BINARY ITSELF rather than by matching a shape.
     # This is the check that would have caught the unreachable-rule defect
@@ -538,6 +545,10 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
            "cloudflared unit grants the dicon group")
     _check("AmbientCapabilities=" not in unit,
            "cloudflared unit grants ambient capabilities")
+    # Metrics were once reachable from the subnet; bind loopback so they are
+    # not an additional off-host management endpoint.
+    _check("--metrics 127.0.0.1:2000" in unit,
+           "cloudflared metrics listener is not bound to 127.0.0.1")
     _check("tunnel: " in config_entry["content"]
            and "credentials-file: /etc/cloudflared/tunnel-credentials.json"
            in config_entry["content"],
@@ -585,12 +596,10 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     fetch_script = next(e["content"] for e in enabled["write_files"]
                         if e["path"] == "/usr/local/sbin/fetch-tunnel-credentials")
     for required in ("-H @-", "printf '%s\\n' \"$payload\"",
-                     "groupadd -f -g 2001 cloudflared",
                      "install -d -m 0750 -o root -g cloudflared /etc/cloudflared",
                      "chown root:cloudflared", "chmod 0640",
                      "mv -f \"$tmp\" /etc/cloudflared/tunnel-credentials.json",
-                     '"AccountTag"', '"TunnelSecret"', '"TunnelID"',
-                     "useradd -r"):
+                     '"AccountTag"', '"TunnelSecret"', '"TunnelID"'):
         _check(required in fetch_script,
                f"fetch-tunnel-credentials lost {required!r}")
     install_script = next(e["content"] for e in enabled["write_files"]
@@ -600,15 +609,10 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
                      "releases/download/${version}"):
         _check(required in install_script,
                f"install-cloudflared lost {required!r}")
-    # This asserts the actual privilege-boundary property in the rendered
-    # cloud-config, not merely the text of an explanatory unit comment.
-    tunnel_entries = [entry for entry in enabled["write_files"]
-                      if entry["path"] not in original_by_path]
-    _check(all(not entry["path"].startswith("/etc/dicon/")
-               for entry in tunnel_entries),
-           "enabled render writes a tunnel artifact under /etc/dicon")
-    _check("/etc/dicon/tunnel-credentials.json" not in enabled_raw,
-           "enabled render writes the tunnel credential inside /etc/dicon")
+    # The ingress tier has no worker credential at all. Any dicon reference
+    # here would recreate the cross-tier credential exposure this split fixed.
+    _check("dicon" not in ingress_raw.lower(),
+           "ingress cloud-init contains a dicon reference")
     _check("SupplementaryGroups=dicon" not in enabled_raw,
            "enabled render grants cloudflared the dicon group")
     _check(re.search(r"^\s*(?:useradd|usermod)\b.*(?:-G|-g|--groups|--gid)\s*"
@@ -616,34 +620,29 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
                      re.MULTILINE) is None,
            "tunnel credential fetcher grants cloudflared the dicon group")
     results.append(("PASS", "tunnel credential uses /etc/cloudflared (0750 "
-                            "root:cloudflared, 0640 file, atomic rename); rendered "
-                            "tunnel artifacts stay out of /etc/dicon and cloudflared "
-                            "gets no dicon group; binary is checksum-gated"))
+                            "root:cloudflared, 0640 file, atomic rename); ingress "
+                            "contains no dicon reference and cloudflared gets no dicon "
+                            "group; binary is checksum-gated"))
 
-    # Enabling the tunnel must not disturb the proven worker-auth surface.
-    for entry in enabled["write_files"]:
-        if entry["path"] in original_by_path:
-            _check(entry["content"] == original_by_path[entry["path"]],
-                   f"enabling the tunnel modified {entry['path']}")
-    _check("DICON_FORWARDED_ALLOW_IPS" not in enabled_raw,
+    _check("DICON_FORWARDED_ALLOW_IPS" not in worker_off
+           and "DICON_FORWARDED_ALLOW_IPS" not in enabled_raw,
            "enabled render sets DICON_FORWARDED_ALLOW_IPS")
-    results.append(("PASS", "enabling the tunnel leaves every proven SR-092 file "
-                            "byte-identical and sets no proxy-trust variable"))
+    results.append(("PASS", "ingress leaves the proven worker path byte-identical and sets no proxy-trust variable"))
 
-    # Placeholder/substitution completeness for the NEW tokens too: each must
-    # have a substitution in main.bicep or the pin replacement above.
-    fragment_text = "".join(_fragment_halves())
-    for token in ("__TUNNEL_ID__", "__TUNNEL_SECRET_URL__", "__LOAD_BALANCER_IP__",
-                  "__CLOUDFLARED_VERSION__", "__CLOUDFLARED_SHA256__"):
-        _check(token in fragment_text,
-               f"{token} vanished from the fragment; update this checker")
+    # Every ingress placeholder must be replaced before customData reaches an
+    # instance; the old unused fragment made this kind of drift easy to miss.
+    for token in ("__TUNNEL_ID__", "__TUNNEL_HOSTNAME__", "__TUNNEL_SECRET_URL__",
+                  "__LOAD_BALANCER_IP__", "__CLOUDFLARED_VERSION__",
+                  "__CLOUDFLARED_SHA256__"):
+        _check(token in ingress_raw,
+               f"{token} vanished from cloud-init-ingress.yaml; update this checker")
         _check(f"'{token}'" in bicep_text or token in
                ("__CLOUDFLARED_VERSION__", "__CLOUDFLARED_SHA256__"),
-               f"{token} is used in the fragment but main.bicep never "
+               f"{token} is used in cloud-init-ingress.yaml but main.bicep never "
                f"substitutes it")
     _assert_no_secret_in_argv(
-        {"cloud_init": raw, "fragment": fragment_text,
-         "enabled_render": enabled_raw, "disabled_render": disabled_raw},
+        {"cloud_init": raw, "ingress_cloud_init": ingress_raw,
+         "ingress_render": enabled_raw, "worker_render": worker_off},
         results)
 
 

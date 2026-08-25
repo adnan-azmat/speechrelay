@@ -11,11 +11,19 @@ param seedId string
 @description('Principal ID of the user-assigned managed identity.')
 param principalId string
 
+@description('Optional individual secret name. When set, grant only that secret; otherwise retain vault-wide access.')
+param secretName string = ''
+
 resource vault 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
   name: keyVaultName
 }
 
-resource secretsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+resource secret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' existing = if (!empty(secretName)) {
+  name: secretName
+  parent: vault
+}
+
+resource vaultSecretsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (empty(secretName)) {
   name: guid(vault.id, seedId, 'key-vault-secrets-user')
   scope: vault
   properties: {
@@ -25,6 +33,16 @@ resource secretsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     // vault must be in RBAC mode for this to have any effect; an access-policy
     // vault ignores it silently and every instance fails the fetch, retries for
     // ten minutes, and is then reimaged with its journal.
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')
+  }
+}
+
+resource secretSecretsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(secretName)) {
+  name: guid(secret.id, seedId, 'key-vault-secrets-user')
+  scope: secret
+  properties: {
+    principalId: principalId
+    principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')
   }
 }

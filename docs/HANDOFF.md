@@ -9,13 +9,17 @@ which issue you are taking and why before writing anything.
 
 ---
 
-## Priority reset (2026-08-24) — read this before picking a ticket
+## Priority reset (2026-08-24, widened 2026-08-25) — read this before picking a ticket
 
-**Phase-1 engineering polish is STOPPED.** The commercial critical path is now
-the work: **#31** (SR-040, ingress/TLS/DNS) and **#21** (SR-021, API keys).
-Both are labeled `P1` on GitHub — the owner is prioritizing them over the
-remaining `P0` backlog by direct instruction, not by relabeling. Do not treat
-GitHub's label alone as the priority signal right now.
+**Phase-1 engineering polish is STOPPED.** The commercial critical path is
+**#31** (SR-040, ingress/TLS/DNS), **#21** (SR-021, API keys, landed) and now
+**#68** (SR-100, control-plane epic). The owner rejected the single-design-partner
+shortcut (#63) on 2026-08-25 and chose to build the full self-serve stack
+instead — that decision is what opened #68: metering, quotas and billing all
+need a tenant, and nothing today owns one. All three are `P1` on GitHub — the
+owner is prioritizing them over the remaining `P0` backlog by direct
+instruction, not by relabeling. Do not treat GitHub's label alone as the
+priority signal right now.
 
 **Open `P0` on GitHub** (`gh issue list --label P0 --state open`, verified
 2026-08-24): **#12** (SR-004, owner says done — see below, issue still open on
@@ -54,9 +58,8 @@ issue #59 comments.
 
 ### #21 (SR-021) — API keys: LANDED, minimum viable
 
-Commit `728afb6` (base issuance), **committed on `perf/engine-efficiency`, not
-pushed** — see Repository state below for the full unpushed set. Tokens
-`srk_<key_id>_<secret>`,
+Commit `728afb6` (base issuance), on `perf/engine-efficiency` and now pushed
+(see Repository state below). Tokens `srk_<key_id>_<secret>`,
 160-bit secret, SHA-256 + per-key salt — deliberately **not** a slow KDF:
 these are high-entropy generated secrets, and a slow hash would spend CPU
 that competes with inference for no real gain against an offline attacker.
@@ -71,8 +74,9 @@ Purely **additive**: static credentials are still checked first by the same
 non-short-circuiting constant-time loop, so the SR-092 fleet credential is
 unchanged and the SR-020 startup fence still keys on static credentials only.
 
-Verified 2026-08-24: fast tier **312 passed / 13 skipped** (independently
-re-run on the merged tree). Also verified end-to-end: issued token accepted,
+Verified 2026-08-24: fast tier 312 passed / 13 skipped (independently re-run
+on the merged tree); re-verified 2026-08-25 at **331 passed / 13 skipped**
+after the #31 ingress-tier work landed. Also verified end-to-end: issued token accepted,
 bogus / well-formed-unknown / missing / empty / bare-scheme all rejected,
 revocation effective, store file mode `0600`, no plaintext secret in storage.
 
@@ -90,7 +94,7 @@ talked to real Azure Table Storage. Revocation is bounded by cache TTL
 (default 5 s) plus propagation, not instant; `last_used_at` coalesces at
 ~60 s. **#21 stays open** — per-project scoping is deliberately deferred.
 
-### #31 (SR-040) — ingress: DECIDED, MERGED default-off, deployed once and NOT working
+### #31 (SR-040) — ingress: IMPLEMENTED, still UNPROVEN on a host
 
 **Decision, recorded on the issue 2026-08-24: Cloudflare Tunnel, not public
 443.** Public 443 was authorized as a fallback and not taken. Measured on a
@@ -115,10 +119,10 @@ left):
   selection is untested; origins were trivial echo servers — **no capacity,
   RTF or accuracy claim** comes from this.
 
-**Implementation status: MERGED, default OFF, deployed once — and it did NOT
-work.** First real deployment 2026-08-24, RG `sr-tunnel-proof` (`centralindia`,
-`Standard_F4als_v6 x1`), deployed and deleted the same day. Four defects, three
-fixed:
+**MERGED, default OFF.** First real deployment 2026-08-24, RG `sr-tunnel-proof`
+(`centralindia`, `Standard_F4als_v6 x1`), deployed and deleted the same day,
+found four defects and did not work end to end. All four now have code, none
+re-deployed to confirm:
 
 1. `status=217/USER` self-deadlock (systemd resolves `User=` before any
    `ExecStartPre`, so the account-creation step could never run) — **fixed**
@@ -130,36 +134,54 @@ fixed:
 3. **`cloudflared` on a worker cannot reach the private LB — Azure's internal
    Standard LB does not hairpin a backend back to itself.** Opening the NSG
    did not help (3/3 timeouts to the LB while `localhost` and the LB health
-   probe both worked). **NOT fixed.** Owner decision: a separate ingress-tier
-   subnet, `10.42.2.0/24` — the subnet the NSG's `ingressSourcePrefix` default
-   was always written for but never created. Not yet implemented. See
-   `docs/DECISIONS.md`.
+   probe both worked). **Fix now IMPLEMENTED, 2026-08-25 (`3764fe6`, merged
+   `4516d40`), but not yet proven on a host.** Owner decision: cloudflared
+   moves off the workers into its own ingress-tier subnet, `10.42.2.0/24` —
+   the subnet the NSG's `ingressSourcePrefix` default was always written for
+   but never created. From a different subnet the caller is not a backend of
+   the LB, so hairpin does not apply — but this reasoning is untested: nothing
+   has been deployed since the change landed. See `docs/DECISIONS.md`.
 4. `instanceCount=1` + Rolling upgrade + `maxUnhealthyInstancePercent=50`
    means one unhealthy instance blocks every future template update — same
-   class as the RBAC deadlock on `sr-deploy-proof`.
+   class as the RBAC deadlock on `sr-deploy-proof`. **Fixed in the same
+   2026-08-25 change**: the health gate now opens below three instances.
 
 With ingress temporarily retargeted at `localhost` (diagnostic only, reverted,
-never committed) the rest of the path proved out for the first time on a real
-host: NAT download + checksum gate on the cloudflared 2026.8.2 pin, Key
-Vault → `/etc/cloudflared` fetch, secret isolation
-(`uid=997(cloudflared) groups=2001(cloudflared)`, no `dicon` group), QUIC
-egress, the ARM empty-`tunnelId` guard actually firing, auth enforced through
-the tunnel (401/200), and a real MT transcript over WebSocket with a clean
-`session.completed`. **Read narrowly: 13.7 s single-speaker clip, one client,
-one source IP, `instanceCount=1` — no capacity, RTF or accuracy claim.** The
-LB hop is proven BROKEN, not merely unproven. Full account: issue #31
-(`gh issue view 31 --comments`), `docs/JOURNAL.md` 2026-08-24.
+never committed) the rest of the path proved out once on a real host
+(2026-08-24, `sr-tunnel-proof`): NAT download + checksum gate on the
+cloudflared 2026.8.2 pin, Key Vault → `/etc/cloudflared` fetch, secret
+isolation (`uid=997(cloudflared) groups=2001(cloudflared)`, no `dicon` group),
+QUIC egress, the ARM empty-`tunnelId` guard actually firing, auth enforced
+through the tunnel (401/200), and a real MT transcript over WebSocket with a
+clean `session.completed`. **Read narrowly: 13.7 s single-speaker clip, one
+client, one source IP, `instanceCount=1` — no capacity, RTF or accuracy
+claim.**
 
-Fixed but unchanged in shape: `enableCloudflareTunnel` still defaults to
-false; the off state still differs from the twice-proven SR-092 cloud-init by
-comment lines only; the credential cross-read fix (tunnel credential in
-`/etc/cloudflared`, GID 2001, cloudflared holds no `dicon` group) stands.
-`api.speechrelay.online` does not exist and must not be created until ingress
-actually serves. New offline check count: **22**, all passing.
+Today's change also scoped Key Vault access per secret (worker reads only
+`authSecretName`, ingress only `tunnelSecretName`) and is verified **offline
+only**: `az bicep build`/`lint` pass, `check_deploy_assets.py` **27 checks**
+(was 22) exit 0 with zero SKIP — every original check retargeted or
+legitimately obsolete, none dropped, verified by diffing the check inventory
+rather than trusting the count. `enableCloudflareTunnel` still defaults to
+false; `api.speechrelay.online` still does not exist. The off state still
+differs from the twice-proven SR-092 cloud-init by comment lines only; the
+earlier credential cross-read fix (tunnel credential in `/etc/cloudflared`,
+GID 2001, cloudflared holds no `dicon` group) stands. Owner-approved next
+step: deploy-and-delete in **`southindia`** to prove the LB hop for real —
+not yet done (quota reasoning below). Full account: issue #31
+(`gh issue view 31 --comments`), `docs/JOURNAL.md` 2026-08-24/25.
 
 **Also opened from this work: #66 (SR-098, P1)** — every in-flight WebSocket
 dies 1006 when its serving path goes away (SIGTERM drains ~30 s then 1006,
 SIGKILL closes in ~5 s then 1006); no session resume exists.
+
+**A delegation failure worth keeping visible.** The first attempt at the
+`check_deploy_assets.py` edit (`gpt-5.6-terra`) replaced the documented
+671-line file with 64 minified lines, silently dropping six security checks
+(including "no secret reaches argv or a log line" and the `/etc/cloudflared`
+mode/ownership check) **while reporting a higher check count than before.**
+Rejected and redone as an in-place edit. See `docs/DELEGATION.md` — "Say EDIT,
+do not REWRITE".
 
 **Cloudflare state:** zone `speechrelay.online` active, nameservers
 ashley/greg.ns.cloudflare.com, **0 DNS records**. A DNS-edit-scoped API token
@@ -167,12 +189,35 @@ lives in `.env`, gitignored as of `765400e` (`.gitignore:17`) — never commit
 or print it. Owner is pinning SSL/TLS to Full (strict); HSTS deliberately off
 until the path is verified end to end.
 
+### #64 (SR-096) CLOSED, #63 (SR-095) CLOSED as REJECTED, #68 (SR-100) OPENED — 2026-08-25
+
+**#64 closed** (`8dabddd`): the short-tail crash fix from `7cb9071` now has two
+fast-tier tests proving its two halves stay wired together — declining a
+too-short final flush is paired with forcing `finalize_without_audio`, so a
+decline can never turn into a hang. Both tests were falsified against broken
+input first. Still not measured: the WebSocket-level blast radius, and the
+~80 ms truncation's cpWER impact.
+
+**#63 closed as REJECTED** by the owner: the single hand-onboarded
+design-partner shortcut is off the table; build the full self-serve stack
+instead. Nothing was built for #63 itself — closing it as rejected, not done.
+
+**#68 opened** as the epic that decision exposed: `KeyRecord` (#21) is
+`key_id`, `label`, `created_at`, `revoked_at`, `last_used_at`
+(`dicon_serve/service/keystore.py:58`) — no account, org, plan or usage
+record, so metering has no tenant and quotas have no plan. Architecture
+decided with the owner and recorded on the issue and in `docs/DECISIONS.md`:
+Lago (self-hosted) for metering + billing; a new `speechrelay-control`
+Next.js + Postgres repo holding the control plane **and** the dashboard;
+plan/quota carried on the existing key store, read by the worker's existing
+`_CachingKeyStore` rather than a synchronous admission call; Azure Container
+Apps + Postgres Flexible Server; Stripe; Auth.js with GitHub/Google.
+**Nothing built, nothing deployed — no cost figure ($30–60/mo idle estimate)
+is a quote.** #27, #28, #29, #34, #33 all now depend on #68's sub-project 0.
+
 Notable `P1`s not on the critical path: **#58** (SR-090, no graceful
-degradation at the overload boundary), **#64** (SR-096, short-tail crash —
-fixed, ticket open for the service-level test), **#63** (SR-095,
-design-partner proposal awaiting an owner decision), **#30** (SR-033, pricing
-— unblocked since SR-008 landed), **#66** (SR-098, no session resume — see
-above).
+degradation at the overload boundary), **#30** (SR-033, pricing — unblocked
+since SR-008 landed), **#66** (SR-098, no session resume — see above).
 
 ## Security posture: the fence holds, the key is delivered, keys can now be issued
 
@@ -195,8 +240,8 @@ and the SR-020 startup fence still keys on static credentials only.
 **What still does not exist.** Per-project key scoping (#21, remaining
 scope). **No TLS** — the load balancer fronts plain TCP/8000
 (`main.bicep:190`); the fix is decided and merged (#31, Cloudflare Tunnel,
-default off) but its one real deployment found the private-LB hop broken —
-see above.
+default off), the private-LB hop's fix now has code too (2026-08-25), but
+neither has been proven on a host — see above.
 
 **Nothing is exposed.** No NSG rule has been opened. `main.bicep`'s NSG rule
 `service-from-vnet` (`:146-158`) restricts TCP/8000 to `ingressSourcePrefix`
@@ -216,8 +261,8 @@ any other SKU/region/fleet number. `DECISIONS.md` states the split precisely
 
 ## Owner directions currently in force — do not re-litigate
 
-- **2026-08-24: Phase 1 engineering polish stopped; #31 and #21 are the
-  critical path.** (See above.)
+- **2026-08-24: Phase 1 engineering polish stopped; #31, #21 and now #68 are
+  the critical path.** (See above.)
 - **2026-08-24: #59 parked as a known limitation**, not chased further for
   now.
 - **2026-08-24: #12 is done**, per the owner (issue remains open on GitHub as
@@ -225,13 +270,21 @@ any other SKU/region/fleet number. `DECISIONS.md` states the split precisely
   underlying work).
 - **2026-08-24: `cloudflared` moves to its own ingress-tier subnet,
   `10.42.2.0/24`**, after the private LB was proven unreachable from the
-  workers subnet (#31). Not yet implemented. See `docs/DECISIONS.md`.
-- **2026-08-22: CI covers the fast tier only** — the pytest fast tier (312
-  passed / 13 skipped as of 2026-08-24) plus `scripts/check_deploy_assets.py`
-  (22 checks), on GitHub Actions. The image build is not
+  workers subnet (#31). **Implemented 2026-08-25**, unproven on a host. See
+  `docs/DECISIONS.md`.
+- **2026-08-22: CI covers the fast tier only** — the pytest fast tier (331
+  passed / 13 skipped as of 2026-08-25) plus `scripts/check_deploy_assets.py`
+  (27 checks as of 2026-08-25), on GitHub Actions. The image build is not
   attempted in CI; a self-hosted Slurm runner was rejected (Slurm is local
   convenience, not part of the production story). ACR Tasks is the intended
   direction, ticketed as SR-094/#62 (`P1`), not started.
+- **2026-08-25: build the full self-serve stack, not one design partner** —
+  #63 rejected, #68 (control-plane epic) opened with the architecture decided.
+  See above and `docs/DECISIONS.md`.
+- **2026-08-25: two new project skills** in `.claude/skills/` —
+  `azure-proof-deploy` (deploy-and-delete discipline, quota arithmetic,
+  subscription-ID leak prevention) and `delegating-lanes` (worktree isolation,
+  writing specs that decide, the stall-not-elapsed kill rule).
 - **2026-08-22: Registry is Azure Container Registry, Basic (~$5/mo),
   created.** `speechrelayacr.azurecr.io`, `centralindia`, admin user and
   anonymous pull both disabled, pull via VMSS managed identity only.
@@ -259,19 +312,19 @@ per-channel int8) → FastAPI/WebSocket, 320 ms chunks. English only. Checkpoint
 surface now actively under construction.** No customers, no traffic, no
 public endpoint yet. CI and the registry exist (the registry is the project's
 first recurring bill, ~$5/month). API-key issuance exists (#21, throttled by
-#65) and tunnel ingress is merged default-off (#31) — unpushed, and its one
-real deployment found the private-LB hop does not work yet (see above).
+#65) and tunnel ingress is merged default-off (#31, pushed) — the
+LB-hairpin fix now has code (#31, see above) but is unproven on any host. The
+control-plane substrate for self-serve billing (#68) is decided, not built.
 Nothing has been deployed with a public path.
 
 ## Repository state
 
 - `/home3/adnan/repos/SpeechRelay/dicon_serve`, branch
-  **`perf/engine-efficiency`**. HEAD is `8c7232e` ("Check ingress rules by
-  parsing them, not by matching lines (#31)"), **10 commits ahead of
-  `origin/perf/engine-efficiency`, not pushed** — the RBAC-deadlock fix
-  `cff138f` **is already on `origin`**; everything from `728afb6` (#21)
-  through `8c7232e` (#65, #67, #31 fixes) is not. Verify with `git status`
-  and `git log --oneline -12` rather than trusting any hash recorded here.
+  **`perf/engine-efficiency`**, HEAD `c4e8962` ("Record the ingress tier as
+  implemented, still unproven on a host (#31)"), **pushed and up to date with
+  `origin/perf/engine-efficiency`** as of 2026-08-25. Working tree clean.
+  Verify with `git status` and `git log --oneline -12` rather than trusting
+  any hash recorded here.
 - Branches `lane-b/ingress`, `lane-c/keystore-throttle`, `lane-e/table-pins`
   were each developed in a temporary worktree on disjoint paths and merged
   (`e3386ff`, `ebe510d`, `adbcab7`); worktrees removed, branches retained.
@@ -288,18 +341,24 @@ Nothing has been deployed with a public path.
 ## Done, with evidence
 
 - **API key issuance (#21) — see above.** Additive `KeyStore` behind CLI
-  administration, hashed at rest, static credential untouched. Fast tier 312
+  administration, hashed at rest, static credential untouched. Fast tier 331
   passed / 13 skipped. `TableKeyStore` reachable in the shipped image
   (SR-099, #67, CLOSED) but still unverified against real Azure Table
   Storage.
 - **Key-store lookup throttle (#65, SR-097, CLOSED) — see above.** Global
   token bucket bounding storage reads; per-source-IP rejected as unsuitable
   behind the tunnel ingress.
-- **Ingress path decided (#31) — see above.** Cloudflare Tunnel over the
-  private LB; measured non-load-balancing, drain and failover behaviour on a
-  real (then torn-down) tunnel. Implementation merged, default off, deployed
-  once (`sr-tunnel-proof`, 2026-08-24) — three of four defects fixed, the LB
-  hairpin defect is NOT, ticket stays **OPEN**.
+- **Ingress path decided and the LB-hairpin fix implemented (#31) — see
+  above.** Cloudflare Tunnel over the private LB; measured non-load-balancing,
+  drain and failover behaviour on a real (then torn-down) tunnel. All four
+  defects found on the one real deployment (`sr-tunnel-proof`, 2026-08-24) now
+  have code: the last one, cloudflared moved to its own `10.42.2.0/24` ingress
+  subnet (2026-08-25, `3764fe6`/`4516d40`). **Still unproven on a host** —
+  nothing has been deployed since; ticket stays **OPEN**.
+- **Short-tail crash fix regression-tested (#64, SR-096, CLOSED, `8dabddd`).**
+  Two fast-tier tests prove the decline-and-force-finalise halves stay paired,
+  falsified against broken input first. Service-level blast radius and
+  truncation cpWER impact remain unmeasured.
 - **Two real deployments — RG `sr-deploy-proof` then `sr-deploy-proof2`**
   (both 2026-08-22, `centralindia`, `Standard_F4als_v6 x1`), each deployed and
   deleted the same day, ≈$0.20 each. Together they satisfy the owner's
@@ -391,9 +450,10 @@ Nothing has been deployed with a public path.
   rotation at runtime** on the Azure template — `instanceCount` was 1 in
   every real deployment, including `sr-tunnel-proof`.
 - **`cloudflared` reaching the private LB from the workers subnet — proven
-  BROKEN, not merely unproven** (#31, 2026-08-24). Azure's internal Standard
-  LB does not hairpin. Fix decided (separate `10.42.2.0/24` ingress tier),
-  not implemented.
+  BROKEN** (#31, 2026-08-24). Azure's internal Standard LB does not hairpin.
+  The fix (separate `10.42.2.0/24` ingress tier) is now implemented
+  (2026-08-25) but **untested from the new ingress subnet** — nothing has
+  been deployed since it landed.
 - **Accuracy from the built container image.** The smoke jobs gate that a
   transcript comes back, not that it is right, and they served the Intel
   artifact.
@@ -446,7 +506,8 @@ Nothing has been deployed with a public path.
   `ssh -L 8000:127.0.0.1:8000`. Opening a public port remains a deliberate,
   owner-approved act. TLS still terminates nowhere in production: #31's
   tunnel ran once diagnostically (`sr-tunnel-proof`, localhost-targeted, not
-  the LB path) and the LB hop it needs is proven broken.
+  the LB path); the LB-hop fix now has code (2026-08-25) but is unproven on
+  any host.
 - **Never print the HF token, any Azure subscription/tenant ID, any
   credential value, or the Cloudflare API token in `.env`.** Vault/secret
   *names* are fine. Ask before creating billable cloud resources or exposing
@@ -455,9 +516,11 @@ Nothing has been deployed with a public path.
   Use a node-local `--root`/`--runroot` under `$TMPDIR`. Never run checkpoint
   tests or benchmarks on a login node — use `slurm/`.
 - **Test tier:** `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`
-  → **312 passed / 13 skipped** (independently re-run 2026-08-24 on the merged
-  tree, 18.4 s wall this session — CLAUDE.md's 159–198 s figure is dominated by
-  a cold NeMo import, not test cost). Must pass on every commit (SR-081). That
+  → **331 passed / 13 skipped** (independently re-run 2026-08-25 on
+  `perf/engine-efficiency` HEAD `c4e8962`, 188.2 s wall this run — a cold NeMo
+  import dominates that figure, not test cost; CLAUDE.md's 159–198 s range and
+  the ~18 s warm-import figure both still apply). Must pass on every commit
+  (SR-081). That
   interpreter, not the base conda python (3.9, cannot import the stack).
 - Engine invariants, all measured, detail in `CLAUDE.md`: 4 speaker slots;
   `max_asr_batch_rows = 2`; int8 per-channel on the ASR only and **never
@@ -469,7 +532,12 @@ Nothing has been deployed with a public path.
 - **`sr-mt-01`** — Azure `Standard_F4als_v6`, `centralindia`, RG
   `speechrelay-dev`, 4 physical EPYC 9V74 cores, 8 GB, $0.157/hr. Currently
   deallocated. Two pinned 2-core systemd workers (`dicon@0`/`dicon@1`, ports
-  8001/8002). `az vm deallocate` stops billing; `az vm stop` does not.
+  8001/8002). `az vm deallocate` stops billing; `az vm stop` does not. **A
+  deallocated VM still holds quota**: as of 2026-08-25 `centralindia` is
+  16/20 Total Regional vCPUs, all 16 held by this VM, leaving only 4 free —
+  not enough to add an ingress VM alongside a worker for the #31 LB-hop proof.
+  `southindia`, `eastus`, `westus2`, `westeurope` were all 0/20; the owner
+  approved a `southindia` deploy-and-delete for that proof, not yet done.
 - **`speechrelayartifacts`** — storage account, RG `speechrelay-artifacts`,
   `centralindia`; private container `models`. RBAC only, no keys, no SAS.
 - **`speechrelayacr`** — Container Registry, Basic tier, RG
@@ -481,8 +549,9 @@ Nothing has been deployed with a public path.
   characters — never print or commit it). Billing is operations-only.
 - **`speechrelay.online`** — registered at Spaceship, DNS delegated to
   Cloudflare (zone active, 0 records). Ingress decided (Cloudflare Tunnel,
-  #31), merged and deployed once (`sr-tunnel-proof`) — the private-LB hop it
-  needs is proven broken, not yet fixed.
+  #31), merged and deployed once (`sr-tunnel-proof`) — the private-LB hop's
+  fix now has code (2026-08-25, separate ingress subnet) but is unproven on
+  any host.
 - **`.env`** at repo root holds a live Cloudflare DNS-edit-scoped API token —
   gitignored as of `765400e`. Never commit or print it.
 

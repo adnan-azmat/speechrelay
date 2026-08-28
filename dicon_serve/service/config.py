@@ -102,17 +102,12 @@ class ServiceConfig:
     # Durable, local-only accounting is deliberately opt-in until a deployment
     # has provisioned a sensitive volume for key identifiers.
     #
-    # MUST be a path on LOCAL disk. The journal write is a synchronous, fsynced
-    # syscall made on the single model-owning scheduler thread, so a write that
-    # STALLS — a network mount that hangs, a FIFO with no reader — blocks that
-    # thread and stalls inference for every session on the worker, not just the
-    # one being metered. Write *errors* are caught and counted
-    # (`usage_records_dropped`); a stall has no timeout and is not survivable.
-    # Never point this at NFS/CIFS, a FIFO, or any path that can block.
-    # Moving the write off the scheduler thread is tracked on #27 and belongs
-    # with the shipper design, which decides the durability contract.
+    # Writes happen on a dedicated writer thread behind a bounded queue, so a
+    # stalled filesystem costs dropped records rather than blocking the single
+    # model-owning scheduler thread. Both failure modes are counted as
+    # `usage_records_dropped`: a write error, and a queue too full to accept.
     #
-    # The file is also unbounded: no rotation, no size cap. Provision rotation
+    # The file is unbounded: no rotation, no size cap. Provision rotation
     # externally; the only in-process signal of a full disk is
     # `usage_records_dropped` incrementing after writes have already failed.
     usage_checkpoint_seconds: float = 60.0

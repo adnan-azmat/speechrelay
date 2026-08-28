@@ -1148,27 +1148,28 @@ shortly and a null SPF would then need reversing. It has no ticket: it belongs
 with whoever wires transactional email, and until then it is a live exposure,
 not a resolved one.
 
-### The usage journal can stall the scheduler thread (SR-030, #27)
+### The usage journal is unbounded on disk (SR-030, #27)
 
-`UsageJournal._write` (`dicon_serve/service/usage.py`) is a synchronous,
-`fsync`ed syscall executed on the **single model-owning scheduler thread** —
-from the checkpoint site in `Scheduler._process_audio` and from `Scheduler._emit`
-on every `completed` event. Write *errors* are caught, counted as
-`usage_records_dropped` and swallowed, so a full disk degrades accounting
-without touching inference. A write that **stalls** is different: there is no
-timeout, so a hung network mount or a FIFO with no reader blocks that thread and
-stalls inference for every session on the worker. That is the opposite of the
-property this design was supposed to have.
+`UsageJournal` (`dicon_serve/service/usage.py`) appends without rotation or a
+size cap. Provision rotation externally. The only in-process signal of a full
+disk is `usage_records_dropped` incrementing *after* writes have already begun
+failing — there is no proactive check on free space or file size.
 
-Not fixed, deliberately. `usage_journal_path` defaults to `None`, the feature
-has never been deployed, and the correct fix — moving the write off the
-scheduler thread behind a bounded queue — decides a durability contract that
-belongs with the shipper (#27 sub-part 2). Until then the knob is documented as
-LOCAL DISK ONLY. The file is also unbounded: no rotation, no size cap, and the
-only in-process signal of a full disk is `usage_records_dropped` incrementing
-after writes have already begun failing.
+Write failures themselves are survivable by design: they are counted and
+swallowed, so accounting degrades without touching inference.
 
-Found by `security-reviewer` on the implementing change, not by a test.
+**The scheduler-stall hazard this entry used to describe is FIXED** (2026-08-28).
+`security-reviewer` found that the write was a synchronous `fsync` on the single
+model-owning scheduler thread, where a *stalled* filesystem — a hung network
+mount, a FIFO with no reader — would have blocked every session on the worker,
+not just the one being metered. Writes now happen on a dedicated writer thread
+behind a bounded queue; `emit` formats the record on the caller and enqueues it
+without blocking, and a queue too full to accept is counted as a dropped record.
+The cost is a narrower durability guarantee: a queued but not-yet-fsynced record
+is lost if the process dies. `Scheduler.shutdown` drains the queue with a bounded
+join, so an orderly shutdown loses nothing and a stalled writer delays shutdown
+rather than preventing it. Pinned by a test that was verified to HANG (timeout,
+exit 124) against the synchronous version.
 
 ---
 

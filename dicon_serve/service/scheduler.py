@@ -429,6 +429,11 @@ class Scheduler:
             if thread.is_alive():
                 raise RuntimeError("model-owner thread did not stop")
             self._thread = None
+            # After the model owner has stopped, so every terminal record has
+            # been enqueued. Bounded inside, so a stalled filesystem delays
+            # shutdown rather than preventing it.
+            if self._usage_journal is not None:
+                await asyncio.to_thread(self._usage_journal.close)
 
     async def _submit(self, kind: _Kind, session_id: str | None, value: Any) -> Any:
         if self._thread is None or not self._thread.is_alive():

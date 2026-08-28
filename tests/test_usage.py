@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import re
+import threading
 
 import numpy as np
 
@@ -23,15 +25,25 @@ def _records(path):
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
+def _counter(metrics: Metrics, name: str) -> float:
+    match = re.search(rf"^dicon_{name}_total (\S+)$", metrics.render(), re.M)
+    return float(match.group(1)) if match else 0.0
+
+
 def test_usage_records_are_cumulative_and_replay_aggregates_by_max(tmp_path):
     path = tmp_path / "usage.jsonl"
     session = _session()
+    session.state = SessionState.STREAMING
     journal = UsageJournal(str(path), Metrics())
     for samples in (16_000, 32_000):
-        session.audio_samples = samples
+        session.reserve_audio(16_000, max_total=10**9, max_queued=10**9)
+        session.release_audio(16_000)
         journal.emit(session, sample_rate=16_000, terminal=False)
-    session.audio_samples = 48_000
+    session.reserve_audio(16_000, max_total=10**9, max_queued=10**9)
+    session.release_audio(16_000)
     journal.emit(session, sample_rate=16_000, terminal=True, reason="completed")
+    journal.close()
+
     records = _records(path)
     values = [record["cumulative_audio_seconds"] for record in records]
     assert values == sorted(values)
@@ -46,15 +58,19 @@ def test_usage_records_are_cumulative_and_replay_aggregates_by_max(tmp_path):
 
 def test_disabled_journal_writes_nothing_and_a_failure_is_counted(tmp_path, monkeypatch):
     session = _session()
-    session.audio_samples = 16_000
+    session.state = SessionState.STREAMING
+    session.reserve_audio(16_000, max_total=10**9, max_queued=10**9)
+    session.release_audio(16_000)
     metrics = Metrics()
     disabled = UsageJournal(None, metrics)
     disabled.emit(session, sample_rate=16_000, terminal=False)
     assert not list(tmp_path.iterdir())
+
     journal = UsageJournal(str(tmp_path / "usage.jsonl"), metrics)
     monkeypatch.setattr(journal, "_write", lambda _line: (_ for _ in ()).throw(OSError()))
     journal.emit(session, sample_rate=16_000, terminal=True, reason="failed")
-    assert "dicon_usage_records_dropped_total 1.0" in metrics.render()
+    journal.close()
+    assert _counter(metrics, "usage_records_dropped") == 1.0
 
 
 def test_metering_charges_processed_audio_not_merely_submitted(tmp_path):
@@ -72,11 +88,55 @@ def test_metering_charges_processed_audio_not_merely_submitted(tmp_path):
     assert session.audio_samples == 48_000
 
     path = tmp_path / "usage.jsonl"
-    UsageJournal(str(path), Metrics()).emit(
-        session, sample_rate=16_000, terminal=True, reason="cancelled")
+    journal = UsageJournal(str(path), Metrics())
+    journal.emit(session, sample_rate=16_000, terminal=True, reason="cancelled")
+    journal.close()
     record = _records(path)[-1]
     assert record["cumulative_audio_seconds"] == 1.0
     assert record["cumulative_submitted_audio_seconds"] == 3.0
+
+
+def test_emit_never_blocks_on_a_stalled_writer(tmp_path):
+    """The property the whole writer-thread design exists for.
+
+    `emit` runs on the single model-owning scheduler thread. A stalled
+    filesystem must cost dropped records, never a blocked caller — a blocked
+    caller stalls inference for every session on the worker.
+    """
+    path = tmp_path / "usage.jsonl"
+    metrics = Metrics()
+    journal = UsageJournal(str(path), metrics, queue_size=2)
+    released = threading.Event()
+    real_write = journal._write
+    journal._write = lambda line: (released.wait(), real_write(line))[1]
+
+    session = _session()
+    session.state = SessionState.STREAMING
+    # Far more than the queue holds. If emit blocked, this never returns.
+    for _ in range(40):
+        session.reserve_audio(16_000, max_total=10**9, max_queued=10**9)
+        session.release_audio(16_000)
+        journal.emit(session, sample_rate=16_000, terminal=False)
+
+    assert _counter(metrics, "usage_records_dropped") > 0
+    # A dropped record must not consume a seq, so gaps are detectable but
+    # record_ids never collide.
+    assert session.usage_record_seq < 40
+    released.set()
+    journal.close()
+
+
+def test_close_flushes_records_that_are_still_queued(tmp_path):
+    path = tmp_path / "usage.jsonl"
+    journal = UsageJournal(str(path), Metrics())
+    session = _session()
+    session.state = SessionState.STREAMING
+    for _ in range(3):
+        session.reserve_audio(16_000, max_total=10**9, max_queued=10**9)
+        session.release_audio(16_000)
+        journal.emit(session, sample_rate=16_000, terminal=False)
+    journal.close()
+    assert len(_records(path)) == 3
 
 
 def test_cancelling_a_streaming_session_writes_a_terminal_record(tmp_path):
@@ -138,11 +198,13 @@ def test_a_journal_write_failure_does_not_fail_the_session(tmp_path):
                                      np.zeros(1600, dtype="<i2").tobytes())
             await scheduler.cancel(accepted.session_id)
             stats = await scheduler.stats()
-            return stats, scheduler.metrics.render()
         finally:
+            # Metrics are read after shutdown: the writer thread is drained
+            # there, so the dropped-record count is settled rather than racy.
             await scheduler.shutdown()
+        return stats, scheduler.metrics
 
-    stats, rendered = asyncio.run(scenario())
+    stats, metrics = asyncio.run(scenario())
     assert stats["active_sessions"] == 0
-    assert "dicon_usage_records_dropped_total 1.0" in rendered
+    assert _counter(metrics, "usage_records_dropped") >= 1.0
     assert not path.exists() or path.read_text() == ""

@@ -328,6 +328,51 @@ Notable `P1`s not on the critical path: **#58** (SR-090, no graceful
 degradation at the overload boundary), **#30** (SR-033, pricing — unblocked
 since SR-008 landed), **#66** (SR-098, no session resume — see above).
 
+### #27 (SR-030) — usage metering: sub-part 1 (the worker's emit path) LANDED 2026-08-28
+
+`ae82c4d` then `2c6b4ff`, pushed. **Emit path only** — no Lago, no shipping, no
+aggregation, no quota enforcement, nothing that opens a socket. Sub-parts 2 and
+3 are untouched.
+
+`_authorize()` returns a `Principal` rather than `None`, so audio is
+attributable to the key that presented it; `key_store.verify()` already
+returned a `KeyRecord` and the result was being discarded. Every auth invariant
+is preserved and was traced by `security-reviewer`: the static loop is
+byte-identical and still non-short-circuiting, key-store exceptions reach
+`raise Unauthorized`, static credentials survive a key-store outage, the SR-020
+fence and `/v1/admin/drain` are untouched, and neither `key_id` nor
+`principal_kind` can reach a client-facing event.
+
+**Records are CUMULATIVE, never deltas.** Aggregation is `max` per
+`session_id`, which makes replay, duplicate delivery and same-instance
+reconnect idempotent by construction. Do not "optimise" this into deltas.
+
+**Metering charges audio PROCESSED, not submitted.** `reserve_audio` advances
+the accepted count at admission, so a session cancelled with audio queued has
+submitted more than it processed; billing the submitted figure would charge for
+work never done. `Session.processed_audio_samples` names the difference and
+`cumulative_submitted_audio_seconds` rides alongside for reconciliation against
+the client-facing `session.completed` `audio_seconds`, which is the *submitted*
+figure and can legitimately be larger. **Bill on `cumulative_audio_seconds`.**
+
+Terminal records hook once, in `Scheduler._emit` on `completed` — every
+terminal path routes through that event, so one hook covers completion,
+cancellation, timeout and failure.
+
+The journal writes on a dedicated thread behind a bounded queue.
+`security-reviewer` found the first cut doing a synchronous `fsync` on the
+single model-owning scheduler thread, where a *stalled* filesystem would have
+blocked every session on the worker. Durability is consequently
+**at-most-once from the queue, fsynced once written**; sub-part 2 must be built
+against that contract. Journal defaults to OFF (`usage_journal_path=None`) and
+has never run on a host. Remaining real limit: the file is unbounded, no
+rotation — see `OPEN_ITEMS.md`.
+
+**Quota/credit enforcement is NOT here and is still impossible.** `KeyRecord`
+has no balance field and nothing checks cumulative spend, so #33's trial credit
+is unenforceable — a key issued today transcribes unlimited audio, one hour at
+a time, forever.
+
 ## Security posture: the fence holds, the key is delivered, keys can now be issued
 
 **What holds (SR-020).** A non-loopback bind with no credential refuses to
@@ -445,6 +490,12 @@ public path.
 - `/home3/adnan/repos/SpeechRelay/speechrelay-control` — the control plane
   (#68), branch `main`, first commit `1478cee`, pushed. Private, issues
   disabled; the ticket queue stays on `speechrelay`.
+- `/home3/adnan/repos/SpeechRelay/speechrelay-www` — the marketing site (#32),
+  branch `main`, first commit `17385b5`, pushed, **CI green on real GitHub
+  infrastructure**. Private, issues disabled. Next.js 16 App Router, strict TS,
+  exact-pinned deps. Serves the apex, which is canonical. Its landing page is a
+  deliberate placeholder; visual design is separate work. **Nothing is deployed
+  and no DNS record exists.**
 - Branches `lane-b/ingress`, `lane-c/keystore-throttle`, `lane-e/table-pins`
   were each developed in a temporary worktree on disjoint paths and merged
   (`e3386ff`, `ebe510d`, `adbcab7`); worktrees removed, branches retained.

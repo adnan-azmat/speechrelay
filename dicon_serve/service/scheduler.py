@@ -15,7 +15,7 @@ import uuid
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field as dataclass_field
 from enum import Enum
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 import numpy as np
 
@@ -196,13 +196,21 @@ class Scheduler:
     """
 
     def __init__(self, engine_factory: Callable[[], InferenceEngine],
-                 config: ServiceConfig | None = None, metrics: Metrics | None = None):
+                 config: ServiceConfig | None = None, metrics: Metrics | None = None,
+                 on_usage: Callable[[str, float], Awaitable[None]] | None = None):
         self.config = config or ServiceConfig()
         self.metrics = metrics or Metrics()
         # Disabled workers retain no journal object and pay only this branch at
         # each emit site; local durability is explicitly opt-in.
         self._usage_journal = (UsageJournal(self.config.usage_journal_path, self.metrics)
                                if self.config.usage_journal_path is not None else None)
+        self._on_usage = on_usage
+        # Strong references to in-flight quota writes. asyncio keeps only a
+        # WEAK reference to a bare `create_task`, so an unreferenced task can
+        # be garbage-collected mid-execution — here that would silently lose a
+        # consumption write, i.e. unbilled audio. `_CachingKeyStore` already
+        # holds its background flush task for the same reason.
+        self._usage_tasks: set[asyncio.Task] = set()
         self._engine_factory = engine_factory
         self._commands: queue.Queue[_Command] = queue.Queue(
             maxsize=self.config.max_pending_sessions * 8)
@@ -929,6 +937,9 @@ class Scheduler:
         if kind == "completed" and self._usage_journal is not None:
             self._usage_journal.emit(session, sample_rate=self.config.sample_rate,
                                      terminal=True, reason=payload.get("reason"))
+        if kind == "completed" and session.key_id is not None and self._on_usage is not None:
+            seconds = session.processed_audio_samples / self.config.sample_rate
+            self._loop.call_soon_threadsafe(self._schedule_usage, session.key_id, seconds)
         type_map = {
             "state": "session.state", "partial": "transcript.partial",
             "final": "transcript.final", "speaker": "speaker.update",
@@ -966,6 +977,22 @@ class Scheduler:
         elif outcome == "overflow":
             self.metrics.inc("event_queue_overflows")
             session.slow_consumer = True
+
+    def _schedule_usage(self, key_id: str, seconds: float) -> None:
+        """Run durable quota accounting on the asyncio loop, never this thread."""
+        task = asyncio.create_task(self._write_usage(key_id, seconds))
+        self._usage_tasks.add(task)
+        task.add_done_callback(self._usage_tasks.discard)
+
+    async def _write_usage(self, key_id: str, seconds: float) -> None:
+        try:
+            await self._on_usage(key_id, seconds)
+        except Exception:
+            # Accounting is useful after a session ends, but must never hold
+            # the model-owner thread hostage or turn a completed session into
+            # a failed one.
+            self._logger.exception("scheduler.usage_write_failed",
+                                   extra={"fields": {"key_id": key_id}})
 
     def _stats(self, sessions: OrderedDict[str, Session]) -> dict:
         active = [session for session in sessions.values() if not session.state.terminal]

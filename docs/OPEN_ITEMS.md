@@ -1148,6 +1148,28 @@ shortly and a null SPF would then need reversing. It has no ticket: it belongs
 with whoever wires transactional email, and until then it is a live exposure,
 not a resolved one.
 
+### `TableKeyStore` loses quota increments under concurrency (SR-030, #27)
+
+`TableKeyStore._add_consumption` (`dicon_serve/service/keystore.py`) is a
+read-modify-write with **no ETag and no match condition**. Two workers that
+read the same balance each write their own total, and one increment is lost.
+
+This is worse than it looks next to its siblings. `_set_last_used` losing a
+write costs a coarse timestamp; this is a **billing accumulator**, so the loss
+is unbilled audio — and it is UNBOUNDED under concurrency, unlike the bounded
+overrun the soft quota deliberately accepts (one session's length per admitted
+session, plus cache staleness). `FileKeyStore` has no such hole: it accumulates
+inside its existing `fcntl` lock.
+
+`TableKeyStore` is the MULTI-WORKER backend, so this is precisely where
+concurrency happens. It is nonetheless left unfixed on purpose:
+`TableKeyStore` has never been verified against real Azure Table Storage, and
+optimistic-concurrency code written with no real table to test against would
+be equally unverified. **Fix it as part of the first real verification**, not
+before — and do not enable a paid tier on this backend until it is fixed.
+
+Found while reviewing the implementing change, not by a test.
+
 ### The usage journal is unbounded on disk (SR-030, #27)
 
 `UsageJournal` (`dicon_serve/service/usage.py`) appends without rotation or a

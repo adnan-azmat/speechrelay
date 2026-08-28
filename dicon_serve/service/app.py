@@ -26,6 +26,7 @@ from dicon_serve.service.errors import (
     InvalidRequest,
     NotReady,
     Overloaded,
+    QuotaExhausted,
     ServiceError,
     Unauthorized,
 )
@@ -61,6 +62,8 @@ _WS_CREATE = TypeAdapter(WebSocketSessionCreate)
 class Principal:
     kind: str
     key_id: str | None
+    quota_audio_seconds: float | None = None
+    consumed_audio_seconds: float = 0.0
 
 
 def create_app(engine_factory: Callable[[], InferenceEngine],
@@ -68,7 +71,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
                key_store: KeyStore | None = None) -> FastAPI:
     cfg = config or ServiceConfig()
     auth_configured = bool(cfg.accepted_auth_headers) or key_store is not None
-    scheduler = Scheduler(engine_factory, cfg)
+    scheduler = Scheduler(engine_factory, cfg,
+                          on_usage=key_store.add_consumption if key_store is not None else None)
     if key_store is not None:
         key_store.set_metrics(scheduler.metrics)
     # Externally observable security posture. 0 means `_authorize()` is a no-op
@@ -99,6 +103,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     @app.exception_handler(ServiceError)
     async def service_error(_request: Request, exc: ServiceError) -> JSONResponse:
         status = (503 if isinstance(exc, (Overloaded, NotReady)) else
+                  402 if isinstance(exc, QuotaExhausted) else
                   401 if isinstance(exc, Unauthorized) else 400)
         return JSONResponse(status_code=status, content={
             "error": {"code": exc.code, "message": str(exc), "retryable": exc.retryable}
@@ -180,6 +185,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     async def create_session(request: SessionCreate,
                              authorization: str | None = Header(default=None)):
         principal = await _authorize(cfg, authorization, key_store)
+        _enforce_quota(principal)
         if not scheduler.ready:
             raise NotReady("worker is not ready")
         return await scheduler.create(request, key_id=principal.key_id,
@@ -188,6 +194,14 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     @app.websocket("/v1/sessions/{session_id}/stream")
     async def stream(websocket: WebSocket, session_id: str,
                      last_seq: int | None = Query(default=None, ge=0)) -> None:
+        # Deliberately NOT quota-checked, unlike the three creation paths. This
+        # endpoint attaches to a session that was already admitted under quota;
+        # refusing here would kill an ESTABLISHED session mid-stream, which is
+        # the opposite of the graceful-degradation property #58 wants, and it
+        # would break SR-098 resume. The consequence, accepted: a caller who
+        # goes over quota through other concurrent sessions can keep streaming
+        # on one already-created session until its own idle/duration bounds
+        # end it. Quota is admission-time by design; see `_enforce_quota`.
         try:
             await _authorize(cfg, websocket.headers.get("authorization"), key_store)
         except ServiceError as exc:
@@ -209,6 +223,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         """Create and stream on one connection; horizontal affinity is unnecessary."""
         try:
             principal = await _authorize(cfg, websocket.headers.get("authorization"), key_store)
+            _enforce_quota(principal)
         except ServiceError as exc:
             await _deny_websocket(websocket, exc)
             return
@@ -262,6 +277,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     ) -> dict:
         """Compatibility endpoint; it feeds the same live scheduler in chunks."""
         principal = await _authorize(cfg, authorization, key_store)
+        _enforce_quota(principal)
         try:
             expected = "auto" if expected_num_speakers == "auto" else int(expected_num_speakers)
             create = SessionCreate(mode=mode, expected_num_speakers=expected)
@@ -528,7 +544,8 @@ async def _deny_websocket(websocket: WebSocket, exc: ServiceError) -> None:
     carried verbatim by both uvicorn WebSocket implementations, so the status
     and body below are what the client actually reads.
     """
-    response = JSONResponse(status_code=401, content={
+    response = JSONResponse(status_code=(
+        402 if isinstance(exc, QuotaExhausted) else 401), content={
         "error": {"code": exc.code, "message": str(exc), "retryable": exc.retryable}})
     try:
         await websocket.send_denial_response(response)
@@ -568,7 +585,8 @@ async def _authorize(config: ServiceConfig, authorization: str | None,
         try:
             record = await key_store.verify(authorization)
             if record:
-                return Principal("key", record.key_id)
+                return Principal("key", record.key_id, record.quota_audio_seconds,
+                                 record.consumed_audio_seconds)
         except Exception:
             # Static fleet credentials were compared above and remain available
             # during key-store outages; all key-store failures fail closed.
@@ -578,6 +596,23 @@ async def _authorize(config: ServiceConfig, authorization: str | None,
     if not expected and key_store is None:
         return Principal("anonymous", None)
     raise Unauthorized("authorization failed")
+
+
+def _enforce_quota(principal: Principal) -> None:
+    """Refuse exhausted keys at admission; this is intentionally a soft quota.
+
+    Consumption is written only when a session ends, so one admitted session
+    can overrun its remaining credit. Concurrent admissions can all observe
+    the same balance and overspend by their combined session lengths, while
+    the key-store verification cache (five seconds by default) and storage
+    propagation can leave that observed balance stale. This bounds abuse; it
+    is not a hard spending limit.
+    """
+    # Fleet and unauthenticated operational principals never represent a
+    # customer balance, even when a key store is configured beside them.
+    if (principal.kind == "key" and principal.quota_audio_seconds is not None
+            and principal.consumed_audio_seconds >= principal.quota_audio_seconds):
+        raise QuotaExhausted("audio quota exhausted")
 
 
 def _read_wav(payload: bytes, sample_rate: int) -> np.ndarray:

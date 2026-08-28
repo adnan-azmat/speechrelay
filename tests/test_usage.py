@@ -208,3 +208,52 @@ def test_a_journal_write_failure_does_not_fail_the_session(tmp_path):
     assert stats["active_sessions"] == 0
     assert _counter(metrics, "usage_records_dropped") >= 1.0
     assert not path.exists() or path.read_text() == ""
+
+
+def test_quota_usage_is_processed_seconds_without_a_journal_and_failures_are_safe():
+    """Quota write-back shares the terminal hook, not the optional journal."""
+    async def scenario():
+        written = []
+        seen = asyncio.Queue()
+
+        async def record(key_id, seconds):
+            written.append((key_id, seconds))
+            seen.put_nowait(None)
+
+        scheduler = Scheduler(EchoEngine, ServiceConfig(batch_wait_ms=1), on_usage=record)
+        await scheduler.start()
+        try:
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT),
+                                              key_id="key-a", principal_kind="key")
+            await scheduler.start_stream(accepted.session_id)
+            await scheduler.push_pcm(accepted.session_id,
+                                     np.zeros(1600, dtype="<i2").tobytes())
+            await scheduler.cancel(accepted.session_id)
+            await asyncio.wait_for(seen.get(), timeout=1)
+            assert written == [("key-a", 0.1)]
+
+            # The terminal hook uses the same processed counter as the
+            # journal: cancellation must not charge queued, unprocessed audio.
+            queued = _session()
+            queued.state = SessionState.STREAMING
+            queued.reserve_audio(48_000, max_total=10**9, max_queued=10**9)
+            queued.release_audio(16_000)
+            scheduler._emit(queued, "completed", {"reason": "cancelled"})
+            await asyncio.wait_for(seen.get(), timeout=1)
+            assert written[-1] == ("key-a", 1.0)
+            assert queued.audio_samples / 16_000 == 3.0
+
+            async def explode(_key_id, _seconds):
+                raise OSError("storage unavailable")
+
+            scheduler._on_usage = explode
+            failed = await scheduler.create(SessionCreate(mode=Mode.MT),
+                                            key_id="key-b", principal_kind="key")
+            await scheduler.start_stream(failed.session_id)
+            await scheduler.cancel(failed.session_id)
+            while (await scheduler.next_event(failed.session_id))["type"] != "session.completed":
+                pass
+        finally:
+            await scheduler.shutdown()
+
+    asyncio.run(scenario())

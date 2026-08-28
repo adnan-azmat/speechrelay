@@ -126,6 +126,11 @@ write_files:
       # and two co-located workers would both select cores 0..W-1 and collide.
       cpuset=$(lscpu -p=CPU,CORE,SOCKET | awk -F, -v want="$worker_cores" '!/^#/ { k=$2 ":" $3; if (!seen[k]++ && n++ < want) out=out (out?",":"") $1 } END { print out }')
       test "$(awk -F, '{print NF}' <<<"$cpuset")" -eq "$worker_cores"
+      # issue #58: admission must not exceed what this width was MEASURED to
+      # sustain, or the worker admits sessions it can only drop later. Only
+      # measured widths are mapped; capacity is never extrapolated, so any
+      # other width keeps the legacy default of 4.
+      case "$worker_cores" in 2|4) max_sessions=1 ;; *) max_sessions=4 ;; esac
       # --read-only is kept. NUMBA_CACHE_DIR and MPLCONFIGDIR are what make it
       #   work, and as of SR-086 the IMAGE supplies both (docker/Dockerfile's
       #   ENV block) so this command no longer passes them. Both point into
@@ -184,7 +189,7 @@ write_files:
         -e DICON_AUTH_HEADER_FILE=/etc/dicon/credential \
         -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
         -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo \
-        -e DICON_THREADS="$worker_cores" -e DICON_MAX_SESSIONS=4 \
+        -e DICON_THREADS="$worker_cores" -e DICON_MAX_SESSIONS="$max_sessions" \
         -e DICON_MAX_SORTFORMER_SESSIONS=4 -e DICON_MAX_ASR_ROWS=16 \
         -e DICON_MAX_ASR_BATCH_ROWS=2 \
         -e DICON_MAX_ENROLLED_ASR_ROWS=1 -e DICON_MAX_PENDING_SESSIONS=8 \

@@ -1571,7 +1571,7 @@ disables it. Bounds storage reads, not request volume; response time is still
 throttle-state-dependent (timing-distinguishable); the defaults are a
 judgement call, not measured against any real workload.
 
-### Ingress: `cloudflared` moves to its own subnet tier, `10.42.2.0/24` (SR-040, #31, 2026-08-24)
+### Ingress: `cloudflared` moves to its own subnet tier, `10.42.2.0/24` (SR-040, #31, 2026-08-24, PROVEN 2026-08-28)
 
 The first real deployment of the tunnel assets (RG `sr-tunnel-proof`) found
 `cloudflared`, running on a worker in the `workers` subnet
@@ -1596,11 +1596,26 @@ standalone `cloud-init-ingress.yaml`; the two-half `cloud-init-tunnel.yaml`
 splice fragment is deleted and the worker cloud-init is back to the
 twice-proven SR-092 bytes minus two comment lines. The same change scopes Key
 Vault access per secret and opens the rolling-upgrade health gate below three
-instances. **Verified offline only — the LB hop this exists to fix is still
-UNPROVEN on a host**, and `enableCloudflareTunnel` still defaults to false.
+instances. Verified offline only at the time.
+
+**PROVEN on a real host 2026-08-28, RG `sr-ingress-proof`, `eastus`** (deployed
+and deleted the same day; `southindia` ruled out — it offers zero VM SKUs to
+this subscription, not merely a quota shortfall). `Standard_F4als_v6 x1`
+worker + `Standard_B2ts_v2 x1` ingress, `enableCloudflareTunnel=true`:
+`https://ingress-proof.speechrelay.online/ready` returned 200 over Internet ->
+Cloudflare edge -> `cloudflared` in `10.42.2.0/24` -> private LB
+`10.42.1.10:8000` -> worker — the exact hairpin path that failed from the
+workers subnet. The auth fence held over the tunnel (401/200) and a real
+2-speaker MT transcript came back clean. A second `az deployment group create`
+against the live scale set reached `Running` and began a rolling upgrade
+(both instances non-healthy at the time) instead of deadlocking, confirming
+the health-gate fix too. Read narrowly: 30 s clip, one client,
+`instanceCount=1`, `ingressInstanceCount=1` — no capacity, RTF or accuracy
+claim; the bandwidth funnel through a single `cloudflared` replica remains
+unmeasured; `enableCloudflareTunnel` still defaults to false.
 Full defect list and the diagnostic that isolated the LB (not the NSG) as the
 cause: issue #31 (`gh issue view 31 --comments`), `docs/JOURNAL.md`
-2026-08-24.
+2026-08-24/28.
 
 ### Control plane: a separate repo coupled by the key-record format, not a call (SR-100, #68, 2026-08-25)
 
@@ -1639,3 +1654,56 @@ Two properties of `keystore.py` this depends on, both now pinned by
 `interop/dicon_serve_keystore.py` and runs it against records it writes; the pin
 test above fails here if the source drifts, so re-vendoring is forced into the
 same change.
+
+### Admission cap now derives from worker width, but only from measured points (#58/#39, 2026-08-28)
+
+`deploy/azure/cloud-init.yaml` set `-e DICON_MAX_SESSIONS=4` as a hard-coded
+literal, while `DICON_THREADS` right beside it was correctly parameterised
+from `main.bicep`'s `workerCores`. Effect: SR-008's overload-boundary arms on
+narrower hosts showed `rejected = 0` — the service kept admitting sessions up
+to the stale 16-core value and only dropped them once actually overloaded,
+instead of rejecting at the door as designed.
+
+**Decision: derive `DICON_MAX_SESSIONS` from worker width, but only where a
+session count has actually been measured.** `dicon_serve/service/config.py`
+gains a `MEASURED_MAX_SESSIONS` table (2 cores -> 1 session, 4 cores -> 1
+session — both from the existing SR-008/capacity record, `docs/OPEN_ITEMS.md`)
+and `resolve_max_sessions()`. Any width not in the table keeps the legacy
+default of 4 and logs `admission.width_unmeasured`, so an unmeasured-width
+admission cap is visible in the logs rather than silently trusted. Rejected
+alternative: interpolating or extrapolating a curve through the two measured
+points — this project's standing rule is never to extrapolate capacity, and
+two points is not a curve.
+
+This does not create a new capacity number: there is still no trustworthy
+`DICON_MAX_SESSIONS` value for any width above 4 cores. `DICON_MAX_ASR_ROWS`
+is untouched (see CLAUDE.md invariant `max_asr_batch_rows = 2`, which governs
+per-request ASR batching, not this session-admission cap). Fast tier:
+341 passed / 13 skipped. `scripts/check_deploy_assets.py`: 29 checks, exit 0.
+
+**Proven on a real host the same day**: `sr-ingress-proof` (`eastus`,
+2026-08-28) deployed this `cloud-init.yaml`, and its live 4-core worker
+reported `limits.max_sessions = 1` through `/v1/metadata` — the hard-coded 4
+would have been served before this change. So the derivation runs correctly in
+a real boot script, not just against the offline checker.
+
+One trap this change surfaced, worth remembering: a first attempt expressed the
+derivation as a `$(case ...)` substitution introduced by a `#` comment placed
+*inside* the backslash-continued `docker run`. That is valid bash **syntax** —
+`bash -n` accepts it — but it silently **truncates** the command at the comment
+and turns the remaining lines into separate commands, so the worker would never
+have started. `check_deploy_assets.py` gained a check for exactly that pattern
+(comment inside a line-continued command), verified to fail against the broken
+input before being trusted green.
+
+A `security-reviewer` pass then found the first cut of the admission checks
+were substring matches dressed as properties: they accepted any `$`-expansion
+and only required `$worker_cores` and `max_sessions=` to appear *somewhere* in
+the script, so a regression routing the value through an unrelated variable
+would have passed. They now bind to `$max_sessions` exactly and **execute** the
+shell `case` for each measured width plus an unmeasured control, comparing the
+result against `MEASURED_MAX_SESSIONS` parsed out of `config.py` with `ast`
+(no package import, so the checker still runs without torch). That also closes
+a drift risk nothing else covered — the shell mapping and the Python table are
+two representations of one measured fact. Both failure modes were falsified
+against broken input.

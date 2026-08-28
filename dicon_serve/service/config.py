@@ -19,6 +19,22 @@ from typing import Mapping
 _MIN_AUTH_SECRET_CHARS = 16
 
 
+# Measured sustained concurrent MT sessions per worker width (issue #58, SR-008
+# campaign on sr-bench-16). ONLY measured widths appear here; capacity is never
+# extrapolated -- see CLAUDE.md "Measurement discipline".
+MEASURED_MAX_SESSIONS: dict[int, int] = {2: 1, 4: 1}
+
+
+def resolve_max_sessions(threads: int, configured: int | None) -> tuple[int, str | None]:
+    """Resolve admission capacity from an explicit setting or measured width."""
+    if configured is not None:
+        return configured, None
+    if threads in MEASURED_MAX_SESSIONS:
+        return MEASURED_MAX_SESSIONS[threads], None
+    return 4, (f"worker width {threads} has no measured capacity point; using the "
+               "legacy DICON_MAX_SESSIONS default of 4, which may over-admit")
+
+
 def validate_auth_credential(value: str) -> None:
     """Reject a credential the worker could never accept, or one too weak to hold.
 

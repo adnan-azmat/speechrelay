@@ -64,6 +64,7 @@ check that ran passed.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shutil
@@ -367,6 +368,24 @@ def _scripts(cloud_config: dict) -> list[tuple[str, str]]:
             if entry.get("content", "").startswith("#!/bin/bash")]
 
 
+def _measured_max_sessions() -> dict[int, int]:
+    """Read MEASURED_MAX_SESSIONS out of config.py without importing the package.
+
+    The checker must stay runnable with no torch/NeMo present, so this parses
+    the source rather than importing it.
+    """
+    source = (ROOT / "dicon_serve" / "service" / "config.py").read_text()
+    for node in ast.parse(source).body:
+        target = None
+        if isinstance(node, ast.AnnAssign):
+            target = node.target
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+        if isinstance(target, ast.Name) and target.id == "MEASURED_MAX_SESSIONS":
+            return ast.literal_eval(node.value)
+    return {}
+
+
 def _assert_scripts_clean(scripts: list[tuple[str, str]], label: str,
                           results: list[tuple[str, str]]) -> None:
     for path, content in scripts:
@@ -422,6 +441,59 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     scripts = _scripts(cloud_config)
     _check(len(scripts) >= 2, "expected at least start-dicon and drain-dicon")
     _assert_scripts_clean(scripts, "cloud-init.yaml", results)
+
+    start_dicon = next((code for path, code in scripts
+                        if path == "/usr/local/sbin/start-dicon"), "")
+    _check(bool(start_dicon), "cloud-init.yaml has no /usr/local/sbin/start-dicon")
+    admission_line = next((line for line in start_dicon.splitlines()
+                           if "DICON_MAX_SESSIONS=" in line), "")
+    admission_value = admission_line.split("DICON_MAX_SESSIONS=", 1)[-1].split()[0] \
+        if admission_line else ""
+    # A literal here is what let a 2-core worker admit 4 sessions and drop all
+    # of them (issue #58). Bind to the exact variable the case statement
+    # assigns: accepting any `$...` would pass a regression that routed the
+    # value through an unrelated, never-derived variable.
+    _check(admission_value.strip('"\\') == "$max_sessions",
+           "container DICON_MAX_SESSIONS must expand $max_sessions, the "
+           f"variable derived from $worker_cores (found {admission_value!r})")
+
+    # Execute the derivation rather than grepping it, and hold it against the
+    # Python table. These are two representations of the same measured fact
+    # and nothing else stops them drifting apart.
+    case_line = next((line for line in start_dicon.splitlines()
+                      if "max_sessions=" in line and line.lstrip().startswith("case")), "")
+    _check(bool(case_line) and "$worker_cores" in case_line,
+           "start-dicon must derive max_sessions from $worker_cores in a case "
+           "statement")
+    measured = _measured_max_sessions()
+    _check(bool(measured), "config.py exposes no MEASURED_MAX_SESSIONS table")
+    for width, expected in sorted(measured.items()) + [(1024, 4)]:
+        got = subprocess.run(
+            ["bash", "-c", f'worker_cores={width}; {case_line}; echo "$max_sessions"'],
+            capture_output=True, text=True).stdout.strip()
+        _check(got == str(expected),
+               f"start-dicon maps {width} cores to max_sessions={got!r}, but "
+               f"config.py's MEASURED_MAX_SESSIONS says {expected} "
+               f"(1024 is the unmeasured-width control, which must be 4)")
+    results.append(("PASS",
+                    f"container DICON_MAX_SESSIONS derives from worker cores and "
+                    f"agrees with config.py for widths {sorted(measured)} + default"))
+
+    # `bash -n` accepts a `#` comment inside a backslash-continued command: it
+    # is valid syntax that silently TRUNCATES the command at that point and
+    # turns the remaining lines into separate commands. That is how a comment
+    # added mid-`docker run` decapitated the worker start command while every
+    # syntax check still passed.
+    for path, content in scripts:
+        continued = False
+        for number, line in enumerate(content.splitlines(), start=1):
+            if continued and line.lstrip().startswith("#"):
+                _check(False,
+                       f"cloud-init.yaml/{path}:{number} is a comment inside a "
+                       f"line-continued command, which truncates it silently")
+            continued = line.rstrip().endswith("\\")
+    results.append(("PASS",
+                    "cloud-init.yaml: no comment sits inside a continued command"))
 
     _check("__AUTH_SECRET_URL__" in raw,
            "cloud-init.yaml has no __AUTH_SECRET_URL__ placeholder to substitute")
@@ -660,9 +732,12 @@ def main() -> int:
         print(f"{status}: {message}")
     print(f"deployment assets OK ({len(results)} checks; offline well-formedness "
           f"only -- none of this proves anything works on a host. The SR-040 "
-          f"tunnel served a real WebSocket transcript on 2026-08-24 only with "
-          f"ingress retargeted at localhost; targeting the private LB from the "
-          f"workers subnet remains broken, see issue #31)")
+          f"tunnel served a real MT WebSocket transcript through the private LB "
+          f"from the separate ingress tier on 2026-08-28 (RG sr-ingress-proof, "
+          f"eastus); that proves the PATH only -- one 30 s clip, one client, "
+          f"instanceCount=1, so no capacity, RTF or accuracy claim. Targeting "
+          f"the LB from the WORKERS subnet is still broken by design (Azure "
+          f"internal LB does not hairpin), see issue #31)")
     return 0
 
 

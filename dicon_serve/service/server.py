@@ -13,7 +13,11 @@ import uvicorn
 
 from dicon_serve.pipeline import PipelineConfig
 from dicon_serve.service.app import create_app
-from dicon_serve.service.config import ServiceConfig, validate_auth_credential
+from dicon_serve.service.config import (
+    ServiceConfig,
+    resolve_max_sessions,
+    validate_auth_credential,
+)
 from dicon_serve.service.logging import configure_logging
 from dicon_serve.service.keystore import FileKeyStore, KeyStore, TableKeyStore
 from dicon_serve.service.real_engine import (
@@ -25,8 +29,17 @@ from dicon_serve.service.real_engine import (
 def build_app_from_env():
     artifact = _required("DICON_PREQUANT_ARTIFACT")
     threads = _int("DICON_THREADS", 16)
+    max_sessions, admission_warning = resolve_max_sessions(
+        threads, _optional_int("DICON_MAX_SESSIONS"))
+    if admission_warning is not None:
+        logging.getLogger("dicon_serve.server").warning(
+            "admission.width_unmeasured", extra={"fields": {
+                "threads": threads,
+                "max_sessions": max_sessions,
+                "detail": admission_warning,
+            }})
     service = ServiceConfig(
-        max_sessions=_int("DICON_MAX_SESSIONS", 4),
+        max_sessions=max_sessions,
         max_sortformer_sessions=_int("DICON_MAX_SORTFORMER_SESSIONS", 4),
         max_asr_rows=_int("DICON_MAX_ASR_ROWS", 16),
         max_asr_batch_rows=_int("DICON_MAX_ASR_BATCH_ROWS", 2),
@@ -293,6 +306,16 @@ def _required(name: str) -> str:
 def _int(name: str, default: int) -> int:
     try:
         return int(os.environ.get(name, default))
+    except ValueError as exc:
+        raise RuntimeError(f"{name} must be an integer") from exc
+
+
+def _optional_int(name: str) -> int | None:
+    value = os.environ.get(name)
+    if value is None or not value.strip():
+        return None
+    try:
+        return int(value)
     except ValueError as exc:
         raise RuntimeError(f"{name} must be an integer") from exc
 

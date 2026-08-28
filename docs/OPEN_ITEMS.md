@@ -528,12 +528,20 @@ selector's host-side `awk` deliberately stays on the host: inside a container
 container does its own selection from `sched_getaffinity` in
 `dicon_serve/service/entrypoint.py`.
 
-**Two related defects in `cloud-init.yaml` remain open** and are filed as
-follow-ups in `BACKLOG.md`: the file still applies the **16-core admission set**
-(`DICON_MAX_SESSIONS=4`, `DICON_MAX_ASR_ROWS=16`) unchanged to whatever
-`workerCores` says, and the 2x2-core layout that a 4-core VM actually wants
-cannot be expressed at all because `main.bicep` hard-codes port 8000 and gives
-one health signal per VM.
+**One of two related `cloud-init.yaml` defects is now fixed (#58/#39,
+2026-08-28).** The file used to apply the 16-core admission value
+(`DICON_MAX_SESSIONS=4`) unchanged to whatever `workerCores` said — which is
+why SR-008's overload arms above true capacity showed `rejected = 0` while
+sessions were silently admitted and then dropped. `DICON_MAX_SESSIONS` now
+derives from worker width using ONLY measured points (2 cores -> 1 session,
+4 cores -> 1 session); any other width keeps the legacy default of 4 and logs
+`admission.width_unmeasured`. New code: `dicon_serve/service/config.py`'s
+`MEASURED_MAX_SESSIONS` and `resolve_max_sessions()`. Capacity above 4 cores
+is still not extrapolated — there is no trustworthy number for any width
+above 4 cores. `DICON_MAX_ASR_ROWS=16` is untouched by this fix. **Still
+open:** the 2x2-core layout that a 4-core VM actually wants cannot be
+expressed at all, because `main.bicep` hard-codes port 8000 and gives one
+health signal per VM.
 
 **Security finding for SR-020 — closed by the bind default, replaced by a
 different open edge.** `deploy/azure/main.bicep:24,75,78` opens TCP/8000 from

@@ -31,6 +31,7 @@ from dicon_serve.service.errors import (
 from dicon_serve.service.metrics import Metrics
 from dicon_serve.service.protocol import Mode, SessionAccepted, SessionCreate
 from dicon_serve.service.session import Session, SessionState
+from dicon_serve.service.usage import UsageJournal
 from dicon_serve.runtime import current_rss_gb
 
 
@@ -198,6 +199,10 @@ class Scheduler:
                  config: ServiceConfig | None = None, metrics: Metrics | None = None):
         self.config = config or ServiceConfig()
         self.metrics = metrics or Metrics()
+        # Disabled workers retain no journal object and pay only this branch at
+        # each emit site; local durability is explicitly opt-in.
+        self._usage_journal = (UsageJournal(self.config.usage_journal_path, self.metrics)
+                               if self.config.usage_journal_path is not None else None)
         self._engine_factory = engine_factory
         self._commands: queue.Queue[_Command] = queue.Queue(
             maxsize=self.config.max_pending_sessions * 8)
@@ -250,8 +255,9 @@ class Scheduler:
         if self._failed_reason is not None:
             raise RuntimeError("inference worker failed during startup")
 
-    async def create(self, request: SessionCreate) -> SessionAccepted:
-        accepted = await self._submit(_Kind.CREATE, None, request)
+    async def create(self, request: SessionCreate, *, key_id: str | None = None,
+                     principal_kind: str = "anonymous") -> SessionAccepted:
+        accepted = await self._submit(_Kind.CREATE, None, (request, key_id, principal_kind))
         with self._event_lock:
             self._event_queues[accepted.session_id] = _OutboundMailbox(
                 self._loop, self.config.max_pending_events)
@@ -475,7 +481,7 @@ class Scheduler:
                         time.monotonic() - command.enqueued_monotonic)
                     try:
                         if command.kind is _Kind.CREATE:
-                            command.future.set_result(self._create(sessions, engine, command.value))
+                            command.future.set_result(self._create(sessions, engine, *command.value))
                         elif command.kind is _Kind.ENROLL:
                             self._enroll(sessions, engine, command.session_id, command.value)
                             command.future.set_result(None)
@@ -636,7 +642,8 @@ class Scheduler:
         return commands
 
     def _create(self, sessions: OrderedDict[str, Session], engine: InferenceEngine,
-                request: SessionCreate) -> SessionAccepted:
+                request: SessionCreate, key_id: str | None = None,
+                principal_kind: str = "anonymous") -> SessionAccepted:
         if self._draining:
             raise NotReady("worker is draining")
         active = [session for session in sessions.values() if not session.state.terminal]
@@ -663,7 +670,8 @@ class Scheduler:
         sid = uuid.uuid4().hex
         rid = request.client_request_id or uuid.uuid4().hex
         session = Session(sid, rid, request.mode, request.expected_num_speakers,
-                          active_rows=reserved_rows)
+                          active_rows=reserved_rows, key_id=key_id,
+                          principal_kind=principal_kind)
         session.transition(SessionState.ENROLLING if request.mode is Mode.TS
                            else SessionState.READY)
         try:
@@ -747,6 +755,17 @@ class Scheduler:
                 session = sessions.get(item.session_id)
                 if session is not None:
                     session.release_audio(len(item.audio))
+                    # Checkpoint here, not at admission: `reserve_audio`
+                    # advances the accepted and queued counts together, so
+                    # processed audio only moves forward once a batch is
+                    # consumed. A hard kill then loses at most one interval,
+                    # and it is lost in the customer's favour.
+                    if (self._usage_journal is not None
+                            and session.processed_audio_samples
+                            - session.usage_last_checkpoint_samples
+                            >= self.config.usage_checkpoint_seconds * self.config.sample_rate):
+                        self._usage_journal.emit(session, sample_rate=self.config.sample_rate,
+                                                 terminal=False)
             # Bounded catch-up can progress a session that supplied no new
             # audio in this transport cohort. Deliver those events as well.
             for session_id, engine_events in produced.items():
@@ -902,6 +921,9 @@ class Scheduler:
                 self._resume_buffers.pop(sid, None)
 
     def _emit(self, session: Session, kind: str, payload: dict) -> None:
+        if kind == "completed" and self._usage_journal is not None:
+            self._usage_journal.emit(session, sample_rate=self.config.sample_rate,
+                                     terminal=True, reason=payload.get("reason"))
         type_map = {
             "state": "session.state", "partial": "transcript.partial",
             "final": "transcript.final", "speaker": "speaker.update",

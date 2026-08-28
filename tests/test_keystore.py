@@ -4,7 +4,7 @@ from dataclasses import fields
 import pytest
 
 import dicon_serve.cli as cli
-from dicon_serve.service.app import _authorize
+from dicon_serve.service.app import Principal, _authorize
 from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.errors import Unauthorized
 from dicon_serve.service.keystore import (
@@ -69,8 +69,10 @@ def test_static_and_issued_credentials_are_both_accepted(tmp_path):
         store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
         issued = await store.issue(label="x")
         config = ServiceConfig(auth_header="Bearer static-credential-long-enough")
-        await _authorize(config, "Bearer static-credential-long-enough", store)
-        await _authorize(config, "Bearer " + issued.token, store)
+        assert await _authorize(config, "Bearer static-credential-long-enough", store) == \
+            Principal("static", None)
+        assert await _authorize(config, "Bearer " + issued.token, store) == \
+            Principal("key", issued.record.key_id)
     run(check())
 
 

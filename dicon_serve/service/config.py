@@ -99,6 +99,24 @@ class ServiceConfig:
     idle_timeout_seconds: float = 30.0
     batch_wait_ms: float = 8.0
     drain_timeout_seconds: float = 45.0
+    # Durable, local-only accounting is deliberately opt-in until a deployment
+    # has provisioned a sensitive volume for key identifiers.
+    #
+    # MUST be a path on LOCAL disk. The journal write is a synchronous, fsynced
+    # syscall made on the single model-owning scheduler thread, so a write that
+    # STALLS — a network mount that hangs, a FIFO with no reader — blocks that
+    # thread and stalls inference for every session on the worker, not just the
+    # one being metered. Write *errors* are caught and counted
+    # (`usage_records_dropped`); a stall has no timeout and is not survivable.
+    # Never point this at NFS/CIFS, a FIFO, or any path that can block.
+    # Moving the write off the scheduler thread is tracked on #27 and belongs
+    # with the shipper design, which decides the durability contract.
+    #
+    # The file is also unbounded: no rotation, no size cap. Provision rotation
+    # externally; the only in-process signal of a full disk is
+    # `usage_records_dropped` incrementing after writes have already failed.
+    usage_checkpoint_seconds: float = 60.0
+    usage_journal_path: str | None = None
     # SR-098 same-instance resume. DEFAULT OFF deliberately: a session that
     # outlives its transport keeps holding its worker slot, and this repo's
     # capacity model is one session per two physical cores — a grace window
@@ -134,6 +152,7 @@ class ServiceConfig:
             "idle_timeout_seconds": self.idle_timeout_seconds,
             "batch_wait_ms": self.batch_wait_ms,
             "drain_timeout_seconds": self.drain_timeout_seconds,
+            "usage_checkpoint_seconds": self.usage_checkpoint_seconds,
             "resume_buffer_events": self.resume_buffer_events,
             "resume_grace_seconds": self.resume_grace_seconds,
         }

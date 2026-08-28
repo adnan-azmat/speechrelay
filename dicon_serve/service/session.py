@@ -62,6 +62,12 @@ class Session:
     # being cancelled at disconnect. Not a lifecycle state on purpose: it is
     # transport bookkeeping, never visible in the client-facing protocol.
     detached_monotonic: float | None = None
+    key_id: str | None = None
+    principal_kind: str = "anonymous"
+    # Same-instance reattach retains this accumulating total. Cross-instance
+    # resume (#66) is not solved here, so it is outside this dedupe guarantee.
+    usage_record_seq: int = 0
+    usage_last_checkpoint_samples: int = 0
 
     def transition(self, target: SessionState) -> None:
         if target not in _ALLOWED[self.state]:
@@ -88,6 +94,23 @@ class Session:
         seq = self.event_seq
         self.event_seq += 1
         return seq
+
+    @property
+    def processed_audio_samples(self) -> int:
+        """Audio the engine has actually consumed.
+
+        ``audio_samples`` counts audio ACCEPTED — ``reserve_audio`` advances it
+        at admission, before inference runs — while ``queued_audio_samples`` is
+        the accepted part not yet consumed. Billing must not charge for audio
+        that was accepted and then dropped by a cancellation or a timeout, so
+        metering uses this difference rather than ``audio_samples``.
+
+        Non-decreasing, which is what keeps the usage journal's max-per-session
+        aggregation idempotent: ``reserve_audio`` advances both counters by the
+        same amount (leaving this unchanged) and only ``release_audio`` moves
+        it forward.
+        """
+        return self.audio_samples - self.queued_audio_samples
 
     def reserve_audio(self, samples: int, *, max_total: int, max_queued: int) -> None:
         if self.state is not SessionState.STREAMING:

@@ -52,6 +52,8 @@ def build_app_from_env():
         max_queued_audio_seconds=_float("DICON_MAX_QUEUED_AUDIO_SECONDS", 8),
         idle_timeout_seconds=_float("DICON_IDLE_TIMEOUT_SECONDS", 30),
         drain_timeout_seconds=_float("DICON_DRAIN_TIMEOUT_SECONDS", 45),
+        usage_checkpoint_seconds=_float("DICON_USAGE_CHECKPOINT_SECONDS", 60),
+        usage_journal_path=os.environ.get("DICON_USAGE_JOURNAL") or None,
         # One resolver for the fence and the app, so a worker can never bind
         # on one answer and authorize on another. Blank counts as unset, and an
         # empty credential file yields no credential rather than one nobody

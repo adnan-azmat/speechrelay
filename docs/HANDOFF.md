@@ -328,6 +328,58 @@ Notable `P1`s not on the critical path: **#58** (SR-090, no graceful
 degradation at the overload boundary), **#30** (SR-033, pricing — unblocked
 since SR-008 landed), **#66** (SR-098, no session resume — see above).
 
+### #27 (SR-030) — usage metering: sub-part 2 (SHIPPING) LANDED 2026-08-28
+
+`e610211` (merge of `9485c14`), pushed, CI green. Records now leave the worker.
+
+`dicon-serve usage ship`, a **separate one-shot process** on a five-minute
+systemd timer, claims the journal by **atomic `os.rename`** and uploads each
+batch to Azure Blob. Rename is the entire claiming mechanism and is race-free
+because `UsageJournal._write` reopens the file `O_APPEND|O_CREAT` per record:
+an in-flight write lands in the renamed inode, the next one recreates the
+journal. No byte offset, no truncation, no coordination with the worker.
+
+It is a process, not a thread, on purpose — this fleet measures one session per
+4-core worker, and TLS in the worker would contend for the GIL with inference.
+
+Delivery is **at-least-once**, which is safe only because records are cumulative
+and aggregation is max-per-`session_id`. Blob names derive from the pending
+filename (not the upload clock), so a retry overwrites rather than duplicates,
+and stays stable across midnight.
+
+**Standard library only** — no `azure-identity`, no `azure-storage-blob`. IMDS
+token + one PUT is ~60 lines and keeps 196/196 hash pins and OCI byte
+reproducibility intact.
+
+Verified here: fast tier **363 passed / 13 skipped**; `check_deploy_assets.py`
+**31 PASS, 0 FAIL, 0 SKIP**, exit 0 (29 baseline + 2 new).
+
+**Proven on real Azure** (RG `sr-usage-proof`, `centralindia`, 2026-08-28,
+deleted the same day): `modules/storage-blob-writer.bicep` deploys, creates the
+private `usage` container, and lands the role as **Storage Blob Data
+Contributor scoped to `.../blobServices/default/containers/usage` — the
+container, NOT the account.** That scoping is the security property the design
+rests on: the same account holds the model and int8 artifacts the worker reads,
+and account-scope write would let a compromised worker overwrite them.
+
+**Still UNPROVEN — the first thing a real-host deploy must check:** whether the
+shipper reaches IMDS at `169.254.169.254` from *inside its container*. Three
+proof VMs failed to report, for infrastructure reasons rather than code
+reasons — see the two traps below. No capacity, RTF or accuracy number came
+from any of this, and the timer has never been observed firing.
+
+Two traps measured while attempting that proof, both new:
+
+* **A VM with no public IP and no NAT gateway has no outbound internet.** The
+  first proof VM silently never finished `apt`/`docker pull`, so the test never
+  ran and the failure looked like a code failure. A NAT gateway fixes it
+  outbound-only, with nothing inbound.
+* **`az vm run-command invoke` is blocked by the auto-mode classifier for plain
+  VMs too**, not only the `vmss` form the skill already recorded. Plan the
+  evidence channel (console via boot diagnostics, or self-upload) *before*
+  creating the VM, because a VM with no public IP and no run-command is a VM you
+  cannot ask anything.
+
 ### #27 (SR-030) — usage metering: sub-part 1 (the worker's emit path) LANDED 2026-08-28
 
 `ae82c4d` then `2c6b4ff`, pushed. **Emit path only** — no Lago, no shipping, no

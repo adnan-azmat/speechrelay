@@ -27,9 +27,11 @@ from dicon_serve.service.keystore import (
 )
 
 # sha256 of dicon_serve/service/keystore.py as vendored into
-# speechrelay-control at dicon_serve commit 0a63c53. The control-plane vendor
-# update is deliberately outside this worker-only lane; its companion change
-# must carry the same digest before either side is deployed.
+# speechrelay-control at dicon_serve commit 98e4b44. Both sides were updated
+# together for the quota fields: control's KeyRecord now carries
+# quota_audio_seconds and consumed_audio_seconds, which matters because its
+# TableKeyStore.put uses "Replace" semantics and would otherwise wipe accrued
+# consumption off an existing entity.
 PINNED_KEYSTORE_SHA256 = (
     "b819269f229aa8c0111eaf08cfea0c5cb0d14d7571f43f7df0ed6a0fa068922a")
 

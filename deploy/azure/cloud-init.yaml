@@ -8,6 +8,9 @@ write_files:
       #!/bin/bash
       set -euo pipefail
       install -d -m 0755 /srv/dicon/models
+      # The worker runs as uid 1000 in the image. This host directory survives
+      # container replacement and is intentionally inaccessible to SSH users.
+      install -d -m 0700 -o 1000 -g 1000 /var/lib/dicon/usage
       # Fixed GID, so `docker run --group-add` below names the same group on
       # every instance and after every reimage. The container runs as uid 1000
       # (docker/Dockerfile) and reads the credential purely through this group;
@@ -185,8 +188,10 @@ write_files:
         --group-add 2000 \
         -v /srv/dicon/models:/models:ro \
         -v /etc/dicon:/etc/dicon:ro \
+        -v /var/lib/dicon/usage:/var/lib/dicon/usage \
         -e DICON_HOST=0.0.0.0 \
         -e DICON_AUTH_HEADER_FILE=/etc/dicon/credential \
+        -e DICON_USAGE_JOURNAL=/var/lib/dicon/usage/usage.jsonl \
         -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
         -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo \
         -e DICON_THREADS="$worker_cores" -e DICON_MAX_SESSIONS="$max_sessions" \
@@ -263,6 +268,33 @@ write_files:
 
       [Install]
       WantedBy=multi-user.target
+  - path: /etc/systemd/system/dicon-usage-ship.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Ship rotated DiCoN usage journals
+      After=network-online.target docker.service
+      Wants=network-online.target
+      Requires=docker.service
+
+      [Service]
+      Type=oneshot
+      ExecStartPre=-/usr/bin/docker rm -f dicon-usage-ship
+      ExecStart=/usr/bin/docker run --rm --name dicon-usage-ship --network host --read-only -v /var/lib/dicon/usage:/var/lib/dicon/usage -e DICON_USAGE_JOURNAL=/var/lib/dicon/usage/usage.jsonl -e DICON_USAGE_BLOB_ACCOUNT=__USAGE_BLOB_ACCOUNT__ -e DICON_USAGE_BLOB_CONTAINER=__USAGE_BLOB_CONTAINER__ --entrypoint dicon-serve __CONTAINER_IMAGE__ usage ship
+  - path: /etc/systemd/system/dicon-usage-ship.timer
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Periodically ship DiCoN usage journals
+
+      [Timer]
+      OnBootSec=5min
+      OnUnitActiveSec=5min
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
 runcmd:
   - [systemctl, daemon-reload]
   - [systemctl, enable, --now, dicon-serve.service]
+  - [systemctl, enable, --now, dicon-usage-ship.timer]

@@ -13,6 +13,9 @@ param storageResourceGroupName string = resourceGroup().name
 @description('Blob container holding <version>/se_dicon_int8/ and <version>/sortformer.nemo.')
 param modelContainerName string = 'models'
 
+@description('Private container receiving rotated usage journals.')
+param usageContainerName string = 'usage'
+
 @description('Immutable blob prefix, for example dicon-serve/2026-08-05.')
 param modelVersion string
 
@@ -151,7 +154,7 @@ var tunnelGuard = [true][enableCloudflareTunnel && (empty(tunnelId) || empty(tun
 var ingressCloudInitPinned = replace(replace(ingressCloudInitTemplate,
   '__CLOUDFLARED_VERSION__', cloudflaredVersion),
   '__CLOUDFLARED_SHA256__', cloudflaredSha256)
-var cloudInit = replace(replace(replace(replace(replace(replace(replace(
+var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(replace(
   cloudInitTemplate,
   '__MODEL_URL__', modelUrl),
   '__CONTAINER_IMAGE__', containerImage),
@@ -159,7 +162,9 @@ var cloudInit = replace(replace(replace(replace(replace(replace(replace(
   '__TENANT_ID__', tenant().tenantId),
   '__WORKER_CORES__', string(workerCores)),
   '__AUTH_SECRET_URL__', authSecretUrl),
-  '__IDENTITY_CLIENT_ID__', workerIdentity.properties.clientId)
+  '__IDENTITY_CLIENT_ID__', workerIdentity.properties.clientId),
+  '__USAGE_BLOB_ACCOUNT__', storageAccountName),
+  '__USAGE_BLOB_CONTAINER__', usageContainerName)
 var ingressCloudInit = replace(replace(replace(replace(replace(
   ingressCloudInitPinned,
   '__TUNNEL_ID__', tunnelId),
@@ -349,13 +354,14 @@ resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = {
       '${workerIdentity.id}': {}
     }
   }
-  // Roles-first: the VMSS must not deploy until all three role assignments
+  // Roles-first: the VMSS must not deploy until all four role assignments
   // exist, or the deadlock this resource exists to break is unfixed while
   // looking fixed (SR-093). workerIdentity alone only makes roles-first
   // POSSIBLE by giving ARM a principalId that doesn't depend on the VMSS;
   // this explicit dependsOn is what makes ARM actually schedule it that way.
   dependsOn: [
     blobReaderAssignment
+    blobWriterAssignment
     registryPullAssignment
     secretsUserAssignment
   ]
@@ -492,7 +498,7 @@ resource ingressVmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = if
   }
 }
 
-// The three role assignments below each need their target resource's OWN
+// The four role assignments below each need their target resource's OWN
 // resource group as the deployment scope (Microsoft.Authorization/
 // roleAssignments must be deployed at the scope it applies to -- BCP139 rules
 // out doing this inline against a cross-resource-group `existing` reference),
@@ -514,6 +520,17 @@ module blobReaderAssignment 'modules/storage-blob-reader.bicep' = {
   scope: resourceGroup(storageResourceGroupName)
   params: {
     storageAccountName: storageAccountName
+    seedId: workerIdentity.id
+    principalId: workerIdentity.properties.principalId
+  }
+}
+
+module blobWriterAssignment 'modules/storage-blob-writer.bicep' = {
+  name: 'dicon-blob-writer-assignment'
+  scope: resourceGroup(storageResourceGroupName)
+  params: {
+    storageAccountName: storageAccountName
+    containerName: usageContainerName
     seedId: workerIdentity.id
     principalId: workerIdentity.properties.principalId
   }

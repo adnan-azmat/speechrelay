@@ -54,6 +54,45 @@ async def _key_command(argv: list[str]) -> int:
     return 0
 
 
+def _usage_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="dicon_serve usage")
+    commands = parser.add_subparsers(dest="command", required=True)
+    ship = commands.add_parser("ship", help="rotate and upload usage journal batches")
+    ship.add_argument("--dry-run", action="store_true")
+    return parser
+
+
+def _usage_command(argv: list[str]) -> int:
+    from dicon_serve.service.usage_ship import (AzureBlobUploader, default_identity,
+                                                 pending_files, ship_once)
+
+    args = _usage_parser().parse_args(argv)
+    journal = os.environ.get("DICON_USAGE_JOURNAL")
+    account = os.environ.get("DICON_USAGE_BLOB_ACCOUNT")
+    if not journal or not account:
+        raise SystemExit("DICON_USAGE_JOURNAL and DICON_USAGE_BLOB_ACCOUNT must be configured")
+    prefix = os.environ.get("DICON_USAGE_BLOB_PREFIX", "usage/v1")
+    container = os.environ.get("DICON_USAGE_BLOB_CONTAINER", "usage")
+    now, hostname, pid = default_identity()
+    if args.dry_run:
+        from pathlib import Path
+        journal_path = Path(journal)
+        batches = pending_files(journal)
+        if journal_path.exists() and journal_path.stat().st_size:
+            from dicon_serve.service.usage_ship import _pending_name
+            batches.append(journal_path.with_name(_pending_name(journal_path, now, hostname, pid)))
+        for batch in sorted(batches, key=lambda path: path.name):
+            size = batch.stat().st_size if batch.exists() else journal_path.stat().st_size
+            print(f"{batch.name}\t{size}")
+        return 0
+    result = ship_once(journal, AzureBlobUploader(account, container), prefix=prefix,
+                       now=now, hostname=hostname, pid=pid)
+    if result.failed:
+        print(f"usage ship failed for {result.failed} batch(es)", file=sys.stderr)
+        return 1
+    return 0
+
+
 def read_wav(path: str, sample_rate: int = 16000) -> np.ndarray:
     import soundfile as sf
 
@@ -125,6 +164,8 @@ def main(argv=None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     if raw_argv and raw_argv[0] == "key":
         return asyncio.run(_key_command(raw_argv[1:]))
+    if raw_argv and raw_argv[0] == "usage":
+        return _usage_command(raw_argv[1:])
     args = build_parser().parse_args(raw_argv)
     if args.prequant_engine and not args.prequant_artifact:
         raise SystemExit("--prequant-engine requires --prequant-artifact")

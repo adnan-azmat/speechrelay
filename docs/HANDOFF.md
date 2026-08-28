@@ -368,10 +368,38 @@ against that contract. Journal defaults to OFF (`usage_journal_path=None`) and
 has never run on a host. Remaining real limit: the file is unbounded, no
 rotation — see `OPEN_ITEMS.md`.
 
-**Quota/credit enforcement is NOT here and is still impossible.** `KeyRecord`
-has no balance field and nothing checks cumulative spend, so #33's trial credit
-is unenforceable — a key issued today transcribes unlimited audio, one hour at
-a time, forever.
+**Quota enforcement LANDED later the same day** (`98e4b44`), so the sentence
+that used to sit here — "a key issued today transcribes unlimited audio for
+ever" — is no longer true. `KeyRecord` carries `quota_audio_seconds`
+(null = unlimited) and `consumed_audio_seconds`; `_enforce_quota` refuses
+exhausted keys at the three creation paths with `QuotaExhausted` -> **HTTP
+402**; the worker writes consumption back at session end using the PROCESSED
+figure. `_authorize` is untouched — quota is checked separately, after it.
+
+**The quota is SOFT and is documented as such.** Admission-time check with
+write-back at session end, so an admitted session can overrun its credit,
+concurrent admissions can observe the same balance, and the verification cache
+can make it stale. Overspend is bounded by `concurrent_sessions x
+max_session_length`. It bounds abuse; it is **not** a hard spending limit.
+
+`/v1/sessions/{id}/stream` is deliberately NOT quota-checked: it attaches to a
+session already admitted, and refusing there would kill an established session
+mid-stream (against #58) and break SR-098 resume.
+
+**Two things left open on purpose.** `TableKeyStore._add_consumption` has a
+lost-update race (read-modify-write, no ETag) — unbounded loss on a billing
+accumulator, unfixed because that backend has never been verified against real
+Azure Table Storage; fix it WITH the first verification and run no paid tier on
+it until then (`OPEN_ITEMS.md`). And issuance sets `quota_audio_seconds: null`:
+the trial-credit NUMBER is the owner's product decision, not one to invent.
+
+**`speechrelay-control` moves in lockstep** (`412f98f`). It vendors this repo's
+`keystore.py` and its integration test executes that copy. Two data-loss paths
+were closed there: `TableKeyStore.put` uses "Replace" semantics, and
+`file-store.ts` rebuilds records field by field and drops what it does not own
+— either would have silently destroyed accrued consumption. Re-vendor with
+`speechrelay-control/scripts/revendor-keystore.sh`; editing `keystore.py` at
+all, even a comment, changes the pinned digest.
 
 ## Security posture: the fence holds, the key is delivered, keys can now be issued
 
@@ -490,6 +518,15 @@ public path.
 - `/home3/adnan/repos/SpeechRelay/speechrelay-control` — the control plane
   (#68), branch `main`, first commit `1478cee`, pushed. Private, issues
   disabled; the ticket queue stays on `speechrelay`.
+- `/home3/adnan/repos/SpeechRelay/speechrelay-docs` — the documentation site
+  (#35), branch `main`, first commit `c71c8cd`, pushed, CI green. Private,
+  issues disabled. Content transcribed from `docs/API.md`; where API.md was
+  silent the page omits rather than guesses. Nothing deployed.
+- `/home3/adnan/repos/SpeechRelay/speechrelay-status` — the status page (#36),
+  branch `main`, first commit `90a99b0`, pushed, CI green. Private, issues
+  disabled. All component states are static placeholder data, labelled as such:
+  there is no monitoring backend. It must never be served by the worker fleet
+  or share its Azure resources. Nothing deployed.
 - `/home3/adnan/repos/SpeechRelay/speechrelay-www` — the marketing site (#32),
   branch `main`, first commit `17385b5`, pushed, **CI green on real GitHub
   infrastructure**. Private, issues disabled. Next.js 16 App Router, strict TS,

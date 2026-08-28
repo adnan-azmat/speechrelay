@@ -27,11 +27,13 @@ chunks behind a FastAPI/WebSocket service. The fine-tuned checkpoint is
 
 ## Tests
 
-The fast tier is pure unit/integration, no model, no audio — **361 collected**
-(348 passed, 13 skipped), measured 2026-08-28 after #27's usage-metering emit
-path. Earlier the same day it was 354 collected (341 passed, 13 skipped) after
-the #58 admission-width tests; the 2026-08-25 figure was 350 collected (337
-passed, 13 skipped).
+The fast tier is pure unit/integration, no model, no audio — **367 collected**
+(354 passed, 13 skipped), measured 2026-08-28 after #27's quota enforcement.
+Earlier the same day: 361 collected (348 passed) after the metering emit path,
+and 354 collected (341 passed) after the #58 admission-width tests; the
+2026-08-25 figure was 350 collected (337 passed, 13 skipped). CI hosts skip two
+more (`test_cpuset.py`, one whole core), so **15 skipped there is normal** and
+is not a regression.
 Login-node wall time was 246 s on that run, but most of that is not test cost:
 the first NeMo import paging off NFS measured ~141 s on 2026-08-22, and this
 run shared the node with a `pnpm install`, so **no new test-cost figure was

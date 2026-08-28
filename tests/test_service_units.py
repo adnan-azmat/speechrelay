@@ -1828,8 +1828,14 @@ def test_a_detached_session_survives_disconnect_then_grace_expires_it():
 
     async def scenario():
         engine = EchoEngine()
+        # The grace must be wide enough that the "survived" assertion below
+        # cannot lose a race with the reaper on a loaded runner: it asserts a
+        # state that is only true INSIDE the window. At 50 ms this test failed
+        # on CI (run 33151603019) while passing locally, which is the signature
+        # of a timing assumption, not a regression. Expiry is still genuinely
+        # observed — the loop below polls for it rather than assuming it.
         config = ServiceConfig(batch_wait_ms=1, resume_enabled=True,
-                               resume_grace_seconds=.05)
+                               resume_grace_seconds=2.0)
         scheduler = Scheduler(lambda: engine, config)
         await scheduler.start()
         try:
@@ -1843,7 +1849,10 @@ def test_a_detached_session_survives_disconnect_then_grace_expires_it():
             assert (await scheduler.stats())["active_sessions"] == 1
             assert sid not in engine.cancelled                # survived
             assert sid in scheduler._resume_buffers
-            deadline = time.monotonic() + 5
+            # Generous because the grace is now 2 s and a loaded runner adds
+            # scheduling delay on top; the loop breaks as soon as it expires,
+            # so the normal cost is the grace, not this bound.
+            deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 if (await scheduler.stats())["active_sessions"] == 0:
                     break

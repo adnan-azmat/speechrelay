@@ -1138,6 +1138,16 @@ an evidenced production choice that has not actually been made.
 
 When `DICON_KEYSTORE=table` is exposed on a routable address, the global token bucket now bounds storage-hitting verification lookups from syntactically valid random tokens. It does not limit request volume, and its faster throttled path is externally distinguishable by timing. `TableKeyStore` remains covered only by an in-memory fake; it is unverified against real Azure Table Storage. The static-vs-keystore timing distinction in `_authorize` is documented but not measured.
 
+### The zone publishes no SPF or DMARC (SR-040, #31)
+
+`speechrelay.online` has no MX, SPF or DMARC record. A domain that sends no mail
+and publishes no SPF can be spoofed in phishing that trades on the brand. The
+cheap fix — a null SPF plus a DMARC reject — was deliberately **not** applied,
+because #68's Auth.js mail and Stripe receipts will send from this domain
+shortly and a null SPF would then need reversing. It has no ticket: it belongs
+with whoever wires transactional email, and until then it is a live exposure,
+not a resolved one.
+
 ---
 
 ## Worth doing next

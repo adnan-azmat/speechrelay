@@ -12,8 +12,9 @@ which issue you are taking and why before writing anything.
 ## Priority reset (2026-08-24, widened 2026-08-25) — read this before picking a ticket
 
 **Phase-1 engineering polish is STOPPED.** The commercial critical path is
-**#31** (SR-040, ingress/TLS/DNS), **#21** (SR-021, API keys, landed) and
-**#68** (SR-100, control-plane epic — sub-project 0 taken and built
+**#69** (SR-101, ingress go-live: create the `api` DNS record and turn HSTS
+on — #31 CLOSED 2026-08-28, see below), **#21** (SR-021, API keys, landed)
+and **#68** (SR-100, control-plane epic — sub-project 0 taken and built
 2026-08-25, see below). The owner rejected the single-design-partner shortcut
 (#63) on 2026-08-25 and chose to build the full self-serve stack instead —
 that decision is what opened #68: metering, quotas and billing all need a
@@ -97,7 +98,7 @@ talked to real Azure Table Storage. Revocation is bounded by cache TTL
 (default 5 s) plus propagation, not instant; `last_used_at` coalesces at
 ~60 s. **#21 stays open** — per-project scoping is deliberately deferred.
 
-### #31 (SR-040) — ingress: the private-LB hop is PROVEN on a host (2026-08-28)
+### #31 (SR-040) — ingress: CLOSED 2026-08-28, private-LB hop PROVEN on a host
 
 **Decision, recorded on the issue 2026-08-24: Cloudflare Tunnel, not public
 443.** Public 443 was authorized as a fallback and not taken. Measured on a
@@ -215,6 +216,19 @@ still does not exist and must not be created until ingress genuinely serves
 production. Full account: issue #31 (`gh issue view 31 --comments`),
 `docs/JOURNAL.md` 2026-08-24/25/28.
 
+**#31 is now CLOSED (2026-08-28).** Its last item, the subdomain plan, is
+decided: apex canonical `speechrelay.online` (#32), `www` 301 to apex, `api`
+the worker fleet via tunnel (#31/#69), `app` control plane and dashboard
+(#34), `play` playground (#33), `docs` (#35), `status` (#36) — every record
+proxied, SSL/TLS Full (strict); `api` is the only hostname that reaches
+Azure, no wildcard ever; the tunnel serves exactly one hostname
+(`deploy/azure/cloud-init-ingress.yaml:52`, `main.bicep:150`). Full map:
+`docs/DEPLOYMENT.md` §12. The two acts #31 deliberately left undone — create
+the `api` record, turn HSTS on (`max-age=31536000; includeSubDomains`, no
+preload) — move to **#69** (SR-101, P1, epic-d, blocked), kept as one ticket
+because `includeSubDomains` binds names that do not exist yet and `api` is
+the last name in the map to be created.
+
 **Also opened from this work: #66 (SR-098, P1)** — every in-flight WebSocket
 dies 1006 when its serving path goes away (SIGTERM drains ~30 s then 1006,
 SIGKILL closes in ~5 s then 1006); no session resume exists.
@@ -230,8 +244,9 @@ do not REWRITE".
 **Cloudflare state:** zone `speechrelay.online` active, nameservers
 ashley/greg.ns.cloudflare.com, **0 DNS records**. A DNS-edit-scoped API token
 lives in `.env`, gitignored as of `765400e` (`.gitignore:17`) — never commit
-or print it. Owner is pinning SSL/TLS to Full (strict); HSTS deliberately off
-until the path is verified end to end.
+or print it. Owner is pinning SSL/TLS to Full (strict); HSTS turns on as
+`max-age=31536000; includeSubDomains`, no preload, only once #69 creates the
+`api` record — until then it stays off.
 
 ### #64 (SR-096) CLOSED, #63 (SR-095) CLOSED as REJECTED, #68 (SR-100) OPENED — 2026-08-25
 
@@ -296,6 +311,18 @@ provisioned. Real GitHub/Google OAuth is wired but **unproven** — no OAuth app
 credentials exist, so tests authenticate by seeding a session row, not through
 a live provider. `TableKeyStore` remains unverified against real Azure Table
 Storage on both sides of this coupling.
+
+**A finding worth surfacing for whoever takes #27 or #33: the trial credit is
+NOT enforceable today.** `KeyRecord` (`dicon_serve/service/keystore.py:58-63`)
+is `key_id`, `label`, `created_at`, `revoked_at`, `last_used_at` — no balance
+or quota field — and nothing in `dicon_serve/service/` checks cumulative
+spend. `max_audio_seconds` (`dicon_serve/service/config.py:94`, default 3600)
+is per-session, not per-tenant. A key issued today transcribes unlimited
+audio, one hour at a time, forever, so #33 depends on #27. `play` gets its
+own origin `play.speechrelay.online` and is registration-gated by owner
+decision (no credit card, small trial credit); `app`'s Auth.js session
+cookie is host-only, so `play` gets a short-lived, playground-scoped token
+minted by `app` (that scoping is #21), never a shared cookie.
 
 Notable `P1`s not on the critical path: **#58** (SR-090, no graceful
 degradation at the overload boundary), **#30** (SR-033, pricing — unblocked
@@ -666,7 +693,9 @@ public path.
   `sr-tunnel-proof` (2026-08-24, found the LB-hairpin defect) and
   `sr-ingress-proof` (2026-08-28, `eastus`, proved the fix — see above) using
   a temporary hostname, `ingress-proof.speechrelay.online`, deliberately not
-  `api.`. `api.speechrelay.online` still does not exist.
+  `api.`. Subdomain plan decided (`docs/DEPLOYMENT.md` §12): #31 CLOSED
+  2026-08-28, #69 (SR-101) open for the two remaining go-live acts.
+  `api.speechrelay.online` still does not exist.
 - **`.env`** at repo root holds a live Cloudflare DNS-edit-scoped API token —
   gitignored as of `765400e`. Never commit or print it.
 

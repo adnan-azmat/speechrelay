@@ -803,3 +803,54 @@ The two ownership divergences under rootless single mapping (`/home/serve`,
 currently-published production image (job `2892`) predates all of this —
 it still carries 188 pins and is not one of the reproducible builds above.
 **No capacity, RTF or accuracy number comes from any build job cited here.**
+
+## 12. Public hostnames
+
+The subdomain plan for `speechrelay.online` (SR-040, #31), decided 2026-08-28.
+Zone is on Cloudflare, SSL/TLS **Full (strict)**. Every record is proxied.
+
+| hostname | serves | source | gate before the record is created |
+|---|---|---|---|
+| `speechrelay.online` | marketing, **canonical** | #32 | #32 ships |
+| `www` | 301 → apex | — | with apex |
+| `api` | **the worker fleet**, via tunnel | #69 | ingress genuinely serves production |
+| `app` | control plane + dashboard | `speechrelay-control`, #34 | control plane deployed |
+| `play` | live playground | #33 | #33 ships, and #27 can enforce credit |
+| `docs` | documentation | #35 | #35 ships |
+| `status` | status page | #36 | #36 ships |
+
+Five properties of this map are load-bearing:
+
+1. **`api` is the only hostname that reaches Azure.** Every other name is
+   static or Node hosting with no worker, no Key Vault and no fleet
+   credential. Keep it that way — it is what bounds the public blast radius.
+2. **No wildcard record.** A `*` CNAME would make every unassigned name
+   resolve *and* be proxied, turning a typo into a live origin and defeating
+   the per-name gating above. Create names one at a time.
+3. **The tunnel serves exactly ONE hostname.** `cloud-init-ingress.yaml:52`
+   substitutes a single `__TUNNEL_HOSTNAME__` and `main.bicep:150`'s guard
+   takes one value. A second worker-backed name (a regional `api-eu`, say) is
+   **not** a DNS-only act — it needs a real change to that file.
+4. **Proof deployments use disposable hostnames**, never `api` —
+   `tunnel-proof` (2026-08-24) and `ingress-proof` (2026-08-28) were both
+   deleted the same day. `api.speechrelay.online` still does not exist.
+5. **`app`'s session cookie is host-only.** A cookie scoped to
+   `.speechrelay.online` would be sent to every subdomain including `docs`
+   and `status`; cross-origin access from `play` uses a short-lived scoped
+   token minted by `app` (#21), never a shared cookie.
+
+**HSTS is off** and stays off until ingress serves production. It then turns on
+as `max-age=31536000; includeSubDomains`, **no preload** — preload removal takes
+months and is outside our control, and `includeSubDomains` binds names that do
+not exist yet, so it goes on only once the map is stable and every live name is
+confirmed HTTPS-only. Creating the `api` record and enabling HSTS are the two
+go-live acts, tracked together as **#69** (SR-101).
+
+`status` cannot survive a Cloudflare outage — no subdomain of a Cloudflare-hosted
+zone can, and this doc does not claim otherwise. What it must survive is an Azure
+or worker-fleet outage, so `status` must never be served by the worker fleet or
+share its Azure resources.
+
+The zone publishes no MX, SPF or DMARC. That is a real spoofing exposure but it
+belongs with whoever wires transactional email (#68's Auth.js mail, Stripe
+receipts), not here.

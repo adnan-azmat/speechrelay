@@ -86,7 +86,7 @@ TUNNEL_FRAGMENT = ROOT / "deploy" / "azure" / "cloud-init-tunnel.yaml"
 # retains customData and parameter values in deployment history.
 EXPECTED_PARAMETERS = {
     "storageAccountName", "storageResourceGroupName", "modelContainerName",
-    "modelVersion", "containerImage", "containerRegistryName",
+    "usageContainerName", "modelVersion", "containerImage", "containerRegistryName",
     "registryResourceGroupName", "sshPublicKey", "location", "vmSku",
     "workerCores", "instanceCount", "adminUsername", "ingressSubnetPrefix",
     "ingressSourcePrefix",
@@ -103,8 +103,10 @@ BASE_WRITE_FILE_PATHS = [
     "/usr/local/sbin/start-dicon",
     "/usr/local/sbin/drain-dicon",
     "/etc/systemd/system/dicon-serve.service",
+    "/etc/systemd/system/dicon-usage-ship.service",
+    "/etc/systemd/system/dicon-usage-ship.timer",
 ]
-BASE_RUNCMD_COUNT = 2
+BASE_RUNCMD_COUNT = 3
 
 # Offline stand-ins for substitutions whose real values need Azure (the ACR
 # login server is a reference() call). Only STRUCTURE is under test in the
@@ -119,6 +121,8 @@ SENTINELS = {
     "__AUTH_SECRET_URL__":
         "https://vault.example.invalid/secrets/worker-auth-header?api-version=7.4",
     "__IDENTITY_CLIENT_ID__": "33333333-3333-3333-3333-333333333333",
+    "__USAGE_BLOB_ACCOUNT__": "storageexampleinvalid",
+    "__USAGE_BLOB_CONTAINER__": "usage",
     "__TUNNEL_ID__": "44444444-4444-4444-4444-444444444444",
     "__TUNNEL_HOSTNAME__": "relay.example.invalid",
     "__TUNNEL_SECRET_URL__":
@@ -181,6 +185,23 @@ def check_bicep(results: list[tuple[str, str]]) -> None:
            "customData sets DICON_AUTH_HEADER: a value would land in deployment "
            "history and in `docker inspect`")
     results.append(("PASS", "compiled ARM carries the secret URL, no secret value"))
+
+    writer = next((item for item in arm["resources"]
+                   if item["type"] == "Microsoft.Resources/deployments"
+                   and item["name"] == "dicon-blob-writer-assignment"), None)
+    _check(writer is not None, "usage container blob-writer assignment module is missing")
+    nested = writer["properties"]["template"]["resources"] if writer else []
+    contributor = next((item for item in nested
+                        if item["type"] == "Microsoft.Authorization/roleAssignments"), None)
+    # roleDefinitionId compiles to an unevaluated ARM expression
+    # (`[subscriptionResourceId(...)]`), never a resolved path, so match the
+    # role GUID inside it rather than anchoring on the end of the string.
+    _check(contributor is not None
+           and "ba92f5b4-2d11-453d-a403-e96b0029c9fe" in contributor["properties"].get(
+               "roleDefinitionId", "")
+           and "blobServices/containers" in contributor.get("scope", ""),
+           "usage writer must be Storage Blob Data Contributor scoped to its container")
+    results.append(("PASS", "usage writer is Storage Blob Data Contributor at container scope"))
 
     # --- SR-040 ingress-tier compiled-ARM surface ------------------------
     variables = arm["variables"]
@@ -368,6 +389,15 @@ def _scripts(cloud_config: dict) -> list[tuple[str, str]]:
             if entry.get("content", "").startswith("#!/bin/bash")]
 
 
+def _write_file(cloud_config: dict, path: str) -> str:
+    """Content of one write_files entry. `_scripts` only matches shell scripts,
+    so systemd units must be read through this."""
+    for entry in cloud_config.get("write_files", []):
+        if entry.get("path") == path:
+            return entry.get("content", "")
+    return ""
+
+
 def _measured_max_sessions() -> dict[int, int]:
     """Read MEASURED_MAX_SESSIONS out of config.py without importing the package.
 
@@ -504,6 +534,28 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
                f"{token} is used in cloud-init.yaml but main.bicep never "
                f"substitutes it, so the literal placeholder would reach the host")
     results.append(("PASS", "every placeholder cloud-init uses is substituted"))
+
+    usage_service = _write_file(cloud_config, "/etc/systemd/system/dicon-usage-ship.service")
+    usage_timer = _write_file(cloud_config, "/etc/systemd/system/dicon-usage-ship.timer")
+    _check(bool(usage_service) and bool(usage_timer),
+           "usage ship service and timer must exist in write_files")
+    for required in ("Type=oneshot", "--entrypoint dicon-serve", "usage ship",
+                     "--network host", "DICON_USAGE_JOURNAL=/var/lib/dicon/usage/usage.jsonl",
+                     "DICON_USAGE_BLOB_ACCOUNT=", "DICON_USAGE_BLOB_CONTAINER=",
+                     "-v /var/lib/dicon/usage:/var/lib/dicon/usage"):
+        _check(required in usage_service, f"usage ship service lost {required!r}")
+    for required in ("OnBootSec=5min", "OnUnitActiveSec=5min", "Persistent=true"):
+        _check(required in usage_timer, f"usage ship timer lost {required!r}")
+    # runcmd entries are lists (`[systemctl, enable, --now, X]`), so join them
+    # rather than str()-ing the list, which renders quotes and commas.
+    _check(any("enable --now dicon-usage-ship.timer"
+               in (" ".join(entry) if isinstance(entry, list) else str(entry))
+               for entry in cloud_config["runcmd"]),
+           "runcmd does not enable the usage ship timer")
+    _check("install -d -m 0700 -o 1000 -g 1000 /var/lib/dicon/usage" in start_dicon
+           and "-v /var/lib/dicon/usage:/var/lib/dicon/usage" in start_dicon,
+           "worker does not create and bind-mount its protected host usage journal")
+    results.append(("PASS", "usage journal host mount and five-minute ship timer are wired"))
 
     # The worker document no longer branches on enableCloudflareTunnel. A
     # previous splice could leak tunnel machinery into worker customData, so

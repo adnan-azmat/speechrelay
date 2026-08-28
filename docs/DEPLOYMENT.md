@@ -326,6 +326,14 @@ never appears in the unit file, in ARM `customData` or deployment history, in
 credential per fleet, not per worker**; per-project issuance and revocation are
 still SR-021.
 
+**Usage shipping.** The worker journal is bind-mounted from
+`/var/lib/dicon/usage` and a five-minute `dicon-usage-ship.timer` runs the same
+image as a one-shot. Its identity receives Blob Data Contributor only on the
+private `usage` container, never on the account that holds immutable models.
+The shipper needs IMDS at `169.254.169.254` from inside its container; that
+reachability is unverified and is the first real-host deployment check. Nothing
+in this wiring has been deployed or measured.
+
 *Now proven on a real host.* Job `2876` (2026-08-22, generic) and job `2893`
 (2026-08-22, against the rebuilt image `2892`) had already run this image as
 uid 1000 on the Slurm cluster — `--runtime crun --uidmap 1000:0:1 --gidmap

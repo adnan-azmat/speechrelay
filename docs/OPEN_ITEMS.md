@@ -1172,10 +1172,10 @@ Found while reviewing the implementing change, not by a test.
 
 ### The usage journal is unbounded on disk (SR-030, #27)
 
-`UsageJournal` (`dicon_serve/service/usage.py`) appends without rotation or a
-size cap. Provision rotation externally. The only in-process signal of a full
-disk is `usage_records_dropped` incrementing *after* writes have already begun
-failing — there is no proactive check on free space or file size.
+`UsageJournal` has a separate-process rotation/ship command, but it limits
+growth only when an operator actually schedules it. This lane supplies no
+schedule outside the Azure cloud-init template; without one the file remains
+unbounded, with no proactive free-space or file-size check.
 
 Write failures themselves are survivable by design: they are counted and
 swallowed, so accounting degrades without touching inference.

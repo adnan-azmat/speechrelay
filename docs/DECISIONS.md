@@ -1707,3 +1707,60 @@ result against `MEASURED_MAX_SESSIONS` parsed out of `config.py` with `ast`
 a drift risk nothing else covered — the shell mapping and the Python table are
 two representations of one measured fact. Both failure modes were falsified
 against broken input.
+
+### Usage journal (SR-030, #27, 2026-08-28): cumulative not delta, processed not submitted, off the scheduler thread
+
+Three decisions from the metering record-and-emit path #27 built, settled
+together.
+
+**Records are CUMULATIVE, never deltas.** Each record carries the session's
+monotonic running total, so downstream aggregation is
+`max(cumulative_audio_seconds)` per `session_id`. That makes replay, duplicate
+delivery and same-instance reconnect idempotent by construction. Deltas were
+rejected because they double-count on replay, and a metering pipeline gets
+replayed by definition — retries, reconnects, shipper redelivery. Cost: each
+record is slightly larger and a consumer must aggregate by max rather than
+sum. Verdict: keep cumulative. There is a comment at the field saying so; do
+not let anyone "optimise" it into deltas.
+
+**Meter audio PROCESSED, not audio submitted.** The first implementation
+metered `Session.audio_samples`, which `reserve_audio` advances at
+ADMISSION, before inference runs. A session that submits 60 s and is then
+cancelled with audio still queued would have been billed 60 s for work never
+done — erring against the customer. Now uses
+`Session.processed_audio_samples` (`audio_samples - queued_audio_samples`;
+non-decreasing, so max-aggregation idempotency still holds).
+`cumulative_submitted_audio_seconds` is carried alongside so an invoice
+reconciles against the `audio_seconds` in the client-facing
+`session.completed` event, which is the SUBMITTED figure and can legitimately
+be larger. Consumers must bill on `cumulative_audio_seconds`. The checkpoint
+hook moved with it, from the admission site to where audio is consumed — at
+admission `reserve_audio` advances the accepted and queued counts together,
+so processed audio has not moved and a checkpoint there would never have
+fired. Caught by review, not by a test; the defect originated in the spec,
+which told the implementer to hook where `audio_samples` advances.
+
+**The journal writes on a dedicated thread, not inline on the scheduler
+thread.** The first implementation did a synchronous `fsync`ed write on the
+single model-owning scheduler thread. Write ERRORS were caught and counted, so
+a full disk degraded accounting without touching inference — but a write that
+STALLS has no timeout, so a hung network mount or a FIFO with no reader would
+have blocked that thread and stalled inference for every session on the
+worker. Now `emit` formats the record on the caller (so it remains a snapshot
+of session state rather than a promise about later state) and enqueues on a
+bounded queue drained by a dedicated writer thread. The queue is bounded
+deliberately: an unbounded one trades a scheduler stall for unbounded memory
+growth, which fails later and less legibly. A too-full queue counts as a
+dropped record and does NOT consume a `seq`, so `record_id`s never collide and
+the gap stays detectable. Cost, accepted: durability narrows to at-most-once
+from the queue, fsynced once written — a queued record is lost if the process
+dies, the same family of bounded loss the checkpoint interval already
+accepts, erring in the customer's favour. `Scheduler.shutdown` drains with a
+bounded join, so an orderly shutdown loses nothing and a stalled writer delays
+shutdown rather than preventing it. Found by `security-reviewer` on the
+implementing change. The pinning test was verified to HANG against the
+synchronous version (timeout, exit 124) before being trusted — a "does not
+block" test that has never been shown to block is not evidence.
+
+The journal defaults to OFF and has never run on a host. No capacity, RTF or
+accuracy number comes from any of this.

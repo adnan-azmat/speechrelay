@@ -8,6 +8,7 @@ import json
 import logging
 import secrets
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Callable
 
 import numpy as np
@@ -54,6 +55,12 @@ from dicon_serve.service.scheduler import (
 
 _CLIENT_MESSAGE = TypeAdapter(ClientMessage)
 _WS_CREATE = TypeAdapter(WebSocketSessionCreate)
+
+
+@dataclass(frozen=True)
+class Principal:
+    kind: str
+    key_id: str | None
 
 
 def create_app(engine_factory: Callable[[], InferenceEngine],
@@ -172,10 +179,11 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     @app.post("/v1/sessions")
     async def create_session(request: SessionCreate,
                              authorization: str | None = Header(default=None)):
-        await _authorize(cfg, authorization, key_store)
+        principal = await _authorize(cfg, authorization, key_store)
         if not scheduler.ready:
             raise NotReady("worker is not ready")
-        return await scheduler.create(request)
+        return await scheduler.create(request, key_id=principal.key_id,
+                                      principal_kind=principal.kind)
 
     @app.websocket("/v1/sessions/{session_id}/stream")
     async def stream(websocket: WebSocket, session_id: str,
@@ -200,7 +208,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     async def create_and_stream(websocket: WebSocket) -> None:
         """Create and stream on one connection; horizontal affinity is unnecessary."""
         try:
-            await _authorize(cfg, websocket.headers.get("authorization"), key_store)
+            principal = await _authorize(cfg, websocket.headers.get("authorization"), key_store)
         except ServiceError as exc:
             await _deny_websocket(websocket, exc)
             return
@@ -211,7 +219,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
                 websocket.receive_text(), timeout=cfg.idle_timeout_seconds)
             requested = _WS_CREATE.validate_json(raw)
             accepted = await scheduler.create(SessionCreate.model_validate(
-                requested.model_dump(exclude={"type"})))
+                requested.model_dump(exclude={"type"})), key_id=principal.key_id,
+                principal_kind=principal.kind)
             session_id = accepted.session_id
             if not scheduler.claim(session_id):
                 raise RuntimeError("new session transport claim failed")
@@ -252,7 +261,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         authorization: str | None = Header(default=None),
     ) -> dict:
         """Compatibility endpoint; it feeds the same live scheduler in chunks."""
-        await _authorize(cfg, authorization, key_store)
+        principal = await _authorize(cfg, authorization, key_store)
         try:
             expected = "auto" if expected_num_speakers == "auto" else int(expected_num_speakers)
             create = SessionCreate(mode=mode, expected_num_speakers=expected)
@@ -265,7 +274,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
             raise InvalidRequest("audio-duration limit exceeded")
         if mode is Mode.TS:
             raise InvalidRequest("whole-file TS-ASR is not supported; use /v1/stream")
-        accepted = await scheduler.create(create)
+        accepted = await scheduler.create(create, key_id=principal.key_id,
+                                          principal_kind=principal.kind)
         completed = False
         try:
             await scheduler.start_stream(accepted.session_id)
@@ -527,7 +537,7 @@ async def _deny_websocket(websocket: WebSocket, exc: ServiceError) -> None:
 
 
 async def _authorize(config: ServiceConfig, authorization: str | None,
-                     key_store: KeyStore | None = None) -> None:
+                     key_store: KeyStore | None = None) -> Principal:
     """Compare the whole header value in constant time, against every credential.
 
     Starlette decodes request headers as latin-1, so a single byte >= 0x80
@@ -553,11 +563,12 @@ async def _authorize(config: ServiceConfig, authorization: str | None,
         matched |= secrets.compare_digest(
             presented, candidate.encode("utf-8", "surrogateescape"))
     if matched:
-        return
+        return Principal("static", None)
     if key_store is not None:
         try:
-            if await key_store.verify(authorization):
-                return
+            record = await key_store.verify(authorization)
+            if record:
+                return Principal("key", record.key_id)
         except Exception:
             # Static fleet credentials were compared above and remain available
             # during key-store outages; all key-store failures fail closed.
@@ -565,7 +576,7 @@ async def _authorize(config: ServiceConfig, authorization: str | None,
     # Preserve the historical no-credentials no-op only when no additive key
     # store is configured.
     if not expected and key_store is None:
-        return
+        return Principal("anonymous", None)
     raise Unauthorized("authorization failed")
 
 

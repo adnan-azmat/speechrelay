@@ -1,0 +1,148 @@
+"""Fast checks for durable, replay-safe local usage accounting."""
+
+import asyncio
+import json
+
+import numpy as np
+
+from dicon_serve.service.config import ServiceConfig
+from dicon_serve.service.engine import EchoEngine
+from dicon_serve.service.metrics import Metrics
+from dicon_serve.service.protocol import Mode, SessionCreate
+from dicon_serve.service.scheduler import Scheduler
+from dicon_serve.service.session import Session, SessionState
+from dicon_serve.service.usage import UsageJournal
+
+
+def _session() -> Session:
+    return Session("session-a", "request-a", Mode.MT, "auto", key_id="key-a",
+                   principal_kind="key")
+
+
+def _records(path):
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def test_usage_records_are_cumulative_and_replay_aggregates_by_max(tmp_path):
+    path = tmp_path / "usage.jsonl"
+    session = _session()
+    journal = UsageJournal(str(path), Metrics())
+    for samples in (16_000, 32_000):
+        session.audio_samples = samples
+        journal.emit(session, sample_rate=16_000, terminal=False)
+    session.audio_samples = 48_000
+    journal.emit(session, sample_rate=16_000, terminal=True, reason="completed")
+    records = _records(path)
+    values = [record["cumulative_audio_seconds"] for record in records]
+    assert values == sorted(values)
+    assert records[-1]["terminal"] is True
+    assert records[-1]["reason"] == "completed"
+    assert values[-1] == 3.0
+    once = {record["session_id"]: record["cumulative_audio_seconds"] for record in records}
+    replayed = {sid: max(record["cumulative_audio_seconds"] for record in records * 2
+                         if record["session_id"] == sid) for sid in once}
+    assert replayed == once
+
+
+def test_disabled_journal_writes_nothing_and_a_failure_is_counted(tmp_path, monkeypatch):
+    session = _session()
+    session.audio_samples = 16_000
+    metrics = Metrics()
+    disabled = UsageJournal(None, metrics)
+    disabled.emit(session, sample_rate=16_000, terminal=False)
+    assert not list(tmp_path.iterdir())
+    journal = UsageJournal(str(tmp_path / "usage.jsonl"), metrics)
+    monkeypatch.setattr(journal, "_write", lambda _line: (_ for _ in ()).throw(OSError()))
+    journal.emit(session, sample_rate=16_000, terminal=True, reason="failed")
+    assert "dicon_usage_records_dropped_total 1.0" in metrics.render()
+
+
+def test_metering_charges_processed_audio_not_merely_submitted(tmp_path):
+    """Audio accepted but never consumed must not be billed.
+
+    `reserve_audio` advances the accepted count at admission, so a session
+    cancelled with audio still queued has submitted more than it processed.
+    Billing the submitted figure would charge for work never done.
+    """
+    session = _session()
+    session.state = SessionState.STREAMING
+    session.reserve_audio(48_000, max_total=10**9, max_queued=10**9)
+    session.release_audio(16_000)
+    assert session.processed_audio_samples == 16_000
+    assert session.audio_samples == 48_000
+
+    path = tmp_path / "usage.jsonl"
+    UsageJournal(str(path), Metrics()).emit(
+        session, sample_rate=16_000, terminal=True, reason="cancelled")
+    record = _records(path)[-1]
+    assert record["cumulative_audio_seconds"] == 1.0
+    assert record["cumulative_submitted_audio_seconds"] == 3.0
+
+
+def test_cancelling_a_streaming_session_writes_a_terminal_record(tmp_path):
+    """The single `_emit` hook must cover the non-happy terminal paths.
+
+    Cancellation and idle timeout share one emit site (scheduler `_cancel`),
+    differing only in the `reason` string, so covering cancellation covers
+    both. Failure paths route through the same `completed` event.
+    """
+    path = tmp_path / "usage.jsonl"
+
+    async def scenario():
+        scheduler = Scheduler(EchoEngine, ServiceConfig(
+            batch_wait_ms=1, usage_journal_path=str(path)))
+        await scheduler.start()
+        try:
+            accepted = await scheduler.create(
+                SessionCreate(mode=Mode.MT, expected_num_speakers=1),
+                key_id="key-a", principal_kind="key")
+            await scheduler.start_stream(accepted.session_id)
+            await scheduler.push_pcm(accepted.session_id,
+                                     np.zeros(1600, dtype="<i2").tobytes())
+            await scheduler.cancel(accepted.session_id)
+            return accepted.session_id
+        finally:
+            await scheduler.shutdown()
+
+    session_id = asyncio.run(scenario())
+    records = _records(path)
+    terminal = [r for r in records if r["terminal"]]
+    assert len(terminal) == 1, records
+    assert terminal[0]["session_id"] == session_id
+    assert terminal[0]["reason"] == "cancelled"
+    assert terminal[0]["key_id"] == "key-a"
+    assert terminal[0]["principal_kind"] == "key"
+
+
+def test_a_journal_write_failure_does_not_fail_the_session(tmp_path):
+    """Billing must never take down inference.
+
+    The journal raising is counted, logged and swallowed; the session still
+    reaches a clean terminal state and the client still gets its event.
+    """
+    path = tmp_path / "usage.jsonl"
+
+    async def scenario():
+        scheduler = Scheduler(EchoEngine, ServiceConfig(
+            batch_wait_ms=1, usage_journal_path=str(path)))
+        await scheduler.start()
+        try:
+            def explode(_line):
+                raise OSError("disk full")
+
+            scheduler._usage_journal._write = explode
+            accepted = await scheduler.create(
+                SessionCreate(mode=Mode.MT, expected_num_speakers=1))
+            await scheduler.start_stream(accepted.session_id)
+            await scheduler.push_pcm(accepted.session_id,
+                                     np.zeros(1600, dtype="<i2").tobytes())
+            await scheduler.cancel(accepted.session_id)
+            stats = await scheduler.stats()
+            return stats, scheduler.metrics.render()
+        finally:
+            await scheduler.shutdown()
+
+    stats, rendered = asyncio.run(scenario())
+    assert stats["active_sessions"] == 0
+    assert "dicon_usage_records_dropped_total 1.0" in rendered
+    assert not path.exists() or path.read_text() == ""

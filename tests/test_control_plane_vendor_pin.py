@@ -27,9 +27,11 @@ from dicon_serve.service.keystore import (
 )
 
 # sha256 of dicon_serve/service/keystore.py as vendored into
-# speechrelay-control at dicon_serve commit 0a63c53.
+# speechrelay-control at dicon_serve commit 0a63c53. The control-plane vendor
+# update is deliberately outside this worker-only lane; its companion change
+# must carry the same digest before either side is deployed.
 PINNED_KEYSTORE_SHA256 = (
-    "0e599d1f973fe4ff7cb8985cbd1e64e509b48094ab10eb005011a27b2ded9f21")
+    "b819269f229aa8c0111eaf08cfea0c5cb0d14d7571f43f7df0ed6a0fa068922a")
 
 _SOURCE = Path(keystore.__file__)
 
@@ -65,16 +67,16 @@ def test_stamp_format_is_parseable_by_the_python_the_image_ships():
         2026, 8, 25, 6, 26, 52, 225826, tzinfo=timezone.utc)
 
 
-def test_record_fields_are_the_seven_the_control_plane_writes():
+def test_record_fields_are_the_nine_the_control_plane_writes():
     stored = keystore._StoredKey(
         keystore.KeyRecord("a" * 16, "label", datetime.now(timezone.utc), None, None),
         b"\x00" * 16, b"\x11" * 32)
     assert set(keystore._encode(stored)) == {
         "key_id", "label", "created_at", "revoked_at", "last_used_at",
-        "salt", "digest"}
+        "quota_audio_seconds", "consumed_audio_seconds", "salt", "digest"}
     assert set(keystore._entity(stored)) == {
         "PartitionKey", "RowKey", "key_id", "label", "created_at", "revoked_at",
-        "last_used_at", "salt", "digest"}
+        "last_used_at", "quota_audio_seconds", "consumed_audio_seconds", "salt", "digest"}
 
 
 def test_digest_hashes_raw_salt_bytes_not_their_hex():

@@ -13,6 +13,13 @@ default, so revocation takes effect within the cache TTL plus storage
 propagation.  Last-used timestamps are deliberately coarse (about 60 seconds)
 and can be disabled for read-only worker identities.
 
+Quota admission is deliberately soft: a session is admitted from the balance
+observed at its start and writes its processed duration only at its end. A key
+with remaining credit can therefore overrun by one session, concurrent
+admissions can each see the same remaining balance, and the verification cache
+(five seconds by default) plus storage propagation can make that balance stale.
+It bounds abuse rather than providing a hard spending limit.
+
 ``TableKeyStore`` is intentionally unverified against real Azure Table
 Storage.  Its Azure imports are lazy because the SDK is not part of this image.
 
@@ -61,6 +68,8 @@ class KeyRecord:
     created_at: datetime
     revoked_at: datetime | None
     last_used_at: datetime | None
+    quota_audio_seconds: float | None = None
+    consumed_audio_seconds: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -88,6 +97,9 @@ class KeyStore(abc.ABC):
 
     @abc.abstractmethod
     async def list_keys(self) -> list[KeyRecord]: ...
+
+    @abc.abstractmethod
+    async def add_consumption(self, key_id: str, seconds: float) -> None: ...
 
     def set_metrics(self, metrics: Any) -> None:
         """Attach optional service metrics; backends without metrics are no-ops."""
@@ -284,6 +296,11 @@ class _CachingKeyStore(KeyStore):
         self._cache.pop(key_id, None)
         return revoked
 
+    async def add_consumption(self, key_id: str, seconds: float) -> None:
+        if not math.isfinite(seconds) or seconds < 0:
+            raise ValueError(f"seconds must be a finite non-negative number; got {seconds}")
+        await self._add_consumption(key_id, seconds)
+
     @abc.abstractmethod
     async def _get(self, key_id: str) -> _StoredKey | None: ...
     @abc.abstractmethod
@@ -292,6 +309,8 @@ class _CachingKeyStore(KeyStore):
     async def _revoke(self, key_id: str, when: datetime) -> bool: ...
     @abc.abstractmethod
     async def _set_last_used(self, key_id: str, when: datetime) -> None: ...
+    @abc.abstractmethod
+    async def _add_consumption(self, key_id: str, seconds: float) -> None: ...
 
 
 class FileKeyStore(_CachingKeyStore):
@@ -387,6 +406,19 @@ class FileKeyStore(_CachingKeyStore):
         async with self._lock:
             await self._mutate(set_last_used)
 
+    async def _add_consumption(self, key_id: str, seconds: float) -> None:
+        def add_consumption(keys: dict[str, _StoredKey]) -> bool:
+            stored = keys.get(key_id)
+            if stored is None:
+                return False
+            keys[key_id] = _StoredKey(
+                _replace(stored.record,
+                         consumed_audio_seconds=stored.record.consumed_audio_seconds + seconds),
+                stored.salt, stored.digest)
+            return True
+        async with self._lock:
+            await self._mutate(add_consumption)
+
     async def list_keys(self) -> list[KeyRecord]:
         async with self._lock:
             return [item.record for item in (await self._read()).values()]
@@ -442,6 +474,32 @@ class TableKeyStore(_CachingKeyStore):
             if getattr(exc, "status_code", None) != 404:
                 raise
 
+    async def _add_consumption(self, key_id: str, seconds: float) -> None:
+        # LOST-UPDATE RACE, known and unfixed. This is a read-modify-write with
+        # no ETag or match condition, so two workers that read the same balance
+        # both write their own total and one increment is lost. Unlike
+        # `_set_last_used`, where losing a write costs only a coarse timestamp,
+        # this is a billing accumulator: the loss is unbilled audio, and it is
+        # UNBOUNDED under concurrency rather than the bounded overrun the soft
+        # quota documents. `FileKeyStore` has no such hole — it accumulates
+        # under its `fcntl` lock — but this is the multi-worker backend, so
+        # this is precisely where concurrency happens.
+        #
+        # Deliberately not fixed here: `TableKeyStore` is unverified against
+        # real Azure Table Storage, and optimistic-concurrency code written
+        # against no real table would be equally unverified. Fix it WITH the
+        # first real verification, not before. See docs/OPEN_ITEMS.md.
+        stored = await self._get(key_id)
+        if stored is None:
+            return
+        entity = {"PartitionKey": _PARTITION, "RowKey": key_id,
+                  "consumed_audio_seconds": stored.record.consumed_audio_seconds + seconds}
+        try:
+            await asyncio.to_thread(self._table.update_entity, entity, mode=self._update_mode)
+        except Exception as exc:
+            if getattr(exc, "status_code", None) != 404:
+                raise
+
     async def list_keys(self) -> list[KeyRecord]:
         entities = await asyncio.to_thread(lambda: list(self._table.list_entities(
             query_filter="PartitionKey eq 'apikey'")))
@@ -466,7 +524,9 @@ def _validated_limit(value: float | None, name: str) -> float | None:
 def _replace(record: KeyRecord, **changes: Any) -> KeyRecord:
     return KeyRecord(record.key_id, record.label, record.created_at,
                      changes.get("revoked_at", record.revoked_at),
-                     changes.get("last_used_at", record.last_used_at))
+                     changes.get("last_used_at", record.last_used_at),
+                     changes.get("quota_audio_seconds", record.quota_audio_seconds),
+                     changes.get("consumed_audio_seconds", record.consumed_audio_seconds))
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -485,6 +545,8 @@ def _encode(stored: _StoredKey) -> dict[str, Any]:
         "created_at": _stamp(record.created_at),
         "revoked_at": _stamp(record.revoked_at),
         "last_used_at": _stamp(record.last_used_at),
+        "quota_audio_seconds": record.quota_audio_seconds,
+        "consumed_audio_seconds": record.consumed_audio_seconds,
         "salt": stored.salt.hex(),
         "digest": stored.digest.hex(),
     }
@@ -497,5 +559,6 @@ def _entity(stored: _StoredKey) -> dict[str, Any]:
 def _decode(value: dict[str, Any]) -> _StoredKey:
     record = KeyRecord(
         value["key_id"], value["label"], _unstamp(value["created_at"]),
-        _unstamp(value.get("revoked_at")), _unstamp(value.get("last_used_at")))
+        _unstamp(value.get("revoked_at")), _unstamp(value.get("last_used_at")),
+        value.get("quota_audio_seconds"), value.get("consumed_audio_seconds", 0.0))
     return _StoredKey(record, bytes.fromhex(value["salt"]), bytes.fromhex(value["digest"]))

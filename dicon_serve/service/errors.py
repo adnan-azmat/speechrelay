@@ -24,5 +24,10 @@ class Unauthorized(ServiceError):
     code = "unauthorized"
 
 
+class QuotaExhausted(ServiceError):
+    code = "quota_exhausted"
+    retryable = False
+
+
 class SessionNotFound(ServiceError):
     code = "not_found"

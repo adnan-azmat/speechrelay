@@ -1,4 +1,5 @@
 import asyncio
+import json
 from dataclasses import fields
 
 import pytest
@@ -30,8 +31,38 @@ def test_file_round_trip_and_record_is_safe(tmp_path):
         assert await store.revoke(issued.record.key_id)
         assert await store.verify(issued.token) is None
     run(check())
-    assert {field.name for field in fields(KeyRecord)} == {
-        "key_id", "label", "created_at", "revoked_at", "last_used_at"}
+    assert [field.name for field in fields(KeyRecord)] == [
+        "key_id", "label", "created_at", "revoked_at", "last_used_at",
+        "quota_audio_seconds", "consumed_audio_seconds"]
+
+
+def test_consumption_accumulates_and_old_file_records_keep_unlimited_defaults(tmp_path):
+    async def check():
+        path = tmp_path / "keys.json"
+        store = FileKeyStore(path, track_last_used=False)
+        issued = await store.issue(label="metered")
+        await store.add_consumption(issued.record.key_id, 1.25)
+        await store.add_consumption(issued.record.key_id, 2.75)
+        reloaded = FileKeyStore(path, track_last_used=False)
+        assert (await reloaded._get(issued.record.key_id)).record.consumed_audio_seconds == 4.0
+
+        raw = json.loads(path.read_text())
+        raw[0].pop("quota_audio_seconds")
+        raw[0].pop("consumed_audio_seconds")
+        path.write_text(json.dumps(raw))
+        legacy = await FileKeyStore(path, track_last_used=False)._get(issued.record.key_id)
+        assert (legacy.record.quota_audio_seconds, legacy.record.consumed_audio_seconds) == (None, 0.0)
+    run(check())
+
+
+@pytest.mark.parametrize("seconds", [-1.0, float("inf"), float("nan")])
+def test_consumption_rejects_negative_or_nonfinite_values(tmp_path, seconds):
+    async def check():
+        store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
+        issued = await store.issue(label="metered")
+        with pytest.raises(ValueError):
+            await store.add_consumption(issued.record.key_id, seconds)
+    run(check())
 
 
 def test_token_has_160_random_bits_and_distinct_ids(tmp_path):

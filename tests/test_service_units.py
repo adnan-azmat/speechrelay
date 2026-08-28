@@ -34,6 +34,7 @@ from dicon_serve.service.errors import (
     Overloaded,
     Unauthorized,
 )
+from dicon_serve.service.keystore import FileKeyStore, _StoredKey, _replace
 from dicon_serve.service.metrics import Metrics
 from dicon_serve.service.protocol import Mode, SessionCreate
 from dicon_serve.service.real_engine import (
@@ -1032,6 +1033,34 @@ def test_single_connection_create_and_stream_needs_no_worker_affinity():
             while not events or events[-1]["type"] != "session.completed":
                 events.append(ws.receive_json())
             assert any(event["type"] == "transcript.final" for event in events)
+
+
+def test_quota_refuses_keys_but_never_static_principals(tmp_path):
+    async def prepare():
+        store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
+        issued = await store.issue(label="trial")
+        stored = await store._get(issued.record.key_id)
+        await store._put(_StoredKey(
+            _replace(stored.record, quota_audio_seconds=1.0, consumed_audio_seconds=1.0),
+            stored.salt, stored.digest))
+        return store, issued
+
+    store, issued = asyncio.run(prepare())
+    app = create_app(EchoEngine, ServiceConfig(auth_header=_CREDENTIAL, batch_wait_ms=1), store)
+    with TestClient(app) as client:
+        key_headers = {"Authorization": "Bearer " + issued.token}
+        refused = client.post("/v1/sessions", json={"mode": "mt_asr"}, headers=key_headers)
+        assert refused.status_code == 402
+        assert refused.json()["error"]["code"] == "quota_exhausted"
+        # The fleet credential is operational rather than a customer balance.
+        assert client.post("/v1/sessions", json={"mode": "mt_asr"},
+                           headers={"Authorization": _CREDENTIAL}).status_code == 200
+        with pytest.raises(WebSocketDenialResponse) as denied:
+            with client.websocket_connect("/v1/stream", subprotocols=["dicon.v1"],
+                                          headers=key_headers):
+                pass
+        assert denied.value.status_code == 402
+        assert denied.value.json()["error"]["code"] == "quota_exhausted"
 
 
 # The secret is 16 characters because ServiceConfig enforces that floor; it is

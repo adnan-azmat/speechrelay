@@ -234,6 +234,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
                 "max_audio_seconds": cfg.max_audio_seconds,
                 "max_enrollment_seconds": cfg.max_enrollment_seconds,
                 "expected_num_speakers": ["auto", 1, 2, 3, 4],
+                "max_speakers_per_session": cfg.max_speakers_per_session,
             },
         )
 

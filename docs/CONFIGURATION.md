@@ -115,6 +115,7 @@ Service variables:
 | `DICON_PREQUANT_ARTIFACT` | required | mounted production ASR artifact |
 | `DICON_SORTFORMER_NEMO` | cached lookup | explicit local fp32 Sortformer checkpoint |
 | `DICON_MAX_SESSIONS` | 4 | conservative active-session ceiling measured on 16 physical cores |
+| `DICON_MAX_SPEAKERS_PER_SESSION` | resolved by worker width | per-session declared-speaker cap. Measured widths resolve to 2 on 2 cores and 4 on 4 cores; unmeasured widths retain the permissive cap of 4 and log a warning. Sortformer has exactly 4 speaker slots. |
 | `DICON_MAX_SORTFORMER_SESSIONS` | 4 | maximum sessions in a Sortformer tick |
 | `DICON_MAX_ASR_ROWS` | 16 | aggregate admitted MT speaker-row budget |
 | `DICON_MAX_ASR_BATCH_ROWS` | 2 | maximum rows in one int8 forward; the largest ceiling passing the full paired accuracy gate |
@@ -132,6 +133,7 @@ Service variables:
 | `DICON_MAX_QUEUED_AUDIO_SECONDS` | 8 | per-session inbound backpressure bound |
 | `DICON_IDLE_TIMEOUT_SECONDS` | 30 | cancellation timeout without activity |
 | `DICON_DRAIN_TIMEOUT_SECONDS` | 45 | graceful shutdown allowance |
+| `DICON_WS_PING_TIMEOUT_SECONDS` | 60 | WebSocket keepalive timeout. This is a chosen policy value, not a measurement; it avoids uvicorn's unchosen 20-second default closing blocked workers with hard `1011` before admission can return retryable `overload`. |
 | `DICON_SESSION_RESUME` | off | SR-098 same-instance session resume (reattach to `/v1/sessions/{id}/stream?last_seq=N` and receive the missed events). **Default OFF deliberately**: a detached session keeps holding its worker slot for the grace window, the capacity model is one session per two physical cores, and nothing in the fast tier can measure that cost — enable only after a slow-tier or real-host run. Cross-instance resume does not exist |
 | `DICON_RESUME_BUFFER_EVENTS` | 256 | per-session ring of recently emitted events retained for replay, bounded by count; a `last_seq` older than what this still holds is refused explicitly (close 4410), never partially replayed |
 | `DICON_RESUME_GRACE_SECONDS` | 10 | how long a session whose transport died survives for a same-instance reattach before it is cancelled exactly as today; in practice capped by `DICON_IDLE_TIMEOUT_SECONDS` |

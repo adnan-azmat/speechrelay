@@ -15,6 +15,7 @@ from dicon_serve.pipeline import PipelineConfig
 from dicon_serve.service.app import create_app
 from dicon_serve.service.config import (
     ServiceConfig,
+    resolve_max_speakers,
     resolve_max_sessions,
     validate_auth_credential,
 )
@@ -38,9 +39,19 @@ def build_app_from_env():
                 "max_sessions": max_sessions,
                 "detail": admission_warning,
             }})
+    max_speakers, speaker_warning = resolve_max_speakers(
+        threads, _optional_int("DICON_MAX_SPEAKERS_PER_SESSION"))
+    if speaker_warning is not None:
+        logging.getLogger("dicon_serve.server").warning(
+            "admission.speaker_width_unmeasured", extra={"fields": {
+                "threads": threads,
+                "max_speakers": max_speakers,
+                "detail": speaker_warning,
+            }})
     service = ServiceConfig(
         max_sessions=max_sessions,
         max_sortformer_sessions=_int("DICON_MAX_SORTFORMER_SESSIONS", 4),
+        max_speakers_per_session=max_speakers,
         max_asr_rows=_int("DICON_MAX_ASR_ROWS", 16),
         max_asr_batch_rows=_int("DICON_MAX_ASR_BATCH_ROWS", 2),
         max_enrolled_asr_rows=_int("DICON_MAX_ENROLLED_ASR_ROWS", 1),
@@ -293,6 +304,10 @@ def main() -> None:
         ws_max_size=_int("DICON_WS_MAX_BYTES", 1_048_576),
         ws_max_queue=_int("DICON_WS_MAX_QUEUE", 16),
         ws_ping_interval=_float("DICON_WS_PING_SECONDS", 20),
+        # Uvicorn's 20 s default was never chosen; a worker whose event loop
+        # blocks past it closes every session with hard 1011 rather than
+        # retryable overload (#51, #58). 60 is chosen policy, not a measurement.
+        ws_ping_timeout=_float("DICON_WS_PING_TIMEOUT_SECONDS", 60),
         timeout_graceful_shutdown=_int("DICON_DRAIN_TIMEOUT_SECONDS", 45),
         access_log=False,                  # paths may contain session IDs
         log_level=os.environ.get("DICON_UVICORN_LOG_LEVEL", "warning"),

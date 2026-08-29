@@ -681,6 +681,15 @@ class Scheduler:
         if len(active) >= self.config.max_sortformer_sessions:
             self.metrics.inc("session_rejections")
             raise Overloaded("Sortformer-session admission limit reached")
+        # `auto` must count as 4: it already reserves four ASR rows below, and
+        # exempting it would leave a hole through this cap. This applies to TS
+        # too because the diarizer processes every talker in the mix.
+        declared = 4 if request.expected_num_speakers == "auto" else int(
+            request.expected_num_speakers)
+        if declared > self.config.max_speakers_per_session:
+            self.metrics.inc("session_rejections")
+            self.metrics.inc("speaker_width_rejections")
+            raise Overloaded("declared speaker count exceeds this worker's measured capability")
         enrolled_mix = request.mode is Mode.TS or any(
             session.mode is Mode.TS for session in active)
         if enrolled_mix and len(active) + 1 > self.config.max_sessions_with_enrollment:

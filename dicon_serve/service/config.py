@@ -35,6 +35,24 @@ def resolve_max_sessions(threads: int, configured: int | None) -> tuple[int, str
                "legacy DICON_MAX_SESSIONS default of 4, which may over-admit")
 
 
+# A 2-core worker sustained a 2-speaker session and collapsed on 4-speaker
+# audio (#51, AMD sr-mt-01, 2026-08-30); a 4-core worker served four 4-speaker
+# sessions at MARGINAL. Three speakers is unmeasured at both widths. ONLY
+# measured widths appear here because capacity in this project is never
+# extrapolated.
+MEASURED_MAX_SPEAKERS: dict[int, int] = {2: 2, 4: 4}
+
+
+def resolve_max_speakers(threads: int, configured: int | None) -> tuple[int, str | None]:
+    """Resolve speaker-width capacity from an explicit setting or measured width."""
+    if configured is not None:
+        return configured, None
+    if threads in MEASURED_MAX_SPEAKERS:
+        return MEASURED_MAX_SPEAKERS[threads], None
+    return 4, (f"worker width {threads} has no measured speaker cap; using the "
+               "legacy permissive cap of 4, which is unmeasured")
+
+
 def validate_auth_credential(value: str) -> None:
     """Reject a credential the worker could never accept, or one too weak to hold.
 
@@ -82,6 +100,7 @@ class ServiceConfig:
     sample_rate: int = 16_000
     max_sessions: int = 4
     max_sortformer_sessions: int = 4
+    max_speakers_per_session: int = 4
     max_asr_rows: int = 16
     # Dynamic-int8 activation scaling is cohort-dependent. Only a two-row
     # forward passed the full paired corpus gate; admission remains separate.
@@ -162,6 +181,9 @@ class ServiceConfig:
             raise ValueError(f"service limits must be positive: {', '.join(bad)}")
         if self.max_sessions_per_key is not None and self.max_sessions_per_key <= 0:
             raise ValueError("max_sessions_per_key must be positive when set")
+        if (type(self.max_speakers_per_session) is not int
+                or not 1 <= self.max_speakers_per_session <= 4):
+            raise ValueError("max_speakers_per_session must be between 1 and 4")
         if self.sample_rate != 16_000:
             raise ValueError("the loaded checkpoints require 16 kHz audio")
         if self.max_enrolled_asr_rows > self.max_asr_rows:

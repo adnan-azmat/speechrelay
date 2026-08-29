@@ -10,9 +10,9 @@ stored digest, MERGE versus REPLACE semantics, the billing accumulator under
 concurrency, and teardown. No paid tier runs on this backend until this
 harness passes against a real account.
 
-The Azure SDK is deliberately NOT part of this repo's pinned constraint set
-(196/196) or the production image. Install it into a THROWAWAY virtualenv --
-never add it to requirements.txt, any constraints file, or docker/:
+The Azure SDK is pinned in this repo's constraint set and production image;
+the lazy import lets this module still be imported where it is absent (a bare
+checkout or dev environment). Install it into a THROWAWAY virtualenv if needed:
 
     python3 -m venv /tmp/sr102-verify
     /tmp/sr102-verify/bin/pip install azure-data-tables azure-identity

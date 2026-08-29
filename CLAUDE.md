@@ -27,10 +27,12 @@ chunks behind a FastAPI/WebSocket service. The fine-tuned checkpoint is
 
 ## Tests
 
-The fast tier is pure unit/integration, no model, no audio — **391 collected**
-(378 passed, 13 skipped), measured 2026-08-29 after #33's scoped short-lived
-tokens and the WebSocket subprotocol credential. Earlier the same day it was
-376 collected (363 passed) before that work.
+The fast tier is pure unit/integration, no model, no audio — **427 passed, 13
+skipped**, measured 2026-08-29 after today's four landed lanes; the immediately
+preceding clean-checkout baseline at `8a55368` was **386 passed, 13 skipped**.
+Earlier the same day it was 391 collected (378 passed, 13 skipped) after #33's
+scoped short-lived tokens and the WebSocket subprotocol credential, and 376
+collected (363 passed) before that work.
 On 2026-08-28: 361 collected (348 passed) after the metering emit path,
 and 354 collected (341 passed) after the #58 admission-width tests; the
 2026-08-25 figure was 350 collected (337 passed, 13 skipped). CI hosts skip two
@@ -171,6 +173,9 @@ not measured.
   `sr-deploy-proof2`; what remains is that it is one credential per FLEET. Issuance,
   per-project scoping and revocation are still SR-021. See
   `docs/OPEN_ITEMS.md`. Never a side effect of other work.
+- `TableKeyStore` consumption accounting is ETag-conditional and verified
+  against real Azure Table Storage; a missing ETag or exhausted bounded retry
+  raises rather than issuing an unconditional write.
 - **Ask the owner before creating billable cloud resources or exposing anything
   publicly.** The dev VM `sr-mt-01` costs $0.157/hr; `az vm deallocate` stops
   billing, `az vm stop` does **not**.

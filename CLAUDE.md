@@ -225,4 +225,11 @@ through — and **read the final file, never the model's summary of it.**
   way. Equally, when he overrules a caution of yours and is right, say so.
 - Smallest complete change that satisfies the stated acceptance criteria. No
   drive-by refactors.
-- Commit only when asked. The working tree is the deliverable.
+- **Commit at meaningful boundaries.** A finished ticket, a reviewed lane, a
+  defect fixed with its regression test — anything coherent enough to describe in
+  one line and worth finding again in the history. Run the verification first and
+  quote its real numbers in the message. Never commit broken or half-finished
+  work, and never batch unrelated changes into one commit.
+- **Delegated lanes never commit.** A lane hands back a working tree; the
+  orchestrator reviews it, re-runs the verification itself, and commits. Only one
+  agent commits at a time.

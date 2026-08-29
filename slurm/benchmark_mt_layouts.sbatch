@@ -34,7 +34,17 @@ SECONDS_PER_SESSION=${DICON_BENCH_SECONDS:-150}
 SPEAKERS=${DICON_BENCH_SPEAKERS:-4}
 LAYOUTS=${DICON_BENCH_LAYOUTS:-"8x2:8 4x4:4 2x8:4 1x16:4"}
 COST=${DICON_BENCH_COST:-}
-MODEL_CORES=16
+# How many cores the MODEL may use, and how many must stay free for the
+# drivers. On this cluster we ask Slurm for 24 and give the model 16. On a
+# fixed 16-core host (the Azure dev VM) there is no spare allocation to ask
+# for, so the split has to come out of the same 16 -- set
+# DICON_BENCH_MODEL_CORES=16 DICON_BENCH_MIN_CPUS=16 there and accept that the
+# drivers share the model's cores, which is what AZURE_VALIDATION.md §16 did.
+# That is safe for the `8x2` shape (each driver is light and its worker uses
+# only two cores) and NOT safe for `1x16`, where one saturating service starves
+# the driver into missing websocket keepalives -- see job 5722.
+MODEL_CORES=${DICON_BENCH_MODEL_CORES:-16}
+MIN_CPUS=${DICON_BENCH_MIN_CPUS:-24}
 PORT_BASE=19100
 DRY_RUN=${DRY_RUN:-0}
 
@@ -59,9 +69,18 @@ for cpu in sorted(os.sched_getaffinity(0)):
     print(cpu)
 PY
 )
-if [ "${#ALLOCATED_CPUS[@]}" -lt 24 ]; then
-  echo "expected at least 24 allocated CPUs, got ${#ALLOCATED_CPUS[@]}" >&2
+if [ "${#ALLOCATED_CPUS[@]}" -lt "$MIN_CPUS" ]; then
+  echo "expected at least $MIN_CPUS allocated CPUs, got ${#ALLOCATED_CPUS[@]}" >&2
   exit 1
+fi
+if [ "$MODEL_CORES" -gt "${#ALLOCATED_CPUS[@]}" ]; then
+  echo "DICON_BENCH_MODEL_CORES=$MODEL_CORES exceeds the ${#ALLOCATED_CPUS[@]} allocated CPUs" >&2
+  exit 1
+fi
+if [ "$MODEL_CORES" -eq "${#ALLOCATED_CPUS[@]}" ]; then
+  echo "NOTE: model cores == allocated CPUs, so drivers share the model's cores." >&2
+  echo "      Safe for narrow workers (8x2); a saturating 1x16 arm can starve a" >&2
+  echo "      driver into a websocket keepalive timeout -- see job 5722." >&2
 fi
 
 cpu_group() {

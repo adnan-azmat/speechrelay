@@ -1,6 +1,15 @@
 # Azure-native build definition for SR-094 / #62. This is intentionally a
 # multi-step task: ACR does not push a built image unless the explicit push step
 # below is present, so the wrapper can remove only that block for validation.
+#
+# The two builds run as `cmd` steps invoking `docker build` directly instead of
+# ACR's `build:` step type. The `build:` type first runs acr-builder's
+# dependency scanner over the Dockerfile, and that scanner cannot parse
+# `FROM --platform=...` (it fails with "unable to understand line
+# FROM --platform=...", measured on ACR run cu2, 2026-08-29). A `cmd` step gets
+# the same docker socket and the same /workspace context mount, so the build
+# command itself is unchanged; DOCKER_BUILDKIT=1 is set because
+# `FROM --platform=` is a BuildKit feature.
 version: v1.1.0
 stepTimeout: 3600
 
@@ -8,13 +17,16 @@ steps:
   # Match slurm/build_container.sbatch: development is built first because the
   # fast in-image test tier is part of the build gate, not an afterthought.
   - id: build-development
-    build: >-
+    entryPoint: /bin/sh
+    env: [DOCKER_BUILDKIT=1]
+    cmd: >-
+      docker:27-cli -ec 'docker build
       --platform linux/amd64
       --build-arg SOURCE_DATE_EPOCH={{.Values.SOURCE_DATE_EPOCH}}
       --build-arg PYTHONHASHSEED=0
       --target development
       --tag speechrelayacr.azurecr.io/dicon-serve:{{.Run.ID}}-development
-      --file docker/Dockerfile .
+      --file docker/Dockerfile .'
 
   # Invariant 8: the FBGEMM-packed int8 artifact is x86-only. This inspects
   # the image metadata, rather than inferring its architecture from the host.
@@ -44,22 +56,28 @@ steps:
     entryPoint: python
     when: [architecture-gate]
 
-  # This is the same fast tier command as slurm/build_container.sbatch.
+  # This is the same fast tier command as slurm/build_container.sbatch. The
+  # working directory is the image's own WORKDIR, so pytest runs against the
+  # tests COPY'd into the image, exactly as the cluster build does.
   - id: fast-test-tier
     cmd: >-
       speechrelayacr.azurecr.io/dicon-serve:{{.Run.ID}}-development
       -m pytest tests/ -q
     entryPoint: python
+    workingDirectory: /opt/dicon_serve
     when: [constraint-pin-gate]
 
   - id: build-production
-    build: >-
+    entryPoint: /bin/sh
+    env: [DOCKER_BUILDKIT=1]
+    cmd: >-
+      docker:27-cli -ec 'docker build
       --platform linux/amd64
       --build-arg SOURCE_DATE_EPOCH={{.Values.SOURCE_DATE_EPOCH}}
       --build-arg PYTHONHASHSEED=0
       --target production
       --tag speechrelayacr.azurecr.io/dicon-serve:{{.Run.ID}}
-      --file docker/Dockerfile .
+      --file docker/Dockerfile .'
     when: [fast-test-tier]
 
   # PUSH_STEP_BEGIN -- scripts/acr_build.sh removes this block for validation.

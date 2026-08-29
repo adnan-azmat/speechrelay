@@ -1208,12 +1208,18 @@ Routing was enabled that day and the zone now carries **five records**: three
 `support@` — forward to one verified destination; the catch-all is disabled
 (drop), which is the safe default.
 
-**DMARC is still absent**, so the phishing exposure is reduced but not closed: a
-receiver has SPF to check against, but no published policy telling it what to do
-on failure. A `p=none` DMARC record is monitoring-only and would close the
-reporting gap without risking legitimate mail — the original reason for
-deferring (that a *null* SPF would need reversing once real mail flows) no
-longer applies, because the SPF record now exists and is permissive.
+**DMARC now exists, at `p=none`** (added 2026-08-30, verified resolving over
+public DNS): `v=DMARC1; p=none; rua=mailto:dmarc@speechrelay.online; fo=1`,
+with a `dmarc@` routing rule forwarding aggregate reports to the verified
+destination. `rua` deliberately points at an address ON this domain: a report
+address at an external domain would need that domain to publish an
+authorisation record we cannot create.
+
+**`p=none` observes; it does not enforce.** A spoofed message still gets
+delivered — what changes is that receivers now report it. **Do not raise to
+`quarantine` or `reject` until the reports show every legitimate sender
+aligned**, or #68's login mail and Stripe receipts will start disappearing.
+That is the remaining work on this item; the zone is no longer bare.
 
 **One trap for whoever wires transactional email (#68):** the SPF record
 authorises **only** Cloudflare's mail servers. Auth.js login mail and Stripe

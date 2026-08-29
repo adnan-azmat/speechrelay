@@ -265,9 +265,12 @@ class Scheduler:
 
     async def create(self, request: SessionCreate, *, key_id: str | None = None,
                      principal_kind: str = "anonymous",
-                     project_id: str | None = None) -> SessionAccepted:
+                     project_id: str | None = None,
+                     quota_audio_seconds: float | None = None,
+                     quota_consumed_at_admission: float = 0.0) -> SessionAccepted:
         accepted = await self._submit(_Kind.CREATE, None, (request, key_id, principal_kind,
-                                                            project_id))
+                                                            project_id, quota_audio_seconds,
+                                                            quota_consumed_at_admission))
         with self._event_lock:
             self._event_queues[accepted.session_id] = _OutboundMailbox(
                 self._loop, self.config.max_pending_events)
@@ -480,6 +483,7 @@ class Scheduler:
                 commands = self._collect_commands()
                 if not commands:
                     self._expire_idle(sessions, engine)
+                    self._enforce_quota_grace(sessions, engine)
                     self._update_metrics(sessions, engine)
                     continue
                 audio: OrderedDict[str, list[np.ndarray]] = OrderedDict()
@@ -581,6 +585,7 @@ class Scheduler:
                 if audio or final:
                     self._process_audio(sessions, engine, audio, final, pending)
                 self._expire_idle(sessions, engine)
+                self._enforce_quota_grace(sessions, engine)
                 self._update_metrics(sessions, engine)
         except Exception as exc:
             self._failed_reason = type(exc).__name__
@@ -659,7 +664,9 @@ class Scheduler:
     def _create(self, sessions: OrderedDict[str, Session], engine: InferenceEngine,
                 request: SessionCreate, key_id: str | None = None,
                 principal_kind: str = "anonymous",
-                project_id: str | None = None) -> SessionAccepted:
+                project_id: str | None = None,
+                quota_audio_seconds: float | None = None,
+                quota_consumed_at_admission: float = 0.0) -> SessionAccepted:
         if self._draining:
             raise NotReady("worker is draining")
         active = [session for session in sessions.values() if not session.state.terminal]
@@ -708,7 +715,9 @@ class Scheduler:
         rid = request.client_request_id or uuid.uuid4().hex
         session = Session(sid, rid, request.mode, request.expected_num_speakers,
                           active_rows=reserved_rows, key_id=key_id,
-                          principal_kind=principal_kind, project_id=project_id)
+                          principal_kind=principal_kind, project_id=project_id,
+                          quota_audio_seconds=quota_audio_seconds,
+                          quota_consumed_at_admission=quota_consumed_at_admission)
         session.transition(SessionState.ENROLLING if request.mode is Mode.TS
                            else SessionState.READY)
         try:
@@ -957,6 +966,28 @@ class Scheduler:
                 self._event_queues.pop(sid, None)
                 self._resume_buffers.pop(sid, None)
 
+    def _enforce_quota_grace(self, sessions: OrderedDict[str, Session],
+                             engine: InferenceEngine) -> None:
+        for session in list(sessions.values()):
+            if (session.state.terminal or session.key_id is None
+                    or session.quota_audio_seconds is None):
+                continue
+            quota = session.quota_audio_seconds
+            total = (session.quota_consumed_at_admission
+                     + session.processed_audio_samples / self.config.sample_rate)
+            grace = quota * self.config.quota_grace_multiplier
+            if total >= quota and not session.quota_warned:
+                session.quota_warned = True
+                self.metrics.inc("quota_warnings")
+                self._emit(session, "quota_warning", {
+                    "quota_audio_seconds": quota,
+                    "consumed_audio_seconds": total,
+                    "grace_audio_seconds": grace,
+                })
+            if total >= grace:
+                self._cancel(sessions, engine, session.session_id, "quota exhausted")
+                self.metrics.inc("quota_cancellations")
+
     def _emit(self, session: Session, kind: str, payload: dict) -> None:
         if kind == "completed" and self._usage_journal is not None:
             self._usage_journal.emit(session, sample_rate=self.config.sample_rate,
@@ -969,6 +1000,7 @@ class Scheduler:
             "final": "transcript.final", "speaker": "speaker.update",
             "completed": "session.completed", "error": "error", "pong": "pong",
             "drain_notice": "drain.notice", "resumed": "session.resumed",
+            "quota_warning": "quota.warning",
         }
         event = {"type": type_map[kind], "session_id": session.session_id,
                  "request_id": session.request_id, "seq": session.next_event_seq(), **payload}

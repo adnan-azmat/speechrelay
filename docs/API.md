@@ -153,6 +153,12 @@ TS: created -> enrolling -> ready -> streaming -> flushing -> completed
 any nonterminal -> cancelled | failed
 ```
 
+For a quota-bearing issued key, once audio *processed* crosses its cumulative
+quota, the server emits one `quota.warning` with `quota_audio_seconds`,
+`consumed_audio_seconds`, and `grace_audio_seconds`; it continues until the
+grace threshold, then cancels with reason `quota exhausted`. The 1.25 grace
+multiplier is a chosen policy value, not a measurement.
+
 Every server event has the session/request IDs and a monotonically increasing
 session `seq`. Speaker discovery/update precedes that row's transcript. Events:
 

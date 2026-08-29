@@ -123,6 +123,7 @@ Service variables:
 | `DICON_MAX_SESSIONS_WITH_ENROLLMENT` | 1 | total sessions allowed while any TS session is active; job `617864` measured 1 TS + 2 MT at 81.2% CPU/2.35 s lag with no MT-specific penalty, but one campaign does not raise a shipped limit; see OPEN_ITEMS |
 | `DICON_MAX_SESSIONS_PER_KEY` | unset (no cap) | per-worker ceiling on concurrent sessions holding one issued key (#29); refused with the same retryable `overload` as every other admission ceiling. A worker cannot see other workers' sessions, so this is not a fleet-wide cap. Static fleet credentials and anonymous callers are never capped. |
 | `DICON_MAX_PENDING_SESSIONS` | 8 | pending command/admission queue sizing |
+| `DICON_QUOTA_GRACE_MULTIPLIER` | 1.25 | chosen policy value, not a measurement: a key is warned after its quota is crossed and its running session is cancelled at quota × this multiplier |
 | `DICON_MAX_AUDIO_SECONDS` | 3600 | hard per-session duration limit |
 | `DICON_MAX_ENROLLMENT_SECONDS` | 12 | hard enrollment limit |
 | `DICON_TARGET_PREFILL_SECONDS` | 12 | clean enrollment prefix used to seed the target's Sortformer arrival-order slot |

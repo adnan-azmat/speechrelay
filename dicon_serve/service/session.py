@@ -65,6 +65,9 @@ class Session:
     key_id: str | None = None
     project_id: str | None = None
     principal_kind: str = "anonymous"
+    quota_audio_seconds: float | None = None
+    quota_consumed_at_admission: float = 0.0
+    quota_warned: bool = False
     # Same-instance reattach retains this accumulating total. Cross-instance
     # resume (#66) is not solved here, so it is outside this dedupe guarantee.
     usage_record_seq: int = 0

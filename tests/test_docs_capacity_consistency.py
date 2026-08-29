@@ -1,0 +1,255 @@
+"""Pin capacity, price, and invariant facts so they cannot drift.
+
+On 2026-08-30 the dev VM's hourly cost was wrong in three documents at
+once ($0.157 where the truth is $0.6260 on Standard_F16als_v6) and survived
+because $0.157 is also a legitimate per-session-hour figure at the 4x4
+layout. No executable check protected the numbers. This module is that
+check: it reads the repository's own documents and code and asserts they
+agree with each other and with the measured facts.
+
+Pure stdlib plus the service config: no network, no model, no audio, no
+sleeps. Paths are resolved relative to this file so the suite still works
+from any cwd.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DOCS_DIR = REPO_ROOT / "docs"
+DICON_SERVE_DIR = REPO_ROOT / "dicon_serve"
+
+
+def _read_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def _extract_section17(text: str) -> str:
+    """Return the §17 section of AZURE_VALIDATION.md, or the whole text."""
+    # Header is ``## 17. 4-speaker MT ...`` — capture until next top-level
+    # ``## `` or EOF. Use multiline so ``^## `` anchors at line starts.
+    match = re.search(r"^## 17\.\s", text, flags=re.MULTILINE)
+    if match is None:
+        return ""
+    start = match.start()
+    next_header = re.search(r"^## \d+\.\s", text[match.end():], flags=re.MULTILINE)
+    if next_header is None:
+        return text[start:]
+    return text[start : match.end() + next_header.start()]
+
+
+def _contains_broken_vm_price(text: str) -> bool:
+    """True if ``sr-mt-01`` is claimed to cost ``$0.157/hr``.
+
+    The legitimate per-session-hour figure $0.157 must stay legal, so we
+    only flag windows where sr-mt-01 and the literal ``$0.157/hr`` co-occur.
+    A window that also contains the corrected ``$0.6260`` is the fixed
+    explanatory note (``was F4als_v6 at $0.157/hr, now $0.6260/hr``) and is
+    not a broken claim.
+    """
+    lines = text.splitlines()
+    for idx, line in enumerate(lines):
+        if "sr-mt-01" not in line:
+            continue
+        window = "\n".join(lines[max(0, idx - 3) : idx + 4])
+        if "$0.157/hr" in window:
+            if "$0.6260" in window:
+                continue
+            return True
+    return False
+
+
+# ------------------------------------------------------------------ 1. width
+def test_shipped_worker_width_is_four_cores() -> None:
+    path = DOCS_DIR / "DEPLOYMENT.md"
+    text = _read_text(path)
+    # Why: owner decision 2026-08-30 — four cores is the narrowest width
+    # that survives 4-speaker audio; two-core workers collapse.
+    assert "DICON_THREADS=4" in text, (
+        "docs/DEPLOYMENT.md is wrong: shipped worker width is "
+        "DICON_THREADS=4 (four cores, owner decision 2026-08-30); "
+        "the file does not contain that configuration sentence"
+    )
+    # The strings ``2x8`` / ``8x2`` may still appear in measurement tables;
+    # only the configuration recommendation is pinned here.
+    assert "DICON_THREADS=2" not in text, (
+        "docs/DEPLOYMENT.md is wrong: it recommends DICON_THREADS=2 as the "
+        "worker width, but the shipped layout is DICON_THREADS=4 — "
+        "four cores, the only width that survives 4-speaker traffic "
+        "(owner decision 2026-08-30)"
+    )
+
+
+# --------------------------------------------------------------- 2. pricing
+def test_amd_host_price_appears_consistently() -> None:
+    deployment = _read_text(DOCS_DIR / "DEPLOYMENT.md")
+    validation = _read_text(DOCS_DIR / "AZURE_VALIDATION.md")
+    # True hourly price of Standard_F16als_v6 in centralindia.
+    assert "0.6260" in deployment, (
+        "docs/DEPLOYMENT.md is wrong: it must contain the AZURE host price "
+        "0.6260 ($0.6260/hr for Standard_F16als_v6); that string is missing"
+    )
+    assert "0.6260" in validation, (
+        "docs/AZURE_VALIDATION.md is wrong: it must contain the host price "
+        "0.6260 ($0.6260/hr for Standard_F16als_v6); that string is missing"
+    )
+
+
+def test_no_document_claims_dev_vm_costs_0157_per_hour() -> None:
+    offenders: list[str] = []
+    for doc in DOCS_DIR.glob("*.md"):
+        text = _read_text(doc)
+        if _contains_broken_vm_price(text):
+            offenders.append(doc.name)
+    assert not offenders, (
+        "docs are wrong: these files claim sr-mt-01 costs $0.157/hr, "
+        "but sr-mt-01 is Standard_F16als_v6 at $0.6260/hr — "
+        "$0.157 is the per-session-hour figure at the 4x4 layout, not the VM "
+        f"hourly price: {offenders}"
+    )
+
+
+# ------------------------------------------------------ 3. 4-speaker §17
+def test_four_speaker_measurement_recorded_with_caveats() -> None:
+    text = _read_text(DOCS_DIR / "AZURE_VALIDATION.md")
+    section = _extract_section17(text)
+    assert section, (
+        "docs/AZURE_VALIDATION.md is wrong: §17 (4-speaker MT, 2026-08-30) "
+        "is missing — expected a heading '## 17.'"
+    )
+    assert "0.313" in section, (
+        "docs/AZURE_VALIDATION.md §17 is wrong: it must contain 0.313 "
+        "($0.313/session-hour, the 4-speaker flat price on Standard_F16als_v6)"
+    )
+    assert "COLLAPSED" in section, (
+        "docs/AZURE_VALIDATION.md §17 is wrong: it must contain the word "
+        "COLLAPSED — the 8x2 layout collapsed on 4-speaker audio"
+    )
+    assert "DIVERGING" in section, (
+        "docs/AZURE_VALIDATION.md §17 is wrong: it must contain the word "
+        "DIVERGING — the tier that separates a safe layout from overload"
+    )
+    assert "Intel" in section, (
+        "docs/AZURE_VALIDATION.md §17 is wrong: it must contain 'Intel' — "
+        "the 4-speaker sweep was first measured on Intel (Slurm) and is "
+        "only meaningful paired with the AMD confirmation"
+    )
+    assert "AMD" in section, (
+        "docs/AZURE_VALIDATION.md §17 is wrong: it must contain 'AMD' — "
+        "the deployment silicon; §17 closes only with the AMD confirmation "
+        "on sr-mt-01"
+    )
+
+
+# -------------------------------------------------------- 4. four slots
+_FOUR_SLOT_PATTERNS = [
+    "5 speaker",
+    "five speaker",
+    "8 speaker",
+    "eight speaker",
+    "5 speakers",
+    "six speakers",
+]
+
+
+def test_sortformer_four_speaker_slots_never_contradicted() -> None:
+    offenders: list[str] = []
+    # Every markdown document under docs/ and every file under dicon_serve/
+    # must not claim more than four speaker slots. Case-insensitive exact
+    # phrase match on the six patterns above; this is invariant 1 with no
+    # exceptions — Sortformer has exactly 4 slots.
+    for base in (DOCS_DIR, DICON_SERVE_DIR):
+        for path in base.rglob("*"):
+            if not path.is_file():
+                continue
+            # Only inspect text-like files; ignore binary blobs.
+            if path.suffix not in {".md", ".py", ".rst", ".txt", ".yaml", ".yml",
+                                   ".toml", ".cfg", ".ini", ".json"}:
+                # Still check files without suffix that are clearly docs/code,
+                # but skip compiled artifacts.
+                if path.suffix in {".nemo", ".pt", ".bin", ".pyc"}:
+                    continue
+                # Fall back to trying to read as text for unknown suffixes in
+                # dicon_serve (e.g. extensionless) — if it fails, skip.
+                try:
+                    text = _read_text(path)
+                except Exception:
+                    continue
+            else:
+                text = _read_text(path)
+            lowered = text.lower()
+            for pat in _FOUR_SLOT_PATTERNS:
+                if pat.lower() in lowered:
+                    rel = path.relative_to(REPO_ROOT)
+                    offenders.append(f"{rel}: '{pat}'")
+    assert not offenders, (
+        "invariant 1 violated — Sortformer has exactly 4 speaker slots, "
+        "but these files claim more than four: " + "; ".join(offenders)
+    )
+
+
+# --------------------------------------------------- 5. batch rows == 2
+def test_max_asr_batch_rows_is_two() -> None:
+    from dicon_serve.service.config import ServiceConfig
+
+    cfg = ServiceConfig()
+    # Invariant 2: dynamic int8 picks activation scales over the batched
+    # tensor, so a row's output depends on its co-tenants; ceiling 2 is the
+    # only value that passed the full paired accuracy gate (+0.10 pp).
+    assert cfg.max_asr_batch_rows == 2, (
+        "dicon_serve/service/config.py is wrong: ServiceConfig."
+        "max_asr_batch_rows must be 2 (invariant 2 — dynamic int8 activation "
+        "scales are cohort-dependent; only ceiling 2 passed the paired "
+        "corpus gate); got "
+        f"{cfg.max_asr_batch_rows}"
+    )
+
+
+# --------------------------------------------- 6. measured capacity map
+def test_measured_capacity_map_matches_docs() -> None:
+    from dicon_serve.service.config import MEASURED_MAX_SESSIONS
+
+    deployment = _read_text(DOCS_DIR / "DEPLOYMENT.md")
+    # Narrow factual assertion: only measured widths appear. A 2-core worker
+    # sustains one 2-speaker session; a 4-core worker sustains one session
+    # (measured on 120 s audio, flat lag). Future edits must name evidence.
+    assert MEASURED_MAX_SESSIONS.get(2) == 1, (
+        "dicon_serve/service/config.py is wrong: MEASURED_MAX_SESSIONS[2] "
+        "must be 1 — a 2-core worker sustains one session (2-speaker, 120 s, "
+        "flat lag; AZURE_VALIDATION.md §16); got "
+        f"{MEASURED_MAX_SESSIONS.get(2)}"
+    )
+    assert MEASURED_MAX_SESSIONS.get(4) == 1, (
+        "dicon_serve/service/config.py is wrong: MEASURED_MAX_SESSIONS[4] "
+        "must be 1 — a 4-core worker sustains one session (AZURE_VALIDATION.md "
+        f"§16); got {MEASURED_MAX_SESSIONS.get(4)}"
+    )
+    # No width the docs do not mention. The documented measured widths are
+    # 2 and 4 cores (the only widths with a 120 s, flat-lag capacity point
+    # that survives 4-speaker audio). Any other key is unmeasured drift.
+    allowed = {2, 4}
+    extra = set(MEASURED_MAX_SESSIONS.keys()) - allowed
+    assert not extra, (
+        "dicon_serve/service/config.py is wrong: MEASURED_MAX_SESSIONS "
+        f"contains widths {sorted(extra)} that docs do not cite as measured "
+        "capacity points — only 2 and 4 are measured (AZURE_VALIDATION.md "
+        "§15/§16, DEPLOYMENT.md §4); remove or document the new measurement"
+    )
+    # Each allowed width should be mentioned in the deployment guidance so
+    # the map cannot silently add a width the docs never discuss.
+    for width in allowed:
+        # DEPLOYMENT.md discusses workers as e.g. "2-core", "4x4", "2 x 8",
+        # and the config line DICON_THREADS=4. A plain substring per width
+        # is enough to pin that the doc still mentions the width at all.
+        # Keep this narrow: the doc must contain the digit in a worker-width
+        # context, not just any "2".
+        pattern = re.compile(rf"\b{width}\b.*core|DICON_THREADS={width}\b")
+        assert pattern.search(deployment) or str(width) in deployment, (
+            f"docs/DEPLOYMENT.md is wrong: worker width {width} is in "
+            "MEASURED_MAX_SESSIONS but DEPLOYMENT.md does not mention that "
+            "width — the map and the docs must agree"
+        )

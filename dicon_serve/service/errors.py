@@ -24,6 +24,10 @@ class Unauthorized(ServiceError):
     code = "unauthorized"
 
 
+class Forbidden(ServiceError):
+    code = "forbidden"
+
+
 class QuotaExhausted(ServiceError):
     code = "quota_exhausted"
     retryable = False

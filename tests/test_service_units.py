@@ -1063,6 +1063,49 @@ def test_quota_refuses_keys_but_never_static_principals(tmp_path):
         assert denied.value.json()["error"]["code"] == "quota_exhausted"
 
 
+def test_scoped_tokens_limit_routes_and_unrestricted_keys_remain_compatible(tmp_path):
+    async def prepare():
+        store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
+        asr = await store.issue(label="asr", scopes=("asr",))
+        admin = await store.issue(label="admin", scopes=("admin",))
+        unrestricted = await store.issue(label="legacy")
+        return store, asr, admin, unrestricted
+
+    store, asr, admin, unrestricted = asyncio.run(prepare())
+    app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1), store)
+    with TestClient(app) as client:
+        asr_headers = {"Authorization": "Bearer " + asr.token}
+        admin_headers = {"Authorization": "Bearer " + admin.token}
+        unrestricted_headers = {"Authorization": "Bearer " + unrestricted.token}
+        assert client.post("/v1/sessions", json={"mode": "mt_asr"},
+                           headers=asr_headers).status_code == 200
+        assert client.get("/v1/metadata", headers=asr_headers).status_code == 403
+        assert client.post("/v1/sessions", json={"mode": "mt_asr"},
+                           headers=admin_headers).status_code == 403
+        assert client.post("/v1/sessions", json={"mode": "mt_asr"},
+                           headers=unrestricted_headers).status_code == 200
+        assert client.get("/v1/metadata", headers=unrestricted_headers).status_code == 200
+
+
+def test_expired_token_fails_authentication_before_scope(tmp_path):
+    async def prepare():
+        store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
+        issued = await store.issue(label="expired", scopes=("asr",), ttl_seconds=1)
+        stored = await store._get(issued.record.key_id)
+        await store._put(_StoredKey(
+            _replace(stored.record, expires_at=stored.record.created_at),
+            stored.salt, stored.digest))
+        return store, issued
+
+    store, issued = asyncio.run(prepare())
+    app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1), store)
+    with TestClient(app) as client:
+        response = client.post("/v1/sessions", json={"mode": "mt_asr"},
+                               headers={"Authorization": "Bearer " + issued.token})
+        assert response.status_code == 401
+        assert response.json()["error"]["code"] == "unauthorized"
+
+
 # The secret is 16 characters because ServiceConfig enforces that floor; it is
 # not a real credential and appears nowhere outside this file.
 _CREDENTIAL = "Bearer F4c1A8d0E2b6947c"
@@ -1204,6 +1247,79 @@ def test_websocket_accepts_the_configured_credential(route):
                     pass
             assert not isinstance(excinfo.value, WebSocketDenialResponse)
             assert excinfo.value.code == 4409
+
+
+def test_websocket_accepts_keystore_token_as_bearer_subprotocol(tmp_path):
+    async def prepare():
+        store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
+        return store, await store.issue(label="playground", scopes=("asr",))
+
+    store, issued = asyncio.run(prepare())
+    app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1), store)
+    with TestClient(app) as client:
+        with client.websocket_connect(
+                "/v1/stream", subprotocols=["dicon.v1", "BeArEr." + issued.token]
+        ) as ws:
+            # Only the application protocol may be selected in the response.
+            assert ws.accepted_subprotocol == "dicon.v1"
+            ws.send_json({"type": "session.create", "mode": "mt_asr"})
+            assert ws.receive_json()["type"] == "session.accepted"
+
+
+def test_websocket_authorization_header_still_works_and_wins_over_subprotocol():
+    app = create_app(EchoEngine, _AUTH)
+    with TestClient(app) as client:
+        with client.websocket_connect(
+                "/v1/stream", subprotocols=["dicon.v1", "bearer.not-a-valid-token"],
+                headers={"Authorization": _CREDENTIAL}) as ws:
+            assert ws.accepted_subprotocol == "dicon.v1"
+            ws.send_json({"type": "session.create", "mode": "mt_asr"})
+            assert ws.receive_json()["type"] == "session.accepted"
+
+
+@pytest.mark.parametrize("subprotocols", [
+    ["dicon.v1", "bearer."],
+    ["dicon.v1", "bearer.not-a-valid-token"],
+])
+def test_websocket_refuses_malformed_or_unknown_bearer_subprotocol(subprotocols):
+    app = create_app(EchoEngine, _AUTH)
+    with TestClient(app) as client:
+        with pytest.raises(WebSocketDenialResponse) as excinfo:
+            with client.websocket_connect("/v1/stream", subprotocols=subprotocols):
+                pass
+        assert excinfo.value.status_code == 401
+        assert excinfo.value.json()["error"]["code"] == "unauthorized"
+
+
+def test_websocket_bearer_subprotocol_enforces_expiry_and_asr_scope(tmp_path):
+    async def prepare():
+        store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
+        expired = await store.issue(label="expired", scopes=("asr",), ttl_seconds=1)
+        stored = await store._get(expired.record.key_id)
+        await store._put(_StoredKey(
+            _replace(stored.record, expires_at=stored.record.created_at),
+            stored.salt, stored.digest))
+        admin_only = await store.issue(label="admin", scopes=("admin",))
+        return store, expired, admin_only
+
+    store, expired, admin_only = asyncio.run(prepare())
+    app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1), store)
+    with TestClient(app) as client:
+        for token, status in ((expired.token, 401), (admin_only.token, 403)):
+            with pytest.raises(WebSocketDenialResponse) as excinfo:
+                with client.websocket_connect(
+                        "/v1/stream", subprotocols=["dicon.v1", "bearer." + token]):
+                    pass
+            assert excinfo.value.status_code == status
+
+
+def test_websocket_dicon_protocol_alone_is_unauthorized_when_configured():
+    app = create_app(EchoEngine, _AUTH)
+    with TestClient(app) as client:
+        with pytest.raises(WebSocketDenialResponse) as excinfo:
+            with client.websocket_connect("/v1/stream", subprotocols=["dicon.v1"]):
+                pass
+        assert excinfo.value.status_code == 401
 
 
 def test_configured_auth_protects_sessions_and_transcriptions():

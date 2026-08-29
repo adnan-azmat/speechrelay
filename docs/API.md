@@ -33,8 +33,24 @@ The bind default is `127.0.0.1`, and a worker **refuses to start** when
 development; a worker started that way logs an `error`-level
 `auth.disabled_on_routable_bind` event every start. This is one shared
 credential **per fleet**: SR-092 delivers it (Key Vault → `/etc/dicon/credential`
-→ `DICON_AUTH_HEADER_FILE`) and defines rotation, but issuance, per-project
-scoping and revocation are SR-021 and do not exist yet.
+→ `DICON_AUTH_HEADER_FILE`) and defines rotation. An SR-021 key-store token may
+optionally carry a TTL and an explicit set of `asr` and/or `admin` scopes; both
+are off unless the issuer asks for them, so a durable API key still never
+expires. An empty scope set means unrestricted, for backward compatibility with
+keys issued before scopes existed. An expired token fails authentication with
+401; a valid token missing a route's required scope receives 403. Per-project
+scoping and revocation-within-seconds under load remain open.
+
+Browsers cannot set an `Authorization` header on a WebSocket. For
+`/v1/stream`, they may instead offer `bearer.<token>` in the
+`Sec-WebSocket-Protocol` list alongside the required `dicon.v1`, for example
+`new WebSocket(url, ["dicon.v1", `bearer.${token}`])`. The `Authorization`
+header takes precedence and remains the preferred form for every non-browser
+client. This puts the credential in a request header of the handshake, which is
+materially better than a URL query string that reaches access logs and
+referrers, but an intermediary that logs full request headers still captures it.
+That is one reason playground tokens are short-lived and scope-limited rather
+than durable API keys.
 
 `/v1/metadata` reports the posture as a boolean `auth_configured`, and `/metrics`
 exports the same fact as the `dicon_auth_configured` gauge (`1` configured, `0`

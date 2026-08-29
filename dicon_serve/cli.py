@@ -13,6 +13,7 @@ import asyncio
 import json
 import os
 import sys
+from datetime import datetime, timezone
 
 import numpy as np
 
@@ -24,6 +25,8 @@ def _keystore_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     issue = commands.add_parser("issue", help="issue a token (printed once)")
     issue.add_argument("label")
+    issue.add_argument("--ttl-seconds", type=float)
+    issue.add_argument("--scope", action="append", default=[])
     revoke = commands.add_parser("revoke", help="revoke a key id")
     revoke.add_argument("key_id")
     commands.add_parser("list", help="list issued keys")
@@ -38,7 +41,8 @@ async def _key_command(argv: list[str]) -> int:
     if store is None:
         raise SystemExit("DICON_KEYSTORE must be configured for key administration")
     if args.command == "issue":
-        issued = await store.issue(label=args.label)
+        issued = await store.issue(label=args.label, ttl_seconds=args.ttl_seconds,
+                                   scopes=tuple(args.scope))
         print(issued.token)
         print("This token cannot be recovered; save it now.")
     elif args.command == "revoke":
@@ -50,7 +54,11 @@ async def _key_command(argv: list[str]) -> int:
             print("\t".join((record.key_id, record.label,
                                record.created_at.isoformat(),
                                "" if record.revoked_at is None else record.revoked_at.isoformat(),
-                               "" if record.last_used_at is None else record.last_used_at.isoformat())))
+                               "" if record.last_used_at is None else record.last_used_at.isoformat(),
+                               "" if record.expires_at is None else record.expires_at.isoformat(),
+                               ",".join(record.scopes),
+                               "expired" if (record.expires_at is not None
+                                             and record.expires_at <= datetime.now(timezone.utc)) else "")))
     return 0
 
 

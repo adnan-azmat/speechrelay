@@ -1,10 +1,12 @@
 import asyncio
 import json
 from dataclasses import fields
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 import dicon_serve.cli as cli
+from dicon_serve.service import keystore
 from dicon_serve.service.app import Principal, _authorize
 from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.errors import Unauthorized
@@ -33,7 +35,7 @@ def test_file_round_trip_and_record_is_safe(tmp_path):
     run(check())
     assert [field.name for field in fields(KeyRecord)] == [
         "key_id", "label", "created_at", "revoked_at", "last_used_at",
-        "quota_audio_seconds", "consumed_audio_seconds"]
+        "quota_audio_seconds", "consumed_audio_seconds", "expires_at", "scopes"]
 
 
 def test_consumption_accumulates_and_old_file_records_keep_unlimited_defaults(tmp_path):
@@ -139,6 +141,68 @@ def test_cache_ttl_and_table_point_read(tmp_path):
         clock[0] = 6
         assert await store.verify(issued.token)
         assert table.gets == 2
+    run(check())
+
+
+def test_expiry_is_enforced_on_warm_cache_without_sleeping(tmp_path, monkeypatch):
+    async def check():
+        created = datetime(2026, 8, 29, tzinfo=timezone.utc)
+        now = [created]
+        cache_clock = [0.0]
+        monkeypatch.setattr(keystore, "_utcnow", lambda: now[0])
+        store = FileKeyStore(tmp_path / "keys.json", clock=lambda: cache_clock[0],
+                             track_last_used=False)
+        issued = await store.issue(label="short", ttl_seconds=3)
+        assert issued.record.expires_at == created + timedelta(seconds=3)
+        assert await store.verify(issued.token) == issued.record  # warm the five-second cache
+        now[0] = issued.record.expires_at
+        cache_clock[0] = 4.0
+        assert await store.verify(issued.token) is None
+
+    run(check())
+
+
+def test_expiry_and_scopes_round_trip_on_file_and_table_backends(tmp_path):
+    class Table:
+        def __init__(self):
+            self.values = {}
+
+        def get_entity(self, *, partition_key, row_key):
+            return self.values[(partition_key, row_key)]
+
+        def upsert_entity(self, entity, mode):
+            self.values[(entity["PartitionKey"], entity["RowKey"])] = dict(entity)
+
+    async def check():
+        for store in (FileKeyStore(tmp_path / "keys.json", track_last_used=False),
+                      TableKeyStore(table_client=Table(), track_last_used=False)):
+            issued = await store.issue(label="scoped", ttl_seconds=60,
+                                       scopes=("asr", "admin"))
+            stored = await store._get(issued.record.key_id)
+            assert stored.record.expires_at == issued.record.expires_at
+            assert stored.record.scopes == ("asr", "admin")
+            assert keystore._decode(keystore._encode(stored)).record == stored.record
+
+    run(check())
+
+
+@pytest.mark.parametrize("scopes", [("ASR",), ("has-dash",), ("space here",)])
+def test_issue_rejects_invalid_scope_names(tmp_path, scopes):
+    async def check():
+        store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
+        with pytest.raises(ValueError):
+            await store.issue(label="invalid", scopes=scopes)
+
+    run(check())
+
+
+@pytest.mark.parametrize("ttl_seconds", [0, -1])
+def test_issue_rejects_nonpositive_ttl(tmp_path, ttl_seconds):
+    async def check():
+        store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
+        with pytest.raises(ValueError):
+            await store.issue(label="invalid", ttl_seconds=ttl_seconds)
+
     run(check())
 
 

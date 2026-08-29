@@ -27,13 +27,10 @@ from dicon_serve.service.keystore import (
 )
 
 # sha256 of dicon_serve/service/keystore.py as vendored into
-# speechrelay-control at dicon_serve commit 98e4b44. Both sides were updated
-# together for the quota fields: control's KeyRecord now carries
-# quota_audio_seconds and consumed_audio_seconds, which matters because its
-# TableKeyStore.put uses "Replace" semantics and would otherwise wipe accrued
-# consumption off an existing entity.
+# short-lived scoped playground tokens (#21/#33); speechrelay-control must
+# re-vendor because its Replace writes must preserve the new fields.
 PINNED_KEYSTORE_SHA256 = (
-    "b819269f229aa8c0111eaf08cfea0c5cb0d14d7571f43f7df0ed6a0fa068922a")
+    "e7145b915df8e7d9e1b76460dd7470f28c39693848d07a3a0dcac8aa61bdde60")
 
 _SOURCE = Path(keystore.__file__)
 
@@ -69,16 +66,18 @@ def test_stamp_format_is_parseable_by_the_python_the_image_ships():
         2026, 8, 25, 6, 26, 52, 225826, tzinfo=timezone.utc)
 
 
-def test_record_fields_are_the_nine_the_control_plane_writes():
+def test_record_fields_are_the_eleven_the_control_plane_writes():
     stored = keystore._StoredKey(
         keystore.KeyRecord("a" * 16, "label", datetime.now(timezone.utc), None, None),
         b"\x00" * 16, b"\x11" * 32)
     assert set(keystore._encode(stored)) == {
         "key_id", "label", "created_at", "revoked_at", "last_used_at",
-        "quota_audio_seconds", "consumed_audio_seconds", "salt", "digest"}
+        "quota_audio_seconds", "consumed_audio_seconds", "expires_at", "scopes",
+        "salt", "digest"}
     assert set(keystore._entity(stored)) == {
         "PartitionKey", "RowKey", "key_id", "label", "created_at", "revoked_at",
-        "last_used_at", "quota_audio_seconds", "consumed_audio_seconds", "salt", "digest"}
+        "last_used_at", "quota_audio_seconds", "consumed_audio_seconds", "expires_at",
+        "scopes", "salt", "digest"}
 
 
 def test_digest_hashes_raw_salt_bytes_not_their_hex():

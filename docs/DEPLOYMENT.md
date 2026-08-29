@@ -184,11 +184,22 @@ hour of session — honest for 120 s calls, **not established for hour-long
 ones**. The clearly-flat MT point is 4 sessions at $0.157. The TS figure sits on
 a flat curve and is the sturdier of the two. Two-speaker audio throughout.
 
-**4-speaker MT costs about 2x** (`AZURE_VALIDATION.md` §17, 2026-08-30): on a
-16-core `1x16` layout the ceiling halves, 4 sessions to 2. That was measured on
-an **Intel cluster node, not AMD**, and only for `1x16` — the `8x2` layout these
-prices come from is still unmeasured at 4 speakers, and no price above has been
-re-derived for it. Do not price `max_speakers=4` off this yet.
+**4-speaker MT costs about 2x** (`AZURE_VALIDATION.md` §17, 2026-08-30),
+confirmed at two independent operating points that match on both host CPU and
+tier: 4-speaker `2x8` carries **2** sessions FLAT at 56.4% where 2-speaker
+`4x4` carries **4** at 53.9%, and 4-speaker `4x4` carries **4** MARGINAL at
+81.5% where 2-speaker `8x2` carries **8** at 81.0%. Measured on an **Intel
+cluster node, not AMD**, and **no price above has been re-derived** — do not
+price `max_speakers=4` off it yet.
+
+> **The 8x2 configuration below does not survive 4-speaker traffic.** All eight
+> workers collapsed (§17). **A 2-core worker sustains one 2-speaker session and
+> cannot sustain one 4-speaker session.** A fleet configured exactly as this
+> page recommends will drop 4-speaker sessions rather than degrade — the
+> service has no graceful degradation at the overload boundary (#58). Until
+> that is measured on AMD, either keep `max_speakers` below 4 on 2-core
+> workers, or give 4-speaker traffic wider workers: the flat 4-speaker point
+> found so far is `2x8`, and `4x4` is marginal.
 
 ---
 

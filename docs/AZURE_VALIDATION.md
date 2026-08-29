@@ -1099,6 +1099,45 @@ speakers. The load-bearing arms are n=2 and n=3, both with complete reports;
 n=4's collapse is a connection-level failure that cannot be cleanly separated
 from driver co-location.
 
+### The layout sweep, same day — 2x confirmed at two independent points
+
+**Slurm job 5725**, same node type, same clip, 150 s sessions, 4 speakers,
+`analyze_capacity.py --pool` over each layout's workers:
+
+| layout | sessions | lag p99 | drift | host CPU | tier |
+|---|---:|---:|---:|---:|---|
+| `2x8` | 2 | 2.01 s | 0.13 s | 56.4% | **FLAT** |
+| `1x16` | 2 | 2.30 s | 0.21 s | 79.3% | MARGINAL |
+| `4x4` | 4 | 2.42 s | 0.28 s | 81.5% | **MARGINAL** |
+| `8x2` | 8 | — | — | — | **COLLAPSED** (8 of 8 workers) |
+
+Line these up against §16's 2-speaker arms and the ratio is not an inference
+from one column — it repeats at two operating points, matching on **both** host
+CPU and tier:
+
+| | 4-speaker (§17) | 2-speaker (§16) |
+|---|---|---|
+| flat point | `2x8`, **2** sessions, 56.4% | `4x4`, **4** sessions, 53.9% |
+| marginal point | `4x4`, **4** sessions, 81.5% | `8x2`, **8** sessions, 81.0% |
+
+**Half the sessions for the same CPU at the same tier, twice over.** A genuine
+4-speaker session costs about two 2-speaker sessions.
+
+**Operational consequence, and it contradicts what `DEPLOYMENT.md` tells
+operators to configure.** `8x2` — the shipped layout, `DICON_THREADS=2` and
+`DICON_MAX_SESSIONS=1` per 2-core worker — **collapsed on all eight workers**.
+A 2-core worker sustains one 2-speaker session and **cannot sustain one
+4-speaker session**. A fleet configured as documented will drop 4-speaker
+sessions rather than degrade, and the service has no graceful degradation at
+that boundary (#58).
+
+Narrower is still better where it fits: `2x8` at 2 sessions is FLAT at 56.4%
+while `1x16` at the same 2 sessions is only MARGINAL at 79.3%.
+
+Still Intel, still not AMD, and still no price derived. The best 4-speaker
+point found here is `4x4` at 4 sessions, and it is MARGINAL — whether a FLAT
+4-session layout exists was not established.
+
 **Harness note.** `benchmark_service.py` runs the driver inside the same
 allocation as the service it starts. Giving the service every core starves the
 driver until it misses the server's websocket keepalive, and the server closes

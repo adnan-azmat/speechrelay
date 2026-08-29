@@ -264,8 +264,10 @@ class Scheduler:
             raise RuntimeError("inference worker failed during startup")
 
     async def create(self, request: SessionCreate, *, key_id: str | None = None,
-                     principal_kind: str = "anonymous") -> SessionAccepted:
-        accepted = await self._submit(_Kind.CREATE, None, (request, key_id, principal_kind))
+                     principal_kind: str = "anonymous",
+                     project_id: str | None = None) -> SessionAccepted:
+        accepted = await self._submit(_Kind.CREATE, None, (request, key_id, principal_kind,
+                                                            project_id))
         with self._event_lock:
             self._event_queues[accepted.session_id] = _OutboundMailbox(
                 self._loop, self.config.max_pending_events)
@@ -656,7 +658,8 @@ class Scheduler:
 
     def _create(self, sessions: OrderedDict[str, Session], engine: InferenceEngine,
                 request: SessionCreate, key_id: str | None = None,
-                principal_kind: str = "anonymous") -> SessionAccepted:
+                principal_kind: str = "anonymous",
+                project_id: str | None = None) -> SessionAccepted:
         if self._draining:
             raise NotReady("worker is draining")
         active = [session for session in sessions.values() if not session.state.terminal]
@@ -684,7 +687,7 @@ class Scheduler:
         rid = request.client_request_id or uuid.uuid4().hex
         session = Session(sid, rid, request.mode, request.expected_num_speakers,
                           active_rows=reserved_rows, key_id=key_id,
-                          principal_kind=principal_kind)
+                          principal_kind=principal_kind, project_id=project_id)
         session.transition(SessionState.ENROLLING if request.mode is Mode.TS
                            else SessionState.READY)
         try:

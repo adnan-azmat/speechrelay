@@ -74,6 +74,8 @@ class KeyRecord:
     expires_at: datetime | None = None
     # scopes == () means UNRESTRICTED so records issued before scopes existed keep working.
     scopes: tuple[str, ...] = ()
+    # project_id == None means UNATTRIBUTED so records issued before it existed keep working.
+    project_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -95,7 +97,8 @@ class KeyStore(abc.ABC):
 
     @abc.abstractmethod
     async def issue(self, *, label: str, ttl_seconds: float | None = None,
-                    scopes: tuple[str, ...] = ()) -> IssuedKey: ...
+                    scopes: tuple[str, ...] = (),
+                    project_id: str | None = None) -> IssuedKey: ...
 
     @abc.abstractmethod
     async def revoke(self, key_id: str) -> bool: ...
@@ -288,20 +291,24 @@ class _CachingKeyStore(KeyStore):
         await self.flush_last_used(force=True)
 
     async def issue(self, *, label: str, ttl_seconds: float | None = None,
-                    scopes: tuple[str, ...] = ()) -> IssuedKey:
+                    scopes: tuple[str, ...] = (),
+                    project_id: str | None = None) -> IssuedKey:
         ttl_seconds = _validated_limit(ttl_seconds, "ttl_seconds")
         if ttl_seconds is not None and ttl_seconds <= 0:
             raise ValueError(f"ttl_seconds must be positive; got {ttl_seconds}")
         if any(not isinstance(scope, str) or re.fullmatch(r"[a-z0-9_]+", scope) is None
                for scope in scopes):
             raise ValueError("scopes must contain only [a-z0-9_]+ names")
+        if (project_id is not None and (not isinstance(project_id, str)
+                                       or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", project_id) is None)):
+            raise ValueError("project_id must be [A-Za-z0-9_-]{1,64} or None")
         key_id = "".join(secrets.choice(_ALPHABET) for _ in range(_KEY_ID_LENGTH))
         secret = "".join(secrets.choice(_ALPHABET) for _ in range(_SECRET_LENGTH))
         created_at = _utcnow()
         record = KeyRecord(key_id, label, created_at, None, None,
                            expires_at=(None if ttl_seconds is None
                                        else created_at + timedelta(seconds=ttl_seconds)),
-                           scopes=tuple(scopes))
+                           scopes=tuple(scopes), project_id=project_id)
         stored = _StoredKey(record, secrets.token_bytes(16), b"")
         stored = _StoredKey(record, stored.salt, hashlib.sha256(
             stored.salt + secret.encode("ascii")).digest())
@@ -546,7 +553,8 @@ def _replace(record: KeyRecord, **changes: Any) -> KeyRecord:
                      changes.get("quota_audio_seconds", record.quota_audio_seconds),
                      changes.get("consumed_audio_seconds", record.consumed_audio_seconds),
                      changes.get("expires_at", record.expires_at),
-                     changes.get("scopes", record.scopes))
+                     changes.get("scopes", record.scopes),
+                     changes.get("project_id", record.project_id))
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -569,6 +577,7 @@ def _encode(stored: _StoredKey) -> dict[str, Any]:
         "consumed_audio_seconds": record.consumed_audio_seconds,
         "expires_at": _stamp(record.expires_at),
         "scopes": ",".join(record.scopes),
+        "project_id": record.project_id,
         "salt": stored.salt.hex(),
         "digest": stored.digest.hex(),
     }
@@ -584,5 +593,6 @@ def _decode(value: dict[str, Any]) -> _StoredKey:
         _unstamp(value.get("revoked_at")), _unstamp(value.get("last_used_at")),
         value.get("quota_audio_seconds"), value.get("consumed_audio_seconds", 0.0),
         _unstamp(value.get("expires_at")),
-        tuple(value.get("scopes", "").split(",")) if value.get("scopes", "") else ())
+        tuple(value.get("scopes", "").split(",")) if value.get("scopes", "") else (),
+        value.get("project_id"))
     return _StoredKey(record, bytes.fromhex(value["salt"]), bytes.fromhex(value["digest"]))

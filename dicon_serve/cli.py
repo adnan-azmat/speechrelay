@@ -27,6 +27,7 @@ def _keystore_parser() -> argparse.ArgumentParser:
     issue.add_argument("label")
     issue.add_argument("--ttl-seconds", type=float)
     issue.add_argument("--scope", action="append", default=[])
+    issue.add_argument("--project-id")
     revoke = commands.add_parser("revoke", help="revoke a key id")
     revoke.add_argument("key_id")
     commands.add_parser("list", help="list issued keys")
@@ -42,7 +43,7 @@ async def _key_command(argv: list[str]) -> int:
         raise SystemExit("DICON_KEYSTORE must be configured for key administration")
     if args.command == "issue":
         issued = await store.issue(label=args.label, ttl_seconds=args.ttl_seconds,
-                                   scopes=tuple(args.scope))
+                                   scopes=tuple(args.scope), project_id=args.project_id)
         print(issued.token)
         print("This token cannot be recovered; save it now.")
     elif args.command == "revoke":
@@ -57,6 +58,7 @@ async def _key_command(argv: list[str]) -> int:
                                "" if record.last_used_at is None else record.last_used_at.isoformat(),
                                "" if record.expires_at is None else record.expires_at.isoformat(),
                                ",".join(record.scopes),
+                               "" if record.project_id is None else record.project_id,
                                "expired" if (record.expires_at is not None
                                              and record.expires_at <= datetime.now(timezone.utc)) else "")))
     return 0

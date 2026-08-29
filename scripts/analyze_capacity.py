@@ -5,10 +5,9 @@ CLAUDE.md binds every capacity claim to two rules: sessions must last at
 least 120 s, and lag must be FLAT, not merely small. This analyser makes
 both rules executable. It pools every partial an arm recorded as
 (`audio_end_s`, `lag_s`) pairs — the two arrays `benchmark_service.py`
-stores precisely so lag can be judged as a curve — measures how far lag
-rose between the first and last decile of stream position, and emits one
-verdict per arm. The thresholds reproduce the four judgements published in
-`docs/DEPLOYMENT.md` for the `Standard_F16als_v6` 120 s campaign.
+stores precisely so lag can be judged as a curve — measures the published
+mean-quartile drift and emits one verdict per arm. The thresholds reproduce
+the tiering published in `docs/AZURE_VALIDATION.md` for 120 s campaigns.
 
 The script reads only the JSON that `benchmark_service.py --output` wrote;
 no audio, no service imports, so it runs anywhere the report lands.
@@ -24,8 +23,10 @@ from pathlib import Path
 import numpy as np
 
 MIN_CAPACITY_SESSION_S = 120.0
-FLAT_MAX_RISE_S = 0.20
-MARGINAL_MAX_RISE_S = 0.50
+FLAT_MAX_DRIFT_S = 0.15
+MARGINAL_MAX_DRIFT_S = 0.35
+DIVERGING_MIN_DRIFT_S = 1.0
+DIVERGING_MIN_SLOPE_S_PER_S = 0.01
 MIN_PAIRS_FOR_SLOPE = 3
 PRICEABLE_VERDICTS = ("flat", "marginal")
 
@@ -35,25 +36,30 @@ SHORT_SESSION_WARNING = (
     "> NOT A CAPACITY MEASUREMENT: sessions are shorter than 120 s.")
 
 
-def classify_rise(rise_s: float | None) -> str:
-    """Classify a measured lag rise once the duration and admission gates
-    have already passed.
+def classify_drift(drift_s: float | None,
+                   slope_s_per_audio_s: float | None) -> str:
+    """Classify published mean-quartile drift after duration and admission.
 
-    `rise_s` is the median lag in the last decile of stream position minus
-    the median lag in the first decile. Medians, not means: one stalled
-    partial must not turn a flat arm into a rising one.
+    The slope is an independent divergence signal, rather than a tiebreak.
     """
-    if rise_s is None:
+    if drift_s is None:
         return "insufficient_data"
-    if rise_s <= FLAT_MAX_RISE_S:
+    # Test divergence before flat: a small drift can still have a disqualifying
+    # slope, which is precisely what the independent slope rule catches.
+    if (drift_s > DIVERGING_MIN_DRIFT_S
+            or (slope_s_per_audio_s is not None
+                and slope_s_per_audio_s >= DIVERGING_MIN_SLOPE_S_PER_S)):
+        return "diverging"
+    if drift_s <= FLAT_MAX_DRIFT_S:
         return "flat"
-    if rise_s <= MARGINAL_MAX_RISE_S:
+    if drift_s <= MARGINAL_MAX_DRIFT_S:
         return "marginal"
     return "rising"
 
 
 def decide_verdict(audio_seconds_per_session: float, rejected_sessions: int,
-                   rise_s: float | None) -> tuple[str, str | None]:
+                   drift_s: float | None,
+                   slope_s_per_audio_s: float | None) -> tuple[str, str | None]:
     """Apply the verdict gates in order; the first match wins.
 
     The duration gate comes first because CLAUDE.md forbids quoting any
@@ -65,7 +71,7 @@ def decide_verdict(audio_seconds_per_session: float, rejected_sessions: int,
         return "no_capacity_claim", NO_CAPACITY_CLAIM_MESSAGE
     if rejected_sessions > 0:
         return "over_admitted", None
-    return classify_rise(rise_s), None
+    return classify_drift(drift_s, slope_s_per_audio_s), None
 
 
 def _dig(row: dict, path: str):
@@ -93,14 +99,36 @@ def pooled_partials(arm: dict) -> list[tuple[float, float]]:
     return pairs
 
 
-def rise_over_stream(pairs: list[tuple[float, float]],
-                     audio_seconds_per_session: float) -> float | None:
-    """Median lag in the last decile minus median lag in the first decile.
+def drift_over_stream(pairs: list[tuple[float, float]],
+                      audio_seconds_per_session: float) -> float | None:
+    """Return the published mean last-quartile lag minus first-quartile lag.
+
+    This is the definition recorded in `sr008-20260821/summary.json`:
+    `flat.last_quartile_mean_lag_s - flat.first_quartile_mean_lag_s`.
+    Partials at `audio_end_s >= 0.75 * duration` form the last quartile;
+    those before `0.25 * duration` form the first. None means either
+    quartile is empty.
+    """
+    if not pairs:
+        return None
+    first_cut = 0.25 * audio_seconds_per_session
+    last_cut = 0.75 * audio_seconds_per_session
+    first = [lag for end, lag in pairs if end < first_cut]
+    last = [lag for end, lag in pairs if end >= last_cut]
+    if not first or not last:
+        return None
+    return float(np.mean(last) - np.mean(first))
+
+
+def drift_median_over_stream(pairs: list[tuple[float, float]],
+                             audio_seconds_per_session: float) -> float | None:
+    """Return the old median-decile statistic as an outlier check only.
 
     Deciles are over `audio_end_s` in [0, `audio_seconds_per_session`]:
     the first decile is `audio_end_s < 0.1 * duration`, the last is
-    `audio_end_s >= 0.9 * duration`. None when either decile is empty —
-    a curve with no beginning or no end cannot be judged.
+    `audio_end_s >= 0.9 * duration`. This is not the published statistic;
+    it is an outlier-robustness cross-check. Material disagreement with
+    `drift_s` indicates that a few stalled partials are moving the mean.
     """
     if not pairs:
         return None
@@ -142,10 +170,12 @@ def analyze_arm(arm: dict, audio_seconds_per_session: float,
         lag_max = float(lags.max())
     else:
         lag_p50 = lag_p95 = lag_p99 = lag_max = None
-    rise = rise_over_stream(pairs, audio_seconds_per_session)
+    drift = drift_over_stream(pairs, audio_seconds_per_session)
+    drift_median = drift_median_over_stream(pairs, audio_seconds_per_session)
+    slope = lag_slope(pairs)
     rejected = arm.get("rejected_sessions") or 0
     verdict_name, message = decide_verdict(
-        audio_seconds_per_session, rejected, rise)
+        audio_seconds_per_session, rejected, drift, slope)
     # A price must never be derived from an arm the analyser refused to
     # bless, so cost appears only on flat and marginal verdicts.
     usd = None
@@ -163,8 +193,9 @@ def analyze_arm(arm: dict, audio_seconds_per_session: float,
         "lag_p95": lag_p95,
         "lag_p99": lag_p99,
         "lag_max": lag_max,
-        "rise_s": rise,
-        "slope_s_per_audio_s": lag_slope(pairs),
+        "drift_s": drift,
+        "drift_median_s": drift_median,
+        "slope_s_per_audio_s": slope,
         "host_cpu_percent": _dig(
             arm, "cpu.average_physical_capacity_percent"),
         "verdict": verdict_name,
@@ -201,11 +232,78 @@ def analyze_report(report: dict, host_cost_per_hour: float | None,
     }
 
 
+def pool_reports(reports: list[dict], paths: list[str]) -> dict:
+    """Merge corresponding arms from worker reports into one layout report.
+
+    Every worker must have run identical arms so the resulting rows describe
+    one measured layout rather than a guessed comparison.
+    """
+    first = reports[0]
+    arms = first["arms"]
+    duration = first["audio_seconds_per_session"]
+    for report in reports[1:]:
+        if len(report["arms"]) != len(arms):
+            raise ValueError("pooled reports have different arm counts")
+        if report["audio_seconds_per_session"] != duration:
+            raise ValueError(
+                "pooled reports have different audio_seconds_per_session")
+    # Each worker's own core count, used both to weight its CPU share and to
+    # give the pooled report the width of the whole host.
+    widths = [report.get("physical_cores") or 0 for report in reports]
+    total_cores = sum(widths)
+    pooled_arms: list[dict] = []
+    for index, first_arm in enumerate(arms):
+        matching_arms = [report["arms"][index] for report in reports]
+        pacing = first_arm.get("pacing")
+        if any(arm.get("pacing") != pacing for arm in matching_arms[1:]):
+            raise ValueError(
+                f"pooled reports have different pacing in arm {index}")
+        # `benchmark_service.py` computes this as
+        # process_cpu_seconds / elapsed / physical_cores * 100, where
+        # physical_cores is THAT WORKER's width. It is therefore already a
+        # percentage of the worker's own cores, not of the host, so the
+        # layout's host CPU is the CORE-WEIGHTED MEAN, never the sum --
+        # summing would report 648% for an arm published at 81.0%. Verified
+        # against sr008-20260821/summary.json `host_cpu_pct` to two decimals
+        # on five layouts: 8x2 MT 81.02, 8x2 TS 90.27, 4x4 53.92, 2x8 59.07,
+        # 1x16 91.34.
+        cpu_values = [_dig(arm, "cpu.average_physical_capacity_percent")
+                      for arm in matching_arms]
+        cpu = (sum(value * width for value, width in zip(cpu_values, widths))
+               / total_cores
+               if all(value is not None for value in cpu_values)
+               and total_cores else None)
+        pooled_arm = dict(first_arm)
+        pooled_arm.update({
+            "requested_sessions": sum(
+                arm.get("requested_sessions") or 0 for arm in matching_arms),
+            "accepted_sessions": sum(
+                arm.get("accepted_sessions") or 0 for arm in matching_arms),
+            "rejected_sessions": sum(
+                arm.get("rejected_sessions") or 0 for arm in matching_arms),
+            "sessions": [session for arm in matching_arms
+                         for session in arm.get("sessions") or []],
+            "cpu": {"average_physical_capacity_percent": cpu},
+        })
+        pooled_arms.append(pooled_arm)
+    return {
+        "path": ",".join(paths),
+        "hostname": first.get("hostname"),
+        "mode": first.get("mode"),
+        # The host's width is the sum of the workers' widths -- an 8x2 layout
+        # is 16 cores, not the 2 that any one worker reports.
+        "physical_cores": total_cores or first.get("physical_cores"),
+        "audio_seconds_per_session": float(duration),
+        "workers": len(reports),
+        "arms": pooled_arms,
+    }
+
+
 def _cell(value: float | None, unit: str = "") -> str:
     return "—" if value is None else f"{value:.2f}{unit}"
 
 
-def render_markdown(reports: list[dict]) -> str:
+def render_markdown(reports: list[dict], *, pooled: bool = False) -> str:
     """Render one table per report file, warning loudly when a file's
     sessions were too short to support any capacity claim."""
     lines: list[str] = []
@@ -217,9 +315,12 @@ def render_markdown(reports: list[dict]) -> str:
                for arm in entry["arms"]):
             lines.append(SHORT_SESSION_WARNING)
         lines.append("")
-        lines.append("| load | pacing | sessions | lag p99 | rise "
-                     "| verdict | host CPU | $/session-hr |")
-        lines.append("|---:|---|---:|---:|---:|---|---:|---:|")
+        workers_header = " | workers" if pooled else ""
+        workers_rule = " |---:" if pooled else ""
+        lines.append("| load | pacing | sessions | lag p99 | drift "
+                     f"| verdict | host CPU | $/session-hr{workers_header} |")
+        lines.append("|---:|---|---:|---:|---:|---|---:|---:"
+                     f"{workers_rule}|")
         for arm in entry["arms"]:
             cpu = arm["host_cpu_percent"]
             usd = arm["usd_per_session_hour"]
@@ -227,10 +328,11 @@ def render_markdown(reports: list[dict]) -> str:
                 f"| {arm['requested_sessions']} | {arm['pacing']} "
                 f"| {arm['accepted_sessions']} "
                 f"| {_cell(arm['lag_p99'], ' s')} "
-                f"| {_cell(arm['rise_s'], ' s')} "
+                f"| {_cell(arm['drift_s'], ' s')} "
                 f"| {arm['verdict']} "
                 f"| {'—' if cpu is None else f'{cpu:.1f}%'} "
-                f"| {'—' if usd is None else f'${usd:.3f}'} |")
+                f"| {'—' if usd is None else f'${usd:.3f}' }"
+                f"{' | ' + str(entry['workers']) if pooled else ''} |")
         lines.append("")
     return "\n".join(lines).rstrip()
 
@@ -244,12 +346,16 @@ def main(argv: list[str] | None = None) -> int:
                              "0.6260 for Standard_F16als_v6")
     parser.add_argument("--markdown", action="store_true",
                         help="emit a Markdown table instead of JSON")
+    parser.add_argument("--pool", action="store_true",
+                        help="treat corresponding arms in input files as one "
+                             "layout")
     parser.add_argument("--require-flat", action="store_true",
                         help="exit 1 if any arm's verdict is not 'flat'")
     parser.add_argument("--out", type=Path, default=None,
                         help="write to PATH instead of stdout")
     args = parser.parse_args(argv)
     reports = []
+    raw_reports = []
     for path in args.results:
         try:
             report = json.loads(Path(path).read_text())
@@ -260,14 +366,25 @@ def main(argv: list[str] | None = None) -> int:
         try:
             reports.append(analyze_report(
                 report, args.host_cost_per_hour, str(path)))
+            raw_reports.append(report)
         except ValueError as exc:
             print(f"analyze_capacity: cannot use {path}: {exc}",
                   file=sys.stderr)
             return 2
+    if args.pool:
+        try:
+            pooled = pool_reports(raw_reports, args.results)
+        except ValueError as exc:
+            print(f"analyze_capacity: cannot pool inputs: {exc}",
+                  file=sys.stderr)
+            return 2
+        reports = [analyze_report(
+            pooled, args.host_cost_per_hour, pooled["path"])]
+        reports[0]["workers"] = pooled["workers"]
     if args.markdown:
-        text = render_markdown(reports)
+        text = render_markdown(reports, pooled=args.pool)
     else:
-        text = json.dumps({"schema_version": 1, "reports": reports},
+        text = json.dumps({"schema_version": 2, "reports": reports},
                           indent=2)
     if args.out is not None:
         args.out.write_text(text + "\n")

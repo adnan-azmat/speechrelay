@@ -17,7 +17,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from make_multitalker_clip import (  # noqa: E402
+    ENROLLMENT_SECONDS,
+    PEAK_TARGET,
     Turn,
+    build_enrollment,
     max_simultaneous_speakers,
     measured_overlap_ratio,
     plan_turns,
@@ -180,3 +183,48 @@ def test_speaker_count_outside_1_to_4_is_rejected(bad):
 
 def test_speaker_count_accepts_the_valid_range():
     assert [validate_speaker_count(n) for n in (1, 2, 3, 4)] == [1, 2, 3, 4]
+
+
+def test_build_enrollment_length_long_input():
+    # 12.0 s at 16 kHz is 192 000 samples; longer input must be truncated.
+    long_tracks = [np.full(100_000, 0.3), np.full(100_000, 0.2)]
+    out = build_enrollment(long_tracks, ENROLLMENT_SECONDS, 16_000)
+    assert out.shape == (int(round(12.0 * 16_000)),)
+
+
+def test_build_enrollment_length_short_input_cycles():
+    # Much shorter than 12 s — must cycle, not zero-pad.
+    short_track = np.full(8_000, 0.3)  # 0.5 s
+    out = build_enrollment([short_track], ENROLLMENT_SECONDS, 16_000)
+    assert out.shape == (int(round(12.0 * 16_000)),)
+    # Zero-padding would leave silence beyond the first piece; cycling does
+    # not — the second chunk must be non-zero and equal to the first.
+    assert float(np.max(np.abs(out[8_000:16_000]))) > 1e-9
+    # Single-track cycling repeats verbatim (up to peak scaling).
+    assert np.allclose(out[:8_000], out[8_000:16_000])
+
+
+def test_build_enrollment_peak_is_peak_target():
+    tracks = [np.full(16_000, 0.15), np.full(16_000, 0.4)]
+    out = build_enrollment(tracks, ENROLLMENT_SECONDS, 16_000)
+    assert abs(float(np.max(np.abs(out))) - PEAK_TARGET) <= 1e-6
+
+
+def test_build_enrollment_is_deterministic():
+    tracks = [np.random.RandomState(0).randn(16_000) * 0.1]
+    a = build_enrollment(tracks, ENROLLMENT_SECONDS, 16_000)
+    b = build_enrollment(tracks, ENROLLMENT_SECONDS, 16_000)
+    assert np.array_equal(a, b)
+
+
+def test_build_enrollment_all_silent_raises():
+    with pytest.raises((ValueError, SystemExit)):
+        build_enrollment([np.zeros(16_000)], ENROLLMENT_SECONDS, 16_000)
+    with pytest.raises((ValueError, SystemExit)):
+        build_enrollment([np.zeros(100), np.zeros(200)], ENROLLMENT_SECONDS, 16_000)
+
+
+def test_enrollment_seconds_pinned_to_twelve():
+    # 12 s is the Sortformer 192-frame prefill gate; shorter misses it and
+    # costs 3x on TS setup (0.251 s -> 0.750 s).
+    assert ENROLLMENT_SECONDS == 12.0

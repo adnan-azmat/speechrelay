@@ -6,6 +6,15 @@ These are the honest edges of what has been measured, ordered roughly by value.
 
 ## Known limits
 
+### Four-worker Azure template health is only instance-level (#38, 2026-08-30)
+
+The template expresses four workers on ports `8000..8003`, but Azure's
+ApplicationHealthLinux extension reports one signal per VM instance and keys
+auto-repair off worker 0 (`8000`). Workers 1..3 can be dead while the instance
+still reports healthy; per-worker load-balancer probes keep traffic off their
+ports. This has not been deployed to Azure or proven on a real host, so it is
+not a capacity, RTF, or accuracy result.
+
 ### The playground's credential path is proven; the playground is not (#33, 2026-08-29)
 
 The worker half was proven on a real Azure host (see `HANDOFF.md`): the

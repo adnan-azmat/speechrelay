@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -90,7 +91,7 @@ EXPECTED_PARAMETERS = {
     "storageAccountName", "storageResourceGroupName", "modelContainerName",
     "usageContainerName", "modelVersion", "containerImage", "containerRegistryName",
     "registryResourceGroupName", "sshPublicKey", "location", "vmSku",
-    "workerCores", "instanceCount", "adminUsername", "ingressSubnetPrefix",
+    "workerCores", "workersPerVm", "instanceCount", "adminUsername", "ingressSubnetPrefix",
     "ingressSourcePrefix",
     "loadBalancerPrivateIp", "keyVaultName", "keyVaultResourceGroupName",
     "authSecretName", "enableCloudflareTunnel", "tunnelId", "tunnelSecretName",
@@ -104,11 +105,12 @@ CREDENTIAL_PARAMETER_HINTS = ("authheader", "credential", "password", "token",
 BASE_WRITE_FILE_PATHS = [
     "/usr/local/sbin/start-dicon",
     "/usr/local/sbin/drain-dicon",
-    "/etc/systemd/system/dicon-serve.service",
+    "/etc/systemd/system/dicon-provision.service",
+    "/etc/systemd/system/dicon-serve@.service",
     "/etc/systemd/system/dicon-usage-ship.service",
     "/etc/systemd/system/dicon-usage-ship.timer",
 ]
-BASE_RUNCMD_COUNT = 3
+BASE_RUNCMD_COUNT = 4
 
 # Offline stand-ins for substitutions whose real values need Azure (the ACR
 # login server is a reference() call). Only STRUCTURE is under test in the
@@ -119,7 +121,8 @@ SENTINELS = {
         "registry.example.invalid/dicon-serve@sha256:" + "0" * 64,
     "__REGISTRY_SERVER__": "registry.example.invalid",
     "__TENANT_ID__": "22222222-2222-2222-2222-222222222222",
-    "__WORKER_CORES__": "16",
+    "__WORKER_CORES__": "4",
+    "__WORKERS_PER_VM__": "4",
     "__AUTH_SECRET_URL__":
         "https://vault.example.invalid/secrets/worker-auth-header?api-version=7.4",
     "__IDENTITY_CLIENT_ID__": "33333333-3333-3333-3333-333333333333",
@@ -142,6 +145,22 @@ class Failure(Exception):
 def _check(condition: bool, message: str) -> None:
     if not condition:
         raise Failure(message)
+
+
+def _copy_block(properties: dict, name: str) -> dict | None:
+    """Return the ARM `copy` entry building ``properties[name]``, if any.
+
+    Bicep compiles a `[for ...]` loop over a resource property into an ARM
+    `copy` block and OMITS the property itself, so a checker that reads the
+    property directly raises KeyError against a looped template. Resolving the
+    loop is impossible offline -- `copyIndex()` is evaluated by ARM at deploy
+    time -- so callers validate the copy's `count` and `input` template rather
+    than a materialised array.
+    """
+    for entry in properties.get("copy", []) or []:
+        if entry.get("name") == name:
+            return entry
+    return None
 
 
 def check_acr_task(results: list[tuple[str, str]]) -> None:
@@ -228,6 +247,10 @@ def check_bicep(results: list[tuple[str, str]]) -> None:
     _check(parameters["enableCloudflareTunnel"]["defaultValue"] is False,
            "enableCloudflareTunnel must default to false: the twice-proven "
            "deployment path is the OFF state")
+    _check(parameters["workersPerVm"].get("defaultValue") == 4
+           and parameters["workerCores"].get("defaultValue") == 4,
+           "workersPerVm and workerCores must both default to 4")
+    results.append(("PASS", "four workers per VM and four cores per worker are the defaults"))
     results.append(("PASS", "no template parameter carries a credential value"))
 
     body = json.dumps(arm)
@@ -291,19 +314,70 @@ def check_bicep(results: list[tuple[str, str]]) -> None:
     _check(ingress_subnet is not None,
            "VNet declares no ingress subnet for the tunnel tier")
     worker_nsg = resource("Microsoft.Network/networkSecurityGroups", "workers-nsg")
-    service_rule = next((rule for rule in worker_nsg["properties"]["securityRules"]
-                         if rule["name"] == "service-from-vnet"), None)
-    _check(service_rule is not None,
-           "workers NSG declares no service-from-vnet rule")
-    _check(ingress_subnet is not None and service_rule is not None
+    # A Bicep `[for ...]` loop does NOT compile to a literal array: ARM emits a
+    # `copy` block under `properties` and drops the property itself. Reading
+    # `properties["securityRules"]` here therefore raises KeyError against a
+    # looped template, and asserting on four literal rules can never pass. So
+    # validate the copy block instead -- which is the stronger check anyway,
+    # because it binds the rule COUNT to workersPerVm rather than to the number
+    # four, and the port to 8000 + index rather than to a fixed list.
+    worker_count = "[length(range(0, parameters('workersPerVm')))]"
+    nsg_copy = _copy_block(worker_nsg["properties"], "securityRules")
+    _check(nsg_copy is not None,
+           "workers NSG must build its securityRules with a copy loop over "
+           "workersPerVm, so the rule count follows the worker count")
+    _check(nsg_copy.get("count") == worker_count,
+           "workers NSG securityRules copy count must be derived from "
+           f"workersPerVm; got {(nsg_copy or {}).get('count')!r}")
+    nsg_input = (nsg_copy or {}).get("input", {})
+    nsg_props = nsg_input.get("properties", {})
+    _check("add(8000, " in str(nsg_input.get("name"))
+           and "add(8000, " in str(nsg_props.get("destinationPortRange"))
+           and "copyIndex('securityRules')" in str(nsg_props.get("destinationPortRange")),
+           "each workers NSG rule must open port 8000 + worker index and be "
+           "named for that port")
+    results.append(("PASS", "workers NSG opens one port per worker, counted off "
+                            "workersPerVm"))
+    _check(ingress_subnet is not None
            and ingress_subnet["properties"]["addressPrefix"]
            == "[parameters('ingressSubnetPrefix')]"
-           and service_rule["properties"]["sourceAddressPrefix"]
+           and nsg_props.get("sourceAddressPrefix")
            == "[parameters('ingressSourcePrefix')]"
            and parameters["ingressSourcePrefix"].get("defaultValue")
            == "[parameters('ingressSubnetPrefix')]",
            "ingress subnet prefix and workers NSG sourceAddressPrefix differ")
     results.append(("PASS", "ingress subnet prefix equals the worker NSG source prefix"))
+
+    lb = resource("Microsoft.Network/loadBalancers", "private-lb")
+    probe_copy = _copy_block(lb["properties"], "probes")
+    rule_copy = _copy_block(lb["properties"], "loadBalancingRules")
+    _check(probe_copy is not None and rule_copy is not None,
+           "private LB must build probes and loadBalancingRules with copy "
+           "loops, one of each per worker")
+    _check((probe_copy or {}).get("count") == worker_count
+           and (rule_copy or {}).get("count") == worker_count,
+           "LB probe and rule counts must both be derived from workersPerVm")
+    probe_input = (probe_copy or {}).get("input", {})
+    rule_input = (rule_copy or {}).get("input", {})
+    probe_props = probe_input.get("properties", {})
+    rule_props = rule_input.get("properties", {})
+    _check("add(8000, " in str(probe_props.get("port"))
+           and probe_props.get("requestPath") == "/ready"
+           and "format('probe-{0}'" in str(probe_input.get("name")),
+           "each LB probe must poll /ready on port 8000 + worker index and be "
+           "named probe-<port>")
+    _check("add(8000, " in str(rule_props.get("frontendPort"))
+           and str(rule_props.get("frontendPort")) == str(rule_props.get("backendPort"))
+           and "format('rule-{0}'" in str(rule_input.get("name")),
+           "each LB rule must map port 8000 + worker index straight through and "
+           "be named rule-<port>")
+    # The rule must reference ITS OWN probe. A rule pointing at a single shared
+    # probe would send traffic to a worker nothing had health-checked.
+    _check("format('probe-{0}'" in str(rule_props.get("probe", {}).get("id"))
+           and "copyIndex('loadBalancingRules')" in str(rule_props.get("probe", {}).get("id")),
+           "each LB rule must reference the probe for its own worker index")
+    results.append(("PASS", "compiled LB builds one probe and one rule per "
+                            "worker, each rule bound to its own probe"))
 
     # Both private subnets need the same NAT route. Without egress, cloudflared
     # cannot register; inspect compiled ARM so this is not source-formatting
@@ -529,6 +603,9 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     start_dicon = next((code for path, code in scripts
                         if path == "/usr/local/sbin/start-dicon"), "")
     _check(bool(start_dicon), "cloud-init.yaml has no /usr/local/sbin/start-dicon")
+    _check("workers_per_vm=4" in _render_worker()
+           and "worker_cores=4" in _render_worker(),
+           "rendered worker defaults must be workers_per_vm=4 and worker_cores=4")
     admission_line = next((line for line in start_dicon.splitlines()
                            if "DICON_MAX_SESSIONS=" in line), "")
     admission_value = admission_line.split("DICON_MAX_SESSIONS=", 1)[-1].split()[0] \
@@ -563,6 +640,49 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
                     f"container DICON_MAX_SESSIONS derives from worker cores and "
                     f"agrees with config.py for widths {sorted(measured)} + default"))
 
+    selector_line = next((line.strip() for line in start_dicon.splitlines()
+                          if line.strip().startswith("cpuset=$(lscpu ")), "")
+    _check(bool(selector_line) and "worker_index * worker_cores" in selector_line,
+           "cpuset selector must skip worker_index * worker_cores physical cores")
+    fixture = "".join(f"{cpu},{cpu},0\n" for cpu in range(16))
+    cpusets: list[set[int]] = []
+    for worker_index in range(4):
+        command = ("lscpu() { printf '%s' \"$CPU_FIXTURE\"; }; "
+                   f"worker_index={worker_index}; worker_cores=4; {selector_line}; "
+                   'printf \'%s\\n\' "$cpuset"')
+        selected = subprocess.run(["bash", "-c", command], capture_output=True, text=True,
+                                  env={**os.environ, "CPU_FIXTURE": fixture})
+        _check(selected.returncode == 0,
+               f"cpuset selector did not execute for worker {worker_index}: {selected.stderr.strip()}")
+        values = selected.stdout.strip().split(",") if selected.stdout.strip() else []
+        _check(len(values) == 4 and all(value.isdigit() for value in values),
+               f"worker {worker_index} cpuset must contain exactly four CPUs; got {selected.stdout.strip()!r}")
+        cpusets.append({int(value) for value in values})
+    _check(len(set().union(*cpusets)) == 16
+           and all(cpusets[left].isdisjoint(cpusets[right])
+                   for left in range(4) for right in range(left + 1, 4)),
+           f"worker cpuset slices overlap or do not cover all 16 fixture CPUs: {cpusets}")
+    results.append(("PASS", "executed cpuset selector yields four disjoint four-CPU worker slices"))
+
+    _check("--name dicon-serve-$worker_index" in start_dicon
+           and '-e DICON_PORT="$port"' in start_dicon
+           and "port=$((8000 + worker_index))" in start_dicon,
+           "container name and DICON_PORT must be derived from worker_index")
+    results.append(("PASS", "container name and port are derived from the worker index"))
+
+    template_unit = _write_file(cloud_config, "/etc/systemd/system/dicon-serve@.service")
+    provision_unit = _write_file(cloud_config, "/etc/systemd/system/dicon-provision.service")
+    rendered_config = _parsed_cloud_config(_render_worker(), "worker render")
+    runcmd_text = [" ".join(entry) if isinstance(entry, list) else str(entry)
+                   for entry in rendered_config["runcmd"]]
+    _check("ExecStart=/usr/local/sbin/start-dicon %i" in template_unit
+           and "Requires=docker.service dicon-provision.service" in template_unit
+           and "ExecStart=/usr/local/sbin/start-dicon --provision" in provision_unit
+           and any("seq 0 $((4 - 1))" in entry and "dicon-serve@${worker_index}.service" in entry
+                   for entry in runcmd_text),
+           "dicon-serve@ template must depend on one-shot provisioning and enable instances 0..3")
+    results.append(("PASS", "systemd template starts indexed workers after one-shot provisioning"))
+
     # `bash -n` accepts a `#` comment inside a backslash-continued command: it
     # is valid syntax that silently TRUNCATES the command at that point and
     # turns the remaining lines into separate commands. That is how a comment
@@ -583,7 +703,7 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
            "cloud-init.yaml has no __AUTH_SECRET_URL__ placeholder to substitute")
     bicep_text = BICEP.read_text()
     for token in ("__AUTH_SECRET_URL__", "__MODEL_URL__", "__CONTAINER_IMAGE__",
-                  "__WORKER_CORES__", "__IDENTITY_CLIENT_ID__"):
+                  "__WORKER_CORES__", "__WORKERS_PER_VM__", "__IDENTITY_CLIENT_ID__"):
         _check(f"'{token}'" in bicep_text,
                f"{token} is used in cloud-init.yaml but main.bicep never "
                f"substitutes it, so the literal placeholder would reach the host")

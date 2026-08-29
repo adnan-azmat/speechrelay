@@ -7,6 +7,7 @@ write_files:
     content: |
       #!/bin/bash
       set -euo pipefail
+      mode=${1:-}
       install -d -m 0755 /srv/dicon/models
       # The worker runs as uid 1000 in the image. This host directory survives
       # container replacement and is intentionally inaccessible to SSH users.
@@ -110,6 +111,18 @@ write_files:
       container_image='__CONTAINER_IMAGE__'
       [[ "$container_image" == *@sha256:* ]]
       docker pull "$container_image"
+      # Provisioning downloads the immutable model and image. It is invoked once
+      # by dicon-provision.service before any dicon-serve@ instance starts;
+      # repeating it per worker would needlessly repeat the model copy.
+      if [ "$mode" = --provision ]; then
+        exit 0
+      fi
+      worker_index=$1
+      workers_per_vm=__WORKERS_PER_VM__
+      [[ "$worker_index" =~ ^[0-9]+$ ]]
+      test "$worker_index" -ge 0
+      test "$worker_index" -lt "$workers_per_vm"
+      port=$((8000 + worker_index))
       # Worker width, in WHOLE PHYSICAL CORES. Substituted from main.bicep's
       # workerCores parameter, which must match the SKU; 16 was hard-coded here
       # and could not start on a 4-core VM at all.
@@ -127,7 +140,7 @@ write_files:
       # can narrow within its allowance but cannot partition a host. With no
       # cpuset, sched_getaffinity inside every container returns every host CPU
       # and two co-located workers would both select cores 0..W-1 and collide.
-      cpuset=$(lscpu -p=CPU,CORE,SOCKET | awk -F, -v want="$worker_cores" '!/^#/ { k=$2 ":" $3; if (!seen[k]++ && n++ < want) out=out (out?",":"") $1 } END { print out }')
+      cpuset=$(lscpu -p=CPU,CORE,SOCKET | awk -F, -v want="$worker_cores" -v skip="$((worker_index * worker_cores))" '!/^#/ { k=$2 ":" $3; if (!seen[k]++ && n++ >= skip && taken++ < want) out=out (out?",":"") $1 } END { print out }')
       test "$(awk -F, '{print NF}' <<<"$cpuset")" -eq "$worker_cores"
       # issue #58: admission must not exceed what this width was MEASURED to
       # sustain, or the worker admits sessions it can only drop later. Only
@@ -180,9 +193,9 @@ write_files:
       # DICON_AUTH_HEADER_FILE. If the worker exits at startup unable to read
       # the file, that is still the first thing to check.
       #
-      # This still opens NOTHING by itself: the NSG admits 8000 only from
-      # ingressSourcePrefix.
-      exec docker run --rm --name dicon-serve --network host \
+      # This still opens NOTHING by itself: the NSG admits worker ports only
+      # from ingressSourcePrefix.
+      exec docker run --rm --name dicon-serve-$worker_index --network host \
         --cpuset-cpus "$cpuset" --memory 6g --read-only \
         --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m \
         --group-add 2000 \
@@ -194,6 +207,7 @@ write_files:
         -e DICON_USAGE_JOURNAL=/var/lib/dicon/usage/usage.jsonl \
         -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
         -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo \
+        -e DICON_PORT="$port" \
         -e DICON_THREADS="$worker_cores" -e DICON_MAX_SESSIONS="$max_sessions" \
         -e DICON_MAX_SORTFORMER_SESSIONS=4 -e DICON_MAX_ASR_ROWS=16 \
         -e DICON_MAX_ASR_BATCH_ROWS=2 \
@@ -227,15 +241,18 @@ write_files:
       # First non-blank line only: during a rotation the file holds several
       # accepted values and any one of them authorizes.
       set -u
+      worker_index=$1
+      [[ "$worker_index" =~ ^[0-9]+$ ]]
+      port=$((8000 + worker_index))
       umask 077
       args=(-fsS --max-time 47 -X POST)
       drain_call() {
         if [ -r /etc/dicon/credential ]; then
           printf 'Authorization: %s\n' \
             "$(grep -m 1 -v '^[[:space:]]*$' /etc/dicon/credential)" \
-            | /usr/bin/curl "${args[@]}" -H @- http://127.0.0.1:8000/v1/admin/drain
+            | /usr/bin/curl "${args[@]}" -H @- http://127.0.0.1:"$port"/v1/admin/drain
         else
-          /usr/bin/curl "${args[@]}" http://127.0.0.1:8000/v1/admin/drain
+          /usr/bin/curl "${args[@]}" http://127.0.0.1:"$port"/v1/admin/drain
         fi
       }
       if ! drain_call; then
@@ -248,20 +265,33 @@ write_files:
              "docker stop without a readiness withdrawal. Check" \
              "/etc/dicon/credential against the value the container loaded." >&2
       fi
-  - path: /etc/systemd/system/dicon-serve.service
+  - path: /etc/systemd/system/dicon-provision.service
     permissions: '0644'
     content: |
       [Unit]
-      Description=DiCoN streaming service container
+      Description=Provision immutable DiCoN worker assets once per host
       After=network-online.target docker.service
       Wants=network-online.target
       Requires=docker.service
 
       [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/start-dicon --provision
+      RemainAfterExit=yes
+  - path: /etc/systemd/system/dicon-serve@.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=DiCoN streaming service container %i
+      After=network-online.target docker.service dicon-provision.service
+      Wants=network-online.target
+      Requires=docker.service dicon-provision.service
+
+      [Service]
       Type=simple
-      ExecStartPre=-/usr/bin/docker rm -f dicon-serve
-      ExecStart=/usr/local/sbin/start-dicon
-      ExecStop=/bin/bash -c '/usr/local/sbin/drain-dicon; /usr/bin/docker stop --time 50 dicon-serve'
+      ExecStartPre=-/usr/bin/docker rm -f dicon-serve-%i
+      ExecStart=/usr/local/sbin/start-dicon %i
+      ExecStop=/bin/bash -c '/usr/local/sbin/drain-dicon %i; /usr/bin/docker stop --time 50 dicon-serve-%i'
       Restart=always
       RestartSec=5
       TimeoutStopSec=100
@@ -296,5 +326,6 @@ write_files:
       WantedBy=timers.target
 runcmd:
   - [systemctl, daemon-reload]
-  - [systemctl, enable, --now, dicon-serve.service]
+  - [systemctl, enable, --now, dicon-provision.service]
+  - [bash, -c, 'for worker_index in $(seq 0 $((__WORKERS_PER_VM__ - 1))); do systemctl enable --now dicon-serve@${worker_index}.service; done']
   - [systemctl, enable, --now, dicon-usage-ship.timer]

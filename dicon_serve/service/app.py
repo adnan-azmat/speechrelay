@@ -7,6 +7,8 @@ import io
 import json
 import logging
 import secrets
+import time
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Callable
@@ -59,6 +61,81 @@ _CLIENT_MESSAGE = TypeAdapter(ClientMessage)
 _WS_CREATE = TypeAdapter(WebSocketSessionCreate)
 
 
+# These deliberately generous defaults are a judgement call, not measured
+# capacity figures. They protect Table lookups from one source without changing
+# normal deployments' behaviour; operators needing a tighter policy must put a
+# rate limiter in front of the service.
+_FAILED_AUTH_REFILL_PER_SECOND = 1.0
+_FAILED_AUTH_BURST = 120
+_FAILED_AUTH_SOURCE_CAP = 10_000
+_FAILED_AUTH_SOURCE_IDLE_SECONDS = 3_600.0
+
+
+@dataclass
+class _FailedAuthBucket:
+    tokens: float
+    touched_at: float
+
+
+class _FailedAuthThrottle:
+    """Bound failed credential attempts per ASGI client address."""
+
+    def __init__(self, *, refill_per_second: float = _FAILED_AUTH_REFILL_PER_SECOND,
+                 burst: int = _FAILED_AUTH_BURST,
+                 source_cap: int = _FAILED_AUTH_SOURCE_CAP,
+                 idle_seconds: float = _FAILED_AUTH_SOURCE_IDLE_SECONDS,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.refill_per_second = refill_per_second
+        self.burst = burst
+        self.source_cap = source_cap
+        self.idle_seconds = idle_seconds
+        self.clock = clock
+        self._sources: OrderedDict[str, _FailedAuthBucket] = OrderedDict()
+
+    def record_failure(self, source: str | None) -> bool:
+        """Consume one failed attempt, returning whether the source had budget."""
+        # ASGI connections normally provide a client host. If one does not,
+        # sharing this bucket is safer than inventing trust in proxy headers.
+        key = source or "<unknown-client>"
+        now = self.clock()
+        self._expire(now)
+        bucket = self._sources.pop(key, None)
+        if bucket is None:
+            bucket = _FailedAuthBucket(float(self.burst), now)
+        else:
+            bucket.tokens = min(float(self.burst), bucket.tokens +
+                                (now - bucket.touched_at) * self.refill_per_second)
+            bucket.touched_at = now
+        allowed = bucket.tokens >= 1.0
+        if allowed:
+            bucket.tokens -= 1.0
+        self._sources[key] = bucket
+        while len(self._sources) > self.source_cap:
+            self._sources.popitem(last=False)
+        return allowed
+
+    def exhausted(self, source: str | None) -> bool:
+        """Return whether a source has refilled enough for another failure."""
+        key = source or "<unknown-client>"
+        now = self.clock()
+        self._expire(now)
+        bucket = self._sources.pop(key, None)
+        if bucket is None:
+            return False
+        bucket.tokens = min(float(self.burst), bucket.tokens +
+                            (now - bucket.touched_at) * self.refill_per_second)
+        bucket.touched_at = now
+        self._sources[key] = bucket
+        return bucket.tokens < 1.0
+
+    def _expire(self, now: float) -> None:
+        while self._sources:
+            key, bucket = next(iter(self._sources.items()))
+            if now - bucket.touched_at < self.idle_seconds:
+                return
+            self._sources.pop(key)
+
+
 @dataclass(frozen=True)
 class Principal:
     kind: str
@@ -102,6 +179,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     app = FastAPI(title="dicon-serve", version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
     app.state.scheduler = scheduler
+    auth_throttle = _FailedAuthThrottle()
+    app.state.auth_throttle = auth_throttle
 
     @app.exception_handler(ServiceError)
     async def service_error(_request: Request, exc: ServiceError) -> JSONResponse:
@@ -134,8 +213,10 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         return ReadyResponse(ready=False, reason=(scheduler.failed_reason or "draining_or_loading"))
 
     @app.get("/v1/metadata", response_model=MetadataResponse)
-    async def metadata(authorization: str | None = Header(default=None)) -> MetadataResponse:
-        principal = await _authorize(cfg, authorization, key_store)
+    async def metadata(request: Request,
+                       authorization: str | None = Header(default=None)) -> MetadataResponse:
+        principal = await _authorize(cfg, authorization, key_store, auth_throttle,
+                                     _client_source(request))
         _enforce_scope(principal, "admin")
         return MetadataResponse(
             service="dicon-serve", service_version=__version__,
@@ -157,8 +238,10 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         )
 
     @app.get("/metrics")
-    async def metrics(authorization: str | None = Header(default=None)) -> Response:
-        principal = await _authorize(cfg, authorization, key_store)
+    async def metrics(request: Request,
+                      authorization: str | None = Header(default=None)) -> Response:
+        principal = await _authorize(cfg, authorization, key_store, auth_throttle,
+                                     _client_source(request))
         _enforce_scope(principal, "admin")
         return Response(scheduler.metrics.render(), media_type="text/plain; version=0.0.4")
 
@@ -173,7 +256,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         # unless DICON_FORWARDED_ALLOW_IPS names who may set them.
         peer = request.client.host if request.client is not None else ""
         if auth_configured:
-            principal = await _authorize(cfg, authorization, key_store)
+            principal = await _authorize(cfg, authorization, key_store, auth_throttle,
+                                         _client_source(request))
             _enforce_scope(principal, "admin")
         elif peer not in {"127.0.0.1", "::1"}:
             raise Unauthorized("remote drain is disabled")
@@ -189,9 +273,10 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         return {"draining": True, "active_sessions": stats["active_sessions"]}
 
     @app.post("/v1/sessions")
-    async def create_session(request: SessionCreate,
+    async def create_session(connection: Request, request: SessionCreate,
                              authorization: str | None = Header(default=None)):
-        principal = await _authorize(cfg, authorization, key_store)
+        principal = await _authorize(cfg, authorization, key_store, auth_throttle,
+                                     _client_source(connection))
         _enforce_quota(principal)
         _enforce_scope(principal, "asr")
         if not scheduler.ready:
@@ -212,7 +297,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         # on one already-created session until its own idle/duration bounds
         # end it. Quota is admission-time by design; see `_enforce_quota`.
         try:
-            await _authorize(cfg, _websocket_credential(websocket), key_store)
+            await _authorize(cfg, _websocket_credential(websocket), key_store,
+                             auth_throttle, _client_source(websocket))
         except ServiceError as exc:
             await _deny_websocket(websocket, exc)
             return
@@ -231,7 +317,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     async def create_and_stream(websocket: WebSocket) -> None:
         """Create and stream on one connection; horizontal affinity is unnecessary."""
         try:
-            principal = await _authorize(cfg, _websocket_credential(websocket), key_store)
+            principal = await _authorize(cfg, _websocket_credential(websocket), key_store,
+                                         auth_throttle, _client_source(websocket))
             _enforce_quota(principal)
             _enforce_scope(principal, "asr")
         except ServiceError as exc:
@@ -286,7 +373,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         authorization: str | None = Header(default=None),
     ) -> dict:
         """Compatibility endpoint; it feeds the same live scheduler in chunks."""
-        principal = await _authorize(cfg, authorization, key_store)
+        principal = await _authorize(cfg, authorization, key_store, auth_throttle,
+                                     _client_source(request))
         _enforce_quota(principal)
         _enforce_scope(principal, "asr")
         try:
@@ -598,8 +686,15 @@ def _websocket_credential(websocket: WebSocket) -> str | None:
     return None
 
 
+def _client_source(connection: Request | WebSocket) -> str | None:
+    """Use only the ASGI peer address; proxy headers are untrusted by default."""
+    return connection.client.host if connection.client is not None else None
+
+
 async def _authorize(config: ServiceConfig, authorization: str | None,
-                     key_store: KeyStore | None = None) -> Principal:
+                     key_store: KeyStore | None = None,
+                     failed_throttle: _FailedAuthThrottle | None = None,
+                     source: str | None = None) -> Principal:
     """Compare the whole header value in constant time, against every credential.
 
     Starlette decodes request headers as latin-1, so a single byte >= 0x80
@@ -626,6 +721,11 @@ async def _authorize(config: ServiceConfig, authorization: str | None,
             presented, candidate.encode("utf-8", "surrogateescape"))
     if matched:
         return Principal("static", None)
+    # This check follows the complete constant-time static comparison, so a
+    # legitimate static credential is never throttled. It intentionally uses
+    # only the ASGI peer, never a caller-controlled forwarding header.
+    if key_store is not None and failed_throttle is not None and failed_throttle.exhausted(source):
+        raise Unauthorized("authorization failed")
     if key_store is not None:
         try:
             record = await key_store.verify(authorization)
@@ -641,6 +741,8 @@ async def _authorize(config: ServiceConfig, authorization: str | None,
     # store is configured.
     if not expected and key_store is None:
         return Principal("anonymous", None)
+    if failed_throttle is not None:
+        failed_throttle.record_failure(source)
     raise Unauthorized("authorization failed")
 
 

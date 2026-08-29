@@ -174,10 +174,32 @@ connection they hold (WebSocket 1011); their co-tenants are unaffected. Set
 `DICON_MAX_SESSIONS=1` per 2-core worker and let admission control reject —
 **the service has no graceful degradation at the overload boundary.**
 
-Configure each worker `DICON_THREADS=2`, `DICON_MAX_SESSIONS=1`,
+**Configure each worker `DICON_THREADS=4`, `DICON_MAX_SESSIONS=1`,
 `DICON_MAX_SORTFORMER_SESSIONS=1`, `DICON_MAX_ASR_BATCH_ROWS=2`, pinned to a
-disjoint core pair. That is **eight backends per 16-core VM** for the load
-balancer to health-check independently.
+disjoint group of FOUR cores. That is four backends per 16-core VM.**
+
+**Four cores, not two — owner decision 2026-08-30.** The 2-core layout below
+carried eight sessions and is where the $0.078 figure comes from, but it
+**collapses on 4-speaker audio** (§17) and cannot be made safe by
+configuration: `expected_num_speakers` defaults to `"auto"`, and how many
+people actually talk is not known until the diarizer has run, so admission
+cannot refuse the sessions that kill it. A caller who declares two speakers
+and sends four kills a 2-core worker just the same. A worker must survive
+whatever a caller sends, up to the four speakers this product advertises, and
+**four cores is the narrowest width that does**.
+
+The cost is density: four sessions per 16-core VM instead of eight, so
+**$0.157 per session-hour, not $0.078**. That $0.078 was never available to a
+service offering four speakers. Four-core workers are also *safer* on ordinary
+2-speaker traffic — FLAT at 53.9% CPU (§16) where the 2-core layout is only
+MARGINAL.
+
+**TS may be an exception, but it is NOT yet measured.** A target-speaker
+session reserves one ASR row regardless of how many people are in the room
+(`scheduler.py:689`) and the diarizer's cost is fixed, so TS on 2-core workers
+— eight sessions, FLAT, the best-behaved arm in §16 — may survive 4-speaker
+audio where MT does not. **Every TS arm on record used 2-speaker audio.** Do
+not run a narrow TS fleet on that reasoning until it is measured.
 
 **Caveat on the MT price.** $0.078 rests on a *marginal* arm rising ~12.5 s per
 hour of session — honest for 120 s calls, **not established for hour-long

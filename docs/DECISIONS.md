@@ -1778,3 +1778,53 @@ block" test that has never been shown to block is not evidence.
 
 The journal defaults to OFF and has never run on a host. No capacity, RTF or
 accuracy number comes from any of this.
+
+## Four-core workers, and a flat $0.90/audio-hour — owner, 2026-08-30
+
+**Decided:** the shipped fleet is **4 x 4-core workers per 16-core VM**, not
+8 x 2-core; the provisional list price is **$0.90 per audio-hour**; and it is
+**one flat price for every speaker count**.
+
+**Why four cores.** A genuine 4-speaker session costs about twice a 2-speaker
+one (§17, measured on AMD). On 2-core workers 4-speaker traffic does not
+degrade, it **collapses** — four of eight workers died outright and the
+survivors were 29 s behind.
+
+The decisive point is that **configuration cannot fix it**.
+`expected_num_speakers` defaults to `"auto"`, and the real number of talkers is
+not known until the diarizer has run, so admission cannot refuse the sessions
+that kill the worker. Tightening `DICON_MAX_ASR_ROWS` to 2 would refuse every
+`auto` request — the default path — and a caller who declares 2 and sends 4
+still kills the worker. A worker has to survive whatever arrives, up to the
+four speakers we advertise. Four cores is the narrowest width that does.
+
+**What it costs:** four sessions per VM instead of eight, so $0.157 per
+session-hour rather than $0.078. Rejected as a real loss: **$0.078 was never
+available** to a service selling 4-speaker separation. It is a 2-speaker-only
+number on a layout that dies on 4-speaker audio. Four-core workers are also
+FLAT on 2-speaker traffic where 2-core workers are only MARGINAL, so this is
+safer for the common case as well as the rare one.
+
+**Why one flat price.** On 4-core workers a 4-speaker session and a 2-speaker
+session occupy the same worker for the same time, so **they cost us the same**
+and speaker-tiered pricing has no cost basis behind it. An earlier
+recommendation to tier by `max_speakers` was withdrawn for this reason.
+
+**Why $0.90.** Raw compute is $0.157/session-hour only if every worker is busy
+every minute; at 50% utilization it is $0.314 and at 30% it is $0.523.
+Utilization moves unit cost 3.3x and **we have no traffic, so it is assumed,
+never measured**. $0.90 stays profitable at 30% utilization (42% margin) and
+gives 65% at 50%. The commodity floor is ~$0.27/audio-hour (AssemblyAI's entry
+tier plus diarization) and premium competitors are $0.57-$0.70; we are
+deliberately above them, because separating overlapping speakers and following
+one enrolled voice is a different product from labelling turns after the fact,
+not a cheaper version of it.
+
+**Provisional.** The owner set $0.90 "for now" and will revisit. #53 (long
+soak) still separates the marginal from the flat basis, and #52 (repeats) means
+every operating point is still one run of one arm.
+
+**Consequences not yet done:** `main.bicep` and the Azure template still express
+a 2-core layout (#38, whose title is now wrong); #58's admission work; and TS
+may keep narrow workers but **only if measured** — every TS arm on record used
+2-speaker audio.

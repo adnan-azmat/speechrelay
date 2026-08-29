@@ -11,14 +11,39 @@ which issue you are taking and why before writing anything.
 
 ## 2026-08-30 — capacity measurement, and what it costs to trust a number
 
-**#51 has its first genuine 4-speaker measurement**, and the tooling to repeat
-it. `1x16`, 16 threads, 150 s sessions, Slurm job 5723 on an **Intel cluster
-node**: ceiling **2 sessions** (marginal, 78.0% CPU), diverging at 3 (drift
-29.19 s), collapsed at 4. §16's `1x16` column on 2-speaker audio had its
-ceiling at **4**. **A genuine 4-speaker session costs about twice a 2-speaker
-one.** Not AMD, `1x16` only, no price derived — see `AZURE_VALIDATION.md` §17
-and issue #51. The `8x2` layout the shipped $0.078 comes from is **still
-unmeasured at 4 speakers**.
+**#51 is MEASURED AND CLOSED: a genuine 4-speaker session costs EXACTLY TWICE
+a 2-speaker one**, on AMD, on the deployment silicon. `sr-mt-01`
+(`F16als_v6`, EPYC 9V74, 16 cores — same host type as §16), 150 s sessions,
+VM started and **deallocated the same session**:
+
+| layout | sessions | lag p99 | drift | host CPU | tier | $/session-hr |
+|---|---:|---:|---:|---:|---|---:|
+| `2x8` | 2 | 1.85 s | 0.090 s | 45.2% | FLAT | **$0.313** |
+| `4x4` | 4 | 2.26 s | 0.206 s | 76.4% | MARGINAL | $0.157 |
+| `8x2` | 8 | — | — | — | COLLAPSED (4 of 8) | — |
+
+Against §16's 2-speaker arms: FLAT 2 sessions vs 4, MARGINAL 4 vs 8 — exactly
+half, at matching CPU. An Intel sweep predicted both points first, so the
+ratio is not silicon-specific. **Price `max_speakers=4` at twice the
+2-speaker rate.**
+
+**THE OPERATIONAL PROBLEM, and it is live:** `8x2` — the layout
+`DEPLOYMENT.md` tells operators to configure, `DICON_THREADS=2` /
+`DICON_MAX_SESSIONS=1` per 2-core worker, the one the $0.078 price rests on —
+**collapses under 4-speaker traffic on AMD.** Four of eight workers died; the
+four SURVIVORS were diverging at 29.03 s drift. **No 2-core worker served a
+4-speaker session acceptably.** Nothing has been implemented about this: the
+options are capping `max_speakers` on narrow workers, routing 4-speaker
+traffic to wider ones, or refusing at admission with a retryable `overload`
+(closest to #58's intent). It needs a product decision. See #51 and #58.
+
+**COLLAPSED means the server killed its own connections on a websocket
+keepalive**, not admission control: `DICON_WS_PING_SECONDS=120` is passed as
+uvicorn's `ws_ping_interval` while `ws_ping_timeout` is never set and defaults
+to **20 s**, so a service whose event loop is blocked past 20 s by inference
+drops every session. Collapsed workers recorded **zero** admission rejections.
+That is the concrete shape of #58. An earlier diagnosis blaming benchmark
+DRIVER starvation was wrong and is corrected in §17.
 
 **The reducer behind §16's published tables does not exist** — not in this
 repo, not beside the raw data. Those figures could not be recomputed by any

@@ -32,6 +32,21 @@ ARTIFACT=${DICON_BENCH_ARTIFACT:-$DEFAULT_ARTIFACT}
 SORTFORMER=${DICON_BENCH_SORTFORMER:-$DEFAULT_SORTFORMER}
 SECONDS_PER_SESSION=${DICON_BENCH_SECONDS:-150}
 SPEAKERS=${DICON_BENCH_SPEAKERS:-4}
+# `mt_asr` transcribes everyone and reserves one ASR row PER SPEAKER; `ts_asr`
+# follows one enrolled voice and reserves exactly ONE row however many people
+# are in the room (`scheduler.py:689`). The row budget below scales with that,
+# so a TS arm is not handed an MT-sized budget it cannot use.
+MODE=${DICON_BENCH_MODE:-mt_asr}
+ENROLLMENT=${DICON_BENCH_ENROLLMENT:-}
+if [ "$MODE" = ts_asr ] && [ -z "$ENROLLMENT" ]; then
+  echo "ts_asr requires DICON_BENCH_ENROLLMENT (a 12 s enrollment wav)" >&2
+  exit 1
+fi
+if [ -n "$ENROLLMENT" ] && [ ! -f "$ENROLLMENT" ]; then
+  echo "DICON_BENCH_ENROLLMENT=$ENROLLMENT does not exist" >&2
+  exit 1
+fi
+if [ "$MODE" = ts_asr ]; then ROWS_PER_SESSION=1; else ROWS_PER_SESSION=$SPEAKERS; fi
 LAYOUTS=${DICON_BENCH_LAYOUTS:-"8x2:8 4x4:4 2x8:4 1x16:4"}
 COST=${DICON_BENCH_COST:-}
 # How many cores the MODEL may use, and how many must stay free for the
@@ -97,12 +112,15 @@ print_command() {
     "$mask" "$threads" "$threads"
   printf 'OMP_PROC_BIND=close OMP_PLACES=cores %q scripts/benchmark_service.py ' \
     "$PYTHON"
+  local enroll_args=()
+  if [ -n "$ENROLLMENT" ]; then enroll_args=(--enrollment "$ENROLLMENT"); fi
   printf '%q ' \
     --artifact "$ARTIFACT" --sortformer "$SORTFORMER" --wav "$CLIP" \
-    --mode mt_asr --expected-speakers "$SPEAKERS" \
+    "${enroll_args[@]}" \
+    --mode "$MODE" --expected-speakers "$SPEAKERS" \
     --seconds "$SECONDS_PER_SESSION" --threads "$threads" \
     --loads "$sessions" --max-sessions "$sessions" \
-    --max-rows "$((4 * sessions))" --max-batch-rows 2 --core-arms-only \
+    --max-rows "$((ROWS_PER_SESSION * sessions))" --max-batch-rows 2 --core-arms-only \
     --port "$port" --output "$output"
   printf '\n'
 }
@@ -194,10 +212,11 @@ for layout in $LAYOUTS; do
       OMP_PROC_BIND=close OMP_PLACES=cores \
       "$PYTHON" scripts/benchmark_service.py \
         --artifact "$ARTIFACT" --sortformer "$SORTFORMER" --wav "$CLIP" \
-        --mode mt_asr --expected-speakers "$SPEAKERS" \
+        ${ENROLLMENT:+--enrollment "$ENROLLMENT"} \
+        --mode "$MODE" --expected-speakers "$SPEAKERS" \
         --seconds "$SECONDS_PER_SESSION" --threads "$threads" \
         --loads "$sessions_per_worker" --max-sessions "$sessions_per_worker" \
-        --max-rows "$((4 * sessions_per_worker))" --max-batch-rows 2 \
+        --max-rows "$((ROWS_PER_SESSION * sessions_per_worker))" --max-batch-rows 2 \
         --core-arms-only --port "$((PORT_BASE + worker))" \
         --output "$arm_root/worker_${worker}.json" &
     pids+=("$!")

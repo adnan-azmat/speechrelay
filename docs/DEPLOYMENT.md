@@ -194,12 +194,13 @@ service offering four speakers. Four-core workers are also *safer* on ordinary
 2-speaker traffic — FLAT at 53.9% CPU (§16) where the 2-core layout is only
 MARGINAL.
 
-**TS may be an exception, but it is NOT yet measured.** A target-speaker
-session reserves one ASR row regardless of how many people are in the room
-(`scheduler.py:689`) and the diarizer's cost is fixed, so TS on 2-core workers
-— eight sessions, FLAT, the best-behaved arm in §16 — may survive 4-speaker
-audio where MT does not. **Every TS arm on record used 2-speaker audio.** Do
-not run a narrow TS fleet on that reasoning until it is measured.
+**TS is not an exception — measured 2026-08-30 (§17).** A target-speaker
+session reserves one ASR row regardless of room size, and the reasoning that it
+should therefore be immune to speaker count is **wrong**. On 4-speaker audio
+`8x2` goes from FLAT (the best arm in §16, 0.14 s drift on 2-speaker audio) to
+**DIVERGING at 8.34 s**. Four-core workers are the floor for TS as well as MT,
+and under this fleet both modes carry four sessions per 16-core VM at the same
+$0.157 per session-hour.
 
 **Caveat on the MT price.** $0.078 rests on a *marginal* arm rising ~12.5 s per
 hour of session — honest for 120 s calls, **not established for hour-long

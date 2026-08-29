@@ -1138,6 +1138,40 @@ Still Intel, still not AMD, and still no price derived. The best 4-speaker
 point found here is `4x4` at 4 sessions, and it is MARGINAL — whether a FLAT
 4-session layout exists was not established.
 
+### TS on 4-speaker audio — it does NOT survive narrow workers either
+
+Every TS arm before this used 2-speaker audio, and TS at `8x2` was the
+**best-behaved arm in the whole §16 campaign** — 8 sessions, FLAT, 0.14 s
+drift. The obvious reasoning said TS should be immune to speaker count: it
+reserves exactly **one** ASR row however many people are in the room
+(`scheduler.py:689`), and the diarizer's cost is fixed at four slots. That
+reasoning is wrong.
+
+Slurm job 5727, Intel node, 150 s sessions, 4-speaker mix, 12 s enrollment of
+one speaker who is in it:
+
+| layout | sessions | lag p99 | drift | host CPU | tier |
+|---|---:|---:|---:|---:|---|
+| `4x4` | 4 | 1.82 s | 0.16 s | 46.0% | MARGINAL |
+| `8x2` | 8 | 12.11 s | **8.34 s** | 95.2% | **DIVERGING** |
+
+**`8x2` goes from FLAT on 2-speaker audio to DIVERGING on 4-speaker audio** —
+0.14 s drift to 8.34 s. A 2-core worker cannot carry a TS session on a
+4-speaker recording any more than it can carry an MT one, so **the 4-core
+fleet decision covers both modes** rather than being an MT-only concern.
+
+Genuine, and checked before believing: `audio_seconds_per_session = 150.0`,
+**`target_not_found` false in every session** — each one really did find and
+follow its enrolled speaker — `final_rows = 1` throughout, enrollment setup
+p50 0.472 s at `4x4` and 0.825 s at `8x2`, consistent with §16's
+per-worker serialization.
+
+One observation, deliberately not a conclusion: TS `4x4` is MARGINAL at only
+**46.0% CPU**, far below MT's 76-81% at the same tier. Whatever produces that
+drift is not CPU saturation. Unexplained; it would need its own measurement.
+
+Intel, one run per layout, no repeats (#52).
+
 ### On AMD, the deployment silicon — 2026-08-30, `sr-mt-01`
 
 Everything above is an Intel cluster node. **This is the same experiment on the

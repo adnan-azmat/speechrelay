@@ -103,10 +103,23 @@ param vmSku string = 'Standard_F32s_v2'
 
 @minValue(2)
 @description('''Worker width in WHOLE PHYSICAL CORES. Must fit vmSku: an Azure
-"32 vCPU" SKU with SMT is 16 physical cores. Drives both --cpuset-cpus and
-DICON_THREADS, which have to agree. The floor is 2: a 1-core worker measured
-28.36 s lag p99 with dropped connections (docs/AZURE_VALIDATION.md).''')
-param workerCores int = 16
+"32 vCPU" SKU with SMT is 16 physical cores. This is the width of ONE worker;
+the default places four 4-core workers on a 16-physical-core VM. Drives both
+--cpuset-cpus and DICON_THREADS, which have to agree. The floor is 2: a 1-core
+worker measured 28.36 s lag p99 with dropped connections
+(docs/AZURE_VALIDATION.md).''')
+param workerCores int = 4
+
+@minValue(1)
+@maxValue(8)
+@description('''Workers started on each VM. Owner decision (2026-08-30): the
+production fleet shape is four 4-core workers per 16-core VM. On AMD sr-mt-01
+(Standard_F16als_v6, EPYC 9V74), 150 s four-speaker sessions measured: 2x8,
+2 sessions, 1.85 s lag p99, 0.090 s drift, 45.2% host CPU (FLAT); 4x4, 4
+sessions, 2.26 s lag p99, 0.206 s drift, 76.4% host CPU (MARGINAL); 8x2
+COLLAPSED (4 of 8 workers died). workersPerVm * workerCores must not exceed
+the SKU's PHYSICAL core count.''')
+param workersPerVm int = 4
 
 @description('''Number of warm worker instances. Defaults to 2 (a zonal warm
 pair). Combined with vmSku this determines total vCPU requested -- see the
@@ -154,13 +167,14 @@ var tunnelGuard = [true][enableCloudflareTunnel && (empty(tunnelId) || empty(tun
 var ingressCloudInitPinned = replace(replace(ingressCloudInitTemplate,
   '__CLOUDFLARED_VERSION__', cloudflaredVersion),
   '__CLOUDFLARED_SHA256__', cloudflaredSha256)
-var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(replace(
+var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
   cloudInitTemplate,
   '__MODEL_URL__', modelUrl),
   '__CONTAINER_IMAGE__', containerImage),
   '__REGISTRY_SERVER__', registry.properties.loginServer),
   '__TENANT_ID__', tenant().tenantId),
   '__WORKER_CORES__', string(workerCores)),
+  '__WORKERS_PER_VM__', string(workersPerVm)),
   '__AUTH_SECRET_URL__', authSecretUrl),
   '__IDENTITY_CLIENT_ID__', workerIdentity.properties.clientId),
   '__USAGE_BLOB_ACCOUNT__', storageAccountName),
@@ -226,18 +240,17 @@ resource nsg 'Microsoft.Network/networkSecurityGroups@2024-01-01' = {
   name: '${prefix}-workers-nsg'
   location: location
   properties: {
-    securityRules: [
-      {
-        name: 'service-from-vnet'
+    securityRules: [for workerIndex in range(0, workersPerVm): {
+        name: 'service-from-vnet-${8000 + workerIndex}'
         properties: {
-          priority: 100
+          priority: 100 + workerIndex
           access: 'Allow'
           direction: 'Inbound'
           protocol: 'Tcp'
           sourceAddressPrefix: ingressSourcePrefix
           sourcePortRange: '*'
           destinationAddressPrefix: '*'
-          destinationPortRange: '8000'
+          destinationPortRange: '${8000 + workerIndex}'
         }
       }
     ]
@@ -301,27 +314,23 @@ resource lb 'Microsoft.Network/loadBalancers@2024-01-01' = {
       }
     ]
     backendAddressPools: [{ name: 'workers' }]
-    probes: [
-      {
-        name: 'ready'
-        properties: { protocol: 'Http', port: 8000, requestPath: '/ready', intervalInSeconds: 10, probeThreshold: 3 }
-      }
-    ]
-    loadBalancingRules: [
-      {
-        name: 'websocket'
+    probes: [for workerIndex in range(0, workersPerVm): {
+      name: 'probe-${8000 + workerIndex}'
+      properties: { protocol: 'Http', port: 8000 + workerIndex, requestPath: '/ready', intervalInSeconds: 10, probeThreshold: 3 }
+    }]
+    loadBalancingRules: [for workerIndex in range(0, workersPerVm): {
+        name: 'rule-${8000 + workerIndex}'
         properties: {
           protocol: 'Tcp'
-          frontendPort: 8000
-          backendPort: 8000
+          frontendPort: 8000 + workerIndex
+          backendPort: 8000 + workerIndex
           idleTimeoutInMinutes: 30
           enableTcpReset: true
           frontendIPConfiguration: { id: resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', '${prefix}-private-lb', 'private') }
           backendAddressPool: { id: resourceId('Microsoft.Network/loadBalancers/backendAddressPools', '${prefix}-private-lb', 'workers') }
-          probe: { id: resourceId('Microsoft.Network/loadBalancers/probes', '${prefix}-private-lb', 'ready') }
+          probe: { id: resourceId('Microsoft.Network/loadBalancers/probes', '${prefix}-private-lb', 'probe-${8000 + workerIndex}') }
         }
-      }
-    ]
+    }]
   }
 }
 
@@ -417,6 +426,7 @@ resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = {
         extensions: [
           {
             name: 'ready-health'
+            // Instance-level auto-repair keys off worker 0; workers 1..3 can be dead while the instance still reports healthy, and the per-worker LB probes are what keep traffic off a dead worker.
             properties: {
               publisher: 'Microsoft.ManagedServices'
               type: 'ApplicationHealthLinux'

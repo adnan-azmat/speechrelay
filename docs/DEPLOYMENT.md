@@ -572,8 +572,12 @@ batched tensor. That is an explicit paired-accuracy gate, not hidden as
 > [`AZURE_VALIDATION.md`](AZURE_VALIDATION.md) before choosing a SKU or
 > deploying `main.bicep`; its defaults exceed a 20 vCPU regional quota.
 
-For a small or medium fleet, use one container per Azure VM Scale Set instance,
-pin its worker to 16 measured physical cores, and place Application Gateway in
+The Azure template expresses four 4-core workers per 16-physical-core VM:
+`DICON_THREADS=4`, one worker on each port `8000..8003`. It has not been
+deployed; this shape carries no new capacity, RTF, or accuracy claim.
+
+For a small or medium fleet, use four containers per Azure VM Scale Set instance,
+pin each worker to four measured physical cores, and place Application Gateway in
 front for TLS, WebSocket routing and gateway health probes. Keep
 two warm instances in separate availability zones. Copy the immutable model
 artifact from versioned Blob Storage to instance-local SSD during provisioning;

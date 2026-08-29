@@ -6,6 +6,39 @@ These are the honest edges of what has been measured, ordered roughly by value.
 
 ## Known limits
 
+### The playground exists but cannot be shown to anyone (#33, 2026-08-29)
+
+`speechrelay-play` is built and its checks are green, but **nothing is
+deployed**: no `play` DNS record, no running worker fleet, and the control
+plane's token endpoint is disabled by default. There has been no browser, no
+microphone, no worker connection and no proxy in the loop. Treat every part of
+it as unexercised against reality.
+
+* **A WebSocket credential rides in a handshake request header.** Browsers
+  cannot set `Authorization` on a WebSocket, so the worker also accepts
+  `bearer.<token>` inside `Sec-WebSocket-Protocol`. That is materially better
+  than a URL query string, which reaches access logs and referrers — but **any
+  intermediary that logs full request headers captures it**. It is one reason
+  playground tokens are short-lived and scope-limited. This has never been
+  observed through a real proxy, and Cloudflare's logging behaviour for this
+  header is unverified.
+* **`scopes == ""` means UNRESTRICTED**, on both sides of the vendored seam.
+  That is a deliberate backward-compatibility choice — every key issued before
+  the field existed decodes that way — but it means a bug that drops the field
+  silently *widens* a token rather than narrowing it. The file-store projection
+  test exists precisely because `file-store.ts` rebuilds records field by field.
+* **Playground TTL 600 s, credit 300 s, 5 grants per user per day are defaults
+  chosen by an agent, not product decisions the owner has made.** Same standing
+  as the unset trial credit.
+* **The daily grant limit is per-organization for a user who belongs to several.**
+  The endpoint picks an arbitrary membership, so such a user can exceed five
+  grants a day across orgs. Bounded by the TTL and the per-token audio credit.
+* **`TableKeyStore` is still unverified against real Azure Table Storage** on
+  both sides, and it now carries two more fields that a `Replace` write could
+  wipe. Its `_add_consumption` lost-update race remains open and unfixed by
+  design; fix it *with* the first real verification.
+
+
 **Four speakers per session, hard.** Sortformer v2.1 has four slots. On NOTSOFAR
 that is the difference between 48.0% tcpWER overall and 31.4% on ≤4-speaker
 sessions — most of the gap is speakers the diarizer simply cannot represent.

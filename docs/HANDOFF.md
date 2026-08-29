@@ -58,6 +58,44 @@ issue #59 comments.
 * Still unmeasured: the TS arm (only MT was measured), and an oracle-STNO
   arm to separate diarizer cost from int8 cost.
 
+### #33 (SR-042) — live playground: BUILT, not deployed, not connected — 2026-08-29
+
+Four lanes, all reviewed and committed. New repo **`speechrelay-play`**
+(private, issues disabled, `a34d7b9`) holds the playground itself; the worker
+and control-plane halves are `b98e7cb` and `bdcbb79`.
+
+* **Worker** — `KeyRecord` gains `expires_at` and `scopes`. Expiry is checked
+  on **every** verify against a fresh clock, never at cache-entry time, so the
+  5 s cache cannot outlive it. `scopes` is a comma-separated scalar (Azure
+  Table has no list type) and **empty means UNRESTRICTED** — every key issued
+  before the field existed decodes that way. `_authorize` is unchanged; a
+  separate `_enforce_scope` sits beside `_enforce_quota`. `asr` guards session
+  creation/streaming/transcription, `admin` guards metadata/metrics/drain. New
+  `Forbidden` → 403. An expired token is **401, not 403**.
+* **Browser credential** — a browser cannot set `Authorization` on a
+  WebSocket, so both WS routes also accept `bearer.<token>` inside
+  `Sec-WebSocket-Protocol`. The header still wins; the server still selects
+  `dicon.v1` and never echoes the credential back. Honest cost, documented in
+  `API.md`: it is a handshake **request header** — better than a URL, which
+  reaches access logs and referrers, but an intermediary logging full headers
+  still captures it. That is why these tokens are short-lived, not durable.
+* **Control plane** — `POST /api/playground/token`, **disabled by default**
+  (404 with no CORS header while `PLAYGROUND_ORIGIN` is unset). Cross-origin
+  but same-site, so the host-only `SameSite=Lax` cookie still reaches it; **no
+  cookie attribute was changed**. Exact-origin CORS, never `*`. Token returned
+  once. Five grants per user per rolling 24 h, counted inside the minting
+  transaction.
+* **TTL 600 s, credit 300 s, 5 grants/day are DEFAULTS I chose**, marked as
+  such in the config — not product decisions the owner has made.
+
+Fast tier **378 passed / 13 skipped** (was 363); `check_deploy_assets.py` 31
+checks, exit 0; control 26 tests / 6 files; play 18 tests, all five gates.
+
+**Read narrowly.** Nothing is deployed. There has been **no** browser, no
+microphone, no worker connection, no proxy and no real Azure Table Storage on
+either side of the seam. **No capacity, RTF or accuracy number came from any of
+it.** The playground cannot be demonstrated to anyone yet.
+
 ### #21 (SR-021) — API keys: LANDED, minimum viable
 
 Commit `728afb6` (base issuance), on `perf/engine-efficiency` and now pushed

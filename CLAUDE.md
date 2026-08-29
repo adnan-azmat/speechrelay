@@ -27,9 +27,11 @@ chunks behind a FastAPI/WebSocket service. The fine-tuned checkpoint is
 
 ## Tests
 
-The fast tier is pure unit/integration, no model, no audio — **367 collected**
-(354 passed, 13 skipped), measured 2026-08-28 after #27's quota enforcement.
-Earlier the same day: 361 collected (348 passed) after the metering emit path,
+The fast tier is pure unit/integration, no model, no audio — **391 collected**
+(378 passed, 13 skipped), measured 2026-08-29 after #33's scoped short-lived
+tokens and the WebSocket subprotocol credential. Earlier the same day it was
+376 collected (363 passed) before that work.
+On 2026-08-28: 361 collected (348 passed) after the metering emit path,
 and 354 collected (341 passed) after the #58 admission-width tests; the
 2026-08-25 figure was 350 collected (337 passed, 13 skipped). CI hosts skip two
 more (`test_cpuset.py`, one whole core), so **15 skipped there is normal** and

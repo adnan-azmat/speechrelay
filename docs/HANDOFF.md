@@ -58,7 +58,54 @@ issue #59 comments.
 * Still unmeasured: the TS arm (only MT was measured), and an oracle-STNO
   arm to separate diarizer cost from int8 cost.
 
-### #33 (SR-042) — live playground: BUILT, not deployed, not connected — 2026-08-29
+### #33 (SR-042) — live playground: credential path PROVEN on a real host — 2026-08-29
+
+**The browser credential path works against a real Azure worker.** No new
+billable resource was created: the existing dev VM `sr-mt-01` (F16als_v6,
+`centralindia`) was started, used, and **deallocated the same day**; no proof
+RG was created, and quota is back at 16/20.
+
+Worker pinned to 4 cores (`DICON_THREADS=4`, `taskset -c 0-3`),
+`DICON_MAX_SESSIONS=1`, real `SE-DiCoN-en` int8 + fp32 Sortformer, keystore and
+usage journal on, bound to loopback and reached over an **SSH port-forward** so
+nothing new was exposed. **All 11 gates true** on a 120 s two-speaker clip:
+
+* a `bearer.<token>` **subprotocol** credential is accepted — the only way a
+  browser can authenticate a WebSocket, and never proven before;
+* the negotiated subprotocol is `dicon.v1`, never the credential;
+* a real MT transcript came back with **two speakers cleanly separated**, and a
+  clean `session.completed`;
+* an `asr` token **403s** on `/v1/metadata`; an `admin` token **403s** on the
+  stream; an **expired** token **401s** on both HTTP and the WebSocket; no
+  credential **401s**;
+* the usage record carries `project_id: p-proof-0001` at `schema_version: 2`
+  with `cumulative_audio_seconds: 120.0`, mode `0600`, and **no token in the
+  file** — per-project attribution, proven end to end.
+
+**A defect was found and fixed that only a real client could reveal.** Every
+WebSocket refusal the service has ever made carried **duplicate
+`Content-Length` and two contradicting `Content-Type` headers**, because
+uvicorn's sansio path sets them and websockets' `Headers.update` *appends*. The
+`websockets` library — and any browser — refuses to parse the response, so
+`API.md`'s "treat a 401 on the upgrade as an auth failure" silently did not work
+for real clients. Starlette's `TestClient` is lenient and never saw it. Fixed by
+sending no headers of our own; regression test pins it.
+
+**Read narrowly.** Observed client-side lag was **p50 1.60 s, max 2.32 s**, and
+time-to-first-partial 2.855 s — **one session, one client, through an SSH
+tunnel** whose RTT is included, on 4 cores of a 16-core VM. That is **not** a
+capacity, RTF or accuracy claim and must never be quoted as one. **No browser,
+no microphone, no deployed control plane, no DNS and no TLS were involved**: the
+token was issued by the worker's own CLI carrying the same fields the control
+plane writes, so the control-plane mint path itself is still unexercised on a
+host. `TableKeyStore` remains unverified against real Azure Table Storage.
+
+One disclosable change to the box: `az vm user update` was used to regain SSH,
+and it **replaced** `~/.ssh/authorized_keys` with the owner's own `id_ed25519`
+(it now holds exactly that one key). The `enablevmaccess` extension it installed
+could not be removed while the VM is deallocated and is still present, inert.
+
+### #33 (SR-042) — what was built, 2026-08-29
 
 Four lanes, all reviewed and committed. New repo **`speechrelay-play`**
 (private, issues disabled, `a34d7b9`) holds the playground itself; the worker

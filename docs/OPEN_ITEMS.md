@@ -6,7 +6,31 @@ These are the honest edges of what has been measured, ordered roughly by value.
 
 ## Known limits
 
-### The playground exists but cannot be shown to anyone (#33, 2026-08-29)
+### The playground's credential path is proven; the playground is not (#33, 2026-08-29)
+
+The worker half was proven on a real Azure host (see `HANDOFF.md`): the
+subprotocol credential, scope enforcement, expiry, a real two-speaker MT
+transcript, and per-project attribution in the usage record — 11/11 gates on a
+120 s clip, on the existing dev VM, deallocated the same day.
+
+**What that did NOT cover, and none of it is close to covered:** no browser, no
+microphone, no deployed control plane, no `play` origin, no DNS, no TLS, no
+proxy. The token was minted by the worker's own CLI with the same fields the
+control plane writes, so **the control-plane `/api/playground/token` path has
+never run on a host**. The observed lag figures in `HANDOFF.md` came from one
+session, one client, through an SSH tunnel, and are **not** a capacity, RTF or
+accuracy claim.
+
+* **Every WebSocket refusal was unparseable to strict clients until 2026-08-29.**
+  uvicorn's sansio path sets `Content-Length`/`Content-Type` on the denial and
+  websockets' `Headers.update` *appends* ours, so both arrived — a duplicate
+  length and a `Content-Type` claiming `text/plain` and `application/json` at
+  once. Starlette's `TestClient` is lenient and never caught it; a real client
+  did, immediately. **The lesson generalises: the in-process test client is not
+  a client.** The fix costs one thing, recorded in code — uvicorn labels the
+  JSON body `text/plain`.
+
+### Still true of the playground itself (#33, 2026-08-29)
 
 `speechrelay-play` is built and its checks are green, but **nothing is
 deployed**: no `play` DNS record, no running worker fleet, and the control

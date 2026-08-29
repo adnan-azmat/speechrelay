@@ -1138,6 +1138,47 @@ Still Intel, still not AMD, and still no price derived. The best 4-speaker
 point found here is `4x4` at 4 sessions, and it is MARGINAL — whether a FLAT
 4-session layout exists was not established.
 
+### On AMD, the deployment silicon — 2026-08-30, `sr-mt-01`
+
+Everything above is an Intel cluster node. **This is the same experiment on the
+production CPU**: `sr-mt-01`, `Standard_F16als_v6`, **AMD EPYC 9V74, 16
+physical cores, SMT off**, `centralindia`, the published int8 artifact in
+`~/models/se_dicon_int8` (torch 2.6.0+cpu, x86 FBGEMM — the AMD bytes,
+invariant 7). Same 150 s clip, transferred byte-identically
+(`522cb134…`); VM started, used and **deallocated the same session**.
+
+| layout | sessions | lag p99 | drift | slope | host CPU | tier | $/session-hr |
+|---|---:|---:|---:|---:|---:|---|---:|
+| `2x8` | 2 | 1.85 s | 0.090 s | 0.00074 | 45.2% | **FLAT** | **$0.313** |
+| `4x4` | 4 | 2.26 s | 0.206 s | 0.00175 | 76.4% | **MARGINAL** | **$0.157** |
+| `8x2` | 8 | — | — | — | — | **COLLAPSED** (4 of 8 workers) | — |
+
+**Against §16's 2-speaker arms on the same host type, the factor is exactly
+two, at both tiers:**
+
+| tier | 4-speaker | 2-speaker (§16) |
+|---|---|---|
+| FLAT | `2x8`, **2** sessions, 45.2% CPU | `4x4`, **4** sessions, 53.9% |
+| MARGINAL | `4x4`, **4** sessions, 76.4% CPU | `8x2`, **8** sessions, 81.0% |
+
+So on the deployment silicon a genuine 4-speaker session costs **two**
+2-speaker sessions, and the Intel sweep predicted it correctly at both points.
+
+**Price basis for 4-speaker MT** on $0.6260/hr: **$0.313/session-hour on the
+safe FLAT arm**, $0.157 on the marginal one — exactly 2x §16's $0.157 and
+$0.078. Same caveat as §16: the marginal figure is honest for 150 s calls and
+**not established for hour-long ones** (#53).
+
+**`8x2` — the shipped layout — fails on AMD too.** Four of eight 2-core
+workers died outright, and analysing only the four SURVIVORS gives drift
+**29.03 s**, p99 36.79 s, DIVERGING. So it is not that half the workers were
+unlucky: **no 2-core worker served a 4-speaker session acceptably.** §16's
+PARTIAL-FAIL taxonomy applies. `DEPLOYMENT.md`'s recommended
+`DICON_THREADS=2` / `DICON_MAX_SESSIONS=1` fleet cannot take 4-speaker traffic.
+
+Read narrowly: one host, one run per layout, no repeats, so there are no
+confidence intervals (#52); MT only, no TS; 150 s sessions, not hours (#53).
+
 ### What COLLAPSED actually means, and a diagnosis corrected
 
 Every collapse in §17 ended the same way: the server closed each session with

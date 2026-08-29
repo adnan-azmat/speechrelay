@@ -184,13 +184,20 @@ hour of session — honest for 120 s calls, **not established for hour-long
 ones**. The clearly-flat MT point is 4 sessions at $0.157. The TS figure sits on
 a flat curve and is the sturdier of the two. Two-speaker audio throughout.
 
-**4-speaker MT costs about 2x** (`AZURE_VALIDATION.md` §17, 2026-08-30),
-confirmed at two independent operating points that match on both host CPU and
-tier: 4-speaker `2x8` carries **2** sessions FLAT at 56.4% where 2-speaker
-`4x4` carries **4** at 53.9%, and 4-speaker `4x4` carries **4** MARGINAL at
-81.5% where 2-speaker `8x2` carries **8** at 81.0%. Measured on an **Intel
-cluster node, not AMD**, and **no price above has been re-derived** — do not
-price `max_speakers=4` off it yet.
+**4-speaker MT costs exactly 2x, measured on AMD** (`AZURE_VALIDATION.md`
+§17, 2026-08-30, `sr-mt-01`, same `F16als_v6` / EPYC 9V74 host type as the
+table above):
+
+| workload | layout | sessions/host | lag p99 | drift | host CPU | $/session-hr |
+|---|---|---:|---:|---:|---:|---:|
+| **MT, 4-speaker, flat** | **2 x 8 cores** | **2** | 1.85 s | 0.09 s (flat) | 45.2% | **$0.313** |
+| MT, 4-speaker, marginal | 4 x 4 cores | 4 | 2.26 s | 0.21 s (marginal) | 76.4% | $0.157 |
+
+Two sessions per host flat, against four for 2-speaker; four marginal against
+eight. **Price `max_speakers=4` at twice the 2-speaker rate.** The marginal
+figure carries the same caveat as its 2-speaker twin: honest for 150 s calls,
+not established for hour-long ones (#53). One host, one run per layout, no
+repeats (#52).
 
 > **The 8x2 configuration below does not survive 4-speaker traffic.** All eight
 > workers collapsed (§17). **A 2-core worker sustains one 2-speaker session and

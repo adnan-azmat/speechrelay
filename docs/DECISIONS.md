@@ -1828,3 +1828,54 @@ every operating point is still one run of one arm.
 a 2-core layout (#38, whose title is now wrong); #58's admission work; and TS
 may keep narrow workers but **only if measured** — every TS arm on record used
 2-speaker audio.
+
+## Data retention, storage defaults and go-live control — owner, 2026-08-30
+
+Answers #46 (privacy policy, ToS, DPA) and #47 (retention and deletion). **None
+of this is built.** The worker persists **no** audio or transcripts today; all
+of it is new work.
+
+**Audio and transcripts ARE stored, in account history** — reversing the
+"we keep nothing" position I had recommended. Users refer back to their own
+sessions in the web app. This makes us a processor of **stored** personal data,
+which materially raises what the DPA must cover and makes storage our largest
+security surface.
+
+**Storage default is split by surface — owner's decision:**
+
+* **Playground: ON by default.** It is our own demo, the user is usually the
+  only speaker, and history is the point of it.
+* **API: OFF by default**, opt-in per project. API traffic is real third-party
+  audio: the people speaking are **not** our users and never agreed to
+  anything. Default-on storage of their voices is the hardest thing to defend
+  to a regulator, so the customer must switch it on deliberately and the DPA
+  puts the duty to inform speakers on them.
+
+**Retention is tiered.** Owner chose tiered; the concrete durations are my
+proposal and are marked as such until confirmed: **playground 7 days, API 30
+days**, then automatic deletion. A privacy policy has to state a number, so
+these are placeholders that must be settled before publication, not left vague.
+
+**Voiceprint / enrollment cache stays OFF**, but must be **easily togglable**.
+Derived voice data used to identify a person is biometric special-category data
+under GDPR; enabling it needs consent and a lawful basis, so the toggle must
+not be flippable without the policy work that goes with it.
+
+**We never train on customer data**, stated plainly in the policy and on the
+marketing site. There is no pipeline that could: the checkpoint is fine-tuned
+and frozen.
+
+**No data residency guarantee** (#48 unchanged, and #46 requires this be said
+explicitly rather than left for a template to imply).
+
+**Go-live (#69) is deploy-then-deallocate, on the owner's word only.** No
+standing production resource. The smallest real deployment is one 16-core
+worker plus one small ingress VM; it is stood up when the owner asks, proven,
+and torn down the same session — the pattern every proof has used. Nothing
+runs between times, so there is no monthly burn.
+
+**Caveat that must not be lost:** these documents can be drafted here, but a
+privacy policy and especially a **GDPR Art. 28 DPA carry mandatory clauses and
+should be reviewed by a lawyer before publication.** Drafting them is not the
+same as being able to rely on them.
+

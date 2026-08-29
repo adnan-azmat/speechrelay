@@ -17,13 +17,14 @@ session. This skill is the checklist.
 |---|---|
 | Investigation, judging evidence, deciding, reviewing | you (the orchestrator) |
 | Multi-file implementation from a written spec, or any edit to an existing / security-critical / vendored file | **`codex -m gpt-5.6-terra`** |
-| Creating NEW files against a precise spec; applying exact text; bounded edits | **`opencode -m opencode/muse-spark-1.2-contributor-free`** |
+| Creating NEW files against a precise spec; applying exact text; bounded edits | **`opencode -m opencode/muse-spark-1.2-contributor-free --variant high`** |
 | Bounded tickets, tests, prose that must judge what is now false | `.claude/agents/` subagents (Sonnet) |
 
 `deepseek-v4-flash` and `ox-alpha-free` are **retired**.
 
 **Current opencode model, by owner instruction (2026-08-30):
-`opencode/muse-spark-1.2-contributor-free`.** It takes **no** `--variant` flag.
+`opencode/muse-spark-1.2-contributor-free --variant high`.** `max` is a *qwen*
+variant value; this model takes `high`. Both were smoke-tested working.
 `qwen3.8-max` is not to be used until the owner says so — it exhausted the
 account balance mid-lane on 2026-08-30 (`Error: Insufficient balance`),
 producing nothing. If opencode fails for any reason, fall back to
@@ -71,7 +72,7 @@ straight through.
 SP=<scratchpad>; WT=/home3/adnan/repos/SpeechRelay/wt-lane-x
 
 nohup timeout 21600 opencode run -m opencode/muse-spark-1.2-contributor-free \
-  --auto --dir "$WT" --title "srXXX-task" \
+  --variant high --auto --dir "$WT" --title "srXXX-task" \
   "$(cat $SP/spec.md)" > $SP/ox.log 2>&1 < /dev/null &
 
 # `--sandbox danger-full-access` is BLOCKED; `workspace-write` passes.

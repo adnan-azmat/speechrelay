@@ -1253,14 +1253,25 @@ real shipped blobs: every test input is a synthetic `tmp_path` batch. Metering
 remains OFF by default (`usage_journal_path=None`) and has never run on a
 production host.
 
-### #62 ACR Tasks build path is authored, not proven
+### #62 ACR build has run; cross-builder byte identity and service proof remain open
 
-`deploy/azure/acr-task.yaml` and `scripts/acr_build.sh` provide an Azure-native
-build path, but `az acr build` has NEVER BEEN RUN: no Azure image exists from
-it, and byte identity with a cluster build is not claimed. Invariant 7 makes
-the int8 artifact build-architecture-specific, and ACR hosts may differ
-microarchitecturally. `slurm/build_container.sbatch` remains the only proven
-image build.
+The ACR Tasks path ran for the first time 2026-08-29 — validation arm `cu4`
+then push arm `cu5`, both `Succeeded`, all gates passed, none weakened — and
+pushed
+`dicon-serve@sha256:eb5a67e70442b3d21ecc98b2b37a03d617a5c4ef790c9ee19cc432cd77196a56`
+(tag `cu5`). Full record in `DEPLOYMENT.md` §13. What stays open:
+
+* **No byte identity with any cluster build.** The builder differs
+  (BuildKit/Moby 23.0.7 vs podman/buildah) and possibly the host
+  microarchitecture; invariant 7 makes the int8 artifact
+  build-architecture-specific, and no `oci_archive_sha256` comparison against
+  jobs 2892 / 3025-3028 was made. Cross-builder reproducibility remains open.
+* **A built image is not a proven service.** No model was loaded, no audio
+  sent, no WebSocket served; `slurm/smoke_container.sbatch` (job 2893,
+  36 gates) remains the authoritative service proof.
+* The run's durations are pipeline timings on a 2-vCPU ACR agent — no
+  capacity, RTF or accuracy number comes from them, and one ACR Basic run
+  within its limits is not a capacity statement.
 
 ### The usage journal is unbounded on disk (SR-030, #27)
 

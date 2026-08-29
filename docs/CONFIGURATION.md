@@ -120,6 +120,7 @@ Service variables:
 | `DICON_MAX_ASR_BATCH_ROWS` | 2 | maximum rows in one int8 forward; the largest ceiling passing the full paired accuracy gate |
 | `DICON_MAX_ENROLLED_ASR_ROWS` | 1 | aggregate admitted TS row budget; measured safe 16-core default |
 | `DICON_MAX_SESSIONS_WITH_ENROLLMENT` | 1 | total sessions allowed while any TS session is active; job `617864` measured 1 TS + 2 MT at 81.2% CPU/2.35 s lag with no MT-specific penalty, but one campaign does not raise a shipped limit; see OPEN_ITEMS |
+| `DICON_MAX_SESSIONS_PER_KEY` | unset (no cap) | per-worker ceiling on concurrent sessions holding one issued key (#29); refused with the same retryable `overload` as every other admission ceiling. A worker cannot see other workers' sessions, so this is not a fleet-wide cap. Static fleet credentials and anonymous callers are never capped. |
 | `DICON_MAX_PENDING_SESSIONS` | 8 | pending command/admission queue sizing |
 | `DICON_MAX_AUDIO_SECONDS` | 3600 | hard per-session duration limit |
 | `DICON_MAX_ENROLLMENT_SECONDS` | 12 | hard enrollment limit |

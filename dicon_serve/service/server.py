@@ -45,6 +45,7 @@ def build_app_from_env():
         max_asr_batch_rows=_int("DICON_MAX_ASR_BATCH_ROWS", 2),
         max_enrolled_asr_rows=_int("DICON_MAX_ENROLLED_ASR_ROWS", 1),
         max_sessions_with_enrollment=_int("DICON_MAX_SESSIONS_WITH_ENROLLMENT", 1),
+        max_sessions_per_key=_optional_int("DICON_MAX_SESSIONS_PER_KEY"),
         max_pending_sessions=_int("DICON_MAX_PENDING_SESSIONS", 8),
         max_audio_seconds=_float("DICON_MAX_AUDIO_SECONDS", 3600),
         max_enrollment_seconds=_float("DICON_MAX_ENROLLMENT_SECONDS", 12),

@@ -888,14 +888,38 @@ share its Azure resources.
 `speechrelayacr.azurecr.io/dicon-serve`; `scripts/acr_build.sh` invokes it.
 Run the no-push validation arm with `scripts/acr_build.sh` (or inspect its exact
 offline command with `scripts/acr_build.sh --dry-run`); publishing requires the
-explicit `--push` flag. This path has **NEVER BEEN RUN**. `slurm/build_container.sbatch`
-remains the only proven image build.
+explicit `--push` flag. The path **ran for the first time on 2026-08-29**, from
+a clean checkout: validation arm `cu4` succeeded first (3m14s, no push), and
+only then did push arm `cu5` run (4m26s); both `Succeeded` server-side, and the
+push produced
+`speechrelayacr.azurecr.io/dicon-serve@sha256:eb5a67e70442b3d21ecc98b2b37a03d617a5c4ef790c9ee19cc432cd77196a56`
+(tag `cu5`, 690,267,986 B compressed, 15 layers). Gates from the run logs:
+architecture **amd64**; **`constraint pins matched: 196/196`**; in-image fast
+tier **`425 passed, 15 skipped`** — the same count CI reports, two more skips
+than local because `test_cpuset.py` needs a whole core. ACR Basic handled it
+within its limits (no timeout, no storage failure) — that is ONE run, not a
+capacity statement. The registry was only added to: tags `1.1.0` and
+`build-2892` are untouched. **No gate was weakened**: the architecture, pin and
+test steps are textually unchanged. Two defects in the never-executed assets
+were found by ~15 s probes rather than inside a 2.2 GiB build: ACR resolves
+`--file` inside the UPLOADED CONTEXT, not the caller's filesystem (the
+wrapper's absolute `/tmp` path for the no-push arm could never have worked),
+and acr-builder's `build:` step cannot parse `FROM --platform=...` (run `cu2`),
+so both builds are now `cmd` steps running `docker build` with byte-identical
+flags under `DOCKER_BUILDKIT=1`.
 
-A first real run must settle whether an ACR Basic task can build this image
-within its timeout and storage limits; the cluster build took 204 s on a node
-with generous local disk; and whether its result has any byte identity with a
-cluster build. The last is explicitly **not claimed**: the int8 artifact is
-build-architecture-specific, and the ACR host microarchitecture can differ.
+**Still not proven.** There is no byte identity with any cluster build: the
+builder differs (BuildKit/Moby 23.0.7 vs podman/buildah) and possibly the host
+microarchitecture, invariant 7 makes the int8 artifact build-architecture-
+specific, and no `oci_archive_sha256` comparison against jobs 2892 / 3025-3028
+was made — cross-builder reproducibility remains open. This is also not a
+service proof: no model was loaded, no audio sent, no WebSocket served —
+`slurm/smoke_container.sbatch` (job 2893, 36 gates) remains the authoritative
+service proof, and the pushed image is unproven as a service. The durations
+above are pipeline timings on a 2-vCPU ACR agent, not benchmarks: no capacity,
+RTF or accuracy number comes from them. `slurm/build_container.sbatch` is no
+longer the only working build, but it remains the build every published
+artifact to date came from, and nothing in `slurm/` was removed.
 
 The zone publishes no MX, SPF or DMARC. That is a real spoofing exposure but it
 belongs with whoever wires transactional email (#68's Auth.js mail, Stripe

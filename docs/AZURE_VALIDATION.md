@@ -1062,6 +1062,58 @@ sturdier of the two.
 8. **Measure 3 TS sessions.** The arms run were 1, 2 and 4 — the gap between
    66.8% and 99.0% CPU is unsampled, and 3 is exactly the operating point
    anyone would ask about.
-9. **Measure 4-speaker MT sessions.** Every arm here used 2-speaker audio, so
-   sessions consumed ~2 ASR rows each. Four genuine 4-speaker sessions is 16
-   rows — the aggregate admission ceiling — and is unmeasured.
+9. ~~**Measure 4-speaker MT sessions.**~~ — **PARTLY DONE 2026-08-30, see
+   §17.** Measured for the `1x16` layout on an Intel cluster node: the ceiling
+   halves from 4 sessions to 2. Still unmeasured on **AMD** and for the **`8x2`**
+   layout, which is the one the shipped prices come from.
+
+
+---
+
+## 17. 4-speaker MT, 2026-08-30 — SR-071, the row cost made visible
+
+Every arm in §16 used 2-speaker audio with `expected_num_speakers` cycling
+1..4, averaging ~2.5 reserved ASR rows. A genuine 4-speaker session reserves 4.
+This is the first measurement of one.
+
+**Slurm job 5723**, `node01` (**Intel cluster node — NOT AMD**), 16 threads,
+`1x16` layout, 150 s sessions, `--expected-speakers 4`, `max_asr_batch_rows=2`,
+clip `mix_4spk_150s.wav` (`522cb134…`, 4 speakers, 24 turns, measured overlap
+0.241, peak simultaneity 3).
+
+| sessions | lag p99 | drift | host CPU | tier |
+|---:|---:|---:|---:|---|
+| 1 | 1.86 s | 0.08 s | 44.9% | FLAT |
+| 2 | 2.28 s | 0.20 s | 78.0% | **MARGINAL — ceiling** |
+| 3 | 37.99 s | 29.19 s | 93.8% | **DIVERGING** |
+| 4 | — | — | — | **COLLAPSED** (no report) |
+
+§16's `1x16` column had its ceiling at 4 sessions and diverged at 5. **A
+4-speaker session costs about twice a 2-speaker one, and the ceiling halves.**
+That is the row arithmetic appearing as capacity.
+
+**Do not quote this as an AMD number and do not derive a price from it** — the
+job runs `analyze_capacity.py` with no cost flag deliberately. It covers
+`1x16` only; the `8x2` layout behind the $0.078 figure is still unmeasured at 4
+speakers. The load-bearing arms are n=2 and n=3, both with complete reports;
+n=4's collapse is a connection-level failure that cannot be cleanly separated
+from driver co-location.
+
+**Harness note.** `benchmark_service.py` runs the driver inside the same
+allocation as the service it starts. Giving the service every core starves the
+driver until it misses the server's websocket keepalive, and the server closes
+every session with 1011 — job 5722 died that way with no results at all. The
+job now requests 24 cores for 16 threads of model, and runs **each load as its
+own invocation** so a collapsing arm costs only itself.
+
+**The §16 reducer no longer exists.** Neither this repo nor `sr008-20260821/`
+contains the code that produced §16's tables, so until 2026-08-30 those figures
+could not be recomputed from the raw data. `scripts/analyze_capacity.py` now
+implements the published statistic (`drift_s` = last-quartile mean minus
+first-quartile mean) and the published tiering (FLAT <= 0.15, MARGINAL <= 0.35,
+DIVERGING above 1.0 or slope >= 0.01), and reproduces §16 field for field:
+**20 of 20 recomputable arms match their published tier, 0 mismatches**;
+`lag_p99` and slope reproduce exactly, `drift_s` to within 0.011 s on
+non-diverging arms. The remaining five arms are the COLLAPSED ones, which
+produced no partials. Use `--pool` for multi-worker layouts — without it the
+tool judges eight one-session arms instead of one eight-session layout.

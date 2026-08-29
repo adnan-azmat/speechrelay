@@ -182,8 +182,13 @@ balancer to health-check independently.
 **Caveat on the MT price.** $0.078 rests on a *marginal* arm rising ~12.5 s per
 hour of session — honest for 120 s calls, **not established for hour-long
 ones**. The clearly-flat MT point is 4 sessions at $0.157. The TS figure sits on
-a flat curve and is the sturdier of the two. Two-speaker audio throughout;
-4-speaker MT is unmeasured and will cost more.
+a flat curve and is the sturdier of the two. Two-speaker audio throughout.
+
+**4-speaker MT costs about 2x** (`AZURE_VALIDATION.md` §17, 2026-08-30): on a
+16-core `1x16` layout the ceiling halves, 4 sessions to 2. That was measured on
+an **Intel cluster node, not AMD**, and only for `1x16` — the `8x2` layout these
+prices come from is still unmeasured at 4 speakers, and no price above has been
+re-derived for it. Do not price `max_speakers=4` off this yet.
 
 ---
 

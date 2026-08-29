@@ -16,11 +16,21 @@ session. This skill is the checklist.
 | work | who |
 |---|---|
 | Investigation, judging evidence, deciding, reviewing | you (the orchestrator) |
-| Multi-file implementation from a written spec | `gpt-5.6-terra`, or `ox-alpha-free --variant max` |
+| Multi-file implementation from a written spec, or any edit to an existing / security-critical / vendored file | **`codex -m gpt-5.6-terra`** |
+| Creating NEW files against a precise spec; applying exact text; bounded edits | **`opencode -m opencode/muse-spark-1.2-contributor-free`** |
 | Bounded tickets, tests, prose that must judge what is now false | `.claude/agents/` subagents (Sonnet) |
 
-`deepseek-v4-flash` is **retired**. If `ox-alpha-free` returns
-`Endpoint is unavailable`, fall back to `gpt-5.6-terra` — same tier.
+`deepseek-v4-flash` and `ox-alpha-free` are **retired**.
+
+**Current opencode model, by owner instruction (2026-08-30):
+`opencode/muse-spark-1.2-contributor-free`.** It takes **no** `--variant` flag.
+`qwen3.8-max` is not to be used until the owner says so — it exhausted the
+account balance mid-lane on 2026-08-30 (`Error: Insufficient balance`),
+producing nothing. If opencode fails for any reason, fall back to
+`codex -m gpt-5.6-terra`, which is the more capable model anyway.
+
+**Stagger opencode launches.** Three started at once on 2026-08-30 and two died
+instantly with `database is locked`.
 
 ## Isolate every lane in its own worktree
 
@@ -60,13 +70,17 @@ straight through.
 ```bash
 SP=<scratchpad>; WT=/home3/adnan/repos/SpeechRelay/wt-lane-x
 
-nohup timeout 21600 opencode run -m opencode-go/ox-alpha-free \
-  --variant max --auto --dir "$WT" --title "srXXX-task" \
-  "$(cat $SP/spec.md)" > $SP/ox.log 2>&1 &
+nohup timeout 21600 opencode run -m opencode/muse-spark-1.2-contributor-free \
+  --auto --dir "$WT" --title "srXXX-task" \
+  "$(cat $SP/spec.md)" > $SP/ox.log 2>&1 < /dev/null &
 
+# `--sandbox danger-full-access` is BLOCKED; `workspace-write` passes.
+# `nohup codex exec` needs `< /dev/null` or it exits immediately.
+# A codex lane writing to a SECOND repo must declare it:
+#   -c 'sandbox_workspace_write.writable_roots=["/abs/path"]'
 nohup timeout 21600 codex exec -m gpt-5.6-terra \
-  --sandbox danger-full-access --skip-git-repo-check -C "$WT" \
-  "$(cat $SP/spec.md)" > $SP/codex.log 2>&1 &
+  --sandbox workspace-write --skip-git-repo-check -C "$WT" \
+  "$(cat $SP/spec.md)" > $SP/codex.log 2>&1 < /dev/null &
 ```
 
 A 2–3 hour run is fine. **Never kill on elapsed time.**

@@ -108,16 +108,29 @@ print_command() {
 }
 
 mkdir -p "$OUTPUT_ROOT"
-CLIP=$OUTPUT_ROOT/mix_${SPEAKERS}spk_${SECONDS_PER_SESSION}s.wav
+# A host without the LibriSpeech corpus -- the Azure dev VM, for one -- cannot
+# build the clip, so it may be supplied instead. The generator is
+# byte-deterministic from its seed, so a clip copied from a host that DOES have
+# the corpus is the same audio; check its sha256 against the sidecar if it
+# matters.
+CLIP=${DICON_BENCH_CLIP:-$OUTPUT_ROOT/mix_${SPEAKERS}spk_${SECONDS_PER_SESSION}s.wav}
 export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
 cd /home3/adnan/repos/SpeechRelay/dicon_serve
 
 # The clip is regenerated rather than copied: it is byte-deterministic from its
 # seed, so the sidecar beside every layout report describes the audio that ran.
 if [ "$DRY_RUN" != 1 ]; then
-  "$PYTHON" scripts/make_multitalker_clip.py \
-    --speakers "$SPEAKERS" --seconds "$SECONDS_PER_SESSION" \
-    --out "$CLIP" --sidecar "${CLIP%.wav}.json"
+  if [ -n "${DICON_BENCH_CLIP:-}" ]; then
+    if [ ! -f "$CLIP" ]; then
+      echo "DICON_BENCH_CLIP=$CLIP does not exist" >&2
+      exit 1
+    fi
+    echo "using supplied clip $CLIP ($(sha256sum "$CLIP" | cut -c1-16)…)"
+  else
+    "$PYTHON" scripts/make_multitalker_clip.py \
+      --speakers "$SPEAKERS" --seconds "$SECONDS_PER_SESSION" \
+      --out "$CLIP" --sidecar "${CLIP%.wav}.json"
+  fi
 fi
 
 declare -a SUMMARY_NAMES=() SUMMARY_STATUS=() VERDICTS=()

@@ -420,7 +420,13 @@ def main() -> None:
     try:
         report = asyncio.run(main_async(args))
     except Exception as exc:
-        report = {"complete": False, "error": type(exc).__name__, "message": str(exc)}
+        # `phase` distinguishes "the service never came up" from "it ran and
+        # then died under load". They look identical in a results directory and
+        # mean opposite things: the first is a misconfiguration, the second is
+        # a capacity result. A reader must not have to string-match to tell.
+        phase = "startup" if "during startup" in str(exc) else "run"
+        report = {"complete": False, "phase": phase,
+                  "error": type(exc).__name__, "message": str(exc)}
         raise
     finally:
         output.write_text(json.dumps(report, indent=2) + "\n")

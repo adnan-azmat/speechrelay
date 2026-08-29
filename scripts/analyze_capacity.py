@@ -233,7 +233,10 @@ def collapsed_report(report: dict, path: str) -> dict:
             "lag_p50": None, "lag_p95": None, "lag_p99": None, "lag_max": None,
             "drift_s": None, "drift_median_s": None,
             "slope_s_per_audio_s": None, "host_cpu_percent": None,
-            "verdict": "collapsed",
+            # A run that never started is a misconfiguration, not a capacity
+            # result, and must never be read as one (Slurm jobs 5724/5726).
+            "verdict": ("failed_to_start"
+                        if report.get("phase") == "startup" else "collapsed"),
             "message": report.get("message") or report.get("error"),
             "usd_per_session_hour": None,
         }],

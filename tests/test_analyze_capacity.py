@@ -496,3 +496,34 @@ def test_markdown_renders_a_collapse_without_a_duration(tmp_path, monkeypatch,
     out = capsys.readouterr().out
     assert "unknown per session" in out
     assert "collapsed" in out
+
+
+def test_startup_failure_is_not_a_collapse(tmp_path, monkeypatch, capsys):
+    """A run that never started is a misconfiguration, not a capacity result.
+
+    `benchmark_service.py` records `phase` so the two cannot be confused:
+    "startup" means the service never came up, "run" means it served and then
+    died under load. Slurm jobs 5724 and 5726 both reported every layout
+    "COLLAPSED" when nothing had run at all.
+    """
+    path = tmp_path / "worker-0.json"
+    path.write_text(json.dumps({
+        "complete": False, "phase": "startup", "error": "RuntimeError",
+        "message": "service exited during startup with 1"}))
+    monkeypatch.setattr(sys, "argv", ["analyze_capacity.py", str(path),
+                                        "--host-cost-per-hour", "0.6260"])
+    assert _SCRIPT.main() == 0
+    arm = json.loads(capsys.readouterr().out)["reports"][0]["arms"][0]
+    assert arm["verdict"] == "failed_to_start"
+    assert arm["usd_per_session_hour"] is None
+
+
+def test_a_run_phase_failure_is_still_a_collapse(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "worker-0.json"
+    path.write_text(json.dumps({
+        "complete": False, "phase": "run", "error": "ConnectionClosedError",
+        "message": "received 1011 keepalive ping timeout"}))
+    monkeypatch.setattr(sys, "argv", ["analyze_capacity.py", str(path)])
+    assert _SCRIPT.main() == 0
+    arm = json.loads(capsys.readouterr().out)["reports"][0]["arms"][0]
+    assert arm["verdict"] == "collapsed"

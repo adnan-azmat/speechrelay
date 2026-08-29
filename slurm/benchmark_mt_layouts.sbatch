@@ -47,6 +47,11 @@ if [ -n "$ENROLLMENT" ] && [ ! -f "$ENROLLMENT" ]; then
   exit 1
 fi
 if [ "$MODE" = ts_asr ]; then ROWS_PER_SESSION=1; else ROWS_PER_SESSION=$SPEAKERS; fi
+# `max_asr_batch_rows` is 2 and the config refuses to start when it exceeds
+# `max_asr_rows`, so a TS arm of one session (1 row) must still be given a
+# budget of 2. Never lower the batch ceiling to fit: 2 is the only value that
+# passed the full paired accuracy gate.
+MIN_ROWS=2
 LAYOUTS=${DICON_BENCH_LAYOUTS:-"8x2:8 4x4:4 2x8:4 1x16:4"}
 COST=${DICON_BENCH_COST:-}
 # How many cores the MODEL may use, and how many must stay free for the
@@ -120,7 +125,7 @@ print_command() {
     --mode "$MODE" --expected-speakers "$SPEAKERS" \
     --seconds "$SECONDS_PER_SESSION" --threads "$threads" \
     --loads "$sessions" --max-sessions "$sessions" \
-    --max-rows "$((ROWS_PER_SESSION * sessions))" --max-batch-rows 2 --core-arms-only \
+    --max-rows "$(( ROWS_PER_SESSION * sessions > MIN_ROWS ? ROWS_PER_SESSION * sessions : MIN_ROWS ))" --max-batch-rows 2 --core-arms-only \
     --port "$port" --output "$output"
   printf '\n'
 }
@@ -216,7 +221,7 @@ for layout in $LAYOUTS; do
         --mode "$MODE" --expected-speakers "$SPEAKERS" \
         --seconds "$SECONDS_PER_SESSION" --threads "$threads" \
         --loads "$sessions_per_worker" --max-sessions "$sessions_per_worker" \
-        --max-rows "$((ROWS_PER_SESSION * sessions_per_worker))" --max-batch-rows 2 \
+        --max-rows "$(( ROWS_PER_SESSION * sessions_per_worker > MIN_ROWS ? ROWS_PER_SESSION * sessions_per_worker : MIN_ROWS ))" --max-batch-rows 2 \
         --core-arms-only --port "$((PORT_BASE + worker))" \
         --output "$arm_root/worker_${worker}.json" &
     pids+=("$!")

@@ -23,6 +23,7 @@ from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.engine import InferenceEngine
 from dicon_serve.service.keystore import KeyStore
 from dicon_serve.service.errors import (
+    Forbidden,
     InvalidRequest,
     NotReady,
     Overloaded,
@@ -64,6 +65,7 @@ class Principal:
     key_id: str | None
     quota_audio_seconds: float | None = None
     consumed_audio_seconds: float = 0.0
+    scopes: tuple[str, ...] = ()
 
 
 def create_app(engine_factory: Callable[[], InferenceEngine],
@@ -104,6 +106,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     async def service_error(_request: Request, exc: ServiceError) -> JSONResponse:
         status = (503 if isinstance(exc, (Overloaded, NotReady)) else
                   402 if isinstance(exc, QuotaExhausted) else
+                  403 if isinstance(exc, Forbidden) else
                   401 if isinstance(exc, Unauthorized) else 400)
         return JSONResponse(status_code=status, content={
             "error": {"code": exc.code, "message": str(exc), "retryable": exc.retryable}
@@ -131,7 +134,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
 
     @app.get("/v1/metadata", response_model=MetadataResponse)
     async def metadata(authorization: str | None = Header(default=None)) -> MetadataResponse:
-        await _authorize(cfg, authorization, key_store)
+        principal = await _authorize(cfg, authorization, key_store)
+        _enforce_scope(principal, "admin")
         return MetadataResponse(
             service="dicon-serve", service_version=__version__,
             protocol_version=cfg.protocol_version, ready=scheduler.ready,
@@ -153,7 +157,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
 
     @app.get("/metrics")
     async def metrics(authorization: str | None = Header(default=None)) -> Response:
-        await _authorize(cfg, authorization, key_store)
+        principal = await _authorize(cfg, authorization, key_store)
+        _enforce_scope(principal, "admin")
         return Response(scheduler.metrics.render(), media_type="text/plain; version=0.0.4")
 
     @app.post("/v1/admin/drain")
@@ -167,7 +172,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         # unless DICON_FORWARDED_ALLOW_IPS names who may set them.
         peer = request.client.host if request.client is not None else ""
         if auth_configured:
-            await _authorize(cfg, authorization, key_store)
+            principal = await _authorize(cfg, authorization, key_store)
+            _enforce_scope(principal, "admin")
         elif peer not in {"127.0.0.1", "::1"}:
             raise Unauthorized("remote drain is disabled")
         await scheduler.begin_drain()
@@ -186,6 +192,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
                              authorization: str | None = Header(default=None)):
         principal = await _authorize(cfg, authorization, key_store)
         _enforce_quota(principal)
+        _enforce_scope(principal, "asr")
         if not scheduler.ready:
             raise NotReady("worker is not ready")
         return await scheduler.create(request, key_id=principal.key_id,
@@ -203,7 +210,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         # on one already-created session until its own idle/duration bounds
         # end it. Quota is admission-time by design; see `_enforce_quota`.
         try:
-            await _authorize(cfg, websocket.headers.get("authorization"), key_store)
+            await _authorize(cfg, _websocket_credential(websocket), key_store)
         except ServiceError as exc:
             await _deny_websocket(websocket, exc)
             return
@@ -222,8 +229,9 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     async def create_and_stream(websocket: WebSocket) -> None:
         """Create and stream on one connection; horizontal affinity is unnecessary."""
         try:
-            principal = await _authorize(cfg, websocket.headers.get("authorization"), key_store)
+            principal = await _authorize(cfg, _websocket_credential(websocket), key_store)
             _enforce_quota(principal)
+            _enforce_scope(principal, "asr")
         except ServiceError as exc:
             await _deny_websocket(websocket, exc)
             return
@@ -278,6 +286,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         """Compatibility endpoint; it feeds the same live scheduler in chunks."""
         principal = await _authorize(cfg, authorization, key_store)
         _enforce_quota(principal)
+        _enforce_scope(principal, "asr")
         try:
             expected = "auto" if expected_num_speakers == "auto" else int(expected_num_speakers)
             create = SessionCreate(mode=mode, expected_num_speakers=expected)
@@ -545,12 +554,26 @@ async def _deny_websocket(websocket: WebSocket, exc: ServiceError) -> None:
     and body below are what the client actually reads.
     """
     response = JSONResponse(status_code=(
+        403 if isinstance(exc, Forbidden) else
         402 if isinstance(exc, QuotaExhausted) else 401), content={
         "error": {"code": exc.code, "message": str(exc), "retryable": exc.retryable}})
     try:
         await websocket.send_denial_response(response)
     except RuntimeError:                   # server without the extension
         await websocket.close(code=4401, reason="unauthorized")
+
+
+def _websocket_credential(websocket: WebSocket) -> str | None:
+    """Return the header credential or the browser-safe subprotocol fallback."""
+    authorization = websocket.headers.get("authorization")
+    if authorization:
+        return authorization
+    protocols = websocket.headers.get("sec-websocket-protocol", "")
+    for protocol in protocols.split(","):
+        protocol = protocol.strip()
+        if protocol.lower().startswith("bearer."):
+            return "Bearer " + protocol[len("bearer."):]
+    return None
 
 
 async def _authorize(config: ServiceConfig, authorization: str | None,
@@ -586,7 +609,7 @@ async def _authorize(config: ServiceConfig, authorization: str | None,
             record = await key_store.verify(authorization)
             if record:
                 return Principal("key", record.key_id, record.quota_audio_seconds,
-                                 record.consumed_audio_seconds)
+                                 record.consumed_audio_seconds, record.scopes)
         except Exception:
             # Static fleet credentials were compared above and remain available
             # during key-store outages; all key-store failures fail closed.
@@ -613,6 +636,16 @@ def _enforce_quota(principal: Principal) -> None:
     if (principal.kind == "key" and principal.quota_audio_seconds is not None
             and principal.consumed_audio_seconds >= principal.quota_audio_seconds):
         raise QuotaExhausted("audio quota exhausted")
+
+
+def _enforce_scope(principal: Principal, required: str) -> None:
+    """Refuse restricted keys missing ``required``; empty scopes are unrestricted.
+
+    Empty means unrestricted for backward compatibility: records issued before
+    scope support decode with no scopes field and must keep working.
+    """
+    if principal.scopes and required not in principal.scopes:
+        raise Forbidden("token lacks required scope")
 
 
 def _read_wav(payload: bytes, sample_rate: int) -> np.ndarray:

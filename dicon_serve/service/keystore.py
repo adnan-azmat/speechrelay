@@ -46,11 +46,12 @@ import json
 import logging
 import math
 import os
+import re
 import secrets
 import tempfile
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -70,6 +71,9 @@ class KeyRecord:
     last_used_at: datetime | None
     quota_audio_seconds: float | None = None
     consumed_audio_seconds: float = 0.0
+    expires_at: datetime | None = None
+    # scopes == () means UNRESTRICTED so records issued before scopes existed keep working.
+    scopes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -90,7 +94,8 @@ class KeyStore(abc.ABC):
     async def verify(self, presented: str) -> KeyRecord | None: ...
 
     @abc.abstractmethod
-    async def issue(self, *, label: str) -> IssuedKey: ...
+    async def issue(self, *, label: str, ttl_seconds: float | None = None,
+                    scopes: tuple[str, ...] = ()) -> IssuedKey: ...
 
     @abc.abstractmethod
     async def revoke(self, key_id: str) -> bool: ...
@@ -192,7 +197,9 @@ class _CachingKeyStore(KeyStore):
             self._cache.move_to_end(key_id)
             while len(self._cache) > self.cache_size:
                 self._cache.popitem(last=False)
-        if stored is None or stored.record.revoked_at is not None:
+        if (stored is None or stored.record.revoked_at is not None
+                or (stored.record.expires_at is not None
+                    and stored.record.expires_at <= _utcnow())):
             return None
         if not secrets.compare_digest(stored.digest, hashlib.sha256(
                 stored.salt + secret.encode("ascii")).digest()):
@@ -280,10 +287,21 @@ class _CachingKeyStore(KeyStore):
             await asyncio.gather(task, return_exceptions=True)
         await self.flush_last_used(force=True)
 
-    async def issue(self, *, label: str) -> IssuedKey:
+    async def issue(self, *, label: str, ttl_seconds: float | None = None,
+                    scopes: tuple[str, ...] = ()) -> IssuedKey:
+        ttl_seconds = _validated_limit(ttl_seconds, "ttl_seconds")
+        if ttl_seconds is not None and ttl_seconds <= 0:
+            raise ValueError(f"ttl_seconds must be positive; got {ttl_seconds}")
+        if any(not isinstance(scope, str) or re.fullmatch(r"[a-z0-9_]+", scope) is None
+               for scope in scopes):
+            raise ValueError("scopes must contain only [a-z0-9_]+ names")
         key_id = "".join(secrets.choice(_ALPHABET) for _ in range(_KEY_ID_LENGTH))
         secret = "".join(secrets.choice(_ALPHABET) for _ in range(_SECRET_LENGTH))
-        record = KeyRecord(key_id, label, _utcnow(), None, None)
+        created_at = _utcnow()
+        record = KeyRecord(key_id, label, created_at, None, None,
+                           expires_at=(None if ttl_seconds is None
+                                       else created_at + timedelta(seconds=ttl_seconds)),
+                           scopes=tuple(scopes))
         stored = _StoredKey(record, secrets.token_bytes(16), b"")
         stored = _StoredKey(record, stored.salt, hashlib.sha256(
             stored.salt + secret.encode("ascii")).digest())
@@ -526,7 +544,9 @@ def _replace(record: KeyRecord, **changes: Any) -> KeyRecord:
                      changes.get("revoked_at", record.revoked_at),
                      changes.get("last_used_at", record.last_used_at),
                      changes.get("quota_audio_seconds", record.quota_audio_seconds),
-                     changes.get("consumed_audio_seconds", record.consumed_audio_seconds))
+                     changes.get("consumed_audio_seconds", record.consumed_audio_seconds),
+                     changes.get("expires_at", record.expires_at),
+                     changes.get("scopes", record.scopes))
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -547,6 +567,8 @@ def _encode(stored: _StoredKey) -> dict[str, Any]:
         "last_used_at": _stamp(record.last_used_at),
         "quota_audio_seconds": record.quota_audio_seconds,
         "consumed_audio_seconds": record.consumed_audio_seconds,
+        "expires_at": _stamp(record.expires_at),
+        "scopes": ",".join(record.scopes),
         "salt": stored.salt.hex(),
         "digest": stored.digest.hex(),
     }
@@ -560,5 +582,7 @@ def _decode(value: dict[str, Any]) -> _StoredKey:
     record = KeyRecord(
         value["key_id"], value["label"], _unstamp(value["created_at"]),
         _unstamp(value.get("revoked_at")), _unstamp(value.get("last_used_at")),
-        value.get("quota_audio_seconds"), value.get("consumed_audio_seconds", 0.0))
+        value.get("quota_audio_seconds"), value.get("consumed_audio_seconds", 0.0),
+        _unstamp(value.get("expires_at")),
+        tuple(value.get("scopes", "").split(",")) if value.get("scopes", "") else ())
     return _StoredKey(record, bytes.fromhex(value["salt"]), bytes.fromhex(value["digest"]))

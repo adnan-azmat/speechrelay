@@ -9,6 +9,56 @@ which issue you are taking and why before writing anything.
 
 ---
 
+## 2026-08-30 — capacity measurement, and what it costs to trust a number
+
+**#51 has its first genuine 4-speaker measurement**, and the tooling to repeat
+it. `1x16`, 16 threads, 150 s sessions, Slurm job 5723 on an **Intel cluster
+node**: ceiling **2 sessions** (marginal, 78.0% CPU), diverging at 3 (drift
+29.19 s), collapsed at 4. §16's `1x16` column on 2-speaker audio had its
+ceiling at **4**. **A genuine 4-speaker session costs about twice a 2-speaker
+one.** Not AMD, `1x16` only, no price derived — see `AZURE_VALIDATION.md` §17
+and issue #51. The `8x2` layout the shipped $0.078 comes from is **still
+unmeasured at 4 speakers**.
+
+**The reducer behind §16's published tables does not exist** — not in this
+repo, not beside the raw data. Those figures could not be recomputed by any
+code we own until now, and the first cut of `analyze_capacity.py` computed a
+*different* statistic (median/deciles) from the published one (mean/quartiles).
+It read the campaign's best MT operating point as "rising". Fixed: the tool now
+reproduces §16 field for field — **20 of 20 recomputable arms match their
+published tier, 0 mismatches** — and `--pool` is required for multi-worker
+layouts.
+
+Three new tools, all on `perf/engine-efficiency`:
+`scripts/make_multitalker_clip.py` (deterministic N-speaker clip, byte-identical
+across nodes), `scripts/analyze_capacity.py` (the flatness rule, executable),
+`scripts/benchmark_service.py --expected-speakers` (default stays `cycle`, so
+no prior number is rebased), `slurm/benchmark_mt_4speaker.sbatch`.
+
+**Harness rule learned the hard way:** `benchmark_service.py` runs the driver
+in the same allocation as the service it starts. Give the service every core
+and a saturating arm starves the driver until it misses the server's keepalive;
+the server closes every session with 1011 and the campaign dies. Ask Slurm for
+more cores than the model uses, and run **each load as its own invocation** so
+a collapsing arm costs only itself.
+
+**#30 pricing is UNBLOCKED and analysed, awaiting the owner's price.** Two
+comments on the issue carry the arithmetic. The load-bearing correction: the
+commodity streaming floor with diarization is about **$0.27/hr** (AssemblyAI's
+entry tier is $0.15/hr, not $0.45; Deepgram is running promotions), and at that
+price our raw compute alone is underwater below ~60% utilization. **SpeechRelay
+cannot be sold as cheaper commodity ASR.** Recommendation $0.90/audio-hour.
+Utilization moves unit cost 3.3x and is assumed, never measured.
+
+**Also landed:** `DICON_MAX_SESSIONS_PER_KEY` (#29, per-worker, unset means no
+cap, fleet credentials never capped) and a `/limits` page on the docs site
+(#35). `CLAUDE.md`'s cost rule was wrong by 4x — `sr-mt-01` is a
+`Standard_F16als_v6` at **$0.6260/hr**, not $0.157; it was resized and the
+stale figure survived because $0.157 is also the correct per-session-hour price
+at the 4x4 layout.
+
+---
+
 ## Priority reset (2026-08-24, widened 2026-08-25) — read this before picking a ticket
 
 **Phase-1 engineering polish is STOPPED.** The commercial critical path is
@@ -666,8 +716,9 @@ with a public path.
 ## Repository state
 
 - `/home3/adnan/repos/SpeechRelay/dicon_serve`, branch
-  **`perf/engine-efficiency`**, with #68's vendor-pin test and doc updates
-  committed on top of `0a63c53`. **Verify with `git status` and
+  **`perf/engine-efficiency`**. Fast tier **510 passed / 13 skipped** locally
+  as of 2026-08-30 (CI skips two more `test_cpuset.py` tests, so 15 skipped
+  there is normal); `check_deploy_assets.py` 35 checks, exit 0. **Verify with `git status` and
   `git log --oneline -12` rather than trusting any hash or file-state recorded
   here.**
 - `/home3/adnan/repos/SpeechRelay/speechrelay-control` — the control plane

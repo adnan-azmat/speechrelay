@@ -1,5 +1,6 @@
 import asyncio
 import json
+import threading
 from dataclasses import fields
 from datetime import datetime, timedelta, timezone
 
@@ -143,6 +144,212 @@ def test_cache_ttl_and_table_point_read(tmp_path):
         assert await store.verify(issued.token)
         assert table.gets == 2
     run(check())
+
+
+def test_table_consumption_etags_make_interleaved_writes_exact():
+    class Missing(Exception):
+        status_code = 404
+
+    class PreconditionFailed(Exception):
+        status_code = 412
+
+    class Table:
+        def __init__(self, initial_readers):
+            self.values = {}
+            self.etags = {}
+            self.initial_readers = initial_readers
+            self.reads = 0
+            self.updates = 0
+            self.lock = threading.Lock()
+            self.barrier = threading.Barrier(initial_readers)
+            self.initial_updates_done = threading.Event()
+            self.serialized = threading.Lock()
+
+        def get_entity(self, *, partition_key, row_key):
+            key = (partition_key, row_key)
+            with self.lock:
+                self.reads += 1
+                wait = self.reads <= self.initial_readers
+            if wait:
+                self.barrier.wait()
+            else:
+                self.initial_updates_done.wait()
+                self.serialized.acquire()
+            try:
+                entity = dict(self.values[key])
+            except KeyError:
+                raise Missing()
+            entity["odata.etag"] = str(self.etags[key])
+            return entity
+
+        def upsert_entity(self, entity, mode):
+            key = (entity["PartitionKey"], entity["RowKey"])
+            self.values[key] = dict(entity)
+            self.etags[key] = self.etags.get(key, 0) + 1
+
+        def update_entity(self, entity, mode, *, etag=None, match_condition=None):
+            assert mode == "merge"
+            if etag is not None:
+                assert match_condition == "if-not-modified"
+            key = (entity["PartitionKey"], entity["RowKey"])
+            with self.lock:
+                self.updates += 1
+                initial = self.updates <= self.initial_readers
+            try:
+                if key not in self.values:
+                    raise Missing()
+                if etag is not None and etag != str(self.etags[key]):
+                    raise PreconditionFailed()
+                self.values[key].update(entity)
+                self.etags[key] += 1
+            finally:
+                if initial:
+                    if self.updates == self.initial_readers:
+                        self.initial_updates_done.set()
+                else:
+                    self.serialized.release()
+
+    async def check():
+        count = 12
+        table = Table(count)
+        stores = [TableKeyStore(table_client=table, consumption_backoff=0.0,
+                                track_last_used=False) for _ in range(3)]
+        issued = await stores[0].issue(label="metered")
+        amounts = list(range(1, count + 1))
+        await asyncio.gather(*(
+            stores[index % len(stores)].add_consumption(issued.record.key_id, amount)
+            for index, amount in enumerate(amounts)))
+        stored = await stores[0]._get(issued.record.key_id)
+        assert stored.record.consumed_audio_seconds == sum(amounts)
+
+    run(check())
+
+
+def test_table_consumption_exhaustion_raises_after_bounded_collisions():
+    class PreconditionFailed(Exception):
+        status_code = 412
+
+    class Table:
+        def __init__(self):
+            self.values = {}
+            self.updates = 0
+
+        def get_entity(self, *, partition_key, row_key):
+            entity = dict(self.values[(partition_key, row_key)])
+            entity["odata.etag"] = "one"
+            return entity
+
+        def upsert_entity(self, entity, mode):
+            self.values[(entity["PartitionKey"], entity["RowKey"])] = dict(entity)
+
+        def update_entity(self, entity, mode, *, etag, match_condition):
+            self.updates += 1
+            raise PreconditionFailed()
+
+    async def check():
+        table = Table()
+        store = TableKeyStore(table_client=table, consumption_backoff=0.0,
+                              track_last_used=False)
+        issued = await store.issue(label="metered")
+        with pytest.raises(RuntimeError, match=issued.record.key_id):
+            await store.add_consumption(issued.record.key_id, 1)
+        assert table.updates == keystore._CONSUMPTION_MAX_ATTEMPTS
+
+    run(check())
+
+
+def test_table_consumption_missing_key_is_a_noop():
+    class Missing(Exception):
+        status_code = 404
+
+    class Table:
+        def get_entity(self, **_kwargs):
+            raise Missing()
+
+    async def check():
+        store = TableKeyStore(table_client=Table(), consumption_backoff=0.0,
+                              track_last_used=False)
+        await store.add_consumption("a" * 16, 1)
+
+    run(check())
+
+
+def test_table_consumption_without_an_etag_fails_loudly():
+    class Table:
+        def __init__(self):
+            self.values = {}
+            self.updates = 0
+
+        def get_entity(self, *, partition_key, row_key):
+            return dict(self.values[(partition_key, row_key)])
+
+        def upsert_entity(self, entity, mode):
+            self.values[(entity["PartitionKey"], entity["RowKey"])] = dict(entity)
+
+        def update_entity(self, *args, **kwargs):
+            self.updates += 1
+
+    async def check():
+        table = Table()
+        store = TableKeyStore(table_client=table, consumption_backoff=0.0,
+                              track_last_used=False)
+        issued = await store.issue(label="metered")
+        with pytest.raises(RuntimeError, match="no ETag"):
+            await store.add_consumption(issued.record.key_id, 1)
+        assert table.updates == 0
+
+    run(check())
+
+
+def test_table_consumption_merge_preserves_key_fields_and_token():
+    class Table:
+        def __init__(self):
+            self.values = {}
+            self.etags = {}
+
+        def get_entity(self, *, partition_key, row_key):
+            key = (partition_key, row_key)
+            entity = dict(self.values[key])
+            entity["odata.etag"] = str(self.etags[key])
+            return entity
+
+        def upsert_entity(self, entity, mode):
+            key = (entity["PartitionKey"], entity["RowKey"])
+            self.values[key] = dict(entity)
+            self.etags[key] = 1
+
+        def update_entity(self, entity, mode, *, etag, match_condition):
+            assert mode == "merge"
+            key = (entity["PartitionKey"], entity["RowKey"])
+            assert etag == str(self.etags[key])
+            self.values[key].update(entity)
+            self.etags[key] += 1
+
+    async def check():
+        store = TableKeyStore(table_client=Table(), consumption_backoff=0.0,
+                              track_last_used=False)
+        issued = await store.issue(label="metered", ttl_seconds=60,
+                                  scopes=("asr",), project_id="project-123")
+        original = await store._get(issued.record.key_id)
+        await store._put(keystore._StoredKey(
+            keystore._replace(original.record, quota_audio_seconds=100),
+            original.salt, original.digest))
+        await store.add_consumption(issued.record.key_id, 2.5)
+        stored = await store._get(issued.record.key_id)
+        assert stored.record.consumed_audio_seconds == 2.5
+        assert stored.record.quota_audio_seconds == 100
+        assert stored.record.expires_at == issued.record.expires_at
+        assert stored.record.scopes == ("asr",)
+        assert stored.record.project_id == "project-123"
+        assert await store.verify(issued.token) is not None
+
+    run(check())
+
+
+@pytest.mark.parametrize("backoff", [float("nan"), float("inf"), -0.01])
+def test_table_consumption_backoff_rejects_invalid_values(backoff):
+    with pytest.raises(ValueError):
+        TableKeyStore(table_client=object(), consumption_backoff=backoff)
 
 
 def test_expiry_is_enforced_on_warm_cache_without_sleeping(tmp_path, monkeypatch):

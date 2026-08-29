@@ -882,6 +882,21 @@ zone can, and this doc does not claim otherwise. What it must survive is an Azur
 or worker-fleet outage, so `status` must never be served by the worker fleet or
 share its Azure resources.
 
+## 13. Azure-native container build (SR-094)
+
+`deploy/azure/acr-task.yaml` defines an ACR Tasks build/test path in Azure for
+`speechrelayacr.azurecr.io/dicon-serve`; `scripts/acr_build.sh` invokes it.
+Run the no-push validation arm with `scripts/acr_build.sh` (or inspect its exact
+offline command with `scripts/acr_build.sh --dry-run`); publishing requires the
+explicit `--push` flag. This path has **NEVER BEEN RUN**. `slurm/build_container.sbatch`
+remains the only proven image build.
+
+A first real run must settle whether an ACR Basic task can build this image
+within its timeout and storage limits; the cluster build took 204 s on a node
+with generous local disk; and whether its result has any byte identity with a
+cluster build. The last is explicitly **not claimed**: the int8 artifact is
+build-architecture-specific, and the ACR host microarchitecture can differ.
+
 The zone publishes no MX, SPF or DMARC. That is a real spoofing exposure but it
 belongs with whoever wires transactional email (#68's Auth.js mail, Stripe
 receipts), not here.

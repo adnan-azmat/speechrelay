@@ -80,6 +80,8 @@ BICEP = ROOT / "deploy" / "azure" / "main.bicep"
 CLOUD_INIT = ROOT / "deploy" / "azure" / "cloud-init.yaml"
 INGRESS_CLOUD_INIT = ROOT / "deploy" / "azure" / "cloud-init-ingress.yaml"
 TUNNEL_FRAGMENT = ROOT / "deploy" / "azure" / "cloud-init-tunnel.yaml"
+ACR_TASK = ROOT / "deploy" / "azure" / "acr-task.yaml"
+ACR_BUILD = ROOT / "scripts" / "acr_build.sh"
 
 # Every parameter the template is allowed to take. A credential parameter must
 # never appear here: no secret VALUE may enter the template at all, because ARM
@@ -140,6 +142,58 @@ class Failure(Exception):
 def _check(condition: bool, message: str) -> None:
     if not condition:
         raise Failure(message)
+
+
+def check_acr_task(results: list[tuple[str, str]]) -> None:
+    """Check the offline shape of SR-094's Azure-native build path."""
+    _check(ACR_TASK.exists(), "ACR Task definition deploy/azure/acr-task.yaml is missing")
+    try:
+        task = yaml.safe_load(ACR_TASK.read_text())
+    except yaml.YAMLError as error:
+        raise Failure(f"ACR Task definition is not valid YAML: {error}") from error
+    _check(isinstance(task, dict), "ACR Task definition must parse to a mapping")
+    _check(task.get("version") == "v1.1.0",
+           "ACR Task definition must declare version v1.1.0")
+    steps = task.get("steps")
+    _check(isinstance(steps, list) and steps,
+           "ACR Task definition has no steps")
+    step_ids = {step.get("id") for step in steps if isinstance(step, dict)}
+    for gate in ("architecture-gate", "constraint-pin-gate", "fast-test-tier"):
+        _check(gate in step_ids, f"ACR Task definition lost required {gate}")
+    results.append(("PASS", "ACR Task is valid YAML and retains the architecture, "
+                            "constraint-pin, and in-image fast-test gates"))
+
+    task_text = ACR_TASK.read_text()
+    registries = set(re.findall(r"(?:[a-z0-9]+\.)?azurecr\.io", task_text))
+    _check(registries == {"speechrelayacr.azurecr.io"},
+           f"ACR Task may name only speechrelayacr.azurecr.io; found {sorted(registries)}")
+    _check("push:" in task_text and "dicon-serve" in task_text,
+           "ACR Task definition has no dicon-serve push step")
+    results.append(("PASS", "ACR Task pushes only to speechrelayacr/dicon-serve"))
+
+    _check(ACR_BUILD.exists(), "ACR build wrapper scripts/acr_build.sh is missing")
+    _check(ACR_BUILD.stat().st_mode & 0o111,
+           "ACR build wrapper scripts/acr_build.sh is not executable")
+    wrapper = ACR_BUILD.read_text()
+    _check("set -euo pipefail" in wrapper,
+           "ACR build wrapper must enable set -euo pipefail")
+    _check("PUSH=false" in wrapper and "--push" in wrapper,
+           "ACR build wrapper must default to no-push and require --push")
+    _check('SUB=$(az account show --query id -o tsv)' in wrapper
+           and 'sed "s|$SUB|<SUB>|g"' in wrapper,
+           "ACR build wrapper lost the subscription-ID output filter")
+    results.append(("PASS", "ACR build wrapper is executable, defaults to no-push, "
+                            "and filters subscription IDs"))
+
+    guid = re.compile(r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
+                      r"[0-9a-f]{4}-[0-9a-f]{12}\b")
+    _check(guid.search(wrapper) is None,
+           "ACR build wrapper contains a GUID-shaped subscription or tenant ID")
+    _check(re.search(r"\baz\s+login\b[^\n]*(?:--service-principal|--password|--username)",
+                     wrapper) is None,
+           "ACR build wrapper contains az login credentials on its command line")
+    results.append(("PASS", "ACR build wrapper contains no GUID-shaped ID or "
+                            "az login credential command"))
 
 
 def check_bicep(results: list[tuple[str, str]]) -> None:
@@ -781,6 +835,7 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
 def main() -> int:
     results: list[tuple[str, str]] = []
     try:
+        check_acr_task(results)
         check_bicep(results)
         check_cloud_init(results)
     except Failure as failure:

@@ -42,10 +42,27 @@ def _load_pcm(path: str, seconds: float) -> bytes:
     return np.clip(audio * 32768, -32768, 32767).astype("<i2").tobytes()
 
 
+def _expected_speakers(policy: str, index: int):
+    """Resolve one session's `expected_num_speakers` from the arm's policy.
+
+    "cycle" is the historical behaviour and stays the default so every number
+    measured before this option existed remains comparable: sessions take
+    1, 2, 3, 4 speakers in turn, which averages 2.5 reserved ASR rows. It is
+    also why no published figure describes a genuine 4-speaker load -- issue
+    #51. A fixed count makes every session in the arm reserve the same rows.
+    """
+    if policy == "cycle":
+        return (index % 4) + 1
+    if policy == "auto":
+        return "auto"
+    return int(policy)
+
+
 async def _one_session(base: str, pcm: bytes, index: int, *, mode: str,
                        enrollment: bytes | None, pacing: str,
+                       expected_speakers: str = "cycle",
                        cancel_after_s: float | None = None) -> dict:
-    expected = (index % 4) + 1
+    expected = _expected_speakers(expected_speakers, index)
     requested = time.perf_counter()
     ws_base = base.replace("http://", "ws://")
     events: list[dict] = []
@@ -171,6 +188,7 @@ async def _arm(base: str, pcm: bytes, count: int, mode: str,
                physical_cores: int,
                mixed_durations: bool = False,
                cancel_after_s: float | None = None,
+               expected_speakers: str = "cycle",
                ts_sessions: int | None = None) -> dict:
     """Run `count` concurrent sessions.
 
@@ -196,7 +214,8 @@ async def _arm(base: str, pcm: bytes, count: int, mode: str,
     sessions = await asyncio.gather(*(
         _one_session(base, inputs[index], index, mode=modes[index],
                      enrollment=enrollments[index],
-                     pacing=pacing, cancel_after_s=cancel_after_s)
+                     pacing=pacing, expected_speakers=expected_speakers,
+                     cancel_after_s=cancel_after_s)
         for index in range(count)))
     for row, session_mode in zip(sessions, modes):
         row["mode"] = session_mode
@@ -294,23 +313,28 @@ async def main_async(args) -> dict:
         for count in args.loads:
             arms.append(await _arm(base, pcm, count, args.mode, enrollment, "realtime",
                                    process_pid=process.pid,
-                                   physical_cores=args.threads))
+                                   physical_cores=args.threads,
+                                   expected_speakers=args.expected_speakers))
         if not args.core_arms_only:
             arms.append(await _arm(base, pcm, min(4, args.max_sessions), args.mode,
                                    enrollment, "burst", process_pid=process.pid,
-                                   physical_cores=args.threads))
+                                   physical_cores=args.threads,
+                                   expected_speakers=args.expected_speakers))
             arms.append(await _arm(base, pcm, min(8, args.max_sessions), args.mode,
                                    enrollment, "realtime", process_pid=process.pid,
                                    physical_cores=args.threads,
+                                   expected_speakers=args.expected_speakers,
                                    mixed_durations=True))
             arms.append(await _arm(base, pcm, min(4, args.max_sessions), args.mode,
                                    enrollment, "realtime", process_pid=process.pid,
                                    physical_cores=args.threads,
+                                   expected_speakers=args.expected_speakers,
                                    cancel_after_s=2.0))
         for ts_count, mt_count in args.mixed:
             arms.append(await _arm(base, pcm, ts_count + mt_count, "mt_asr",
                                    enrollment, "realtime", process_pid=process.pid,
                                    physical_cores=args.threads,
+                                   expected_speakers=args.expected_speakers,
                                    ts_sessions=ts_count))
         _, metadata = await asyncio.to_thread(_http_json, base + "/v1/metadata")
         with urllib.request.urlopen(base + "/metrics") as response:
@@ -319,6 +343,7 @@ async def main_async(args) -> dict:
                 "label": args.label,
                 "audio_seconds_per_session": len(pcm) / 2 / 16_000,
                 "physical_cores": args.threads, "load_and_warm_s": load_s,
+                "expected_speakers": args.expected_speakers,
                 "hostname": socket.gethostname(), "arms": arms,
                 "metadata": metadata, "prometheus_text": metrics}
     finally:
@@ -341,6 +366,16 @@ def main() -> None:
     parser.add_argument("--mode", choices=("mt_asr", "ts_asr"), default="mt_asr")
     parser.add_argument("--loads", type=int, nargs="+", default=[1, 2, 4, 8, 12, 16, 20])
     parser.add_argument("--seconds", type=float, default=12)
+    parser.add_argument("--expected-speakers", default="cycle",
+                        choices=("cycle", "auto", "1", "2", "3", "4"),
+                        help=("`expected_num_speakers` for every session. "
+                              "'cycle' (the default) is the historical "
+                              "behaviour -- 1, 2, 3, 4 in turn, averaging 2.5 "
+                              "reserved ASR rows -- and every number measured "
+                              "before this flag existed used it. Pass '4' for "
+                              "a genuine 4-speaker load (issue #51); a "
+                              "4-speaker session reserves 4 rows, so raise "
+                              "--max-rows to match."))
     parser.add_argument("--threads", type=int, default=16,
                         help="physical CPU cores available to the worker")
     parser.add_argument("--core-arms-only", action="store_true",

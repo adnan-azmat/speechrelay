@@ -362,11 +362,19 @@ container, NOT the account.** That scoping is the security property the design
 rests on: the same account holds the model and int8 artifacts the worker reads,
 and account-scope write would let a compromised worker overwrite them.
 
-**Still UNPROVEN — the first thing a real-host deploy must check:** whether the
-shipper reaches IMDS at `169.254.169.254` from *inside its container*. Three
-proof VMs failed to report, for infrastructure reasons rather than code
-reasons — see the two traps below. No capacity, RTF or accuracy number came
-from any of this, and the timer has never been observed firing.
+**IMDS-from-container is now PROVEN** on the same RG, running the real
+`usage_ship.py`: host IMDS 200; container `--network host` → `UPLOAD_OK`;
+container on the **default bridge** → `UPLOAD_OK`; container → `models` →
+**`HTTPError 403`**. That 403 is positive evidence the container scope
+restricts, not just that the happy path works.
+
+Because the bridge worked, the ship unit now runs **without `--network host`**
+(`check_deploy_assets.py` asserts its absence, proved to fail against a
+re-injected flag). The worker unit keeps it — it serves a port.
+
+Read narrowly: the timer has **never been observed firing**, the real
+`dicon-serve` image was not used (a `python:3.11-slim` container ran the same
+module), and **no capacity, RTF or accuracy number came from any of it.**
 
 Two traps measured while attempting that proof, both new:
 

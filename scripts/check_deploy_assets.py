@@ -540,10 +540,18 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     _check(bool(usage_service) and bool(usage_timer),
            "usage ship service and timer must exist in write_files")
     for required in ("Type=oneshot", "--entrypoint dicon-serve", "usage ship",
-                     "--network host", "DICON_USAGE_JOURNAL=/var/lib/dicon/usage/usage.jsonl",
+                     "DICON_USAGE_JOURNAL=/var/lib/dicon/usage/usage.jsonl",
                      "DICON_USAGE_BLOB_ACCOUNT=", "DICON_USAGE_BLOB_CONTAINER=",
                      "-v /var/lib/dicon/usage:/var/lib/dicon/usage"):
         _check(required in usage_service, f"usage ship service lost {required!r}")
+    # The shipper must NOT get the host network namespace. Measured on RG
+    # sr-usage-proof (2026-08-28, deleted the same day): a container on the
+    # DEFAULT BRIDGE reached IMDS and uploaded successfully, so host networking
+    # is privilege the shipper has been shown not to need. The worker unit is a
+    # separate case -- it serves a port and keeps --network host.
+    _check("--network host" not in usage_service,
+           "usage ship must not run with --network host; the default bridge "
+           "was measured sufficient to reach IMDS")
     for required in ("OnBootSec=5min", "OnUnitActiveSec=5min", "Persistent=true"):
         _check(required in usage_timer, f"usage ship timer lost {required!r}")
     # runcmd entries are lists (`[systemctl, enable, --now, X]`), so join them

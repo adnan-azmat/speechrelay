@@ -330,9 +330,32 @@ still SR-021.
 `/var/lib/dicon/usage` and a five-minute `dicon-usage-ship.timer` runs the same
 image as a one-shot. Its identity receives Blob Data Contributor only on the
 private `usage` container, never on the account that holds immutable models.
-The shipper needs IMDS at `169.254.169.254` from inside its container; that
-reachability is unverified and is the first real-host deployment check. Nothing
-in this wiring has been deployed or measured.
+**IMDS from inside the container is PROVEN**, on RG `sr-usage-proof`
+(`centralindia`, 2026-08-28, deployed and deleted the same day), running the
+real `usage_ship.py`:
+
+| arm | result |
+|---|---|
+| IMDS from the host | HTTP 200, storage token issued |
+| container, `--network host`, write to `usage` | `UPLOAD_OK` |
+| container, **default bridge**, write to `usage` | `UPLOAD_OK` |
+| container, write to `models` | **`HTTPError 403`** |
+
+Two things follow. The 403 is the important one: it is positive evidence that
+container-scoping actually *restricts* — the same identity that writes `usage`
+is refused on the container holding the immutable model and int8 artifacts, so
+a compromised worker cannot overwrite them.
+
+The default bridge also worked, so the ship unit runs **without**
+`--network host` — host networking is privilege it was measured not to need.
+`check_deploy_assets.py` asserts its absence, and that assertion was proved to
+fail against a re-injected `--network host`. The worker unit is a separate case
+and keeps host networking; it serves a port.
+
+Read narrowly: this proves the credential path and the role scope. The timer
+has **never been observed firing on a schedule**, the real `dicon-serve` image
+was not used (a `python:3.11-slim` container ran the same module), and **no
+capacity, RTF or accuracy number came from any of it**.
 
 *Now proven on a real host.* Job `2876` (2026-08-22, generic) and job `2893`
 (2026-08-22, against the rebuilt image `2892`) had already run this image as

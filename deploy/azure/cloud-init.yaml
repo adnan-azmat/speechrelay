@@ -280,7 +280,7 @@ write_files:
       [Service]
       Type=oneshot
       ExecStartPre=-/usr/bin/docker rm -f dicon-usage-ship
-      ExecStart=/usr/bin/docker run --rm --name dicon-usage-ship --network host --read-only -v /var/lib/dicon/usage:/var/lib/dicon/usage -e DICON_USAGE_JOURNAL=/var/lib/dicon/usage/usage.jsonl -e DICON_USAGE_BLOB_ACCOUNT=__USAGE_BLOB_ACCOUNT__ -e DICON_USAGE_BLOB_CONTAINER=__USAGE_BLOB_CONTAINER__ --entrypoint dicon-serve __CONTAINER_IMAGE__ usage ship
+      ExecStart=/usr/bin/docker run --rm --name dicon-usage-ship --read-only -v /var/lib/dicon/usage:/var/lib/dicon/usage -e DICON_USAGE_JOURNAL=/var/lib/dicon/usage/usage.jsonl -e DICON_USAGE_BLOB_ACCOUNT=__USAGE_BLOB_ACCOUNT__ -e DICON_USAGE_BLOB_CONTAINER=__USAGE_BLOB_CONTAINER__ --entrypoint dicon-serve __CONTAINER_IMAGE__ usage ship
   - path: /etc/systemd/system/dicon-usage-ship.timer
     permissions: '0644'
     content: |

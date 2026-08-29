@@ -90,6 +90,12 @@ class ServiceConfig:
     # measured 16-core profile keeps only one TS session inside its latency SLO.
     max_enrolled_asr_rows: int = 1
     max_sessions_with_enrollment: int = 1
+    # Per-key admission ceiling (issue #29, SR-032). None means no per-key cap,
+    # which is the historical behaviour and stays the default: a fleet running
+    # one static credential must not start refusing itself. This is a
+    # PER-WORKER cap -- a worker cannot see sessions held on other workers, so
+    # it bounds what one key can occupy HERE, not across the fleet.
+    max_sessions_per_key: int | None = None
     max_pending_sessions: int = 8
     max_audio_seconds: float = 3_600.0
     max_enrollment_seconds: float = 12.0
@@ -154,6 +160,8 @@ class ServiceConfig:
         bad = [name for name, value in positive.items() if value <= 0]
         if bad:
             raise ValueError(f"service limits must be positive: {', '.join(bad)}")
+        if self.max_sessions_per_key is not None and self.max_sessions_per_key <= 0:
+            raise ValueError("max_sessions_per_key must be positive when set")
         if self.sample_rate != 16_000:
             raise ValueError("the loaded checkpoints require 16 kHz audio")
         if self.max_enrolled_asr_rows > self.max_asr_rows:

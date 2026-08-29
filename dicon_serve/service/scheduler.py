@@ -666,6 +666,18 @@ class Scheduler:
         if len(active) >= self.config.max_sessions:
             self.metrics.inc("session_rejections")
             raise Overloaded("active-session limit reached")
+        # A single customer key must not be able to occupy every slot on this
+        # worker (issue #29, SR-032). `key_id is None` is an operational
+        # principal -- an anonymous caller or the static fleet credential -- and
+        # is deliberately never capped: the fleet's own health checks and drain
+        # calls present that credential.
+        if (key_id is not None
+                and self.config.max_sessions_per_key is not None
+                and sum(1 for session in active if session.key_id == key_id)
+                >= self.config.max_sessions_per_key):
+            self.metrics.inc("session_rejections")
+            self.metrics.inc("per_key_session_rejections")
+            raise Overloaded("per-key session limit reached")
         if len(active) >= self.config.max_sortformer_sessions:
             self.metrics.inc("session_rejections")
             raise Overloaded("Sortformer-session admission limit reached")

@@ -209,9 +209,22 @@ for layout in $LAYOUTS; do
       failed=$((failed + 1))
     fi
   done
+  # COLLAPSED must mean "ran under load and died", never "never started".
+  # A misconfiguration fails every worker in under a second and writes no
+  # report at all; calling that a collapse invites reading a setup error as a
+  # capacity result. It nearly did on 2026-08-30, when every layout of the
+  # first AMD sweep "collapsed" because `benchmark_service.py` refuses to run
+  # outside Slurm without DICON_ALLOW_NON_SLURM=1.
+  shopt -s nullglob
+  produced=("$arm_root"/worker_*.json)
+  shopt -u nullglob
   if [ "$failed" -eq 0 ]; then
     echo "LAYOUT $layout: completed"
     SUMMARY_STATUS+=("completed")
+  elif [ "${#produced[@]}" -eq 0 ]; then
+    echo "LAYOUT $layout: FAILED TO START ($failed of $workers workers, no report written)"
+    echo "  first error: $(grep -m1 -iE 'error|Traceback' "$arm_root"/../*.log 2>/dev/null | head -1)"
+    SUMMARY_STATUS+=("FAILED TO START -- not a capacity result")
   else
     echo "LAYOUT $layout: COLLAPSED ($failed of $workers workers failed)"
     SUMMARY_STATUS+=("COLLAPSED ($failed of $workers workers failed)")

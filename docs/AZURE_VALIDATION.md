@@ -1138,12 +1138,45 @@ Still Intel, still not AMD, and still no price derived. The best 4-speaker
 point found here is `4x4` at 4 sessions, and it is MARGINAL — whether a FLAT
 4-session layout exists was not established.
 
-**Harness note.** `benchmark_service.py` runs the driver inside the same
-allocation as the service it starts. Giving the service every core starves the
-driver until it misses the server's websocket keepalive, and the server closes
-every session with 1011 — job 5722 died that way with no results at all. The
-job now requests 24 cores for 16 threads of model, and runs **each load as its
-own invocation** so a collapsing arm costs only itself.
+### What COLLAPSED actually means, and a diagnosis corrected
+
+Every collapse in §17 ended the same way: the server closed each session with
+**1011 "keepalive ping timeout"**. The mechanism was initially attributed to
+the benchmark DRIVER being starved of CPU by the service it launches. **That
+was wrong** — the change made on the strength of it (24 allocated cores for 16
+threads of model) is harmless but was not the fix, and arms kept collapsing
+with eight cores standing free.
+
+The actual mechanism is the **server's own event loop**.
+`scripts/benchmark_service.py` sets `DICON_WS_PING_SECONDS=120`, which
+`server.py:295` passes to uvicorn as `ws_ping_interval`. **`ws_ping_timeout` is
+never set and defaults to 20 s** (uvicorn 0.50.2). The client connects with
+`ping_interval=None`, so only the server pings. When inference blocks the
+service's asyncio loop for longer than 20 s, the server cannot process the pong
+in time and kills its own connections.
+
+That is consistent with what the surviving arms measured: `1x16` at three
+4-speaker sessions was already **29.19 s** behind. A service that far behind
+necessarily misses a 20 s deadline.
+
+Two consequences worth stating plainly:
+
+* **COLLAPSED is a real failure, but its exact boundary is set by
+  `ws_ping_timeout`, not by the model.** A different timeout would move the
+  line between DIVERGING and COLLAPSED. The tier still means "this layout does
+  not serve", which is what capacity planning needs.
+* **This is the shape of #58.** The service has no graceful degradation at the
+  overload boundary: past it, connections die on a websocket keepalive rather
+  than through admission control or backpressure. Nothing in the admission path
+  is involved — job 5725's collapsed workers recorded **zero** rejections.
+
+Client starvation cannot be excluded for every arm — driver and service do
+share a host — but it cannot be the dominant cause, because arms collapsed
+identically with eight cores reserved for drivers.
+
+**Harness note.** Each load runs as its **own invocation** so a collapsing arm
+costs only itself; the sweep previously wrote its results file only at the end
+and job 5722 lost two good arms to one bad one.
 
 **The §16 reducer no longer exists.** Neither this repo nor `sr008-20260821/`
 contains the code that produced §16's tables, so until 2026-08-30 those figures

@@ -1198,15 +1198,28 @@ real time.
 
 When `DICON_KEYSTORE=table` is exposed on a routable address, the global token bucket now bounds storage-hitting verification lookups from syntactically valid random tokens. It does not limit request volume, and its faster throttled path is externally distinguishable by timing. The storage contract is verified against real Azure Table Storage, but the static-vs-keystore timing distinction in `_authorize` is documented but not measured.
 
-### The zone publishes no SPF or DMARC (SR-040, #31)
+### The zone publishes no DMARC (SR-040, #31) — SPF and DKIM now exist
 
-`speechrelay.online` has no MX, SPF or DMARC record. A domain that sends no mail
-and publishes no SPF can be spoofed in phishing that trades on the brand. The
-cheap fix — a null SPF plus a DMARC reject — was deliberately **not** applied,
-because #68's Auth.js mail and Stripe receipts will send from this domain
-shortly and a null SPF would then need reversing. It has no ticket: it belongs
-with whoever wires transactional email, and until then it is a live exposure,
-not a resolved one.
+**Updated 2026-08-30.** `speechrelay.online` is no longer bare. Cloudflare Email
+Routing was enabled that day and the zone now carries **five records**: three
+`MX` to `route1/2/3.mx.cloudflare.net`, an SPF `TXT`
+(`v=spf1 include:_spf.mx.cloudflare.net ~all`), and a DKIM `TXT` at
+`cf2024-1._domainkey`. Four addresses — `contact@`, `privacy@`, `security@`,
+`support@` — forward to one verified destination; the catch-all is disabled
+(drop), which is the safe default.
+
+**DMARC is still absent**, so the phishing exposure is reduced but not closed: a
+receiver has SPF to check against, but no published policy telling it what to do
+on failure. A `p=none` DMARC record is monitoring-only and would close the
+reporting gap without risking legitimate mail — the original reason for
+deferring (that a *null* SPF would need reversing once real mail flows) no
+longer applies, because the SPF record now exists and is permissive.
+
+**One trap for whoever wires transactional email (#68):** the SPF record
+authorises **only** Cloudflare's mail servers. Auth.js login mail and Stripe
+receipts sent through any other provider will **fail SPF** until that provider
+is added to the record. Adding a sender means editing this SPF record, not
+creating a second one — a domain with two SPF records fails outright.
 
 ### `TableKeyStore` storage contract verified against the real service (SR-030, #27)
 

@@ -1010,7 +1010,9 @@ with a public path.
   RBAC mode, soft-delete 90 days. Holds secret `worker-auth-header` (48
   characters — never print or commit it). Billing is operations-only.
 - **`speechrelay.online`** — registered at Spaceship, DNS delegated to
-  Cloudflare (zone active, 0 records). Ingress decided (Cloudflare Tunnel,
+  Cloudflare (zone active; **5 records as of 2026-08-30** — 3 MX, SPF and DKIM
+  TXT, from Email Routing; no A/CNAME, so nothing resolves to a host). Ingress
+  decided (Cloudflare Tunnel,
   #31), merged, and now proven end to end on a real host twice:
   `sr-tunnel-proof` (2026-08-24, found the LB-hairpin defect) and
   `sr-ingress-proof` (2026-08-28, `eastus`, proved the fix — see above) using

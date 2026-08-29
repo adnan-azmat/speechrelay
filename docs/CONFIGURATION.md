@@ -167,6 +167,63 @@ lands, resume is enabled programmatically via
 `ServiceConfig(resume_enabled=True)`. With it off, behaviour is byte-for-byte
 what it was before SR-098.
 
+### Issued-key administration
+
+Issued keys are administered from the CLI only, never over HTTP — issuance runs
+a few times a month and was not worth new privileged surface on every instance.
+`DICON_KEYSTORE` must be configured for any of these to work.
+
+```bash
+dicon-serve key issue <label> [--ttl-seconds N] [--scope NAME ...]
+dicon-serve key revoke <key_id>
+dicon-serve key list
+```
+
+`issue` prints the token **once**; it cannot be recovered afterwards. `list`
+prints key id, label, created, revoked, last used, expiry, scopes, and marks an
+expired key.
+
+| flag | default | meaning |
+|---|---|---|
+| `--ttl-seconds` | unset | lifetime in seconds. Unset means the key never expires, which is what a durable API key wants. A zero or negative value is refused. Expiry is evaluated on **every** verification against a fresh clock, never at cache-entry time, so the verification cache cannot outlive it |
+| `--scope` | none (unrestricted) | repeatable capability name. `asr` permits session creation, streaming and transcription; `admin` permits `/v1/metadata`, `/metrics` and `/v1/admin/drain`. Names outside `[a-z0-9_]+` are refused |
+
+**An empty scope set means UNRESTRICTED, not "no access."** Every key issued
+before scopes existed decodes with an empty set, and treating that as no access
+would refuse every one of them on upgrade. The cost of that choice is that a bug
+which *drops* the field silently widens a token instead of narrowing it, which
+is why the field has its own round-trip test on both sides of the vendored
+control-plane seam.
+
+An **expired** token fails authentication and receives `401`. A **valid** token
+missing a route's required scope receives `403`. The distinction is deliberate:
+one is not authenticated, the other is authenticated but not permitted.
+
+Scopes and expiry are per key and additive to the shared fleet credential
+(`DICON_AUTH_HEADER_FILE`), which is unscoped and never expires. They do not
+satisfy the routable-bind startup fence.
+
+### Presenting a credential on a WebSocket
+
+A browser cannot set an `Authorization` header on `new WebSocket()`, so both
+WebSocket routes also accept the credential as a `bearer.<token>` entry in the
+`Sec-WebSocket-Protocol` list, alongside the required `dicon.v1`:
+
+```js
+new WebSocket(url, ["dicon.v1", `bearer.${token}`]);
+```
+
+The `Authorization` header takes precedence when both are present, and remains
+the preferred form for every non-browser client. The server still selects
+`dicon.v1` and never echoes the credential back.
+
+The honest cost: this places the credential in a **request header of the
+handshake**. That is materially better than a URL query string, which reaches
+access logs and referrers — but any intermediary that logs full request headers
+still captures it. It is one reason browser-facing tokens are issued
+short-lived and scope-limited rather than as durable API keys. This has never
+been observed through a real proxy.
+
 ## 6. Choosing a configuration
 
 ### General / compatibility default

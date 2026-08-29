@@ -959,10 +959,14 @@ with a public path.
 
 ## Infrastructure that exists
 
-- **`sr-mt-01`** — Azure `Standard_F4als_v6`, `centralindia`, RG
-  `speechrelay-dev`, 4 physical EPYC 9V74 cores, 8 GB, $0.157/hr. Currently
-  deallocated. Two pinned 2-core systemd workers (`dicon@0`/`dicon@1`, ports
-  8001/8002). `az vm deallocate` stops billing; `az vm stop` does not. **A
+- **`sr-mt-01`** — Azure **`Standard_F16als_v6`**, `centralindia`, RG
+  `speechrelay-dev`, **16 physical EPYC 9V74 cores, $0.6260/hr** (verified
+  against the live resource 2026-08-30). Currently deallocated. It was an
+  `F4als_v6` at $0.157/hr when §15 measured it and has since been resized;
+  that stale figure survived in three docs because $0.157 is *also* the
+  correct per-session-hour price at the 4x4 MT layout. Two pinned 2-core
+  systemd workers (`dicon@0`/`dicon@1`, ports 8001/8002) date from the 4-core
+  era. `az vm deallocate` stops billing; `az vm stop` does not. **A
   deallocated VM still holds quota**: as of 2026-08-25 `centralindia` is
   16/20 Total Regional vCPUs, all 16 held by this VM, leaving only 4 free —
   not enough to add an ingress VM alongside a worker in that region. The
@@ -998,10 +1002,13 @@ Full record — including the mistakes — in [`AZURE_VALIDATION.md`](AZURE_VALI
 and [`DECISIONS.md`](DECISIONS.md). Observe the partial quote-freeze above
 before publishing any of these.
 
-- `sr-mt-01` sustains **2 concurrent MT sessions** over 120 s streams at
+- **Four cores** sustain **2 concurrent MT sessions** over 120 s streams at
   2.29 s lag p99, flat — only as **two 2-core workers** (one 4-core worker
   does 1; a 1-core worker fails outright at 28.36 s lag p99). Scaling the
   16-core profile down predicted 3 sessions on 4 cores — never extrapolate.
+  Measured on `sr-mt-01` while it was still a 4-core `F4als_v6`; it is a
+  16-core host now, so this is a statement about **four cores**, not about
+  that VM today.
 - **Silence buys no capacity.** A 32-turn conversation with 38% near-silence
   cost the same as continuous full overlap; the fp32 diarizer, not the ASR,
   is the dominant idle cost (SR-009).

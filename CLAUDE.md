@@ -177,8 +177,14 @@ not measured.
   against real Azure Table Storage; a missing ETag or exhausted bounded retry
   raises rather than issuing an unconditional write.
 - **Ask the owner before creating billable cloud resources or exposing anything
-  publicly.** The dev VM `sr-mt-01` costs $0.157/hr; `az vm deallocate` stops
-  billing, `az vm stop` does **not**.
+  publicly.** The dev VM `sr-mt-01` is a `Standard_F16als_v6` (16 vCPU,
+  `centralindia`) and costs **$0.6260/hr** — verified against the live resource
+  2026-08-30. It was an `F4als_v6` at $0.157/hr when that figure was first
+  written and has since been resized; $0.157 survives elsewhere in the docs as
+  the per-session-hour price at the 4x4 MT layout, which is what made the stale
+  VM number invisible. `az vm deallocate` stops billing, `az vm stop` does
+  **not**. Deallocated still holds quota: `centralindia` reads 16/20 Total
+  Regional vCPUs with all 16 held by this VM, so only 4 are free.
 - Do not run checkpoint tests or benchmarks on a shared login node — submit them
   through `slurm/`.
 

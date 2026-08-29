@@ -682,7 +682,11 @@ independently, not one.
 ## 15. Third campaign, 2026-08-19 — session length, and worker layout again
 
 A 4-core `F4als_v6` (`sr-mt-01`, centralindia) was provisioned as a standing dev
-box and its MT capacity measured directly rather than scaled from §13. Two
+box and its MT capacity measured directly rather than scaled from §13. (That SKU
+is what this campaign ran on. `sr-mt-01` has since been resized to
+`Standard_F16als_v6`, 16 vCPU, $0.6260/hr — verified against the live resource
+2026-08-30; it is deallocated and still holds all 16 of centralindia's 16/20
+vCPUs.) Two
 things came out of it: §13's numbers are optimistic for a reason that affects
 every capacity figure in this document, and the fix is the lever §13 already
 identified.

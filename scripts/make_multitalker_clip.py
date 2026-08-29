@@ -43,6 +43,9 @@ import soundfile as sf
 SAMPLE_RATE = 16_000
 RMS_TARGET = 0.05  # linear, full-scale 1.0: keeps any one speaker from dominating
 PEAK_TARGET = 0.89  # about -1.0 dBFS, leaving headroom for PCM_16
+# 12 s is the diarizer's 192-frame prefill gate; shorter silently misses it and
+# costs 3x on TS setup (0.251 s -> 0.750 s), so this is not configurable.
+ENROLLMENT_SECONDS = 12.0
 MAX_SPEAKER_SLOTS = 4  # Sortformer has exactly four speaker slots
 DEFAULT_LIBRISPEECH_ROOT = (
     "/home3/adnan/data/TS_ASR/librimix_dicow/data/librispeech/"
@@ -267,6 +270,65 @@ def render_mix(
     return mix * (PEAK_TARGET / peak)
 
 
+def build_enrollment(
+    tracks: Sequence[np.ndarray],
+    seconds: float,
+    sample_rate: int,
+) -> np.ndarray:
+    """Concatenate one speaker's utterances into a clean enrollment clip.
+
+    ``tracks`` are that speaker's raw utterances in the deterministic order the
+    mix uses; each is scaled to ``RMS_TARGET`` so levels match the mix. The
+    scaled pieces are cycled in order until at least ``seconds`` is covered,
+    then truncated to exactly ``round(seconds * sample_rate)`` samples and peak
+    normalised to ``PEAK_TARGET``. Raises ``SystemExit`` (code 2) or
+    ``ValueError`` if all inputs are silent, because normalising silence would
+    divide by zero.
+    """
+    if seconds <= 0:
+        raise ValueError("seconds must be positive")
+    if sample_rate <= 0:
+        raise ValueError("sample_rate must be positive")
+    if not tracks:
+        _fail("enrollment needs at least one utterance")
+    n_samples = int(round(seconds * sample_rate))
+    # RMS-scale each utterance once so cycling reuses the same levels.
+    scaled: list[np.ndarray] = []
+    for track in tracks:
+        audio = np.asarray(track, dtype=np.float64).ravel()
+        if audio.size == 0:
+            continue
+        rms = float(np.sqrt(np.mean(np.square(audio))))
+        if rms == 0.0:
+            continue
+        scaled.append(audio * (RMS_TARGET / rms))
+    if not scaled:
+        _fail("enrollment is all zeros; the corpus produced no placeable audio")
+    # Cycle scaled pieces in order until the clip is long enough.
+    pieces: list[np.ndarray] = []
+    total = 0
+    idx = 0
+    while total < n_samples:
+        piece = scaled[idx % len(scaled)]
+        pieces.append(piece)
+        total += piece.size
+        idx += 1
+    if pieces:
+        concatenated = np.concatenate(pieces)[:n_samples]
+    else:
+        concatenated = np.zeros(n_samples, dtype=np.float64)
+    # Pad if the corpus is pathologically short (should not happen with cycling,
+    # but keeps the length invariant exact).
+    if concatenated.size < n_samples:
+        concatenated = np.pad(
+            concatenated, (0, n_samples - concatenated.size), mode="constant"
+        )
+    peak = float(np.max(np.abs(concatenated))) if n_samples else 0.0
+    if peak == 0.0:
+        _fail("enrollment is all zeros; the corpus produced no placeable audio")
+    return concatenated * (PEAK_TARGET / peak)
+
+
 def discover_speaker_dirs(root: Path) -> list[str]:
     """Immediate all-digit subdirectory names of ``root``, sorted numerically."""
     if not root.is_dir():
@@ -353,6 +415,13 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         metavar="PATH",
         help="JSON sidecar path (default: --out with a .json suffix)",
     )
+    parser.add_argument(
+        "--enrollment-out",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="when given, also write a 12.0 s enrollment wav for speaker 0",
+    )
     args = parser.parse_args(argv)
     if args.sidecar is None:
         args.sidecar = args.out.with_suffix(".json")
@@ -406,7 +475,33 @@ def main(argv: Sequence[str] | None = None) -> int:
     sf.write(str(args.out), mix, SAMPLE_RATE, subtype="PCM_16")
     digest = hashlib.sha256(Path(args.out).read_bytes()).hexdigest()
 
-    sidecar = {
+    enrollment_digest: str | None = None
+    enrollment_sources: list[str] | None = None
+    if args.enrollment_out is not None:
+        # Build enrollment from speaker 0's own utterances in the same
+        # deterministic order the mix uses (sorted glob order).
+        enroll_paths = files[0]
+        enroll_tracks: list[np.ndarray] = []
+        for idx, path in enumerate(enroll_paths):
+            key = (0, idx)
+            if key not in cache:
+                audio, rate = sf.read(str(path), dtype="float64")
+                if rate != SAMPLE_RATE or audio.ndim != 1:
+                    _fail(f"{path}: expected {SAMPLE_RATE} Hz mono audio")
+                cache[key] = audio
+            enroll_tracks.append(cache[key])
+        enroll = build_enrollment(
+            enroll_tracks, ENROLLMENT_SECONDS, SAMPLE_RATE
+        )
+        sf.write(str(args.enrollment_out), enroll, SAMPLE_RATE, subtype="PCM_16")
+        enrollment_digest = hashlib.sha256(
+            Path(args.enrollment_out).read_bytes()
+        ).hexdigest()
+        enrollment_sources = [
+            path.relative_to(root).as_posix() for path in enroll_paths
+        ]
+
+    sidecar: dict[str, object] = {
         "schema_version": SIDECAR_SCHEMA_VERSION,
         "seed": args.seed,
         "sample_rate": SAMPLE_RATE,
@@ -431,6 +526,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         ],
         "wav_sha256": digest,
     }
+    if enrollment_digest is not None and enrollment_sources is not None:
+        sidecar["enrollment"] = {
+            "speaker_id": chosen[0],
+            "speaker_index": 0,
+            "seconds": ENROLLMENT_SECONDS,
+            "sources": enrollment_sources,
+            "wav_sha256": enrollment_digest,
+        }
     args.sidecar.write_text(json.dumps(sidecar, indent=2) + "\n")
 
     print(f"wrote {args.out} ({args.seconds:.1f} s, {mix.size} samples)")
@@ -442,6 +545,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     print(f"sidecar: {args.sidecar}")
     print(f"sha256: {digest}")
+    if enrollment_digest is not None:
+        print(f"enrollment: {args.enrollment_out}")
+        print(f"enrollment sha256: {enrollment_digest[:16]} {enrollment_digest}")
     return 0
 
 

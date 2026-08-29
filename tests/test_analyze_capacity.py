@@ -423,3 +423,76 @@ def test_markdown_omits_warning_for_long_sessions(tmp_path, monkeypatch,
     assert _run_cli(tmp_path, monkeypatch, _report([_arm(_flat_pairs())]),
                     "--markdown") == 0
     assert "NOT A CAPACITY MEASUREMENT" not in capsys.readouterr().out
+
+
+# A run the harness recorded as INCOMPLETE is a RESULT, not corrupt input.
+# `benchmark_service.py` writes {"complete": false, "error", "message"} when
+# its driver or service dies, and AZURE_VALIDATION.md §16 has a COLLAPSED tier
+# for exactly that. Treating it as malformed made `analyze_capacity.py` exit 2,
+# which under `set -e` aborted a whole layout sweep (Slurm job 5724).
+def _collapsed_report(message: str = "keepalive ping timeout") -> dict:
+    return {"complete": False, "error": "ConnectionClosedError",
+            "message": message}
+
+
+def test_recorded_collapse_is_a_verdict_not_an_error(tmp_path, monkeypatch,
+                                                     capsys):
+    path = tmp_path / "worker-0.json"
+    path.write_text(json.dumps(_collapsed_report()))
+    monkeypatch.setattr(sys, "argv", ["analyze_capacity.py", str(path)])
+    assert _SCRIPT.main() == 0
+    arm = json.loads(capsys.readouterr().out)["reports"][0]["arms"][0]
+    assert arm["verdict"] == "collapsed"
+    assert arm["accepted_sessions"] == 0
+    assert arm["usd_per_session_hour"] is None
+    assert "keepalive" in arm["message"]
+
+
+def test_a_collapse_is_never_priced(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "worker-0.json"
+    path.write_text(json.dumps(_collapsed_report()))
+    monkeypatch.setattr(sys, "argv", ["analyze_capacity.py", str(path),
+                                        "--host-cost-per-hour", "0.6260"])
+    assert _SCRIPT.main() == 0
+    arm = json.loads(capsys.readouterr().out)["reports"][0]["arms"][0]
+    assert arm["usd_per_session_hour"] is None
+
+
+def test_genuinely_malformed_input_still_exits_2(tmp_path, monkeypatch):
+    # No `complete` key and no `arms`: that is corrupt, not a collapse, and
+    # the script must still refuse to guess.
+    path = tmp_path / "junk.json"
+    path.write_text(json.dumps({"hostname": "unit-host"}))
+    monkeypatch.setattr(sys, "argv", ["analyze_capacity.py", str(path)])
+    assert _SCRIPT.main() == 2
+
+
+def test_one_collapsed_worker_collapses_the_whole_layout(tmp_path, monkeypatch,
+                                                         capsys):
+    # Pooling the survivors would describe a SMALLER layout than the label.
+    healthy = tmp_path / "worker-0.json"
+    dead = tmp_path / "worker-1.json"
+    healthy.write_text(json.dumps(_report([_arm(_flat_pairs())])))
+    dead.write_text(json.dumps(_collapsed_report()))
+    monkeypatch.setattr(sys, "argv", ["analyze_capacity.py", str(healthy),
+                                        str(dead), "--pool",
+                                        "--host-cost-per-hour", "0.6260"])
+    assert _SCRIPT.main() == 0
+    entry = json.loads(capsys.readouterr().out)["reports"][0]
+    assert entry["workers"] == 2
+    arm = entry["arms"][0]
+    assert arm["verdict"] == "collapsed"
+    assert arm["usd_per_session_hour"] is None
+    assert "1 of 2 workers collapsed" in arm["message"]
+
+
+def test_markdown_renders_a_collapse_without_a_duration(tmp_path, monkeypatch,
+                                                        capsys):
+    path = tmp_path / "worker-0.json"
+    path.write_text(json.dumps(_collapsed_report()))
+    monkeypatch.setattr(sys, "argv", ["analyze_capacity.py", str(path),
+                                        "--markdown"])
+    assert _SCRIPT.main() == 0
+    out = capsys.readouterr().out
+    assert "unknown per session" in out
+    assert "collapsed" in out

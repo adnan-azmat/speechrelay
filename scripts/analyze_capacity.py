@@ -204,15 +204,54 @@ def analyze_arm(arm: dict, audio_seconds_per_session: float,
     }
 
 
+def is_recorded_collapse(report: dict) -> bool:
+    """True when the harness recorded that this run died rather than ran.
+
+    `benchmark_service.py` writes `{"complete": false, "error", "message"}`
+    when its driver or service dies. That is a RESULT, not corrupt input --
+    §16 has a COLLAPSED tier for exactly this -- so it must not be confused
+    with a malformed file. Treating it as malformed aborted a whole layout
+    sweep under `set -e` (Slurm job 5724, 2026-08-30).
+    """
+    return (isinstance(report, dict)
+            and report.get("complete") is False
+            and not isinstance(report.get("arms"), list))
+
+
+def collapsed_report(report: dict, path: str) -> dict:
+    """Render a recorded collapse as one arm carrying the COLLAPSED verdict."""
+    return {
+        "path": path,
+        "hostname": report.get("hostname"),
+        "mode": report.get("mode"),
+        "physical_cores": report.get("physical_cores"),
+        "audio_seconds_per_session": report.get("audio_seconds_per_session"),
+        "arms": [{
+            "requested_sessions": report.get("requested_sessions"),
+            "accepted_sessions": 0, "rejected_sessions": 0,
+            "pacing": None, "n_partials": 0,
+            "lag_p50": None, "lag_p95": None, "lag_p99": None, "lag_max": None,
+            "drift_s": None, "drift_median_s": None,
+            "slope_s_per_audio_s": None, "host_cpu_percent": None,
+            "verdict": "collapsed",
+            "message": report.get("message") or report.get("error"),
+            "usd_per_session_hour": None,
+        }],
+    }
+
+
 def analyze_report(report: dict, host_cost_per_hour: float | None,
                    path: str) -> dict:
     """Analyse every arm in one `benchmark_service.py` report.
 
     Raises ValueError when the input is too malformed to judge; refusing
-    to guess is the point of this script.
+    to guess is the point of this script. A run the harness recorded as
+    INCOMPLETE is not malformed -- it collapsed, and that is reported.
     """
     if not isinstance(report, dict):
         raise ValueError("report is not a JSON object")
+    if is_recorded_collapse(report):
+        return collapsed_report(report, path)
     if not isinstance(report.get("arms"), list):
         raise ValueError("report has no 'arms' list")
     if not all(isinstance(arm, dict) for arm in report["arms"]):
@@ -308,9 +347,12 @@ def render_markdown(reports: list[dict], *, pooled: bool = False) -> str:
     sessions were too short to support any capacity claim."""
     lines: list[str] = []
     for entry in reports:
+        duration = entry.get("audio_seconds_per_session")
+        duration_text = ("unknown" if duration is None
+                         else f"{duration:.1f} s")
         lines.append(
             f"`{entry['path']}` — host `{entry['hostname']}`, "
-            f"{entry['audio_seconds_per_session']:.1f} s per session")
+            f"{duration_text} per session")
         if any(arm["verdict"] == "no_capacity_claim"
                for arm in entry["arms"]):
             lines.append(SHORT_SESSION_WARNING)
@@ -372,15 +414,32 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr)
             return 2
     if args.pool:
-        try:
-            pooled = pool_reports(raw_reports, args.results)
-        except ValueError as exc:
-            print(f"analyze_capacity: cannot pool inputs: {exc}",
-                  file=sys.stderr)
-            return 2
-        reports = [analyze_report(
-            pooled, args.host_cost_per_hour, pooled["path"])]
-        reports[0]["workers"] = pooled["workers"]
+        # A layout is only as healthy as its worst worker: if any worker
+        # recorded a collapse, the LAYOUT collapsed, and pooling the
+        # survivors would describe a smaller layout than the label. Say so
+        # instead of quietly measuring the ones that lived.
+        collapsed = [path for path, report in zip(args.results, raw_reports)
+                     if is_recorded_collapse(report)]
+        if collapsed:
+            survivor = next((r for r in raw_reports
+                             if not is_recorded_collapse(r)), {})
+            entry = collapsed_report(
+                {**survivor,
+                 "message": (f"{len(collapsed)} of {len(raw_reports)} workers "
+                             f"collapsed: {', '.join(collapsed)}")},
+                ",".join(args.results))
+            entry["workers"] = len(raw_reports)
+            reports = [entry]
+        else:
+            try:
+                pooled = pool_reports(raw_reports, args.results)
+            except ValueError as exc:
+                print(f"analyze_capacity: cannot pool inputs: {exc}",
+                      file=sys.stderr)
+                return 2
+            reports = [analyze_report(
+                pooled, args.host_cost_per_hour, pooled["path"])]
+            reports[0]["workers"] = pooled["workers"]
     if args.markdown:
         text = render_markdown(reports, pooled=args.pool)
     else:

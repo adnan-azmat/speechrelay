@@ -1879,3 +1879,60 @@ privacy policy and especially a **GDPR Art. 28 DPA carry mandatory clauses and
 should be reviewed by a lawyer before publication.** Drafting them is not the
 same as being able to rely on them.
 
+## Identity, trading name and mail — owner, 2026-08-30
+
+**Sole trader, trading as "Speech Relay". No company, and the owner's personal
+name is NOT to appear publicly beside the product.**
+
+What that does and does not achieve, accurately:
+
+* **Trading under a business name without incorporating is normal and legal.**
+  A sole proprietorship needs no incorporation to use a trading name; a bank
+  account in that name usually needs some proof of the proprietorship.
+* **Stripe keeps the owner's name private from customers.** Stripe must verify
+  identity to accept card payments — that is financial regulation, not a
+  preference — but customers see only the **statement descriptor**, which can
+  be `SPEECHRELAY`. So the payment path already delivers what the owner wants.
+* **Incorporating would make the owner MORE public, not less.** Company
+  registries publish director names (India's MCA among them). Sole trader plus
+  an unpublished name is therefore *closer* to the goal than a company would
+  be, which is the opposite of the intuition.
+* **The cost is in the legal documents.** As a sole trader the owner IS the
+  legal party, so terms naming only "Speech Relay" are what most indie SaaS
+  publish but are weaker: harder for us to enforce, and some jurisdictions
+  require the proprietor be disclosed. Accepted knowingly for a pre-revenue
+  product; revisit if an enterprise customer or a regulator asks for a
+  counterparty.
+* **This sits uneasily with storing recordings.** "Operator unknown" is a poor
+  position to be in if stored customer audio ever leaks. It is a real reason to
+  revisit incorporation before the service holds much data.
+
+**No governing-law jurisdiction has been chosen yet** — still outstanding, and
+terms cannot be finished without one. A contract with no governing law does not
+escape law; it lets a claimant choose the forum.
+
+**GDPR, accurately:** a site merely being reachable from the EU is **not**
+"targeting" (Recital 23), so the owner is right that accessibility alone does
+not trigger it. Accepting EU signups and taking their money is a different
+matter and moves the risk materially. Separately, whichever country the owner
+operates from applies its own data-protection law regardless — the
+infrastructure sits in `centralindia`, which points at India's DPDP Act as the
+regime that actually binds us, not GDPR.
+
+**Cloudflare Email Routing: APPROVED** for `contact@`, and more addresses as
+needed. Two blockers, both requiring the owner:
+
+1. **The existing API token cannot do it.** Verified 2026-08-30: the token is
+   valid and reads the zone's DNS (0 records) but Email Routing returns
+   `10000 Authentication error`. It needs **Email Routing Rules (Zone, Edit)**
+   and **Email Routing Addresses (Account, Edit)**, or a new token with them.
+2. **Destination verification is a link in the owner's own inbox** and cannot
+   be automated at all.
+
+`cloudflared` cannot do any of this — it is the tunnel daemon. Email Routing is
+the Cloudflare API or the dashboard.
+
+Note that Email Routing handles **receiving** only. Sending from the domain —
+#68's Auth.js login mail and Stripe receipts — additionally needs SPF, DKIM and
+DMARC, which the zone still does not publish.
+

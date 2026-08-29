@@ -46,6 +46,7 @@ import json
 import logging
 import math
 import os
+import random
 import re
 import secrets
 import tempfile
@@ -60,6 +61,7 @@ _ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 _KEY_ID_LENGTH = 16
 _SECRET_LENGTH = 32
 _PARTITION = "apikey"
+_CONSUMPTION_MAX_ATTEMPTS = 5
 
 
 @dataclass(frozen=True)
@@ -452,11 +454,17 @@ class FileKeyStore(_CachingKeyStore):
 class TableKeyStore(_CachingKeyStore):
     """Azure Table backend; unverified against real Azure Table Storage."""
     def __init__(self, endpoint: str | None = None, table_name: str = "apikeys", *,
-                 table_client: Any = None, **kwargs: Any) -> None:
+                 table_client: Any = None, consumption_backoff: float = 0.02,
+                 **kwargs: Any) -> None:
         super().__init__(**kwargs)
+        consumption_backoff = _validated_limit(consumption_backoff, "consumption_backoff")
+        if consumption_backoff < 0:
+            raise ValueError("consumption_backoff must be non-negative")
+        self._consumption_backoff = consumption_backoff
         if table_client is None:
             try:
                 from azure.data.tables import TableServiceClient, UpdateMode
+                from azure.core import MatchConditions
                 from azure.identity import DefaultAzureCredential
             except ImportError as exc:
                 raise RuntimeError(
@@ -465,9 +473,11 @@ class TableKeyStore(_CachingKeyStore):
                 raise ValueError("DICON_KEYSTORE_TABLE_ENDPOINT is required for table storage")
             table_client = TableServiceClient(endpoint, credential=DefaultAzureCredential()).get_table_client(table_name)
             self._update_mode = UpdateMode.MERGE
+            self._match_condition = MatchConditions.IfNotModified
         else:
             # The in-memory fake accepts the SDK's wire spelling without Azure.
             self._update_mode = "merge"
+            self._match_condition = "if-not-modified"
         self._table = table_client
 
     async def _get(self, key_id: str) -> _StoredKey | None:
@@ -479,6 +489,16 @@ class TableKeyStore(_CachingKeyStore):
                 return None
             raise
         return _decode(entity)
+
+    async def _get_with_etag(self, key_id: str) -> tuple[_StoredKey, str | None] | None:
+        try:
+            entity = await asyncio.to_thread(
+                self._table.get_entity, partition_key=_PARTITION, row_key=key_id)
+        except Exception as exc:
+            if getattr(exc, "status_code", None) == 404:
+                return None
+            raise
+        return _decode(entity), _entity_etag(entity)
 
     async def _put(self, stored: _StoredKey) -> None:
         await asyncio.to_thread(self._table.upsert_entity, _entity(stored), mode="replace")
@@ -500,30 +520,35 @@ class TableKeyStore(_CachingKeyStore):
                 raise
 
     async def _add_consumption(self, key_id: str, seconds: float) -> None:
-        # LOST-UPDATE RACE, known and unfixed. This is a read-modify-write with
-        # no ETag or match condition, so two workers that read the same balance
-        # both write their own total and one increment is lost. Unlike
-        # `_set_last_used`, where losing a write costs only a coarse timestamp,
-        # this is a billing accumulator: the loss is unbilled audio, and it is
-        # UNBOUNDED under concurrency rather than the bounded overrun the soft
-        # quota documents. `FileKeyStore` has no such hole — it accumulates
-        # under its `fcntl` lock — but this is the multi-worker backend, so
-        # this is precisely where concurrency happens.
-        #
-        # Deliberately not fixed here: `TableKeyStore` is unverified against
-        # real Azure Table Storage, and optimistic-concurrency code written
-        # against no real table would be equally unverified. Fix it WITH the
-        # first real verification, not before. See docs/OPEN_ITEMS.md.
-        stored = await self._get(key_id)
-        if stored is None:
-            return
-        entity = {"PartitionKey": _PARTITION, "RowKey": key_id,
-                  "consumed_audio_seconds": stored.record.consumed_audio_seconds + seconds}
-        try:
-            await asyncio.to_thread(self._table.update_entity, entity, mode=self._update_mode)
-        except Exception as exc:
-            if getattr(exc, "status_code", None) != 404:
-                raise
+        # The update is conditional on the ETag read in the same attempt.
+        # Collisions retry a bounded number of times; exhaustion raises rather
+        # than silently dropping billed audio. The soft quota's documented
+        # one-session overrun is unchanged: it comes from admission-time
+        # balance checks, not this accounting write.
+        for attempt in range(_CONSUMPTION_MAX_ATTEMPTS):
+            found = await self._get_with_etag(key_id)
+            if found is None:
+                return
+            stored, etag = found
+            if etag is None:
+                raise RuntimeError(f"TableKeyStore key {key_id} has no ETag")
+            entity = {"PartitionKey": _PARTITION, "RowKey": key_id,
+                      "consumed_audio_seconds": stored.record.consumed_audio_seconds + seconds}
+            try:
+                await asyncio.to_thread(
+                    self._table.update_entity, entity, mode=self._update_mode, etag=etag,
+                    match_condition=self._match_condition)
+                return
+            except Exception as exc:
+                status_code = getattr(exc, "status_code", None)
+                if status_code == 404:
+                    return
+                if status_code != 412:
+                    raise
+            await asyncio.sleep(self._consumption_backoff * (2 ** attempt) * random.random())
+        raise RuntimeError(
+            f"TableKeyStore consumption update for {key_id} collided after "
+            f"{_CONSUMPTION_MAX_ATTEMPTS} attempts")
 
     async def list_keys(self) -> list[KeyRecord]:
         entities = await asyncio.to_thread(lambda: list(self._table.list_entities(
@@ -544,6 +569,16 @@ def _validated_limit(value: float | None, name: str) -> float | None:
     if not math.isfinite(value):
         raise ValueError(f"{name} must be a finite number; got {value}")
     return value
+
+
+def _entity_etag(entity: Any) -> str | None:
+    """Azure returns the ETag in entity metadata; the in-memory fakes use a plain key."""
+    metadata = getattr(entity, "metadata", None)
+    if isinstance(metadata, dict) and metadata.get("etag"):
+        return metadata["etag"]
+    if isinstance(entity, dict):
+        return entity.get("odata.etag") or entity.get("etag")
+    return None
 
 
 def _replace(record: KeyRecord, **changes: Any) -> KeyRecord:

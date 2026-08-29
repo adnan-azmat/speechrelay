@@ -1,4 +1,5 @@
 import asyncio
+import concurrent.futures
 import json
 import threading
 from dataclasses import fields
@@ -171,10 +172,10 @@ def test_table_consumption_etags_make_interleaved_writes_exact():
                 self.reads += 1
                 wait = self.reads <= self.initial_readers
             if wait:
-                self.barrier.wait()
+                self.barrier.wait(timeout=30)
             else:
-                self.initial_updates_done.wait()
-                self.serialized.acquire()
+                assert self.initial_updates_done.wait(timeout=30)
+                assert self.serialized.acquire(timeout=30)
             try:
                 entity = dict(self.values[key])
             except KeyError:
@@ -211,6 +212,13 @@ def test_table_consumption_etags_make_interleaved_writes_exact():
 
     async def check():
         count = 12
+        # asyncio.to_thread's default executor holds min(32, cpu_count + 4)
+        # threads. The barrier below needs `count` of them at once, so on a
+        # small CI runner fewer participants than that can ever arrive and the
+        # test would HANG rather than fail. Own the executor so the test does
+        # not depend on the host's core count.
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=count + 2)
+        asyncio.get_running_loop().set_default_executor(executor)
         table = Table(count)
         stores = [TableKeyStore(table_client=table, consumption_backoff=0.0,
                                 track_last_used=False) for _ in range(3)]
@@ -221,6 +229,7 @@ def test_table_consumption_etags_make_interleaved_writes_exact():
             for index, amount in enumerate(amounts)))
         stored = await stores[0]._get(issued.record.key_id)
         assert stored.record.consumed_audio_seconds == sum(amounts)
+        executor.shutdown(wait=True)
 
     run(check())
 

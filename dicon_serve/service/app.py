@@ -66,6 +66,7 @@ class Principal:
     quota_audio_seconds: float | None = None
     consumed_audio_seconds: float = 0.0
     scopes: tuple[str, ...] = ()
+    project_id: str | None = None
 
 
 def create_app(engine_factory: Callable[[], InferenceEngine],
@@ -196,7 +197,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         if not scheduler.ready:
             raise NotReady("worker is not ready")
         return await scheduler.create(request, key_id=principal.key_id,
-                                      principal_kind=principal.kind)
+                                      principal_kind=principal.kind,
+                                      project_id=principal.project_id)
 
     @app.websocket("/v1/sessions/{session_id}/stream")
     async def stream(websocket: WebSocket, session_id: str,
@@ -243,7 +245,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
             requested = _WS_CREATE.validate_json(raw)
             accepted = await scheduler.create(SessionCreate.model_validate(
                 requested.model_dump(exclude={"type"})), key_id=principal.key_id,
-                principal_kind=principal.kind)
+                principal_kind=principal.kind, project_id=principal.project_id)
             session_id = accepted.session_id
             if not scheduler.claim(session_id):
                 raise RuntimeError("new session transport claim failed")
@@ -300,7 +302,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         if mode is Mode.TS:
             raise InvalidRequest("whole-file TS-ASR is not supported; use /v1/stream")
         accepted = await scheduler.create(create, key_id=principal.key_id,
-                                          principal_kind=principal.kind)
+                                          principal_kind=principal.kind,
+                                          project_id=principal.project_id)
         completed = False
         try:
             await scheduler.start_stream(accepted.session_id)
@@ -553,10 +556,29 @@ async def _deny_websocket(websocket: WebSocket, exc: ServiceError) -> None:
     carried verbatim by both uvicorn WebSocket implementations, so the status
     and body below are what the client actually reads.
     """
-    response = JSONResponse(status_code=(
-        403 if isinstance(exc, Forbidden) else
-        402 if isinstance(exc, QuotaExhausted) else 401), content={
-        "error": {"code": exc.code, "message": str(exc), "retryable": exc.retryable}})
+    status = (403 if isinstance(exc, Forbidden) else
+              402 if isinstance(exc, QuotaExhausted) else 401)
+    body = json.dumps({
+        "error": {"code": exc.code, "message": str(exc), "retryable": exc.retryable}
+    }).encode("utf-8")
+    response = Response(content=body, status_code=status, media_type="application/json")
+    # Send NO headers of our own. uvicorn's sansio WebSocket path builds this
+    # denial with `self.conn.reject(status, body)`, which already sets
+    # Content-Length and Content-Type, and then does
+    # `response.headers.update(our_headers)`. websockets' `Headers.update`
+    # APPENDS rather than replaces, because a header may legitimately repeat —
+    # so anything we set here arrives as a SECOND Content-Length and a second,
+    # contradicting Content-Type. A strict client (the `websockets` library,
+    # and any browser) then refuses to parse the response at all, which
+    # silently broke the documented "treat a 401 on the upgrade as an auth
+    # failure" contract for every real client. Starlette's in-process
+    # TestClient is lenient and never saw it; only a real client did.
+    #
+    # The cost of staying silent here is that the body is labelled
+    # text/plain; charset=utf-8 by uvicorn even though it is JSON. The status
+    # code is what clients act on, and a readable response beats a
+    # correctly-typed unparseable one.
+    response.raw_headers = []
     try:
         await websocket.send_denial_response(response)
     except RuntimeError:                   # server without the extension
@@ -609,7 +631,8 @@ async def _authorize(config: ServiceConfig, authorization: str | None,
             record = await key_store.verify(authorization)
             if record:
                 return Principal("key", record.key_id, record.quota_audio_seconds,
-                                 record.consumed_audio_seconds, record.scopes)
+                                 record.consumed_audio_seconds, record.scopes,
+                                 record.project_id)
         except Exception:
             # Static fleet credentials were compared above and remain available
             # during key-store outages; all key-store failures fail closed.

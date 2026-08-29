@@ -63,6 +63,7 @@ class Session:
     # transport bookkeeping, never visible in the client-facing protocol.
     detached_monotonic: float | None = None
     key_id: str | None = None
+    project_id: str | None = None
     principal_kind: str = "anonymous"
     # Same-instance reattach retains this accumulating total. Cross-instance
     # resume (#66) is not solved here, so it is outside this dedupe guarantee.

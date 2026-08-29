@@ -35,7 +35,8 @@ def test_file_round_trip_and_record_is_safe(tmp_path):
     run(check())
     assert [field.name for field in fields(KeyRecord)] == [
         "key_id", "label", "created_at", "revoked_at", "last_used_at",
-        "quota_audio_seconds", "consumed_audio_seconds", "expires_at", "scopes"]
+        "quota_audio_seconds", "consumed_audio_seconds", "expires_at", "scopes",
+        "project_id"]
 
 
 def test_consumption_accumulates_and_old_file_records_keep_unlimited_defaults(tmp_path):
@@ -162,7 +163,7 @@ def test_expiry_is_enforced_on_warm_cache_without_sleeping(tmp_path, monkeypatch
     run(check())
 
 
-def test_expiry_and_scopes_round_trip_on_file_and_table_backends(tmp_path):
+def test_expiry_scopes_and_project_round_trip_on_file_and_table_backends(tmp_path):
     class Table:
         def __init__(self):
             self.values = {}
@@ -177,10 +178,11 @@ def test_expiry_and_scopes_round_trip_on_file_and_table_backends(tmp_path):
         for store in (FileKeyStore(tmp_path / "keys.json", track_last_used=False),
                       TableKeyStore(table_client=Table(), track_last_used=False)):
             issued = await store.issue(label="scoped", ttl_seconds=60,
-                                       scopes=("asr", "admin"))
+                                       scopes=("asr", "admin"), project_id="project-123")
             stored = await store._get(issued.record.key_id)
             assert stored.record.expires_at == issued.record.expires_at
             assert stored.record.scopes == ("asr", "admin")
+            assert stored.record.project_id == "project-123"
             assert keystore._decode(keystore._encode(stored)).record == stored.record
 
     run(check())
@@ -192,6 +194,33 @@ def test_issue_rejects_invalid_scope_names(tmp_path, scopes):
         store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
         with pytest.raises(ValueError):
             await store.issue(label="invalid", scopes=scopes)
+
+    run(check())
+
+
+@pytest.mark.parametrize("project_id", ["", "project space", "project!", "x" * 65, 7])
+def test_issue_rejects_invalid_project_ids(tmp_path, project_id):
+    async def check():
+        store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
+        with pytest.raises(ValueError):
+            await store.issue(label="invalid", project_id=project_id)
+
+    run(check())
+
+
+def test_old_record_without_project_id_authenticates_as_unattributed(tmp_path):
+    async def check():
+        path = tmp_path / "keys.json"
+        store = FileKeyStore(path, track_last_used=False)
+        issued = await store.issue(label="old", project_id="project-123")
+        raw = json.loads(path.read_text())
+        raw[0].pop("project_id")
+        path.write_text(json.dumps(raw))
+        legacy = FileKeyStore(path, track_last_used=False)
+        record = await legacy.verify(issued.token)
+        assert record is not None and record.project_id is None
+        assert await _authorize(ServiceConfig(), issued.token, legacy) == Principal(
+            "key", issued.record.key_id)
 
     run(check())
 

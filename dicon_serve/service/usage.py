@@ -55,10 +55,14 @@ class UsageJournal:
             return
         seq = session.usage_record_seq
         record = {
-            "schema_version": 1,
+            # v2 is additive: project_id is nullable, every other field is
+            # unchanged, and cumulative-not-delta plus max-per-session_id
+            # aggregation are untouched.
+            "schema_version": 2,
             "record_id": f"{session.session_id}:{seq}",
             "session_id": session.session_id,
             "key_id": session.key_id,
+            "project_id": session.project_id,
             "principal_kind": session.principal_kind,
             "mode": session.mode.value,
             # This is cumulative, never a delta: replay-safe aggregation takes

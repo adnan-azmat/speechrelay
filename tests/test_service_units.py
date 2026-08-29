@@ -2447,3 +2447,39 @@ def test_detached_grace_boundary_is_strict_and_clearable():
     assert session.detached_beyond_grace(now=100.01, grace_seconds=10.0)
     session.clear_detached()
     assert not session.detached_beyond_grace(now=200.0, grace_seconds=10.0)
+
+
+def test_websocket_denial_sends_no_headers_of_its_own():
+    """Regression: duplicate Content-Length made the 401 unparseable.
+
+    uvicorn's sansio WebSocket path builds this denial with
+    `conn.reject(status, body)` -- which already sets Content-Length and
+    Content-Type -- and then calls `response.headers.update(our_headers)`.
+    websockets' `Headers.update` APPENDS rather than replaces, because a header
+    may legitimately repeat, so any header we set arrives as a second
+    Content-Length and a second, contradicting Content-Type. A strict client
+    (the `websockets` library, and any browser) then refuses to parse the
+    response at all with `InvalidMessage: did not receive a valid HTTP
+    response`, which silently broke the documented "treat a 401 on the upgrade
+    as an auth failure" contract for every real client.
+
+    Starlette's in-process TestClient is lenient about duplicated headers and
+    never caught this; it was found by pointing a real client at a real server.
+    So this test pins the property directly rather than through TestClient.
+    """
+    sent = {}
+
+    class RecordingWebSocket:
+        async def send_denial_response(self, response):
+            sent["response"] = response
+
+    async def deny():
+        await app_module._deny_websocket(RecordingWebSocket(), Unauthorized("nope"))
+
+    asyncio.run(deny())
+    response = sent["response"]
+    assert response.status_code == 401
+    assert response.raw_headers == [], (
+        "the denial response must set no headers; uvicorn appends its own and "
+        "duplicates make the response unparseable to strict clients")
+    assert json.loads(response.body)["error"]["code"] == "unauthorized"

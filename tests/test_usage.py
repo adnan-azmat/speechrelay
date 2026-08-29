@@ -18,7 +18,7 @@ from dicon_serve.service.usage import UsageJournal
 
 def _session() -> Session:
     return Session("session-a", "request-a", Mode.MT, "auto", key_id="key-a",
-                   principal_kind="key")
+                   principal_kind="key", project_id="project-a")
 
 
 def _records(path):
@@ -50,6 +50,8 @@ def test_usage_records_are_cumulative_and_replay_aggregates_by_max(tmp_path):
     assert records[-1]["terminal"] is True
     assert records[-1]["reason"] == "completed"
     assert values[-1] == 3.0
+    assert {record["schema_version"] for record in records} == {2}
+    assert {record["project_id"] for record in records} == {"project-a"}
     once = {record["session_id"]: record["cumulative_audio_seconds"] for record in records}
     replayed = {sid: max(record["cumulative_audio_seconds"] for record in records * 2
                          if record["session_id"] == sid) for sid in once}
@@ -94,6 +96,25 @@ def test_metering_charges_processed_audio_not_merely_submitted(tmp_path):
     record = _records(path)[-1]
     assert record["cumulative_audio_seconds"] == 1.0
     assert record["cumulative_submitted_audio_seconds"] == 3.0
+
+
+def test_static_principal_usage_is_unattributed(tmp_path):
+    path = tmp_path / "usage.jsonl"
+    async def scenario():
+        scheduler = Scheduler(EchoEngine, ServiceConfig(
+            batch_wait_ms=1, usage_journal_path=str(path)))
+        await scheduler.start()
+        try:
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT),
+                                              principal_kind="static")
+            await scheduler.cancel(accepted.session_id)
+        finally:
+            await scheduler.shutdown()
+
+    asyncio.run(scenario())
+    record = _records(path)[0]
+    assert record["schema_version"] == 2
+    assert record["project_id"] is None
 
 
 def test_emit_never_blocks_on_a_stalled_writer(tmp_path):

@@ -1,0 +1,79 @@
+# Azure-native build definition for SR-094 / #62. This is intentionally a
+# multi-step task: ACR does not push a built image unless the explicit push step
+# below is present, so the wrapper can remove only that block for validation.
+version: v1.1.0
+stepTimeout: 3600
+
+steps:
+  # Match slurm/build_container.sbatch: development is built first because the
+  # fast in-image test tier is part of the build gate, not an afterthought.
+  - id: build-development
+    build: >-
+      --platform linux/amd64
+      --build-arg SOURCE_DATE_EPOCH={{.Values.SOURCE_DATE_EPOCH}}
+      --build-arg PYTHONHASHSEED=0
+      --target development
+      --tag speechrelayacr.azurecr.io/dicon-serve:{{.Run.ID}}-development
+      --file docker/Dockerfile .
+
+  # Invariant 8: the FBGEMM-packed int8 artifact is x86-only. This inspects
+  # the image metadata, rather than inferring its architecture from the host.
+  - id: architecture-gate
+    cmd: >-
+      docker:27-cli -ec 'test "$(docker image inspect
+      --format "{{"{{"}}.Architecture{{"}}"}}"
+      speechrelayacr.azurecr.io/dicon-serve:{{.Run.ID}}-development)" = amd64'
+    entryPoint: /bin/sh
+    when: [build-development]
+
+  # Keep the installed package set equal to the complete pinned constraints
+  # set, following the normalisation/comparison in build_container.sbatch.
+  - id: constraint-pin-gate
+    cmd: >-
+      speechrelayacr.azurecr.io/dicon-serve:{{.Run.ID}}-development
+      -c 'import pathlib, sys; constraints = {}; frozen = {}; norm = lambda n: n.lower().replace("_", "-");
+      [constraints.__setitem__(norm(line.partition("==")[0]), line.partition("==")[2].split()[0])
+       for line in pathlib.Path("/tmp/constraints-linux-py310.txt").read_text().splitlines()
+       if line.strip() and not line.lstrip().startswith("#") and "==" in line];
+      [frozen.__setitem__(norm(line.partition("==")[0]), line.partition("==")[2])
+       for line in __import__("subprocess").check_output([sys.executable, "-m", "pip", "list", "--format=freeze"], text=True).splitlines()
+       if line.strip() and not line.lstrip().startswith("#") and "==" in line];
+      matched = sum(name in frozen and frozen[name] == version for name, version in constraints.items());
+      print(f"constraint pins matched: {matched}/{len(constraints)}");
+      sys.exit(0 if matched == len(constraints) else 1)'
+    entryPoint: python
+    when: [architecture-gate]
+
+  # This is the same fast tier command as slurm/build_container.sbatch.
+  - id: fast-test-tier
+    cmd: >-
+      speechrelayacr.azurecr.io/dicon-serve:{{.Run.ID}}-development
+      -m pytest tests/ -q
+    entryPoint: python
+    when: [constraint-pin-gate]
+
+  - id: build-production
+    build: >-
+      --platform linux/amd64
+      --build-arg SOURCE_DATE_EPOCH={{.Values.SOURCE_DATE_EPOCH}}
+      --build-arg PYTHONHASHSEED=0
+      --target production
+      --tag speechrelayacr.azurecr.io/dicon-serve:{{.Run.ID}}
+      --file docker/Dockerfile .
+    when: [fast-test-tier]
+
+  # PUSH_STEP_BEGIN -- scripts/acr_build.sh removes this block for validation.
+  - id: push-production
+    push:
+      - speechrelayacr.azurecr.io/dicon-serve:{{.Run.ID}}
+    when: [build-production]
+
+  # Keep the pushed digest as the last task output line. Deployment must pin
+  # this registry digest; it must not claim identity with any cluster build.
+  - id: print-pushed-digest
+    cmd: >-
+      docker:27-cli image inspect
+      --format '{{"{{"}}index .RepoDigests 0{{"}}"}}'
+      speechrelayacr.azurecr.io/dicon-serve:{{.Run.ID}}
+    when: [push-production]
+  # PUSH_STEP_END

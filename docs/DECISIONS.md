@@ -12,6 +12,20 @@ under *Owner decisions*. They are durable and they bind the same way.
 
 ## Adopted
 
+### Consumption accounting raises on ETag exhaustion (SR-102, #70, 2026-08-29)
+
+`TableKeyStore._add_consumption` retries ETag-conditional updates at most five
+times, then raises; a backend supplying no ETag also raises rather than taking
+an unconditional-write fallback. Reinserting that fallback lost **68 of 78
+seconds** under 12-way concurrency. The 2026-08-29 real-Azure run confirmed
+the race on Azure itself: its deliberately unconditional writer lost **14.0 s
+of 19.5 s**, while four store instances making 12 concurrent calls preserved
+the exact 19.5 s with ETags. REPLACE was also **observed** to preserve accrued
+state, rather than merely assumed to. This was one process on one host, not a
+fleet or load test. `Scheduler._write_usage` already catches and logs
+`usage_write_failed`, so raising cannot fail a session; silently dropping
+billed audio was the worse failure mode.
+
 ### Issued-key store defaults
 Issued tokens use a 160-bit random secret, verified with SHA-256 plus a per-key salt. A slow KDF was rejected: these are high-entropy generated secrets, and its CPU cost would compete with inference. Verification caches for 5 s to bound revocation delay, while `last_used_at` is coalesced for 60 s to keep storage writes off the request path.
 

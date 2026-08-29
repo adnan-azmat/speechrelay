@@ -98,7 +98,8 @@ capacity, RTF or accuracy claim and must never be quoted as one. **No browser,
 no microphone, no deployed control plane, no DNS and no TLS were involved**: the
 token was issued by the worker's own CLI carrying the same fields the control
 plane writes, so the control-plane mint path itself is still unexercised on a
-host. `TableKeyStore` remains unverified against real Azure Table Storage.
+host. `TableKeyStore`'s storage contract is separately verified against real
+Azure Table Storage.
 
 One disclosable change to the box: `az vm user update` was used to regain SSH,
 and it **replaced** `~/.ssh/authorized_keys` with the owner's own `id_ed25519`
@@ -174,14 +175,14 @@ Failed-lookup storage reads are now throttled (SR-097, #65, CLOSED,
 tunnel ingress hides the real client address behind `CF-Connecting-IP`, which
 is unvalidated client input). See `docs/DECISIONS.md`.
 
-**Not verified:** `TableKeyStore` against real Azure Table Storage. It IS now
-reachable in the shipped image (SR-099, #67, CLOSED, `adbcab7`) —
+**Verified narrowly:** `TableKeyStore`'s storage contract against real Azure
+Table Storage. It IS reachable in the shipped image (SR-099, #67, CLOSED, `adbcab7`) —
 `azure-data-tables`/`azure-identity` and their closure are hash-pinned
 (188 → **196/196** pins, re-verified byte-reproducible, `docs/DEPLOYMENT.md`)
-— but its coverage is still a merge-faithful in-memory fake only; nothing has
-talked to real Azure Table Storage. Revocation is bounded by cache TTL
-(default 5 s) plus propagation, not instant; `last_used_at` coalesces at
-~60 s. **#21 stays open** — per-project scoping is deliberately deferred.
+— and the real-service harness passed all 11 gates. That was one process on
+one host, not a fleet test. Revocation is bounded by cache TTL (default 5 s)
+plus propagation, not instant; `last_used_at` coalesces at ~60 s. **#21 stays
+open** — per-project scoping is deliberately deferred.
 
 ### #31 (SR-040) — ingress: CLOSED 2026-08-28, private-LB hop PROVEN on a host
 
@@ -394,8 +395,8 @@ Apps + Postgres Flexible Server is the decided target, the $30–60/mo figure is
 an **estimate**, not a quote, and needs owner approval before anything is
 provisioned. Real GitHub/Google OAuth is wired but **unproven** — no OAuth app
 credentials exist, so tests authenticate by seeding a session row, not through
-a live provider. `TableKeyStore` remains unverified against real Azure Table
-Storage on both sides of this coupling.
+a live provider. `TableKeyStore`'s storage contract is verified; this does not
+verify either side of the control-plane coupling.
 
 **A finding worth surfacing for whoever takes #27 or #33: the trial credit is
 NOT enforceable today.** `KeyRecord` (`dicon_serve/service/keystore.py:58-63`)
@@ -531,12 +532,20 @@ max_session_length`. It bounds abuse; it is **not** a hard spending limit.
 session already admitted, and refusing there would kill an established session
 mid-stream (against #58) and break SR-098 resume.
 
-**Two things left open on purpose.** `TableKeyStore._add_consumption` has a
-lost-update race (read-modify-write, no ETag) — unbounded loss on a billing
-accumulator, unfixed because that backend has never been verified against real
-Azure Table Storage; fix it WITH the first verification and run no paid tier on
-it until then (`OPEN_ITEMS.md`). And issuance sets `quota_audio_seconds: null`:
-the trial-credit NUMBER is the owner's product decision, not one to invent.
+**#70 (SR-102) is closed.** Its real-Azure harness passed all 11 gates on
+2026-08-29, including the unconditional-writer falsification arm; its
+storage-contract paid-tier blocker is lifted, but this was one process on one
+host, not fleet or multi-worker concurrency. #27 sub-part 3 landed as an
+offline max-per-`session_id` reducer, but no Lago push exists. Issuance also
+sets `quota_audio_seconds: null`: the trial-credit NUMBER is the owner's
+product decision, not one to invent.
+
+`speechrelay-control` re-vendored `keystore.py` after the #70 merges; its body
+was `cmp` byte-identical to the worker source and the pin is
+`fd2f63df84f76fbcaa2d554b51ede8c7ae26e526cbb85670960bfdbba863a233`. Its 26
+tests across 6 files, including worker interop at 1.6 s, and `format:check`,
+`lint`, `typecheck` and `build` with `DATABASE_URL` all pass; no capacity, RTF
+or accuracy figure came from them.
 
 **`speechrelay-control` moves in lockstep** (`412f98f`). It vendors this repo's
 `keystore.py` and its integration test executes that copy. Two data-loss paths
@@ -604,12 +613,13 @@ any other SKU/region/fleet number. `DECISIONS.md` states the split precisely
   `DICON_MAX_SESSIONS` used to stay hard-coded at the 16-core value
   regardless of `workerCores`, which is why SR-008's overload arms showed
   `rejected = 0`. See `docs/DECISIONS.md`.
-- **2026-08-22: CI covers the fast tier only** — the pytest fast tier (341
-  passed / 13 skipped as of 2026-08-28) plus `scripts/check_deploy_assets.py`
-  (29 checks as of 2026-08-28), on GitHub Actions. The image build is not
-  attempted in CI; a self-hosted Slurm runner was rejected (Slurm is local
-  convenience, not part of the production story). ACR Tasks is the intended
-  direction, ticketed as SR-094/#62 (`P1`), not started.
+- **CI covers the fast tier only** — 427 passed / 13 skipped on the merged
+  branch (the immediately preceding clean-checkout baseline was 386 / 13),
+  plus `scripts/check_deploy_assets.py` at 35 checks, exit 0. The image build
+  is not attempted in CI; a self-hosted Slurm runner was rejected (Slurm is
+  local convenience, not part of the production story). #62's ACR Tasks path
+  is authored but unproven: `az acr build` has never run, and Slurm remains the
+  only proven image build.
 - **2026-08-25: build the full self-serve stack, not one design partner** —
   #63 rejected, #68 (control-plane epic) opened with the architecture decided.
   See above and `docs/DECISIONS.md`.
@@ -648,10 +658,10 @@ first recurring bill, ~$5/month). API-key issuance exists (#21, throttled by
 LB-hairpin fix is now **proven on a host** (2026-08-28, see above), but the
 tunnel is still not turned on anywhere production traffic reaches. The
 control-plane substrate for self-serve billing (#68) has its sub-project 0
-built in a separate repo, `speechrelay-control` (not yet committed/pushed,
-verification still finishing, see above) — metering, quotas, billing and the
-dashboard on top of it are still unbuilt. Nothing has been deployed with a
-public path.
+built in a separate repo, `speechrelay-control`; #27's offline aggregation has
+landed but its Lago push has not. #70 is closed after its real-service storage
+contract run; #62 is authored but unproven. Nothing has been deployed
+with a public path.
 
 ## Repository state
 
@@ -696,8 +706,8 @@ public path.
 - **API key issuance (#21) — see above.** Additive `KeyStore` behind CLI
   administration, hashed at rest, static credential untouched. Fast tier 337
   passed / 13 skipped (includes #68's vendor-pin test — see above).
-  `TableKeyStore` reachable in the shipped image (SR-099, #67, CLOSED) but
-  still unverified against real Azure Table Storage.
+  `TableKeyStore` reachable in the shipped image (SR-099, #67, CLOSED) with
+  its storage contract verified against real Azure Table Storage.
 - **Control-plane substrate (#68, SR-100) — see above.** New repo
   `speechrelay-control` built, not yet committed/pushed; this repo's only
   change is the vendor-pin test proving `keystore.py` stays byte-identical to
@@ -805,10 +815,9 @@ public path.
   harness (enrollment, target-lock, false-accept/false-reject).
 - **An oracle-STNO arm** to separate real-diarizer cost from int8 cost on the
   same 2620 cuts.
-- **`TableKeyStore` (#21) against real Azure Table Storage.** The SDK is now
-  installed and hash-pinned in the shipped image (SR-099, #67), so the import
-  path is reachable — coverage is still a merge-faithful fake only; nothing
-  has talked to real Azure Table Storage.
+- **Fleet and multi-worker `TableKeyStore` behaviour at runtime.** Its storage
+  contract is verified against real Azure Table Storage, but the run was one
+  process on one host, not a fleet test.
 - **Multi-instance behaviour and credential rotation at runtime** on the
   Azure template — `instanceCount` and `ingressInstanceCount` were 1 in every
   real deployment, including `sr-ingress-proof` (2026-08-28). The

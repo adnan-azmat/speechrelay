@@ -57,10 +57,10 @@ it as unexercised against reality.
 * **The daily grant limit is per-organization for a user who belongs to several.**
   The endpoint picks an arbitrary membership, so such a user can exceed five
   grants a day across orgs. Bounded by the TTL and the per-token audio credit.
-* **`TableKeyStore` is still unverified against real Azure Table Storage** on
-  both sides, and it now carries two more fields that a `Replace` write could
-  wipe. Its `_add_consumption` lost-update race remains open and unfixed by
-  design; fix it *with* the first real verification.
+* **`TableKeyStore` consumption writes are ETag-conditional and verified
+  against real Azure Table Storage, including the falsification arm.** The
+  storage-contract blocker for a paid tier is lifted; this was 12 calls across
+  four instances in one process on one host, not a fleet or multi-worker test.
 
 
 **Four speakers per session, hard.** Sortformer v2.1 has four slots. On NOTSOFAR
@@ -109,11 +109,11 @@ mutation.** `_decode` ignores unknown keys, so the `plan_code`/quota fields
 record through `_encode` on every mutation, including the routine
 `last_used_at` flush, and drops them; `TableKeyStore` patches with MERGE and
 preserves them. Production is Azure Table, so this is safe today; the file
-backend is **not** a faithful stand-in for production. Neither the control
-plane's OAuth login (GitHub/Google, wired but no real OAuth app credentials
-exist — tests seed a session row instead) nor `TableKeyStore` against real
-Azure Table Storage is verified. Full account: `docs/DECISIONS.md`'s "Control
-plane" entry, `docs/HANDOFF.md`, issue #68.
+backend is **not** a faithful stand-in for production. The control plane's
+OAuth login (GitHub/Google, wired but no real OAuth app credentials exist —
+tests seed a session row instead) remains unverified; `TableKeyStore`'s storage
+contract is verified. Full account: `docs/DECISIONS.md`'s "Control plane"
+entry, `docs/HANDOFF.md`, issue #68.
 
 **MT and TS accuracy on AMD are ungated (SR-091, issue #59).** SR-070 closed
 2026-08-21: the published AMD artifact (`32e7ef59…`) is non-inferior to the
@@ -1191,9 +1191,12 @@ an evidenced production choice that has not actually been made.
 
 ### SR-021 issued-key store limits
 
-`TableKeyStore` has unit coverage against a fake only: it is unverified against real Azure Table Storage, and `azure-data-tables` is intentionally not yet in the pinned image. Revocation is bounded by the configured cache TTL plus propagation; `last_used_at` is coalesced at roughly 60 seconds rather than real time.
+`TableKeyStore`'s storage contract is verified against real Azure Table
+Storage. Revocation remains bounded by the configured cache TTL plus
+propagation, and `last_used_at` is coalesced at roughly 60 seconds rather than
+real time.
 
-When `DICON_KEYSTORE=table` is exposed on a routable address, the global token bucket now bounds storage-hitting verification lookups from syntactically valid random tokens. It does not limit request volume, and its faster throttled path is externally distinguishable by timing. `TableKeyStore` remains covered only by an in-memory fake; it is unverified against real Azure Table Storage. The static-vs-keystore timing distinction in `_authorize` is documented but not measured.
+When `DICON_KEYSTORE=table` is exposed on a routable address, the global token bucket now bounds storage-hitting verification lookups from syntactically valid random tokens. It does not limit request volume, and its faster throttled path is externally distinguishable by timing. The storage contract is verified against real Azure Table Storage, but the static-vs-keystore timing distinction in `_authorize` is documented but not measured.
 
 ### The zone publishes no SPF or DMARC (SR-040, #31)
 
@@ -1205,27 +1208,59 @@ shortly and a null SPF would then need reversing. It has no ticket: it belongs
 with whoever wires transactional email, and until then it is a live exposure,
 not a resolved one.
 
-### `TableKeyStore` loses quota increments under concurrency (SR-030, #27)
+### `TableKeyStore` storage contract verified against the real service (SR-030, #27)
 
-`TableKeyStore._add_consumption` (`dicon_serve/service/keystore.py`) is a
-read-modify-write with **no ETag and no match condition**. Two workers that
-read the same balance each write their own total, and one increment is lost.
+`TableKeyStore._add_consumption` now uses the ETag read in the same attempt for
+a conditional update, with at most five jittered retries; exhaustion or a
+backend with no ETag raises rather than falling back to an unconditional write.
+The 2026-08-29 real-Azure run against the dedicated throwaway table
+`apikeysverifykvtd5pgk` passed all 11 gates: all fields, salt, and digest
+round-tripped exactly; empty scopes, `None` quota/project values, MERGE
+revocation, 404 mapping, and teardown behaved as expected; and REPLACE
+**observably** preserved accrued state. Four `TableKeyStore` instances made 12
+concurrent distinct `add_consumption` calls and summed exactly to 19.5 s. Its
+deliberately unconditional writer lost 14.0 of those 19.5 s on the real
+service, confirming the ETag fix prevents a real race. This lifts the paid-tier
+blocker for the storage contract only: it was one process on one host, not a
+multi-worker fleet or load test; no worker, service, HTTP, session, audio,
+capacity, RTF, or accuracy result came from it. It used the existing
+`speechrelayartifacts` account (`centralindia`), created no new billable
+resource, and cost table transactions only.
 
-This is worse than it looks next to its siblings. `_set_last_used` losing a
-write costs a coarse timestamp; this is a **billing accumulator**, so the loss
-is unbilled audio — and it is UNBOUNDED under concurrency, unlike the bounded
-overrun the soft quota deliberately accepts (one session's length per admitted
-session, plus cache staleness). `FileKeyStore` has no such hole: it accumulates
-inside its existing `fcntl` lock.
+The run required a temporary Storage Table Data Contributor assignment scoped
+to that account, because subscription Owner does not grant table data-plane
+access; it was revoked afterwards, returning the account to its prior Blob
+roles. An earlier attempt failed all 11 gates during RBAC propagation with
+`AuthorizationPermissionMismatch`; its orphaned table was deleted during
+teardown. Zero `apikeysverify*` tables remain.
 
-`TableKeyStore` is the MULTI-WORKER backend, so this is precisely where
-concurrency happens. It is nonetheless left unfixed on purpose:
-`TableKeyStore` has never been verified against real Azure Table Storage, and
-optimistic-concurrency code written with no real table to test against would
-be equally unverified. **Fix it as part of the first real verification**, not
-before — and do not enable a paid tier on this backend until it is fixed.
+Revocation under load remains bounded by `DICON_KEYSTORE_CACHE_SECONDS`
+(default 5 s) plus storage propagation, not instant. The soft quota's
+one-session overrun is unchanged: it comes from admission-time balance checks,
+not the accounting write. When `DICON_KEYSTORE=table` faces a routable address,
+syntactically valid random tokens defeat the negative cache and force one Table
+point read per request on a CPU-bound host. It is inert while the setting is
+unset by default and partly mitigated by the lookup throttle, but needs
+per-source failed-lookup throttling or a rate-limiting layer before exposure.
 
-Found while reviewing the implementing change, not by a test.
+### #27 aggregation is offline only; Lago push is absent
+
+`scripts/usage_aggregate.py` is a deterministic, idempotent stdlib reducer over
+shipped batches: it bills the maximum `cumulative_audio_seconds` per
+`session_id` and fails conflicts rather than resolving them silently. There is
+no Lago push — no HTTP client, SDK or API shape — and nothing has run against
+real shipped blobs: every test input is a synthetic `tmp_path` batch. Metering
+remains OFF by default (`usage_journal_path=None`) and has never run on a
+production host.
+
+### #62 ACR Tasks build path is authored, not proven
+
+`deploy/azure/acr-task.yaml` and `scripts/acr_build.sh` provide an Azure-native
+build path, but `az acr build` has NEVER BEEN RUN: no Azure image exists from
+it, and byte identity with a cluster build is not claimed. Invariant 7 makes
+the int8 artifact build-architecture-specific, and ACR hosts may differ
+microarchitecturally. `slurm/build_container.sbatch` remains the only proven
+image build.
 
 ### The usage journal is unbounded on disk (SR-030, #27)
 
@@ -1433,10 +1468,9 @@ ran both lazy imports inside the image: `from azure.data.tables import
 TableServiceClient, UpdateMode` and `from azure.identity import
 DefaultAzureCredential` succeeded, versions matching the pins.
 
-What this does NOT prove: `TableKeyStore` has never talked to real Azure Table
-Storage — its coverage is an in-memory merge-faithful fake, and that is still
-true. Adding the SDK makes the import reachable, nothing more. No capacity,
-RTF or accuracy claim comes from any of these builds.
+What this does NOT prove: adding the SDK makes the import reachable, nothing
+more. The storage contract was subsequently verified against real Azure Table
+Storage; no capacity, RTF, or accuracy claim came from either result.
 
 ---
 

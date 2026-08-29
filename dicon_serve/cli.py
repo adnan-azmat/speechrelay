@@ -69,14 +69,36 @@ def _usage_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     ship = commands.add_parser("ship", help="rotate and upload usage journal batches")
     ship.add_argument("--dry-run", action="store_true")
+    lago = commands.add_parser("lago-push", help="post aggregated usage events to Lago")
+    lago.add_argument("input_dir")
+    lago.add_argument("--dry-run", action="store_true")
     return parser
 
 
 def _usage_command(argv: list[str]) -> int:
+    args = _usage_parser().parse_args(argv)
+    if args.command == "lago-push":
+        from dicon_serve.service.usage_lago import lago_push
+
+        try:
+            result, events = lago_push(
+                args.input_dir,
+                endpoint=os.environ.get("DICON_LAGO_ENDPOINT"),
+                api_key_file=os.environ.get("DICON_LAGO_API_KEY_FILE"),
+                event_code=os.environ.get("DICON_LAGO_EVENT_CODE", "audio_seconds"),
+                dry_run=args.dry_run)
+        except (RuntimeError, ValueError) as exc:
+            print(f"usage lago-push: {exc}", file=sys.stderr)
+            return 1
+        if args.dry_run:
+            for event in events:
+                print(json.dumps(event, sort_keys=True, separators=(",", ":")))
+        print(f"usage lago-push: events posted={result.posted} "
+              f"duplicates={result.duplicates} failures={result.failed}")
+        return 1 if result.failed else 0
+
     from dicon_serve.service.usage_ship import (AzureBlobUploader, default_identity,
                                                  pending_files, ship_once)
-
-    args = _usage_parser().parse_args(argv)
     journal = os.environ.get("DICON_USAGE_JOURNAL")
     account = os.environ.get("DICON_USAGE_BLOB_ACCOUNT")
     if not journal or not account:

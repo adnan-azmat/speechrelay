@@ -204,6 +204,13 @@ class SessionResumed(EventBase):
     replayed_events: int = Field(ge=0)
 
 
+class QuotaWarning(EventBase):
+    type: Literal["quota.warning"] = "quota.warning"
+    quota_audio_seconds: float = Field(ge=0)
+    consumed_audio_seconds: float = Field(ge=0)
+    grace_audio_seconds: float = Field(ge=0)
+
+
 ServerEvent = Union[
     StateEvent,
     PartialTranscript,
@@ -214,6 +221,7 @@ ServerEvent = Union[
     Pong,
     DrainNotice,
     SessionResumed,
+    QuotaWarning,
 ]
 
 

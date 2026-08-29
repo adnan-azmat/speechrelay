@@ -284,7 +284,9 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
             raise NotReady("worker is not ready")
         return await scheduler.create(request, key_id=principal.key_id,
                                       principal_kind=principal.kind,
-                                      project_id=principal.project_id)
+                                      project_id=principal.project_id,
+                                      quota_audio_seconds=principal.quota_audio_seconds,
+                                      quota_consumed_at_admission=principal.consumed_audio_seconds)
 
     @app.websocket("/v1/sessions/{session_id}/stream")
     async def stream(websocket: WebSocket, session_id: str,
@@ -333,7 +335,9 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
             requested = _WS_CREATE.validate_json(raw)
             accepted = await scheduler.create(SessionCreate.model_validate(
                 requested.model_dump(exclude={"type"})), key_id=principal.key_id,
-                principal_kind=principal.kind, project_id=principal.project_id)
+                principal_kind=principal.kind, project_id=principal.project_id,
+                quota_audio_seconds=principal.quota_audio_seconds,
+                quota_consumed_at_admission=principal.consumed_audio_seconds)
             session_id = accepted.session_id
             if not scheduler.claim(session_id):
                 raise RuntimeError("new session transport claim failed")
@@ -392,7 +396,9 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
             raise InvalidRequest("whole-file TS-ASR is not supported; use /v1/stream")
         accepted = await scheduler.create(create, key_id=principal.key_id,
                                           principal_kind=principal.kind,
-                                          project_id=principal.project_id)
+                                          project_id=principal.project_id,
+                                          quota_audio_seconds=principal.quota_audio_seconds,
+                                          quota_consumed_at_admission=principal.consumed_audio_seconds)
         completed = False
         try:
             await scheduler.start_stream(accepted.session_id)
@@ -748,10 +754,11 @@ async def _authorize(config: ServiceConfig, authorization: str | None,
 
 
 def _enforce_quota(principal: Principal) -> None:
-    """Refuse exhausted keys at admission; this is intentionally a soft quota.
+    """Refuse exhausted keys at admission; running sessions are grace-bounded.
 
     Consumption is written only when a session ends, so one admitted session
-    can overrun its remaining credit. Concurrent admissions can all observe
+    can overrun its remaining credit until the in-stream grace cutoff cancels
+    it. Concurrent admissions can all observe
     the same balance and overspend by their combined session lengths, while
     the key-store verification cache (five seconds by default) and storage
     propagation can leave that observed balance stale. This bounds abuse; it

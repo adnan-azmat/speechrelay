@@ -115,6 +115,9 @@ class ServiceConfig:
     # PER-WORKER cap -- a worker cannot see sessions held on other workers, so
     # it bounds what one key can occupy HERE, not across the fleet.
     max_sessions_per_key: int | None = None
+    # A chosen policy value, not a measurement: after a key crosses its quota,
+    # one running session may process up to this multiple before cancellation.
+    quota_grace_multiplier: float = 1.25
     max_pending_sessions: int = 8
     max_audio_seconds: float = 3_600.0
     max_enrollment_seconds: float = 12.0
@@ -181,6 +184,8 @@ class ServiceConfig:
             raise ValueError(f"service limits must be positive: {', '.join(bad)}")
         if self.max_sessions_per_key is not None and self.max_sessions_per_key <= 0:
             raise ValueError("max_sessions_per_key must be positive when set")
+        if self.quota_grace_multiplier < 1.0:
+            raise ValueError("quota_grace_multiplier must be at least 1.0")
         if (type(self.max_speakers_per_session) is not int
                 or not 1 <= self.max_speakers_per_session <= 4):
             raise ValueError("max_speakers_per_session must be between 1 and 4")

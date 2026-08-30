@@ -962,9 +962,15 @@ so both builds are now `cmd` steps running `docker build` with byte-identical
 flags under `DOCKER_BUILDKIT=1`.
 
 The deployment template defaults to `eb5a67e7…` because it is the only
-published image that can run `DICON_KEYSTORE=table`. It has never served a
-session: smoke job 2893 proved `95cc213c…`, and that service-proven image cannot
-run the table backend.
+published image that can run `DICON_KEYSTORE=table`. **It has now served a
+session**: Slurm smoke job `5820`, 2026-08-31, **all 36 gates true** across
+three arms (bare, production `--read-only`, uid 1000 with a mounted credential),
+with byte-identical transcripts. `podman load` reported image id
+`ef5a0b4bc6d147be1d9b5b53f78fdbfb8919174aaa67085d5083e7f2cd1375a7` — the config
+digest ACR's manifest `eb5a67e7…` names, tying the bytes tested to the bytes
+shipped. Read it narrowly: a 32.79 s clip, one client, `instanceCount=1`, and
+the **Intel** int8 artifact on an Intel cluster while the deployment silicon is
+AMD — so **no capacity, RTF or accuracy claim** comes from it.
 
 **Still not proven.** There is no byte identity with any cluster build: the
 builder differs (BuildKit/Moby 23.0.7 vs podman/buildah) and possibly the host

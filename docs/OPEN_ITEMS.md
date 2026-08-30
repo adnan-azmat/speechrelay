@@ -1561,3 +1561,36 @@ the cheap-batching regime ends when the weights leave L3.
 
 **Cheap in compute is not cheap in accuracy.** Both the `fifo_len` and the
 `right_context` mistakes had *correct* RTF reasoning and wrong conclusions.
+
+### 9. Session content storage is built but has never touched Azure (#47)
+
+The worker can record audio and transcripts to a local spool, and a
+`dicon-serve content ship` timer can upload them. **Neither has run against
+real Azure Blob Storage**; no IMDS token has been fetched for the content path
+and cloud-init has not been booted with these units. Everything below the
+`BlobUploader` boundary is offline-tested only.
+
+Known edges, all deliberate:
+
+* **The worker trusts the caller's `store_content` flag.** Routing it through
+  the key record would move the vendored `keystore.py` seam, so per-project
+  enforcement lives in the control plane and is not enforced at the worker. An
+  API caller can therefore ask for storage of audio containing people who are
+  not our users. Defaults still protect the common case: absent means off.
+* **A session that never emits `completed` leaks its spool directory.** It has
+  no manifest, so the shipper correctly leaves it alone — and nothing ever
+  cleans it up. There is no spool reaper.
+* **Spool files are not mode 0600.** The session directory is 0700, so access
+  is closed, but `usage_ship.py` tightens its own files to 0600 and this path
+  does not.
+* **Parts 3, 4 and 5 of #47 do not exist**: automatic deletion at the retention
+  boundary, user-initiated deletion, and the guarantee that deletion removes
+  content without removing the usage records that bill for it.
+* **Storage cost and egress are still unbudgeted and unmeasured.**
+
+### 10. The overload arm has never been run against a real worker (#58)
+
+`scripts/benchmark_overload.py` and `slurm/benchmark_overload.sbatch` exist and
+their decision logic is unit-tested, but at the time of writing no verdict has
+been produced from a real service. Its thresholds — 0.50 s p99 delta and
+0.01 s/s post-window slope — are **CHOSEN POLICY VALUES, NOT MEASUREMENTS.**

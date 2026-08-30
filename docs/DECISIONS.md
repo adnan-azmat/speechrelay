@@ -2052,3 +2052,43 @@ representation about what we hold, not a roadmap.
 Sequencing consequence: this lands **after** #47's storage layer, not with it.
 It is weeks of work with a legal dependency, and it is the only part of the
 retention story that carries special-category obligations.
+
+## Session content storage: the worker records, a timer ships — 2026-08-30
+
+#47 parts 1+2. The worker persisted no audio or transcripts at all; now it can,
+behind a toggle that is **OFF at every layer by default**.
+
+**`ContentRecorder` mirrors `UsageJournal`.** Calls only format and enqueue onto
+a bounded queue; a daemon thread owns the spool. The scheduler is the sole
+model-owning thread, so a hung mount must degrade to counted dropped content,
+never to blocked inference. Same reasoning, same shape — this was not a new
+design decision, it was reusing a settled one.
+
+**Three gates, all required:** `DICON_CONTENT_SPOOL` set, `store_content`
+exactly `True` on the request, and a positive retention. **Absent, malformed or
+dropped means DO NOT RECORD.** That inversion is deliberate and is the opposite
+of `scopes`, where `()` means UNRESTRICTED: a bug that drops a scope widens a
+token, and a bug that drops this field must not start recording someone's voice.
+
+**Rejected: carrying the toggle on the key record.** That moves the vendored,
+sha256-pinned `keystore.py` seam, which is how silent data loss gets shipped.
+The fields ride on `SessionCreate` instead, additively. The cost is that the
+worker trusts the caller's flag; per-project enforcement lives in the control
+plane and is **not** enforced at the worker — recorded in `OPEN_ITEMS.md`.
+
+**Retention is clamped at the worker** to `content_max_retention_seconds`
+(604800), so the published 7-day API promise holds whatever a caller asks for.
+The default is 86400, the published playground duration. **7/30 is dead** — the
+owner shortened it to 24 h / 7 d on 2026-08-30 and the sites already say so.
+
+**Spool contract:** `<session_id>/audio.pcm`, `transcript.jsonl`, and
+`manifest.json` written LAST by atomic rename. The manifest's presence is the
+only completion signal the uploader gets. On upload the manifest also goes
+last, and the local copy is deleted only after all three blobs land —
+re-uploading is idempotent, deleting content that never arrived is not.
+Blobs partition by `project_id` first so a per-project deletion request never
+scans another project's content. `audio_seconds` is `processed_audio_samples`,
+matching what billing charges for.
+
+**No storage cost has been estimated**, on either the old durations or the
+shortened ones.

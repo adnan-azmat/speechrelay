@@ -1390,3 +1390,55 @@ product decision and **buys no concurrency**.
 here justifies raising it for 2-speaker traffic. **Do not assume the playground
 cap buys concurrency.** It was adopted as a product decision, and its capacity
 benefit is, at best, not yet demonstrated.
+
+## 20. The harness was measuring with its drivers on the model's cores — 2026-08-30
+
+`benchmark_mt_layouts.sbatch` wrapped the **driver** in `taskset -c $mask` and
+started the service with a plain `Popen`, so the child inherited the driver's
+mask. Both landed on the model cores and the eight CPUs the script reserved for
+drivers were never used.
+
+Measured, job **5764**, node01: CPUs 44-51 at **0.0% busy** while live workers'
+model cores read 96.6-97.8%; `taskset -pc` showed a service on ONE cpu with its
+driver on two. Sessions died at ~421 s with `1011 keepalive ping timeout`.
+
+**Job 5746's conclusion — "the collapse is the workers, not the harness" — is
+not supported by its own evidence**, because it rested entirely on those
+reserved cores. §16 has the same flaw. A starved driver produces a `1011`
+indistinguishable from a real collapse.
+
+Fixed in `4351405`: `benchmark_service.py` gained `--service-cpus`, and the
+sbatch now pins the **service** to the model mask and the **driver** beyond it.
+Verified live on job 5766. `driver_group()` is empty on a fixed 16-core host
+(the Azure dev VM), where drivers necessarily share the model's cores — that
+case is unchanged and must be stated on any number from it.
+
+**§18/§19 are NOT invalidated.** They ran on the fixed 16-core VM where sharing
+was acknowledged at the time, with 2 and 4 drivers rather than 8, and both arms
+*passed*. Driver starvation can only make a result worse, so **a PASS under
+driver sharing is trustworthy; a FAIL is uninterpretable.**
+
+## 21. 2-speaker layouts at 900 s with real driver isolation — 2026-08-30
+
+Job **5766**, node01 (Intel), clip `cfaaec21…` (900 s, 2 speakers, peak
+simultaneity 2, overlap 0.243), drivers verified on `44-51` at 0.0% CPU.
+
+| layout | requested | dead | survivors' lag p50 | p99 | host CPU | verdict |
+|---|---:|---:|---:|---:|---:|---|
+| `8x2:8` | 8 | 3 of 8 | 48.4-50.7 s | 65.5-66.4 s | 96.4% | **COLLAPSED** |
+| `2x8:6` | 6 | 1 of 2 | 30.9 s | 58.2 s | 96.7% | **COLLAPSED** |
+
+**§16's 120 s verdicts (`2x8` carries 6, `8x2` carries 8, both MARGINAL) do not
+survive to 900 s.** Lag accumulates whenever a worker is below realtime, so the
+short clip hid the deficit. Do not publish a 6- or 8-session playground figure.
+
+**Read the margin before concluding.** `8x2:8` implies RTF ~1.056 and `2x8:6`
+~1.034 — 5.6% and 3.4% behind realtime, not an order of magnitude. This is
+**Intel**; §19's control arm put Intel at 78.4% host CPU where AMD needed 61.0%
+for the identical `4x4:4` arm, so AMD is roughly **22% cheaper per unit work**
+here. That margin covers this shortfall. **These layouts are ruled out on Intel
+and are NOT ruled out on AMD.** The AMD arm was not run.
+
+`MEASURED_MAX_SESSIONS = {2: 1, 4: 1}` was not contradicted: `8x2:8` runs
+exactly one session per 2-core worker. `4x4` at 4 sessions on AMD remains the
+only 900 s FLAT operating point, still one run with no confidence interval.

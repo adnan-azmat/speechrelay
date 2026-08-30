@@ -111,10 +111,28 @@ cpu_group() {
   printf '%s' "$result"
 }
 
+# The CPUs beyond the model cores, as a taskset list. The drivers run HERE and
+# the services run on the model cores, which is the whole point of allocating
+# more CPUs than the model uses. Wrapping the DRIVER in `taskset -c $mask` --
+# what this script did until 2026-08-30 -- put driver and service on the SAME
+# cores and left these idle: measured 0.0% busy on all eight of them in job
+# 5764 while every driver fought a 97%-saturated service and sessions died with
+# `1011 keepalive ping timeout`. Empty when the allocation has no spare CPUs
+# (the fixed 16-core Azure VM), in which case drivers share the model's cores
+# and every result from that host must say so.
+driver_group() {
+  local index= result=
+  for ((index=MODEL_CORES; index<${#ALLOCATED_CPUS[@]}; index++)); do
+    result=${result:+$result,}${ALLOCATED_CPUS[$index]}
+  done
+  printf '%s' "$result"
+}
+
 print_command() {
   local mask=$1 threads=$2 sessions=$3 port=$4 output=$5
-  printf 'taskset -c %q env OMP_NUM_THREADS=%q MKL_NUM_THREADS=%q ' \
-    "$mask" "$threads" "$threads"
+  local drivers; drivers=$(driver_group)
+  if [ -n "$drivers" ]; then printf 'taskset -c %q ' "$drivers"; fi
+  printf 'env OMP_NUM_THREADS=%q MKL_NUM_THREADS=%q ' "$threads" "$threads"
   printf 'OMP_PROC_BIND=close OMP_PLACES=cores %q scripts/benchmark_service.py ' \
     "$PYTHON"
   local enroll_args=()
@@ -126,6 +144,7 @@ print_command() {
     --seconds "$SECONDS_PER_SESSION" --threads "$threads" \
     --loads "$sessions" --max-sessions "$sessions" \
     --max-rows "$(( ROWS_PER_SESSION * sessions > MIN_ROWS ? ROWS_PER_SESSION * sessions : MIN_ROWS ))" --max-batch-rows 2 --core-arms-only \
+    --service-cpus "$mask" \
     --port "$port" --output "$output"
   printf '\n'
 }
@@ -212,7 +231,10 @@ for layout in $LAYOUTS; do
   for ((worker=0; worker<workers; worker++)); do
     mask=$(cpu_group $((worker * threads)) "$threads")
     echo "LAYOUT $layout worker=$worker cpus=$mask"
-    taskset -c "$mask" env \
+    driver_mask=$(driver_group)
+    driver_prefix=()
+    if [ -n "$driver_mask" ]; then driver_prefix=(taskset -c "$driver_mask"); fi
+    "${driver_prefix[@]}" env \
       OMP_NUM_THREADS="$threads" MKL_NUM_THREADS="$threads" \
       OMP_PROC_BIND=close OMP_PLACES=cores \
       "$PYTHON" scripts/benchmark_service.py \
@@ -222,7 +244,8 @@ for layout in $LAYOUTS; do
         --seconds "$SECONDS_PER_SESSION" --threads "$threads" \
         --loads "$sessions_per_worker" --max-sessions "$sessions_per_worker" \
         --max-rows "$(( ROWS_PER_SESSION * sessions_per_worker > MIN_ROWS ? ROWS_PER_SESSION * sessions_per_worker : MIN_ROWS ))" --max-batch-rows 2 \
-        --core-arms-only --port "$((PORT_BASE + worker))" \
+        --core-arms-only --service-cpus "$mask" \
+        --port "$((PORT_BASE + worker))" \
         --output "$arm_root/worker_${worker}.json" &
     pids+=("$!")
   done

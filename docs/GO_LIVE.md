@@ -31,7 +31,7 @@ the proof is named; where it has not, this file says so.
 
 | # | blocker | who | state |
 |---|---|---|---|
-| 1 | The deployed worker has no key store, so no playground token can authenticate | agent | **#72** — fix in flight |
+| 1 | ~~The deployed worker has no key store, so no playground token can authenticate~~ | agent | **DONE** (`88810c1`) — `DICON_KEYSTORE=table`, the table-scoped role, and a checker gate coupling the two |
 | 2 | The shipped image has never served a session | needs a Slurm smoke run | **#12** |
 | 3 | `KEYSTORE_TABLE_ENDPOINT` is documented as a URL and crashes; it needs a connection string | agent | **#72** |
 | 4 | Vercel account, four projects, domains | **owner** | not started |

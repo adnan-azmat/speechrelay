@@ -9,6 +9,70 @@ which issue you are taking and why before writing anything.
 
 ---
 
+## 2026-08-30 (latest) — go-live is sequenced, and three blockers nobody had listed
+
+**[`GO_LIVE.md`](GO_LIVE.md) is now the runbook** for putting the playground in
+front of real users: eight blockers in order, owner steps separated from agent
+steps, and what has and has not been proven. Read it before doing go-live work.
+
+**Three defects found while sequencing it, none of them on the day-one list:**
+
+1. **The deployed worker set no `DICON_KEYSTORE` at all** — `grep -rn
+   DICON_KEYSTORE deploy/` returned nothing — so it accepted only the fleet-wide
+   static credential and would have refused every playground token. **FIXED**
+   (#72): `DICON_KEYSTORE=table`, a Storage Table Data Contributor role scoped to
+   the *table* not the account, and a checker gate coupling the two.
+2. **Neither published image is deployable.** `TableKeyStore` imports the Azure
+   SDK at construction and raises. `sha256:95cc213c…` (188 pins) is
+   service-proven by smoke job 2893 and **cannot run the table backend**;
+   `sha256:eb5a67e7…` (196 pins, tag `cu5`) can, and has **never served a
+   session**. The template now ships the latter because there is no third option.
+   **#12 is the gate: run `slurm/smoke_container.sbatch` against the shipped
+   digest before real users arrive.**
+3. **`KEYSTORE_TABLE_ENDPOINT` is documented as a URL and the control plane
+   passes it to `fromConnectionString`**, which throws a `TypeError` on first use
+   — reproduced against the pinned SDK. The playground would look broken with
+   nothing in the logs naming the cause. **Open on #72.**
+
+**The fleet shape is now `2x8` with a 2-speaker cap.** `main.bicep` defaults to
+`Standard_F16als_v6 x1`, `workerCores=8`, `workersPerVm=2`,
+`maxSpeakersPerSession=2` — six concurrent 2-speaker sessions per VM by
+`MEASURED_MAX_SESSIONS[(8, 2)] = 3`, against four for `4x4`. `instanceCount=1`,
+so **one instance and no redundancy**, deliberately. The checker now fails if the
+template ever declares a `(cores, speaker cap)` pair with no measured point.
+**These defaults have never been deployed**; `Standard_F4als_v6 x1` with
+`workerCores=4` is still the only pair proven end to end.
+
+**Deallocated → `/ready` is MEASURED, not estimated: 76-87 s across three
+samples** on `sr-mt-01`, 2026-08-30 (#69). `az vm start` returns in ~43-46 s,
+SSH at ~45-62 s, cold checkpoint load 13.7-41.7 s (12.2 s warm). Read narrowly:
+native process not the container, checkpoint on the OS disk, one worker not two,
+started by hand after SSH rather than by systemd during boot. **"A minute or
+two" is supportable; nothing tighter is.** No audio was sent — no capacity, RTF
+or accuracy claim comes from it.
+
+**Quota (#10) is deliberately NOT being raised.** Owner decision: reuse
+`sr-mt-01`'s 16 vCPU. `centralindia` is 16/20 with all 16 held by that
+deallocated VM, and a deallocated VM keeps its quota. The consequence, recorded
+so it is not rediscovered: **no second host is possible** — no zonal pair, no
+staging host, no blue/green. #10 becomes urgent the moment redundancy or #44 is
+wanted.
+
+**The playground reads honestly in three states now.** It asks the control plane
+before it asks for the microphone; a fleet-down visitor is told the fleet runs on
+demand and is stopped, not that their connection failed. Every arrival while the
+fleet is down is **counted** (`playground_attempts`) — that count is the demand
+signal the playground-first decision rests on. And a real defect is fixed: the
+worker refuses by accepting the socket, sending `{"code":"overload"}`, then
+closing with **1013**, so the correct "all sessions are busy" message was being
+overwritten a moment later by a generic "the session ended". Both halves fixed,
+tested behaviourally through a pure `closeOutcome()`.
+
+Fast tier **601 passed / 13 skipped**; `check_deploy_assets` **46, exit 0, 0
+skips**; control **67 tests / 11 files**; play **41 tests / 6 files**.
+
+---
+
 ## 2026-08-30 (latest) — playground is the product, API is a waitlist
 
 **Owner decision.** The API works and is **deliberately not open.** The public

@@ -1375,6 +1375,12 @@ collapse is the workers, not the harness.** It failed sooner than on AMD
 (5 min vs ~9 min), which is the direction §17 already established for this
 silicon.
 
+Its control arm agrees with AMD's and sharpens the point: `4x4` at **four**
+2-speaker sessions is **FLAT on Intel too** (lag p99 2.16 s, drift 0.03 s) but
+needs **78.4%** host CPU where AMD needed 61.0%. Intel is the slower silicon
+here, exactly as §17 found, so eight sessions were even further out of reach
+there — which is why it died in five minutes rather than nine.
+
 **Conclusion: two 2-speaker sessions do not fit on a 4-core worker**, on either
 silicon, with or without driver isolation. The playground's 2-speaker cap is a
 product decision and **buys no concurrency**.

@@ -12,6 +12,7 @@ write_files:
       # The worker runs as uid 1000 in the image. This host directory survives
       # container replacement and is intentionally inaccessible to SSH users.
       install -d -m 0700 -o 1000 -g 1000 /var/lib/dicon/usage
+      install -d -m 0700 -o 1000 -g 1000 /var/lib/dicon/content
       # Fixed GID, so `docker run --group-add` below names the same group on
       # every instance and after every reimage. The container runs as uid 1000
       # (docker/Dockerfile) and reads the credential purely through this group;
@@ -202,9 +203,11 @@ write_files:
         -v /srv/dicon/models:/models:ro \
         -v /etc/dicon:/etc/dicon:ro \
         -v /var/lib/dicon/usage:/var/lib/dicon/usage \
+        -v /var/lib/dicon/content:/var/lib/dicon/content \
         -e DICON_HOST=0.0.0.0 \
         -e DICON_AUTH_HEADER_FILE=/etc/dicon/credential \
         -e DICON_USAGE_JOURNAL=/var/lib/dicon/usage/usage.jsonl \
+        -e DICON_CONTENT_SPOOL=/var/lib/dicon/content \
         -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
         -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo \
         -e DICON_PORT="$port" \
@@ -324,8 +327,35 @@ write_files:
 
       [Install]
       WantedBy=timers.target
+  - path: /etc/systemd/system/dicon-content-ship.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Ship completed DiCoN session recordings
+      After=network-online.target docker.service
+      Wants=network-online.target
+      Requires=docker.service
+
+      [Service]
+      Type=oneshot
+      ExecStartPre=-/usr/bin/docker rm -f dicon-content-ship
+      ExecStart=/usr/bin/docker run --rm --name dicon-content-ship --read-only -v /var/lib/dicon/content:/var/lib/dicon/content -e DICON_CONTENT_SPOOL=/var/lib/dicon/content -e DICON_CONTENT_BLOB_ACCOUNT=__CONTENT_BLOB_ACCOUNT__ -e DICON_CONTENT_BLOB_CONTAINER=__CONTENT_BLOB_CONTAINER__ --entrypoint dicon-serve __CONTAINER_IMAGE__ content ship
+  - path: /etc/systemd/system/dicon-content-ship.timer
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Periodically ship completed DiCoN session recordings
+
+      [Timer]
+      OnBootSec=5min
+      OnUnitActiveSec=5min
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
 runcmd:
   - [systemctl, daemon-reload]
   - [systemctl, enable, --now, dicon-provision.service]
   - [bash, -c, 'for worker_index in $(seq 0 $((__WORKERS_PER_VM__ - 1))); do systemctl enable --now dicon-serve@${worker_index}.service; done']
   - [systemctl, enable, --now, dicon-usage-ship.timer]
+  - [systemctl, enable, --now, dicon-content-ship.timer]

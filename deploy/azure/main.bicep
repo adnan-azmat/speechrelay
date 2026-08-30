@@ -91,45 +91,62 @@ param tunnelHostname string = ''
 
 param location string = resourceGroup().location
 
-@description('''VM SKU for each worker instance. Defaults to Standard_F32s_v2
-(a "32 vCPU" SKU that is 16 physical cores with SMT, matching workerCores=16
-below) -- this is the production-intended topology, NOT sized to any
-particular subscription's quota. WARNING: at the default instanceCount=2 this
-requests 64 vCPU. The speechrelay-dev subscription's centralindia regional
-quota is 20 total vCPUs (checked 2026-08-22; 4 already in use elsewhere), so a
-default deploy will fail admission outright, and would cost far more than a
-test deployment should if it somehow succeeded. Override vmSku and
-instanceCount to fit your quota before deploying -- see docs/DEPLOYMENT.md
-section 8 and docs/AZURE_VALIDATION.md for what fleet shape (if any) has
-actually been measured; only single-host capacity is evidenced today.''')
-param vmSku string = 'Standard_F32s_v2'
+@description('''VM SKU for each worker instance. Standard_F16als_v6 is 16 vCPU
+which on the AMD Falsv6 family is 16 physical cores, SMT off (measured,
+AZURE_VALIDATION.md). This is the host type every 2x8 and 4x4 capacity number
+in this repo was measured on (sr-mt-01, EPYC 9V74). At the default
+instanceCount=1 it requests 16 vCPU, which fits this subscription's 20-vCPU
+centralindia regional quota. WARNING: workersPerVm * workerCores must not
+exceed the SKU's PHYSICAL core count. Override vmSku and instanceCount to fit
+your quota before deploying -- see docs/DEPLOYMENT.md section 8 and
+docs/AZURE_VALIDATION.md for what fleet shape (if any) has actually been
+measured; only single-host capacity is evidenced today.''')
+param vmSku string = 'Standard_F16als_v6'
 
 @minValue(2)
 @description('''Worker width in WHOLE PHYSICAL CORES. Must fit vmSku: an Azure
-"32 vCPU" SKU with SMT is 16 physical cores. This is the width of ONE worker;
-the default places four 4-core workers on a 16-physical-core VM. Drives both
+SKU's vCPU count is not always its physical-core count. This is the width of
+ONE worker; the default places two 8-core workers on a 16-physical-core VM.
+Drives both
 --cpuset-cpus and DICON_THREADS, which have to agree. The floor is 2: a 1-core
 worker measured 28.36 s lag p99 with dropped connections
 (docs/AZURE_VALIDATION.md).''')
-param workerCores int = 4
+param workerCores int = 8
 
 @minValue(1)
 @maxValue(8)
 @description('''Workers started on each VM. Owner decision (2026-08-30): the
-production fleet shape is four 4-core workers per 16-core VM. On AMD sr-mt-01
-(Standard_F16als_v6, EPYC 9V74), 150 s four-speaker sessions measured: 2x8,
-2 sessions, 1.85 s lag p99, 0.090 s drift, 45.2% host CPU (FLAT); 4x4, 4
+go-live fleet shape is two 8-core workers per 16-core VM with a 2-speaker cap,
+carrying six concurrent 2-speaker sessions (AZURE_VALIDATION.md §23: 2.58 s
+lag p99, 0.06 s drift, FLAT, 94.7% host CPU) against four for 4x4. On AMD
+sr-mt-01 (Standard_F16als_v6, EPYC 9V74), 150 s four-speaker sessions measured:
+2x8, 2 sessions, 1.85 s lag p99, 0.090 s drift, 45.2% host CPU (FLAT); 4x4, 4
 sessions, 2.26 s lag p99, 0.206 s drift, 76.4% host CPU (MARGINAL); 8x2
 COLLAPSED (4 of 8 workers died). workersPerVm * workerCores must not exceed
 the SKU's PHYSICAL core count.''')
-param workersPerVm int = 4
+param workersPerVm int = 2
 
-@description('''Number of warm worker instances. Defaults to 2 (a zonal warm
-pair). Combined with vmSku this determines total vCPU requested -- see the
-quota warning on vmSku above. The pair (vmSku=Standard_F32s_v2,
-instanceCount=2) is NOT sized to fit a 20 vCPU regional quota; override one or
-both before deploying into a quota-constrained subscription.''')
-param instanceCount int = 2
+@minValue(1)
+@maxValue(4)
+@description('''Maximum speakers a session on this fleet may declare, passed to
+the worker as DICON_MAX_SPEAKERS_PER_SESSION. This is not a comfort setting: it
+is half of the admission key. dicon_serve/service/config.py keys measured
+capacity by (worker cores, speaker cap), and an 8-core worker carries THREE
+2-speaker sessions but only ONE 4-speaker session (AZURE_VALIDATION.md §23 and
+§18). Declaring 2 here is what unlocks six sessions on a 16-core VM; leaving it
+at the worker's permissive default of 4 would admit two. Sortformer has exactly
+four speaker slots, so 4 is the ceiling. check_deploy_assets.py asserts that
+(workerCores, maxSpeakersPerSession) is a MEASURED point.''')
+param maxSpeakersPerSession int = 2
+
+@description('''Number of warm worker instances. Defaults to one instance, the
+go-live posture the owner chose: a single on-demand VM the owner starts and
+deallocates by hand, under a ~$500/month ceiling. One instance is not
+redundant: there is no zonal pair, and an instance replacement is an outage.
+Combined with vmSku this determines total vCPU requested -- see the quota
+warning on vmSku above. rollingUnhealthyPercent already opens the rolling gate
+to 100% below three instances.''')
+param instanceCount int = 1
 param adminUsername string = 'diconops'
 param ingressSubnetPrefix string = '10.42.2.0/24'
 param ingressSourcePrefix string = ingressSubnetPrefix
@@ -170,7 +187,7 @@ var tunnelGuard = [true][enableCloudflareTunnel && (empty(tunnelId) || empty(tun
 var ingressCloudInitPinned = replace(replace(ingressCloudInitTemplate,
   '__CLOUDFLARED_VERSION__', cloudflaredVersion),
   '__CLOUDFLARED_SHA256__', cloudflaredSha256)
-var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
+var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
   cloudInitTemplate,
   '__MODEL_URL__', modelUrl),
   '__CONTAINER_IMAGE__', containerImage),
@@ -178,6 +195,7 @@ var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(
   '__TENANT_ID__', tenant().tenantId),
   '__WORKER_CORES__', string(workerCores)),
   '__WORKERS_PER_VM__', string(workersPerVm)),
+  '__MAX_SPEAKERS_PER_SESSION__', string(maxSpeakersPerSession)),
   '__AUTH_SECRET_URL__', authSecretUrl),
   '__IDENTITY_CLIENT_ID__', workerIdentity.properties.clientId),
   '__USAGE_BLOB_ACCOUNT__', storageAccountName),

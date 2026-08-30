@@ -83,6 +83,7 @@ INGRESS_CLOUD_INIT = ROOT / "deploy" / "azure" / "cloud-init-ingress.yaml"
 TUNNEL_FRAGMENT = ROOT / "deploy" / "azure" / "cloud-init-tunnel.yaml"
 ACR_TASK = ROOT / "deploy" / "azure" / "acr-task.yaml"
 ACR_BUILD = ROOT / "scripts" / "acr_build.sh"
+COMPILED_PARAMETERS = None
 
 # Every parameter the template is allowed to take. A credential parameter must
 # never appear here: no secret VALUE may enter the template at all, because ARM
@@ -91,7 +92,7 @@ EXPECTED_PARAMETERS = {
     "storageAccountName", "storageResourceGroupName", "modelContainerName",
     "usageContainerName", "contentContainerName", "modelVersion", "containerImage", "containerRegistryName",
     "registryResourceGroupName", "sshPublicKey", "location", "vmSku",
-    "workerCores", "workersPerVm", "instanceCount", "adminUsername", "ingressSubnetPrefix",
+    "workerCores", "workersPerVm", "maxSpeakersPerSession", "instanceCount", "adminUsername", "ingressSubnetPrefix",
     "ingressSourcePrefix",
     "loadBalancerPrivateIp", "keyVaultName", "keyVaultResourceGroupName",
     "authSecretName", "enableCloudflareTunnel", "tunnelId", "tunnelSecretName",
@@ -125,8 +126,9 @@ SENTINELS = {
         "registry.example.invalid/dicon-serve@sha256:" + "0" * 64,
     "__REGISTRY_SERVER__": "registry.example.invalid",
     "__TENANT_ID__": "22222222-2222-2222-2222-222222222222",
-    "__WORKER_CORES__": "4",
-    "__WORKERS_PER_VM__": "4",
+    "__WORKER_CORES__": "8",
+    "__WORKERS_PER_VM__": "2",
+    "__MAX_SPEAKERS_PER_SESSION__": "2",
     "__AUTH_SECRET_URL__":
         "https://vault.example.invalid/secrets/worker-auth-header?api-version=7.4",
     "__IDENTITY_CLIENT_ID__": "33333333-3333-3333-3333-333333333333",
@@ -222,6 +224,7 @@ def check_acr_task(results: list[tuple[str, str]]) -> None:
 
 
 def check_bicep(results: list[tuple[str, str]]) -> None:
+    global COMPILED_PARAMETERS
     if shutil.which("az") is None:
         results.append(("SKIP", "az not installed: bicep build/lint/compiled-ARM "
                                 "checks did not run"))
@@ -239,6 +242,7 @@ def check_bicep(results: list[tuple[str, str]]) -> None:
 
     arm = json.loads(build.stdout)
     parameters = arm["parameters"]
+    COMPILED_PARAMETERS = parameters
     _check(set(parameters) == EXPECTED_PARAMETERS,
            f"unexpected template parameters: "
            f"{sorted(set(parameters) ^ EXPECTED_PARAMETERS)}")
@@ -253,10 +257,6 @@ def check_bicep(results: list[tuple[str, str]]) -> None:
     _check(parameters["enableCloudflareTunnel"]["defaultValue"] is False,
            "enableCloudflareTunnel must default to false: the twice-proven "
            "deployment path is the OFF state")
-    _check(parameters["workersPerVm"].get("defaultValue") == 4
-           and parameters["workerCores"].get("defaultValue") == 4,
-           "workersPerVm and workerCores must both default to 4")
-    results.append(("PASS", "four workers per VM and four cores per worker are the defaults"))
     results.append(("PASS", "no template parameter carries a credential value"))
 
     body = json.dumps(arm)
@@ -631,9 +631,9 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     start_dicon = next((code for path, code in scripts
                         if path == "/usr/local/sbin/start-dicon"), "")
     _check(bool(start_dicon), "cloud-init.yaml has no /usr/local/sbin/start-dicon")
-    _check("workers_per_vm=4" in _render_worker()
-           and "worker_cores=4" in _render_worker(),
-           "rendered worker defaults must be workers_per_vm=4 and worker_cores=4")
+    _check("workers_per_vm=2" in _render_worker()
+           and "worker_cores=8" in _render_worker(),
+           "rendered worker defaults must be workers_per_vm=2 and worker_cores=8")
     # A literal here is what let a 2-core worker admit 4 sessions and drop all
     # of them (issue #58). The fix used to be a bash `case` deriving the value;
     # it is now that cloud-init sets NOTHING and the worker derives it from
@@ -674,29 +674,64 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
                     f"in cloud-init; config.py holds {len(measured)} measured "
                     "(cores, speakers) points"))
 
+    # The go-live fleet layout, read from Bicep's compiled ARM rather than
+    # from a second parser. Without `az` there is no compiled ARM and
+    # check_bicep has already recorded a SKIP; record one here too rather than
+    # raising, so the remaining offline checks still run. CI fails on any SKIP
+    # line, so this cannot be quietly not-run.
+    if COMPILED_PARAMETERS is None:
+        results.append(("SKIP", "az not installed: the go-live fleet-layout "
+                                "check did not run"))
+    else:
+        parameters = COMPILED_PARAMETERS
+        worker_cores = parameters["workerCores"]["defaultValue"]
+        workers_per_vm = parameters["workersPerVm"]["defaultValue"]
+        max_speakers = parameters["maxSpeakersPerSession"]["defaultValue"]
+        instance_count = parameters["instanceCount"]["defaultValue"]
+        _check((worker_cores, max_speakers) in measured,
+               f"template declares fleet layout ({worker_cores}, {max_speakers}) "
+               "with no measured capacity point; capacity in this project is "
+               "never extrapolated")
+        _check(workers_per_vm == 2 and worker_cores == 8 and max_speakers == 2
+               and instance_count == 1,
+               "go-live fleet shape must default to two 8-core workers, a "
+               "2-speaker cap, and one instance")
+        rendered_start_dicon = _write_file(
+            _parsed_cloud_config(_render_worker(), "worker render"),
+            "/usr/local/sbin/start-dicon")
+        _check(f"DICON_MAX_SPEAKERS_PER_SESSION={max_speakers}" in rendered_start_dicon,
+               "rendered start-dicon does not set "
+               f"DICON_MAX_SPEAKERS_PER_SESSION={max_speakers}")
+        sessions_per_worker = measured[(worker_cores, max_speakers)]
+        results.append(("PASS",
+                        f"go-live fleet shape: two 8-core workers with a "
+                        f"2-speaker cap, {workers_per_vm} x {sessions_per_worker} = "
+                        f"{workers_per_vm * sessions_per_worker} sessions per VM at "
+                        f"{instance_count} instance(s)"))
+
     selector_line = next((line.strip() for line in start_dicon.splitlines()
                           if line.strip().startswith("cpuset=$(lscpu ")), "")
     _check(bool(selector_line) and "worker_index * worker_cores" in selector_line,
            "cpuset selector must skip worker_index * worker_cores physical cores")
     fixture = "".join(f"{cpu},{cpu},0\n" for cpu in range(16))
     cpusets: list[set[int]] = []
-    for worker_index in range(4):
+    for worker_index in range(2):
         command = ("lscpu() { printf '%s' \"$CPU_FIXTURE\"; }; "
-                   f"worker_index={worker_index}; worker_cores=4; {selector_line}; "
+                   f"worker_index={worker_index}; worker_cores=8; {selector_line}; "
                    'printf \'%s\\n\' "$cpuset"')
         selected = subprocess.run(["bash", "-c", command], capture_output=True, text=True,
                                   env={**os.environ, "CPU_FIXTURE": fixture})
         _check(selected.returncode == 0,
                f"cpuset selector did not execute for worker {worker_index}: {selected.stderr.strip()}")
         values = selected.stdout.strip().split(",") if selected.stdout.strip() else []
-        _check(len(values) == 4 and all(value.isdigit() for value in values),
-               f"worker {worker_index} cpuset must contain exactly four CPUs; got {selected.stdout.strip()!r}")
+        _check(len(values) == 8 and all(value.isdigit() for value in values),
+               f"worker {worker_index} cpuset must contain exactly eight CPUs; got {selected.stdout.strip()!r}")
         cpusets.append({int(value) for value in values})
     _check(len(set().union(*cpusets)) == 16
            and all(cpusets[left].isdisjoint(cpusets[right])
-                   for left in range(4) for right in range(left + 1, 4)),
+                   for left in range(2) for right in range(left + 1, 2)),
            f"worker cpuset slices overlap or do not cover all 16 fixture CPUs: {cpusets}")
-    results.append(("PASS", "executed cpuset selector yields four disjoint four-CPU worker slices"))
+    results.append(("PASS", "executed cpuset selector yields two disjoint eight-CPU worker slices"))
 
     _check("--name dicon-serve-$worker_index" in start_dicon
            and '-e DICON_PORT="$port"' in start_dicon
@@ -712,9 +747,9 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     _check("ExecStart=/usr/local/sbin/start-dicon %i" in template_unit
            and "Requires=docker.service dicon-provision.service" in template_unit
            and "ExecStart=/usr/local/sbin/start-dicon --provision" in provision_unit
-           and any("seq 0 $((4 - 1))" in entry and "dicon-serve@${worker_index}.service" in entry
+           and any("seq 0 $((2 - 1))" in entry and "dicon-serve@${worker_index}.service" in entry
                    for entry in runcmd_text),
-           "dicon-serve@ template must depend on one-shot provisioning and enable instances 0..3")
+           "dicon-serve@ template must depend on one-shot provisioning and enable instances 0..1")
     results.append(("PASS", "systemd template starts indexed workers after one-shot provisioning"))
 
     # `bash -n` accepts a `#` comment inside a backslash-continued command: it
@@ -737,7 +772,7 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
            "cloud-init.yaml has no __AUTH_SECRET_URL__ placeholder to substitute")
     bicep_text = BICEP.read_text()
     for token in ("__AUTH_SECRET_URL__", "__MODEL_URL__", "__CONTAINER_IMAGE__",
-                  "__WORKER_CORES__", "__WORKERS_PER_VM__", "__IDENTITY_CLIENT_ID__"):
+                  "__WORKER_CORES__", "__WORKERS_PER_VM__", "__MAX_SPEAKERS_PER_SESSION__", "__IDENTITY_CLIENT_ID__"):
         _check(f"'{token}'" in bicep_text,
                f"{token} is used in cloud-init.yaml but main.bicep never "
                f"substitutes it, so the literal placeholder would reach the host")

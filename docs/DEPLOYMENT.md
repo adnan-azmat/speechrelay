@@ -474,14 +474,11 @@ a rename afterward was not observed in either pass), multi-instance behaviour
 on record remains Slurm smoke job `2893`). If a worker exits at startup unable
 to read the file, that is still the first thing to check.
 
-**The proven-good parameter pair for a real deployment is `Standard_F4als_v6
-x1` with `workerCores=4`.** `main.bicep`'s own defaults — `vmSku`
-`Standard_F32s_v2`, `instanceCount` 2 — request 64 vCPU against this
-subscription's 20-vCPU regional quota (`centralindia`) and will not deploy
-unmodified; see `docs/OPEN_ITEMS.md` and `docs/AZURE_VALIDATION.md` §16 for
-why those defaults were deliberately left as-is rather than silently
-changed. Always override both `vmSku` and `instanceCount` (or `workerCores`)
-explicitly.
+**The template's defaults are now the go-live fleet:** `Standard_F16als_v6 x1`,
+`workerCores=8`, `workersPerVm=2`, `maxSpeakersPerSession=2` — 16 vCPU, which
+fits this subscription's 20-vCPU `centralindia` quota. `Standard_F4als_v6 x1`
+with `workerCores=4` is the pair actually proven end to end on real Azure
+(`sr-deploy-proof2`); the new defaults have never been deployed.
 
 **Rotating the credential — one instance at a time, at low load.** The file
 accepts every line, which is the whole point: a single static value behind an L4
@@ -566,25 +563,31 @@ batched tensor. That is an explicit paired-accuracy gate, not hidden as
 
 > **Measured on Azure since this was written.** A live campaign on
 > `Standard_F16as_v6` found that the AMD `Fasv6`/`Fasv7` families run with SMT
-> disabled, so **16 vCPU is 16 physical cores** — one full worker for half the
-> vCPU quota of the `Standard_F32s_v2` default below. It also found int8 worth
-> 1.68x on that part, and no MT/TS interference. Read
-> [`AZURE_VALIDATION.md`](AZURE_VALIDATION.md) before choosing a SKU or
-> deploying `main.bicep`; its defaults exceed a 20 vCPU regional quota.
+> disabled, so **16 vCPU is 16 physical cores**. It also found int8 worth
+> 1.68x on that part, and no MT/TS interference. That measurement is why the
+> template now defaults to `Standard_F16als_v6` at `instanceCount=1` — 16 vCPU,
+> inside the 20-vCPU regional quota — rather than the `Standard_F32s_v2 x2`
+> (64 vCPU) it used to ask for and could never deploy. Read
+> [`AZURE_VALIDATION.md`](AZURE_VALIDATION.md) before choosing a SKU.
 
-The Azure template expresses four 4-core workers per 16-physical-core VM:
-`DICON_THREADS=4`, one worker on each port `8000..8003`. It has not been
-deployed; this shape carries no new capacity, RTF, or accuracy claim.
+The Azure template expresses two 8-core workers per 16-physical-core VM:
+`DICON_THREADS=8`, `DICON_MAX_SPEAKERS_PER_SESSION=2`, one worker on each port
+`8000..8001`, and six concurrent 2-speaker sessions per VM by
+`MEASURED_MAX_SESSIONS[(8, 2)] = 3`. It has not been deployed; this shape
+carries no new capacity, RTF, or accuracy claim.
 
-For a small or medium fleet, use four containers per Azure VM Scale Set instance,
-pin each worker to four measured physical cores, and place Application Gateway in
-front for TLS, WebSocket routing and gateway health probes. Keep
-two warm instances in separate availability zones. Copy the immutable model
-artifact from versioned Blob Storage to instance-local SSD during provisioning;
-do not make every model page a remote-filesystem read.
+For a small or medium fleet, use two containers per Azure VM Scale Set instance,
+pin each worker to eight measured physical cores, and place Application Gateway
+in front for TLS, WebSocket routing and gateway health probes. The go-live
+default is one instance and is not redundant: it is a deliberate choice under a
+~$500/month ceiling for a hand-started on-demand VM. Move to a zonal warm pair
+when availability matters. Copy the immutable model artifact from versioned Blob
+Storage to instance-local SSD during provisioning; do not make every model page
+a remote-filesystem read.
 
 The compiled Bicep template and cloud-init implementation are in
-[`deploy/azure`](../deploy/azure/README.md). They create two zonal warm instances,
+[`deploy/azure`](../deploy/azure/README.md). They create one instance at the
+go-live default (`instanceCount` is what to raise for a zonal warm pair),
 a static private load balancer VIP with `/ready` probing, managed-identity Blob
 and private-ACR access, bounded RBAC-propagation retries, local artifact copying,
 physical-core selection, and rolling health replacement. Because Application

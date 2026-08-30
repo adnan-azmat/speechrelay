@@ -1182,6 +1182,15 @@ does not prove: "that any of it works on a host." This defect sat inside that
 gap — a template that compiles, lints clean, and has never been deployed even
 once, anywhere, against its real target resource groups.
 
+**RESOLVED 2026-08-30.** The owner settled the fleet shape, so the reason for
+leaving the defaults alone no longer holds: the template now defaults to
+`Standard_F16als_v6 x1` with `workerCores=8`, `workersPerVm=2` and
+`maxSpeakersPerSession=2` — 16 vCPU, inside the 20-vCPU `centralindia` quota,
+and the layout `MEASURED_MAX_SESSIONS[(8, 2)] = 3` was measured on
+(`AZURE_VALIDATION.md` §23). `check_deploy_assets.py` now fails if the
+template ever declares a `(cores, speaker cap)` pair with no measured point.
+The defaults have still **never been deployed**. The original entry follows.
+
 **The default `vmSku`/`instanceCount` pair also cannot deploy into the
 current quota, and is unrelated to the RG-split defect above.**
 `Standard_F32s_v2 x2` requests 64 vCPU; the `speechrelay-dev` subscription's

@@ -1617,3 +1617,17 @@ or accuracy. Arms 2 and 3 raise `--max-sessions` to 4 only so the session cap
 cannot fire before the speaker cap — **not a capacity claim**. The thresholds —
 0.50 s p99 delta and 0.01 s/s slope — are **CHOSEN POLICY VALUES, NOT
 MEASUREMENTS.**
+
+### 11. Re-run the service smoke gate for the shipped key-store image (#12)
+
+The template now ships `sha256:eb5a67e7…` because it is the only published image
+that can run `DICON_KEYSTORE=table`, and **it has never served a session** — no
+model load, no audio, no WebSocket. Smoke job 2893's 36 gates proved
+`sha256:95cc213c…`, which cannot run the table backend at all. Run
+`slurm/smoke_container.sbatch` against the shipped digest before the fleet
+carries real users.
+
+`TableKeyStore`'s storage contract already has real-Azure verification (item 8
+and the closed SR-030 entry); what is unexercised is this *image* reaching a
+real table as the deployed worker.
+

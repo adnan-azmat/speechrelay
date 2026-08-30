@@ -19,11 +19,23 @@ param usageContainerName string = 'usage'
 @description('Private container receiving opted-in session audio and transcripts.')
 param contentContainerName string = 'content'
 
+@description('''Azure Table holding hashed API key records. The control plane
+WRITES this table and the worker READS it; a playground token is only
+authenticable because both sides address the same table. TableKeyStore imports
+the Azure SDK at construction and raises if it is missing, so a worker
+configured for this backend on an image without those packages does not start
+at all -- check_deploy_assets.py couples the two.''')
+param keystoreTableName string = 'apikeys'
+
 @description('Immutable blob prefix, for example dicon-serve/2026-08-05.')
 param modelVersion string
 
-@description('Immutable container image reference. Startup requires an @sha256: digest. Defaults to build 2892, the registry digest (not the local in-store one) in the one registry this project has -- see docs/DEPLOYMENT.md.')
-param containerImage string = 'speechrelayacr.azurecr.io/dicon-serve@sha256:95cc213c9a429ca596da77182516aae733c37adce1ebe9566d2c89f3586f57a4'
+@description('''Immutable container image reference. Startup requires an @sha256:
+digest. Defaults to ACR Tasks tag cu5, pushed 2026-08-29: 196/196 constraint
+pins make DICON_KEYSTORE=table runnable at all. It is UNPROVEN as a service:
+no model load, audio, or WebSocket, unlike superseded 95cc213c... (smoke job
+2893), which cannot run the table backend -- see docs/DEPLOYMENT.md.''')
+param containerImage string = 'speechrelayacr.azurecr.io/dicon-serve@sha256:eb5a67e70442b3d21ecc98b2b37a03d617a5c4ef790c9ee19cc432cd77196a56'
 
 @description('Existing private Azure Container Registry containing containerImage. Defaults to speechrelayacr, the only registry this project has (Basic, centralindia, admin user and anonymous pull both disabled).')
 param containerRegistryName string = 'speechrelayacr'
@@ -160,6 +172,7 @@ param ingressInstanceCount int = 2
 
 var prefix = 'dicon'
 var modelUrl = 'https://${storageAccountName}.blob.${environment().suffixes.storage}/${modelContainerName}/${modelVersion}'
+var keystoreTableEndpoint = 'https://${storageAccountName}.table.${environment().suffixes.storage}'
 var cloudInitTemplate = loadTextContent('cloud-init.yaml')
 var ingressCloudInitTemplate = loadTextContent('cloud-init-ingress.yaml')
 // A URL, not a value. customData is retained in deployment history and is
@@ -187,7 +200,7 @@ var tunnelGuard = [true][enableCloudflareTunnel && (empty(tunnelId) || empty(tun
 var ingressCloudInitPinned = replace(replace(ingressCloudInitTemplate,
   '__CLOUDFLARED_VERSION__', cloudflaredVersion),
   '__CLOUDFLARED_SHA256__', cloudflaredSha256)
-var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
+var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
   cloudInitTemplate,
   '__MODEL_URL__', modelUrl),
   '__CONTAINER_IMAGE__', containerImage),
@@ -201,7 +214,9 @@ var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(
   '__USAGE_BLOB_ACCOUNT__', storageAccountName),
   '__USAGE_BLOB_CONTAINER__', usageContainerName),
   '__CONTENT_BLOB_ACCOUNT__', storageAccountName),
-  '__CONTENT_BLOB_CONTAINER__', contentContainerName)
+  '__CONTENT_BLOB_CONTAINER__', contentContainerName),
+  '__KEYSTORE_TABLE_ENDPOINT__', keystoreTableEndpoint),
+  '__KEYSTORE_TABLE_NAME__', keystoreTableName)
 var ingressCloudInit = replace(replace(replace(replace(replace(
   ingressCloudInitPinned,
   '__TUNNEL_ID__', tunnelId),
@@ -386,7 +401,7 @@ resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = {
       '${workerIdentity.id}': {}
     }
   }
-  // Roles-first: the VMSS must not deploy until all four role assignments
+  // Roles-first: the VMSS must not deploy until all five role assignments
   // exist, or the deadlock this resource exists to break is unfixed while
   // looking fixed (SR-093). workerIdentity alone only makes roles-first
   // POSSIBLE by giving ARM a principalId that doesn't depend on the VMSS;
@@ -394,6 +409,7 @@ resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = {
   dependsOn: [
     blobReaderAssignment
     blobWriterAssignment
+    tableContributorAssignment
     registryPullAssignment
     secretsUserAssignment
   ]
@@ -579,6 +595,17 @@ module contentBlobWriterAssignment 'modules/storage-blob-writer.bicep' = {
   params: {
     storageAccountName: storageAccountName
     containerName: contentContainerName
+    seedId: workerIdentity.id
+    principalId: workerIdentity.properties.principalId
+  }
+}
+
+module tableContributorAssignment 'modules/storage-table-contributor.bicep' = {
+  name: 'dicon-table-contributor-assignment'
+  scope: resourceGroup(storageResourceGroupName)
+  params: {
+    storageAccountName: storageAccountName
+    tableName: keystoreTableName
     seedId: workerIdentity.id
     principalId: workerIdentity.properties.principalId
   }

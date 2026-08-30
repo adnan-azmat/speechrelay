@@ -2134,3 +2134,38 @@ raises rather than running if the content and usage prefixes overlap. Deleting a
 usage record loses revenue; keeping content past its date breaks a published
 promise. Both directions are failures, so the isolation is enforced in code
 rather than by convention.
+
+## Go-to-market: playground first, API by waitlist — owner, 2026-08-30
+
+The API works and is **deliberately not being opened.** The public product is
+the free playground; API access becomes a **waitlist**. The reason is to see
+real demand and real playground usage before opening the door — not a technical
+limitation, and public copy must not imply one.
+
+* **Playground: free, up to 2 speakers.**
+* **Four-speaker sessions: a paid upgrade, built now and switched OFF** until
+  real Stripe keys exist. The existing 503 `billing_disabled` gate is what keeps
+  it dark.
+* **API: waitlist.** The planned price **stays published** — $0.90 USD per
+  audio-hour, billed on audio processed — labelled as planned rather than on
+  sale. Unpublishing a price we already published reads as evasive, and a
+  waitlist with no price fills with people who have no idea what it costs.
+
+**The four-speaker upgrade has a measured cost basis, not an invented one.** On
+the playground layout a 2-speaker session costs **$0.104/session-hour** (six fit
+a 16-core VM at `2x8`) and a 4-speaker session costs **$0.313** (only two fit) —
+see `AZURE_VALIDATION.md` §23 and §18. **A 4-speaker session costs almost
+exactly 3x a 2-speaker one.** Whatever the upgrade is eventually priced at, that
+is the ratio underneath it.
+
+**Owner overruled a caution, on the record.** I flagged that building a payment
+path and leaving it dark means an untested path gets switched on in a hurry. He
+chose to build it dark anyway. The agreed mitigation is that it ships **fully
+tested** — checkout, webhook grant, replayed-event no-op and bad-signature
+rejection all covered — so flipping the switch is not the first time the code
+has run.
+
+Copy rules that follow from this, and must not drift: **do not say the API is
+unfinished, in beta or overloaded** (two of those are untrue), and **do not
+invent scarcity** — there is no seat limit, and inventing one is a lie a
+customer could catch.

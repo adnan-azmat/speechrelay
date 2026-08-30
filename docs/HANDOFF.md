@@ -9,6 +9,36 @@ which issue you are taking and why before writing anything.
 
 ---
 
+## 2026-08-30 (latest) — playground is the product, API is a waitlist
+
+**Owner decision.** The API works and is **deliberately not open.** The public
+product is the free playground (2 speakers). API access is a **waitlist**, to
+see real demand and real playground usage first. Full text in `DECISIONS.md`
+and on **#71**.
+
+* Planned API price **stays published** — $0.90/audio-hour on audio processed,
+  labelled planned, not on sale.
+* **Four-speaker upgrade: built and switched OFF.** The existing 503
+  `billing_disabled` gate keeps it dark. **Blocked on #28** for real keys.
+* **It has a measured cost basis**, the project's first: 2-speaker sessions cost
+  **$0.104/session-hour** (six per VM at `2x8`), 4-speaker **$0.313** (two per
+  VM) — **almost exactly 3x**. §23 and §18.
+* **Copy rules, not stylistic:** never say the API is unfinished/beta/overloaded
+  (two are untrue); **never invent scarcity** — there is no seat limit.
+
+Landed in four repos, all CI green: www pricing + `/waitlist` placeholder that
+honestly does not post anywhere; docs pointing at the waitlist; playground
+showing its 2-speaker limit with no purchase control; control-plane waitlist
+capture plus the dark entitlement.
+
+**Content storage is PROVEN on real Azure** (`scripts/verify_content_blob.py`,
+18 gates) — real PUTs, real List Blobs XML across **5 pages** with a real
+`NextMarker`, real DELETEs removing exactly the expired sessions, idempotent
+second pass, usage prefix untouched. Throwaway container, deleted the same hour,
+role grant removed. **Only the IMDS hop is unproven** (it exists only on a VM).
+
+---
+
 ## 2026-08-30 (latest) — capacity is keyed by speakers now, and stored content can be deleted
 
 **Admission was keyed by the wrong thing.** `MEASURED_MAX_SESSIONS` used worker

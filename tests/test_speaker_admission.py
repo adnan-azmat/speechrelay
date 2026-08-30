@@ -84,7 +84,10 @@ def test_target_speaker_mode_is_not_exempt_from_speaker_cap():
 def test_resolve_max_speakers_uses_measurements_and_explicit_override():
     assert resolve_max_speakers(2, None) == (2, None)
     assert resolve_max_speakers(4, None) == (4, None)
-    max_speakers, warning = resolve_max_speakers(8, None)
+    # Width 8 is measured now: §18 sustained a 4-speaker session on an 8-core
+    # worker, so it resolves to 4 with no warning.
+    assert resolve_max_speakers(8, None) == (4, None)
+    max_speakers, warning = resolve_max_speakers(16, None)
     assert max_speakers == 4
     assert warning is not None
     assert resolve_max_speakers(2, 4) == (4, None)

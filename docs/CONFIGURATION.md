@@ -114,8 +114,8 @@ Service variables:
 |---|---:|---|
 | `DICON_PREQUANT_ARTIFACT` | required | mounted production ASR artifact |
 | `DICON_SORTFORMER_NEMO` | cached lookup | explicit local fp32 Sortformer checkpoint |
-| `DICON_MAX_SESSIONS` | 4 | conservative active-session ceiling measured on 16 physical cores |
-| `DICON_MAX_SPEAKERS_PER_SESSION` | resolved by worker width | per-session declared-speaker cap. Measured widths resolve to 2 on 2 cores and 4 on 4 cores; unmeasured widths retain the permissive cap of 4 and log a warning. Sortformer has exactly 4 speaker slots. |
+| `DICON_MAX_SESSIONS` | resolved by worker width + speaker cap | active-session ceiling per worker. The worker resolves its speaker cap first, then uses the measured `(threads, speaker cap)` capacity point; an unmeasured pair falls back to 4 and logs a warning. |
+| `DICON_MAX_SPEAKERS_PER_SESSION` | resolved by worker width | per-session declared-speaker cap. Measured widths resolve to 2 on 2 cores and 4 on 4 or 8 cores; unmeasured widths retain the permissive cap of 4 and log a warning. Sortformer has exactly 4 speaker slots. |
 | `DICON_MAX_SORTFORMER_SESSIONS` | 4 | maximum sessions in a Sortformer tick |
 | `DICON_MAX_ASR_ROWS` | 16 | aggregate admitted MT speaker-row budget |
 | `DICON_MAX_ASR_BATCH_ROWS` | 2 | maximum rows in one int8 forward; the largest ceiling passing the full paired accuracy gate |

@@ -214,42 +214,32 @@ def test_measured_capacity_map_matches_docs() -> None:
     from dicon_serve.service.config import MEASURED_MAX_SESSIONS
 
     deployment = _read_text(DOCS_DIR / "DEPLOYMENT.md")
-    # Narrow factual assertion: only measured widths appear. A 2-core worker
-    # sustains one 2-speaker session; a 4-core worker sustains one session
-    # (measured on 120 s audio, flat lag). Future edits must name evidence.
-    assert MEASURED_MAX_SESSIONS.get(2) == 1, (
-        "dicon_serve/service/config.py is wrong: MEASURED_MAX_SESSIONS[2] "
-        "must be 1 — a 2-core worker sustains one session (2-speaker, 120 s, "
-        "flat lag; AZURE_VALIDATION.md §16); got "
-        f"{MEASURED_MAX_SESSIONS.get(2)}"
+    # Keyed by (worker cores, worker speaker cap) because capacity is not a
+    # function of width alone: `2x8` carries THREE 2-speaker sessions per
+    # worker but only ONE 4-speaker session (AZURE_VALIDATION.md §23 and §18).
+    # A width-only key cannot express that, and silently over-admits.
+    expected = {
+        (2, 2): 1,   # §16, 120 s only -- see the divergence note in config.py
+        (4, 2): 1,   # §19, AMD 900 s, 4x4 four 2-speaker sessions, FLAT
+        (4, 4): 1,   # §18, AMD 900 s, 4x4 four 4-speaker sessions, FLAT
+        (8, 2): 3,   # §23, AMD 900 s, 2x8 six 2-speaker sessions, FLAT
+        (8, 4): 1,   # §18, AMD 900 s, 2x8 two 4-speaker sessions, FLAT
+    }
+    assert MEASURED_MAX_SESSIONS == expected, (
+        "dicon_serve/service/config.py is wrong: MEASURED_MAX_SESSIONS must "
+        "hold exactly the measured (cores, speakers) points and nothing else. "
+        "Adding a key with no 900 s measurement behind it is how a capacity "
+        f"claim gets invented; got {MEASURED_MAX_SESSIONS}"
     )
-    assert MEASURED_MAX_SESSIONS.get(4) == 1, (
-        "dicon_serve/service/config.py is wrong: MEASURED_MAX_SESSIONS[4] "
-        "must be 1 — a 4-core worker sustains one session (AZURE_VALIDATION.md "
-        f"§16); got {MEASURED_MAX_SESSIONS.get(4)}"
+    assert MEASURED_MAX_SESSIONS[(4, 4)] == 1, (
+        "the shipped 4x4 fleet must still resolve to one session per worker"
     )
-    # No width the docs do not mention. The documented measured widths are
-    # 2 and 4 cores (the only widths with a 120 s, flat-lag capacity point
-    # that survives 4-speaker audio). Any other key is unmeasured drift.
-    allowed = {2, 4}
-    extra = set(MEASURED_MAX_SESSIONS.keys()) - allowed
-    assert not extra, (
-        "dicon_serve/service/config.py is wrong: MEASURED_MAX_SESSIONS "
-        f"contains widths {sorted(extra)} that docs do not cite as measured "
-        "capacity points — only 2 and 4 are measured (AZURE_VALIDATION.md "
-        "§15/§16, DEPLOYMENT.md §4); remove or document the new measurement"
-    )
-    # Each allowed width should be mentioned in the deployment guidance so
-    # the map cannot silently add a width the docs never discuss.
-    for width in allowed:
-        # DEPLOYMENT.md discusses workers as e.g. "2-core", "4x4", "2 x 8",
-        # and the config line DICON_THREADS=4. A plain substring per width
-        # is enough to pin that the doc still mentions the width at all.
-        # Keep this narrow: the doc must contain the digit in a worker-width
-        # context, not just any "2".
+    for width in sorted({cores for cores, _ in MEASURED_MAX_SESSIONS}):
         pattern = re.compile(rf"\b{width}\b.*core|DICON_THREADS={width}\b")
         assert pattern.search(deployment) or str(width) in deployment, (
             f"docs/DEPLOYMENT.md is wrong: worker width {width} is in "
             "MEASURED_MAX_SESSIONS but DEPLOYMENT.md does not mention that "
             "width — the map and the docs must agree"
         )
+
+

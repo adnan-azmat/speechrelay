@@ -19,19 +19,33 @@ from typing import Mapping
 _MIN_AUTH_SECRET_CHARS = 16
 
 
-# Measured sustained concurrent MT sessions per worker width (issue #58, SR-008
-# campaign on sr-bench-16). ONLY measured widths appear here; capacity is never
-# extrapolated -- see CLAUDE.md "Measurement discipline".
-MEASURED_MAX_SESSIONS: dict[int, int] = {2: 1, 4: 1}
+# (worker cores, worker speaker cap) -> sustained concurrent sessions PER WORKER.
+# ONLY measured points appear here; capacity is never extrapolated -- see
+# CLAUDE.md "Measurement discipline".
+#
+# (2, 2) is not a proven general production point: a per-worker cap only holds
+# at a measured FLEET layout. 8x2 put exactly one 2-speaker session on each
+# worker and every worker fell below realtime (§23). 8x2 is not a measured fleet
+# layout for this cap, and 2-core workers are not a supported production layout
+# at 900 s. Keep this entry rather than falling through to the legacy 4.
+MEASURED_MAX_SESSIONS: dict[tuple[int, int], int] = {
+    (2, 2): 1,  # §16 at 120 s
+    (4, 2): 1,  # §19, 4x4 with four 2-speaker sessions, FLAT, 61.0% host CPU
+    (4, 4): 1,  # §18, 4x4 with four 4-speaker sessions, FLAT, 81.5% host CPU
+    (8, 2): 3,  # §23, 2x8 with six 2-speaker sessions, FLAT, 94.7% host CPU
+    (8, 4): 1,  # §18, 2x8 with two 4-speaker sessions, FLAT, 48.5% host CPU
+}
 
 
-def resolve_max_sessions(threads: int, configured: int | None) -> tuple[int, str | None]:
-    """Resolve admission capacity from an explicit setting or measured width."""
+def resolve_max_sessions(threads: int, configured: int | None,
+                         speakers: int) -> tuple[int, str | None]:
+    """Resolve admission capacity from an explicit setting or measured point."""
     if configured is not None:
         return configured, None
-    if threads in MEASURED_MAX_SESSIONS:
-        return MEASURED_MAX_SESSIONS[threads], None
-    return 4, (f"worker width {threads} has no measured capacity point; using the "
+    if (threads, speakers) in MEASURED_MAX_SESSIONS:
+        return MEASURED_MAX_SESSIONS[(threads, speakers)], None
+    return 4, (f"worker width {threads} with speaker cap {speakers} has no measured "
+               "capacity point; using the "
                "legacy DICON_MAX_SESSIONS default of 4, which may over-admit")
 
 
@@ -40,7 +54,7 @@ def resolve_max_sessions(threads: int, configured: int | None) -> tuple[int, str
 # sessions at MARGINAL. Three speakers is unmeasured at both widths. ONLY
 # measured widths appear here because capacity in this project is never
 # extrapolated.
-MEASURED_MAX_SPEAKERS: dict[int, int] = {2: 2, 4: 4}
+MEASURED_MAX_SPEAKERS: dict[int, int] = {2: 2, 4: 4, 8: 4}
 
 
 def resolve_max_speakers(threads: int, configured: int | None) -> tuple[int, str | None]:

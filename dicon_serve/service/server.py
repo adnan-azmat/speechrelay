@@ -30,15 +30,6 @@ from dicon_serve.service.real_engine import (
 def build_app_from_env():
     artifact = _required("DICON_PREQUANT_ARTIFACT")
     threads = _int("DICON_THREADS", 16)
-    max_sessions, admission_warning = resolve_max_sessions(
-        threads, _optional_int("DICON_MAX_SESSIONS"))
-    if admission_warning is not None:
-        logging.getLogger("dicon_serve.server").warning(
-            "admission.width_unmeasured", extra={"fields": {
-                "threads": threads,
-                "max_sessions": max_sessions,
-                "detail": admission_warning,
-            }})
     max_speakers, speaker_warning = resolve_max_speakers(
         threads, _optional_int("DICON_MAX_SPEAKERS_PER_SESSION"))
     if speaker_warning is not None:
@@ -47,6 +38,16 @@ def build_app_from_env():
                 "threads": threads,
                 "max_speakers": max_speakers,
                 "detail": speaker_warning,
+            }})
+    max_sessions, admission_warning = resolve_max_sessions(
+        threads, _optional_int("DICON_MAX_SESSIONS"), max_speakers)
+    if admission_warning is not None:
+        logging.getLogger("dicon_serve.server").warning(
+            "admission.width_unmeasured", extra={"fields": {
+                "threads": threads,
+                "speakers": max_speakers,
+                "max_sessions": max_sessions,
+                "detail": admission_warning,
             }})
     service = ServiceConfig(
         max_sessions=max_sessions,

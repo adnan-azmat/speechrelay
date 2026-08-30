@@ -2092,3 +2092,45 @@ matching what billing charges for.
 
 **No storage cost has been estimated**, on either the old durations or the
 shortened ones.
+
+## Admission capacity is keyed by (cores, speaker cap) — 2026-08-30
+
+`MEASURED_MAX_SESSIONS` was keyed by worker width alone. Width is the wrong key:
+`2x8` carries **three** 2-speaker sessions per worker (§23) but only **one**
+4-speaker session (§18), because roughly two thirds of a session's cost is the
+per-session diarizer. A width-only table cannot express that, so an 8-core
+worker fell through to a legacy default of 4 and over-admitted on both axes.
+
+The speaker cap is now resolved first and fed into the session lookup. The
+decision stays **per-worker** — no host-level or cross-worker load model was
+introduced, on one run's evidence.
+
+**Rejected: deleting the `(2, 2)` entry.** `8x2:8` ran exactly one 2-speaker
+session per 2-core worker — precisely what that entry permits — and every worker
+went below realtime (§23). Eight workers each within cap sank a 16-core host.
+But deleting the entry falls through to the legacy 4, which is strictly worse,
+so it stays at 1 with the caveat recorded in the source: **a per-worker cap only
+holds at a measured FLEET layout**, and 2-core workers are not a supported
+production layout at 900 s.
+
+**Rejected: keeping the bash capacity table in `cloud-init.yaml`.** It was a
+second representation of the same measured fact, guarded by a checker that
+compared the two. It could not express the speaker axis at all. Deleting it and
+letting the worker derive the value is stronger than policing the duplicate —
+one representation cannot disagree with itself.
+
+## Content deletion: the manifest decides, and billing is untouchable — 2026-08-30
+
+Expiry is `ended_utc + retention_seconds` read from the **manifest**, never from
+current config, so a later config change can never extend an already-promised
+deletion date.
+
+Delete order is the **reverse of upload — manifest first** — so a half-deleted
+session reads as incomplete rather than as a manifest promising content that is
+already gone. A 404 is success, so a retried tick converges.
+
+Usage records are in a separate container and are **never** touched; the reaper
+raises rather than running if the content and usage prefixes overlap. Deleting a
+usage record loses revenue; keeping content past its date breaks a published
+promise. Both directions are failures, so the isolation is enforced in code
+rather than by convention.

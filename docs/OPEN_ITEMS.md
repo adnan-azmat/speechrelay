@@ -1577,15 +1577,17 @@ Known edges, all deliberate:
   enforcement lives in the control plane and is not enforced at the worker. An
   API caller can therefore ask for storage of audio containing people who are
   not our users. Defaults still protect the common case: absent means off.
-* **A session that never emits `completed` leaks its spool directory.** It has
-  no manifest, so the shipper correctly leaves it alone — and nothing ever
-  cleans it up. There is no spool reaper.
+* ~~A session that never emits `completed` leaks its spool directory.~~
+  **Closed 2026-08-30**: `reap_spool` removes manifest-less orphans older than
+  `DICON_CONTENT_SPOOL_ORPHAN_SECONDS` (default 86400).
 * **Spool files are not mode 0600.** The session directory is 0700, so access
   is closed, but `usage_ship.py` tightens its own files to 0600 and this path
   does not.
-* **Parts 3, 4 and 5 of #47 do not exist**: automatic deletion at the retention
-  boundary, user-initiated deletion, and the guarantee that deletion removes
-  content without removing the usage records that bill for it.
+* ~~Parts 3, 4 and 5 of #47 do not exist.~~ **Built 2026-08-30** (`content reap`
+  and `content delete`), but like everything else in this path **they have never
+  run against real Azure Blob Storage.** The reaper deletes real customer
+  content, so it is the one component where offline-only testing is least
+  comfortable.
 * **Storage cost and egress are still unbudgeted and unmeasured.**
 
 ### 10. The overload arm has run and PASSED — read its scope narrowly (#58)

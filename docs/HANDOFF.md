@@ -9,6 +9,36 @@ which issue you are taking and why before writing anything.
 
 ---
 
+## 2026-08-30 (latest) — capacity is keyed by speakers now, and stored content can be deleted
+
+**Admission was keyed by the wrong thing.** `MEASURED_MAX_SESSIONS` used worker
+width alone; `2x8` carries **three** 2-speaker sessions per worker (§23) but
+only **one** 4-speaker session (§18). Width-8 workers therefore fell through to
+a legacy default of 4 and over-admitted on both axes. Now keyed by
+**(cores, speaker cap)**, speaker cap resolved first. **The shipped `4x4` fleet
+is unchanged** (1 session/worker); width 8 defaults to 1 and only reaches 3 when
+the fleet declares a 2-speaker cap. `cloud-init.yaml` no longer computes
+`max_sessions` in bash — that duplicate could not express the speaker axis, so
+the worker derives it and the checker asserts cloud-init sets nothing.
+
+**The `(2, 2)` entry is kept at 1 but is not a safe point.** `8x2:8` ran exactly
+one 2-speaker session per 2-core worker — what that entry permits — and every
+worker went below realtime. **A per-worker cap only holds at a measured FLEET
+layout.** Admission is per-worker; that failure was per-host. No host-level model
+was introduced on one run's evidence — that remains open.
+
+**#47 parts 3-5 landed.** `content reap` (expiry from the MANIFEST, never from
+current config) and `content delete --project-id/--session-id`. Delete order is
+the reverse of upload — manifest first — so a half-deleted session reads as
+incomplete. Usage records are never touched and the reaper refuses to run if the
+content and usage prefixes overlap. `reap_spool` closes the orphan leak.
+**Nothing in this path has ever run against real Azure Blob Storage**, and the
+reaper deletes real customer content — that is the least comfortable gap.
+
+Fast tier **601 passed / 13 skipped**; `check_deploy_assets` **44, exit 0**.
+
+---
+
 ## 2026-08-30 (latest) — the benchmark harness was starving its own drivers
 
 **`benchmark_mt_layouts.sbatch` wrapped the DRIVER in `taskset -c <model

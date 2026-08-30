@@ -1588,9 +1588,17 @@ Known edges, all deliberate:
   content without removing the usage records that bill for it.
 * **Storage cost and egress are still unbudgeted and unmeasured.**
 
-### 10. The overload arm has never been run against a real worker (#58)
+### 10. The overload arm has run and PASSED — read its scope narrowly (#58)
 
-`scripts/benchmark_overload.py` and `slurm/benchmark_overload.sbatch` exist and
-their decision logic is unit-tested, but at the time of writing no verdict has
-been produced from a real service. Its thresholds — 0.50 s p99 delta and
-0.01 s/s post-window slope — are **CHOSEN POLICY VALUES, NOT MEASUREMENTS.**
+Job **5767**, node01, 300 s, 2-speaker clip. All three arms PASS: nine of nine
+attempts refused with **HTTP 503 `overload` `retryable: true`** carrying the
+right cap's message, every established session completing with no 1011, p99
+deltas **0.036 / 0.067 / 0.079 s** against a 0.50 s allowance, and post-attempt
+slopes all **negative**.
+
+What it does NOT cover: one established session per arm, 300 s, **Intel**, one
+run, no repeat. It proves the refusal path and non-disturbance, **not** capacity
+or accuracy. Arms 2 and 3 raise `--max-sessions` to 4 only so the session cap
+cannot fire before the speaker cap — **not a capacity claim**. The thresholds —
+0.50 s p99 delta and 0.01 s/s slope — are **CHOSEN POLICY VALUES, NOT
+MEASUREMENTS.**

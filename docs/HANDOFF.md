@@ -9,6 +9,48 @@ which issue you are taking and why before writing anything.
 
 ---
 
+## 2026-08-30 (latest) — the benchmark harness was starving its own drivers
+
+**`benchmark_mt_layouts.sbatch` wrapped the DRIVER in `taskset -c <model
+cores>` and started the service as an unpinned child**, so the child inherited
+the driver's mask and the eight CPUs the script reserved for drivers were never
+used. Measured on job 5764: those CPUs at **0.0% busy** while the workers' cores
+read 96.6-97.8%. Fixed in `4351405` — `benchmark_service.py` gained
+`--service-cpus` and the sbatch now pins the SERVICE to the model mask and the
+DRIVER beyond it, verified live.
+
+**This unseats job 5746's conclusion** that the 2-speaker collapse was "the
+workers, not the harness" — that rested entirely on those idle cores. §16 has
+the same flaw. **§18/§19 stand**: they ran on the fixed 16-core VM where sharing
+was acknowledged, with 2 and 4 drivers not 8, and both arms *passed*. Driver
+starvation only makes results worse, so **a PASS under driver sharing is
+trustworthy; a FAIL is uninterpretable.**
+
+**With the confound genuinely removed, both 2-speaker layouts COLLAPSE at
+900 s on Intel** (job 5766): `8x2:8` lost 3 of 8 workers, survivors at lag p50
+~50 s; `2x8:6` lost 1 of 2, survivor at p50 30.9 s. **§16's 120 s MARGINAL
+verdicts (`2x8` carries 6, `8x2` carries 8) do not survive to 900 s** — do not
+publish a 6- or 8-session playground figure.
+
+**But read the margin.** Those imply RTF ~1.056 and ~1.034 — 3.4-5.6% behind
+realtime, not an order of magnitude — and this is **Intel**, which needs 78.4%
+host CPU where AMD needs 61.0% for the same arm (~22% cheaper). **Ruled out on
+Intel; NOT ruled out on AMD.** The AMD arm was not run. See §20 and §21.
+
+**#47 parts 1+2 landed.** The worker can record opted-in session content to a
+local spool (`ContentRecorder`, mirroring `UsageJournal`) and a
+`dicon-serve content ship` timer can upload it. **Nothing in that path has
+touched Azure.** The toggle is OFF at every layer by default and deliberately
+avoids the vendored `keystore.py` seam. See `OPEN_ITEMS.md` 9.
+
+**#69 is blocked on a production deployment existing**, not on approval: no A
+or CNAME record exists anywhere in the zone, so `api` would point at nothing and
+`includeSubDomains` would bind a year-long policy over a map of zero live names.
+Its "MX/SPF/DMARC — the zone publishes none" claim is **wrong**; all three are
+published, and the real gap is `p=none` DMARC and `~all` SPF.
+
+---
+
 ## 2026-08-30 (late) — the 4x4 fleet is FLAT at 900 s
 
 #53's soak ran 900 s sessions on AMD `sr-mt-01`, six times the 150 s arms

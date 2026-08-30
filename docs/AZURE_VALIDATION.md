@@ -1442,3 +1442,24 @@ and are NOT ruled out on AMD.** The AMD arm was not run.
 `MEASURED_MAX_SESSIONS = {2: 1, 4: 1}` was not contradicted: `8x2:8` runs
 exactly one session per 2-core worker. `4x4` at 4 sessions on AMD remains the
 only 900 s FLAT operating point, still one run with no confidence interval.
+
+## 22. The overload boundary, proven — 2026-08-30
+
+Job **5767**, node01, 300 s sessions, 2-speaker clip `cfaaec21…`, service pinned
+to its model cores and the driver beyond them. #58's remaining half.
+
+| arm | width | cap under test | p99 pre | p99 post | delta | post slope |
+|---|---:|---|---:|---:|---:|---:|
+| `four_core_sessions` | 4 | `active-session limit reached` | 1.883 s | 1.919 s | 0.036 s | -0.00015 s/s |
+| `two_core_speakers` | 2 | `declared speaker count exceeds…` | 2.136 s | 2.203 s | 0.067 s | -0.00017 s/s |
+| `two_core_auto` | 2 | same, via `"auto"` | 2.127 s | 2.206 s | 0.079 s | -0.00009 s/s |
+
+All nine attempts refused with **HTTP 503, `overload`, `retryable: true`**, each
+carrying the message of the cap being tested; every established session
+completed with no 1011; every post-attempt slope negative.
+
+**Scope:** one established session per arm, 300 s, Intel, one run. This is a
+refusal-and-non-disturbance result, **not** a capacity or accuracy one. Arms 2
+and 3 raise `--max-sessions` to 4 only so the session cap cannot fire before the
+speaker cap — **not a capacity claim**. The 0.50 s p99-delta and 0.01 s/s slope
+are **CHOSEN POLICY VALUES, NOT MEASUREMENTS.**

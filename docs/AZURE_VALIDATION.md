@@ -65,6 +65,10 @@ southeastasia alike; `standardFSv2Family` and `standardDSv5Family` both 20).
 It cannot deploy at all on this subscription**, and neither can a single
 instance of it.
 
+**Later correction (commit `93f9536`):** `main.bicep` now defaults to
+`Standard_F16als_v6` at `instanceCount: 1` — **16 vCPU**, within the 20-vCPU
+`centralindia` regional quota.
+
 The reason is the trap `DEPLOYMENT.md` already warns about, and the SKU API
 settles it exactly:
 

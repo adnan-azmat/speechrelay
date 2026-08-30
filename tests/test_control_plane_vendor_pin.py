@@ -29,8 +29,7 @@ from dicon_serve.service.keystore import (
 # sha256 of dicon_serve/service/keystore.py as vendored into
 # per-project attribution (#21/SR-021); speechrelay-control must
 # re-vendor because its Replace writes must preserve the new fields.
-PINNED_KEYSTORE_SHA256 = (
-    "fd2f63df84f76fbcaa2d554b51ede8c7ae26e526cbb85670960bfdbba863a233")
+PINNED_KEYSTORE_SHA256 = "7e653be23970f1c3f4c67947adf4cec5cf20b65645093a4f7f1f473bbf39bdfe"
 
 _SOURCE = Path(keystore.__file__)
 

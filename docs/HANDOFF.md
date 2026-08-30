@@ -9,7 +9,59 @@ which issue you are taking and why before writing anything.
 
 ---
 
-## 2026-08-30 (latest) — go-live is sequenced, and three blockers nobody had listed
+## 2026-08-31 (latest) — the three blockers are down to owner account work
+
+Everything found on 2026-08-30 has been fixed or measured, in five delegated lanes.
+
+**The shipped image has served a session.** Slurm job **`5820`**, 2026-08-31,
+`COMPLETED 0:0` in 2m11s: **36 gates, all true**, verified from the job's own
+`result.json`. Three arms — bare, production `--read-only`, and uid 1000 with a
+mounted credential — byte-identical transcripts, identical event counts. The
+uid-1000 arm armed rather than skipped, so SR-092's credential gates ran on
+these bytes. The image id `ef5a0b4bc6d147be1d9b5b53f78fdbfb8919174aaa67085d5083e7f2cd1375a7`
+is exactly the config ACR's manifest `eb5a67e7…` names, so **the bytes tested
+are the bytes shipped**. (An archive's *manifest* digest can never match the
+registry's — copying converts the format. The config digest is the chain.)
+**But no arm set `DICON_KEYSTORE=table`** — zero "keystore" in the job log — so
+the reason this image is shipped rather than the service-proven `95cc213c…` is
+still unexercised. `OPEN_ITEMS.md` item 11 stays open on that half. Scope:
+32.79 s clip, one client, Intel artifact on an Intel cluster while the
+deployment silicon is AMD — **no capacity, RTF or accuracy claim**.
+
+**The `KEYSTORE_TABLE_ENDPOINT` trap is closed.** The control plane validates
+the value at the seam, and the SDK gives the verdict — so "passes validation"
+means "the SDK accepted it" by construction. The first implementation was a
+hand-written shape check that accepted `AccountName=x;AccountKey=abc`, which the
+SDK rejects; review sent it back rather than widening it. The SDK's own reason is
+appended behind a runtime guard that drops it if it shares an 8-character window
+with the input, so a future SDK that echoes the value cannot leak a credential.
+Docs now document a connection string and recommend a **SAS** one over an
+account-key one.
+
+**Two smaller defects, both with the check that would have caught them.**
+`contentBlobWriterAssignment` was missing from the worker VMSS's `dependsOn`,
+alone among the role modules — the checker now reads the compiled ARM and
+asserts every worker role module is gated, and it was proved by reproducing the
+original defect. And `keystore.py`'s docstring claimed the Azure SDK "is not
+part of this image" and that `TableKeyStore` is unverified against real Azure
+Table Storage; both stopped being true in `5aa71b1` (#67) and SR-030 (#27). That
+file sits on the vendored seam, so both halves moved together with
+`revendor-keystore.sh` and three-way hash agreement on
+`7e653be23970f1c3f4c67947adf4cec5cf20b65645093a4f7f1f473bbf39bdfe`.
+
+**What is left is owner account work**, not engineering: Vercel projects,
+managed Postgres, OAuth apps, the `apikeys` table and its credential, and DNS.
+[`GO_LIVE.md`](GO_LIVE.md) has them in order. One new issue was filed rather than
+fixed: **#73**, the in-memory rate limiters do not hold on Vercel and one now
+guards an unauthenticated write — the honest fix trades the demand table's
+"identifies nobody" property, so it is the owner's call.
+
+Fast tier **601 passed / 13 skipped**; `check_deploy_assets` **47, exit 0, 0
+skips**; control **79 tests / 12 files**; play **41 tests / 6 files**.
+
+---
+
+## 2026-08-30 — go-live is sequenced, and three blockers nobody had listed
 
 **[`GO_LIVE.md`](GO_LIVE.md) is now the runbook** for putting the playground in
 front of real users: eight blockers in order, owner steps separated from agent
@@ -73,7 +125,7 @@ skips**; control **67 tests / 11 files**; play **41 tests / 6 files**.
 
 ---
 
-## 2026-08-30 (latest) — playground is the product, API is a waitlist
+## 2026-08-30 — playground is the product, API is a waitlist
 
 **Owner decision.** The API works and is **deliberately not open.** The public
 product is the free playground (2 speakers). API access is a **waitlist**, to
@@ -103,7 +155,7 @@ role grant removed. **Only the IMDS hop is unproven** (it exists only on a VM).
 
 ---
 
-## 2026-08-30 (latest) — capacity is keyed by speakers now, and stored content can be deleted
+## 2026-08-30 — capacity is keyed by speakers now, and stored content can be deleted
 
 **Admission was keyed by the wrong thing.** `MEASURED_MAX_SESSIONS` used worker
 width alone; `2x8` carries **three** 2-speaker sessions per worker (§23) but
@@ -133,7 +185,7 @@ Fast tier **601 passed / 13 skipped**; `check_deploy_assets` **44, exit 0**.
 
 ---
 
-## 2026-08-30 (latest) — the benchmark harness was starving its own drivers
+## 2026-08-30 — the benchmark harness was starving its own drivers
 
 **`benchmark_mt_layouts.sbatch` wrapped the DRIVER in `taskset -c <model
 cores>` and started the service as an unpinned child**, so the child inherited

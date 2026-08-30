@@ -32,8 +32,8 @@ the proof is named; where it has not, this file says so.
 | # | blocker | who | state |
 |---|---|---|---|
 | 1 | ~~The deployed worker has no key store, so no playground token can authenticate~~ | agent | **DONE** (`88810c1`) — `DICON_KEYSTORE=table`, the table-scoped role, and a checker gate coupling the two |
-| 2 | The shipped image has never served a session | needs a Slurm smoke run | **#12** |
-| 3 | `KEYSTORE_TABLE_ENDPOINT` is documented as a URL and crashes; it needs a connection string | agent | **#72** |
+| 2 | ~~The shipped image has never served a session~~ | done | **PARTLY DONE** (`1fab3d2`) — Slurm job `5820`, 36/36 gates true, image id ties the bytes to `eb5a67e7…`. **But no arm set `DICON_KEYSTORE=table`**, so the reason it is shipped is still unexercised (#12) |
+| 3 | ~~`KEYSTORE_TABLE_ENDPOINT` is documented as a URL and crashes~~ | agent | **DONE** (`6c3da7c`) — validated at the seam, the SDK gives the verdict, docs corrected |
 | 4 | Vercel account, four projects, domains | **owner** | not started |
 | 5 | Managed Postgres, and `pnpm db:migrate` run against it | **owner** provisions, agent migrates | not started |
 | 6 | OAuth apps (GitHub, Google) with production callback URLs | **owner** | not started |

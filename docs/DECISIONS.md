@@ -2183,25 +2183,48 @@ customer could catch.
    real users depend on this**, not something to forget.
 3. **Day one = the playground, live and registration-gated.** Real sign-ups,
    real transcription. Not the dashboard, not the paid API.
-4. **Budget ~$500/month.**
+4. **Budget ~$500/month ceiling, but the fleet is NOT always on** (owner,
+   clarified same day). That ceiling is a cap, not a plan — the expected bill is
+   far lower.
 
-### What the budget actually buys, and the conflict inside it
+### On-demand, not always-on — which changes the shape of the whole thing
 
-One `F16als_v6` is **$0.6260/hr = ~$457/month**, leaving ~$43 for Vercel and
-Postgres. That fits on free/cheap tiers, and it means:
+Always-on would be **$457/month** for one `F16als_v6` and eat the entire budget
+with no redundancy. On-demand costs **only the hours it runs, plus the disk**:
+roughly **$0.63/hour running**, and ~$10-15/month for the OS disk while
+deallocated. Two hours a day is about **$50/month**, not $457.
 
-* **No redundancy.** One VM. If it dies the playground is down.
-* **Six concurrent 2-speaker sessions**, from §23. The seventh gets a retryable
-  `overload` refusal — the graceful boundary proved in §22, not a drop.
-* **The fleet must be `2x8`, not the template's current `4x4`.** `4x4` carries
-  four sessions; `2x8` carries six on the same VM. The template
-  (`workersPerVm=4, workerCores=4`) has to change, and the fleet must set
-  `DICON_MAX_SPEAKERS_PER_SESSION=2` — that is the opt-in that unlocks
-  `(8, 2): 3` instead of the safe default of 1.
+**The mechanism is deallocate/start of one persistent VM, NOT VMSS
+scale-from-zero.** The distinction is the disk. A cold VMSS instance runs
+cloud-init, pulls the image and downloads the model — `sr-deploy-proof2` took
+about **15 minutes** to reach `/ready` that way. A *deallocated* VM keeps its
+disk, so the model is already there: `az vm start` had `sr-mt-01` SSH-able in
+about a minute on 2026-08-30, and the service loads the checkpoint in ~20 s
+(`load_asr_s 18.12`, `load_diar_s 2.02`).
+
+**~1.5-2 minutes deallocated-to-ready is an ESTIMATE ASSEMBLED FROM PARTS, NOT A
+MEASUREMENT.** Nobody has timed deallocated → `/ready` end to end. Measure it
+before any UI promises a number.
+
+When it is up it carries **six concurrent 2-speaker sessions** (§23); the
+seventh gets a retryable `overload` refusal, the graceful boundary proved in
+§22. The fleet must be **`2x8`, not the template's current `4x4`** — six
+sessions against four on the same VM — with
+`DICON_MAX_SPEAKERS_PER_SESSION=2`, which is the opt-in that unlocks
+`(8, 2): 3` instead of the safe default of 1.
+
+**Who starts it is the open design question.** Owner-triggered measures no
+demand (visitors find it dark). Scheduled hours are predictable but arbitrary.
+Auto-start on first request measures real demand and costs almost nothing, but
+needs the control plane to hold Azure credentials — a service principal scoped
+to start/deallocate exactly one VM, which is narrow and defensible — plus an
+idle auto-deallocate that must never kill a VM with a live session.
 
 ### The quota blocker
 
 `centralindia` is **16/20 vCPUs, all 16 held by `sr-mt-01`** — a deallocated VM
-still holds its quota. A production fleet therefore needs **#10 (raise the
-quota)** or the deletion of `sr-mt-01`, which is the benchmarking rig with the
-`~/sr073` harness on it. **#10 is now on the critical path**; it was not before.
+still holds its quota. So a second 16-core host cannot be created at all. Either
+**#10 (raise the quota — free, just a support request)**, or reuse/delete
+`sr-mt-01`, which is the benchmarking rig carrying the `~/sr073` harness.
+**Recommendation: file #10 now.** It costs nothing, takes time to be granted,
+and blocks everything if left to the last moment.

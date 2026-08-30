@@ -195,7 +195,7 @@ target a resource that lives in a different resource group than the file's
 own deployment scope.
 
 Before production traffic, verify `lscpu` reports at least 16 distinct physical
-cores for `Standard_F32s_v2` in the selected region, then rerun the network
+cores for `Standard_F16als_v6` in the selected region, then rerun the network
 benchmark on that exact SKU. The startup script selects one logical CPU from
 each of 16 cores; it fails closed if topology cannot supply them. Remove an
 instance from new admission first and wait for the LB's three-probe

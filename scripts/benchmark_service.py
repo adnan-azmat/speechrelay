@@ -282,6 +282,30 @@ async def _wait_ready(base: str, process: subprocess.Popen) -> float:
     raise TimeoutError("service did not become ready")
 
 
+def service_command(service_cpus: str | None,
+                    executable: str | None = None) -> list[str]:
+    """Build the service launch argv, pinning the SERVICE to its own cores.
+
+    The driver and the service are separate processes with opposite needs. The
+    service must own whole model cores; the driver must merely stay responsive
+    enough to answer a websocket ping. Wrapping the DRIVER in `taskset` gives
+    the service the right cores only by inheritance, and drags the driver onto
+    them too -- measured on Slurm job 5764 (2026-08-30, node01), where the
+    eight CPUs the sbatch reserved for drivers sat at 0.0% busy while every
+    driver competed with a 97%-saturated service and sessions died with
+    `1011 keepalive ping timeout`. Pin the service here instead, and leave the
+    caller free to place the driver somewhere else.
+
+    `service_cpus` is a taskset list such as "28,29". None means inherit,
+    which is the pre-existing behaviour and keeps every caller that does not
+    pass the flag byte-identical.
+    """
+    argv = [executable or sys.executable, "-m", "dicon_serve.service.server"]
+    if service_cpus:
+        argv = ["taskset", "-c", service_cpus] + argv
+    return argv
+
+
 async def main_async(args) -> dict:
     pcm = _load_pcm(args.wav, args.seconds)
     enrollment = (_load_pcm(args.enrollment, 12) if args.enrollment else None)
@@ -305,7 +329,7 @@ async def main_async(args) -> dict:
     })
     log = Path(args.output).with_suffix(".server.log").open("w")
     process = subprocess.Popen(
-        [sys.executable, "-m", "dicon_serve.service.server"], env=environment,
+        service_command(getattr(args, "service_cpus", None)), env=environment,
         stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     try:
         load_s = await _wait_ready(base, process)
@@ -390,6 +414,11 @@ def main() -> None:
         "comma-separated TS+MT concurrent arms, e.g. '1+1,1+2,1+3'. Each runs "
         "that many enrolled and unenrolled sessions together and reports their "
         "latencies separately."))
+    parser.add_argument("--service-cpus", default=None, help=(
+        "taskset CPU list the SERVICE is pinned to, e.g. '28,29'. Pin the "
+        "service here rather than wrapping this driver in taskset: a driver "
+        "sharing the model's saturated cores misses websocket keepalives and "
+        "the resulting 1011 is indistinguishable from a real worker collapse."))
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     # The guard exists to stop an accidental run on a shared login node, not

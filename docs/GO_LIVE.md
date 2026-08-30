@@ -1,0 +1,201 @@
+# Go live
+
+The ordered runbook for putting the **playground** in front of real users. Day
+one is the playground, registration-gated, free, two speakers. Not the
+dashboard, not the paid API — the API is a waitlist (#71).
+
+This file is a checklist with owner steps and agent steps kept apart, because
+several steps need an account only the owner has. Written 2026-08-30.
+
+**Nothing below has been deployed.** Where a step has been proven on real Azure
+the proof is named; where it has not, this file says so.
+
+---
+
+## 0. The shape, decided
+
+| | |
+|---|---|
+| Four Next.js sites | **Vercel** — `app`, `play`, `www`, `docs` |
+| Database | **managed Postgres** (Neon or Supabase) |
+| Transcription workers | **Azure only** — one `Standard_F16als_v6`, `centralindia` |
+| Fleet mode | **on demand.** The owner starts and deallocates the VM by hand. No scheduler, no autoscaler, and deliberately no Azure credential in the control plane |
+| Capacity when up | **six** concurrent 2-speaker sessions (`AZURE_VALIDATION.md` §23) |
+| Budget | ~$500/month **ceiling**. At 2 h/day the VM is ~$50/month; always-on would be ~$457 |
+
+`az vm deallocate` stops billing. **`az vm stop` does not.**
+
+---
+
+## 1. Blockers, in the order they must clear
+
+| # | blocker | who | state |
+|---|---|---|---|
+| 1 | The deployed worker has no key store, so no playground token can authenticate | agent | **#72** — fix in flight |
+| 2 | The shipped image has never served a session | needs a Slurm smoke run | **#12** |
+| 3 | `KEYSTORE_TABLE_ENDPOINT` is documented as a URL and crashes; it needs a connection string | agent | **#72** |
+| 4 | Vercel account, four projects, domains | **owner** | not started |
+| 5 | Managed Postgres, and `pnpm db:migrate` run against it | **owner** provisions, agent migrates | not started |
+| 6 | OAuth apps (GitHub, Google) with production callback URLs | **owner** | not started |
+| 7 | The `apikeys` Azure Table, and the credential each side uses to reach it | **owner** approves, agent deploys | not started |
+| 8 | DNS: `app`, `play`, `www`, `docs` records | **owner** (Cloudflare) | zone exists, **no A/CNAME at all**, so nothing resolves |
+
+`api` stays uncreated (#69). The API is not opening.
+
+**Quota (#10) is deliberately NOT being raised.** `centralindia` is 16/20 vCPU
+with all 16 held by `sr-mt-01`, and a deallocated VM keeps holding its quota.
+The owner chose to reuse that host. The consequence: **no second host is
+possible**, so there is no zonal pair, no staging host, and no blue/green.
+`main.bicep` defaults to `instanceCount=1` for exactly this reason.
+
+---
+
+## 2. Azure side
+
+### 2.1 The key store table
+
+The control plane **writes** hashed key records; the worker **reads** them. A
+playground token is authenticable only because both address the same table.
+
+* Table: `apikeys`, on the existing `speechrelayartifacts` storage account.
+* **Worker → table**: managed identity. `main.bicep` grants *Storage Table Data
+  Contributor* **on the table**, never on the account — that account also holds
+  the immutable model artifact the worker must never overwrite.
+* **Control plane → table**: a connection string in Vercel's environment.
+  Prefer a **SAS** connection string (`TableEndpoint=…;SharedAccessSignature=…`)
+  over an account-key one: an account key is account-wide write access sitting
+  in a third party's environment.
+* A plain `https://…table.core.windows.net` URL **does not work** on the control
+  side and fails with a `TypeError`, not a configuration error (#72).
+
+### 2.2 The worker credential
+
+Unchanged and already proven end to end on real Azure (`sr-deploy-proof`,
+2026-08-22): a Key Vault secret fetched at boot into `/etc/dicon/credential`,
+read by uid 1000 through supplementary group 2000, one accepted credential per
+line so rotation costs no 401s. `DICON_HOST=0.0.0.0` is allowed only because
+that credential arrives in the same change.
+
+### 2.3 Deploying the fleet
+
+`main.bicep`'s defaults are now the go-live shape: `Standard_F16als_v6 x1`,
+`workerCores=8`, `workersPerVm=2`, `maxSpeakersPerSession=2` — six sessions per
+VM. The first-run RBAC deadlock is fixed (`cff138f`) and was re-proved on
+`sr-deploy-proof2`.
+
+**These defaults have never been deployed.** The pair actually proven end to end
+is `Standard_F4als_v6 x1` with `workerCores=4`.
+
+`sr-mt-01` holds the only 16 vCPU available, so **it must be freed before a VMSS
+can be created at all.** It currently carries the `~/sr073` benchmarking rig.
+
+### 2.4 Day-one operating procedure
+
+```bash
+az vm start      -g speechrelay-dev -n <vm>     # ~45 s to ARM, ~47 s to SSH
+# worker reaches /ready ~14-42 s after it starts (cold checkpoint read)
+az vm deallocate -g speechrelay-dev -n <vm>     # ~32 s; THIS is what stops billing
+```
+
+**Deallocated → `/ready` measured 76-87 s across three samples** on `sr-mt-01`,
+2026-08-30 (#69). Read it narrowly: native process not the container, checkpoint
+on the OS disk, one worker not two, started by hand after SSH rather than by
+systemd during boot. **"A minute or two" is supportable; nothing tighter is.**
+
+While the fleet is down the playground says so honestly and **counts every
+arrival** — that count is the demand signal the whole playground-first decision
+rests on.
+
+---
+
+## 3. Vercel side
+
+Four projects, one per repo, each building the repo root. No hosting config
+exists in any repo yet; this is greenfield.
+
+| project | repo | hostname |
+|---|---|---|
+| `speechrelay-control` | `speechrelay-control` | `app.speechrelay.online` |
+| `speechrelay-play` | `speechrelay-play` | `play.speechrelay.online` |
+| `speechrelay-www` | `speechrelay-www` | apex + `www` |
+| `speechrelay-docs` | `speechrelay-docs` | `docs.speechrelay.online` |
+
+`speechrelay-status` is not part of day one.
+
+### 3.1 `app` — the control plane
+
+| variable | value |
+|---|---|
+| `DATABASE_URL` | the managed Postgres connection string |
+| `AUTH_SECRET` | generated, never reused from any example |
+| `AUTH_URL` | `https://app.speechrelay.online` |
+| `AUTH_GITHUB_ID` / `AUTH_GITHUB_SECRET` | GitHub OAuth app |
+| `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` | Google OAuth client |
+| `KEYSTORE_BACKEND` | `table` |
+| `KEYSTORE_TABLE_ENDPOINT` | **a connection string**, see 2.1 |
+| `KEYSTORE_TABLE_NAME` | `apikeys` |
+| `PLAYGROUND_ORIGIN` | `https://play.speechrelay.online` |
+| `WORKER_HEALTH_URL` | the worker's unauthenticated `/ready` URL |
+| `NODE_ENV` | `production` |
+
+Leave every `STRIPE_*` variable **unset**. Billing is built and switched off
+behind a 503 `billing_disabled` gate pending real keys (#28); setting them is
+what turns the paid four-speaker tier on, and there are no paid users yet.
+
+`WORKER_HEALTH_URL` unset is safe: the status route then answers `"unknown"` and
+never probes, and the playground treats `unknown` exactly like `up`.
+
+### 3.2 `play` — the playground
+
+| variable | value |
+|---|---|
+| `NEXT_PUBLIC_APP_ORIGIN` | `https://app.speechrelay.online` |
+| `NEXT_PUBLIC_WORKER_WS_URL` | the worker WebSocket URL |
+| `NEXT_PUBLIC_API_WAITLIST_URL` | the `www` waitlist page |
+
+These are `NEXT_PUBLIC_`, so they are **compiled into the page and are public**.
+Nothing secret may ever go here. The Auth.js session cookie stays **host-only**
+on `app`: a `.speechrelay.online`-scoped cookie would be sent to every
+subdomain, `docs` and `status` included, and is forbidden.
+
+### 3.3 `www` and `docs`
+
+No environment variables.
+
+### 3.4 Migrations
+
+`pnpm db:migrate` against the production `DATABASE_URL`, once, before the first
+sign-in. Four migrations exist, the newest creating `playground_attempts`.
+
+---
+
+## 4. DNS
+
+Cloudflare holds the zone with **6 records, all Email Routing**. MX, SPF and
+DMARC all exist; SPF is `~all` and DMARC is `p=none`, which is the real gap —
+not the "publishes none" claim in older notes, which is wrong.
+
+**No A or CNAME record exists**, so nothing resolves today. Add only the
+hostnames that are going live. **No wildcard, ever.** HSTS stays off until real
+names resolve — `includeSubDomains` over a map of zero live names binds a
+year-long policy to nothing (#69).
+
+---
+
+## 5. What is true, and what is not
+
+* **Six concurrent 2-speaker sessions per VM** is measured (§23: 2.58 s lag p99,
+  0.06 s drift, FLAT, 94.7% host CPU, $0.104/session-hour). The seventh gets a
+  retryable `overload` 503 and running sessions are undisturbed — proved in §22.
+  94.7% CPU is almost no headroom, and it is **one run**, 2-speaker traffic only.
+* **A 4-speaker session costs about 3x a 2-speaker one.** The playground sends a
+  literal `2`; `auto` means 4 everywhere.
+* **Metering is wired in `cloud-init.yaml`** (`DICON_USAGE_JOURNAL`, plus a
+  five-minute ship timer) but **has never run on a production host**. Bill on
+  `cumulative_audio_seconds` — audio processed, never submitted — and remember
+  usage records are cumulative, never deltas.
+* **Accuracy on AMD is still ungated** (#59, P0). No MT or TS accuracy number
+  from the deployment silicon exists.
+* **The legal documents have had no review by a lawyer.**
+* **We never train on customer data**, and no unmeasured number is published —
+  every front-end repo enforces that with an executable test.

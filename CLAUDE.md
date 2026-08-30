@@ -137,6 +137,7 @@ made.
 | `docs/AZURE_VALIDATION.md` | the complete cloud/AMD benchmark record, including the mistakes. Read before choosing an Azure SKU. |
 | `docs/LICENSING.md` | what the model and code licences permit (commercial serving: permitted; attribution owed) |
 | `docs/DEPLOYMENT.md` | production config, capacity, VM sizing, operational rules |
+| `docs/GO_LIVE.md` | the ordered runbook for putting the playground in front of real users: what blocks it, which steps are the owner's, and what has and has not been proven |
 
 Supporting reference: `docs/DELEGATION.md` (other CLI models, and what
 they get wrong), `docs/CONFIGURATION.md` (every knob), `docs/API.md`

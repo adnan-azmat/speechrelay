@@ -20,6 +20,7 @@ from typing import Any, Awaitable, Callable
 import numpy as np
 
 from dicon_serve.service.config import ServiceConfig
+from dicon_serve.service.content import ContentRecorder
 from dicon_serve.service.engine import AudioWork, EngineEvent, InferenceEngine
 from dicon_serve.service.errors import (
     InvalidRequest,
@@ -204,6 +205,8 @@ class Scheduler:
         # each emit site; local durability is explicitly opt-in.
         self._usage_journal = (UsageJournal(self.config.usage_journal_path, self.metrics)
                                if self.config.usage_journal_path is not None else None)
+        self._content_recorder = (ContentRecorder(self.config.content_spool_path, self.metrics)
+                                  if self.config.content_spool_path is not None else None)
         self._on_usage = on_usage
         # Strong references to in-flight quota writes. asyncio keeps only a
         # WEAK reference to a bare `create_task`, so an unreferenced task can
@@ -447,6 +450,8 @@ class Scheduler:
             # shutdown rather than preventing it.
             if self._usage_journal is not None:
                 await asyncio.to_thread(self._usage_journal.close)
+            if self._content_recorder is not None:
+                await asyncio.to_thread(self._content_recorder.shutdown)
 
     async def _submit(self, kind: _Kind, session_id: str | None, value: Any) -> Any:
         if self._thread is None or not self._thread.is_alive():
@@ -729,6 +734,21 @@ class Scheduler:
             except Exception:
                 pass
             raise
+        if (self._content_recorder is not None and request.store_content is True):
+            requested = request.retention_seconds
+            if requested is None:
+                retention = self.config.content_default_retention_seconds
+            elif requested <= 0:
+                retention = 0
+            else:
+                retention = min(requested, self.config.content_max_retention_seconds)
+                if retention != requested:
+                    self._logger.warning("content.retention_clamped", extra={"fields": {
+                        "requested": requested, "resolved": retention}})
+            if retention > 0:
+                session.store_content = True
+                session.content_retention_seconds = retention
+                self._content_recorder.open(session, sample_rate=self.config.sample_rate)
         sessions[sid] = session
         self.metrics.inc("sessions_created")
         self._logger.info("session.created", extra={"fields": {
@@ -801,6 +821,8 @@ class Scheduler:
                 session = sessions.get(item.session_id)
                 if session is not None:
                     session.release_audio(len(item.audio))
+                    if session.store_content and self._content_recorder is not None:
+                        self._content_recorder.audio(session, item.audio)
                     # Checkpoint here, not at admission: `reserve_audio`
                     # advances the accepted and queued counts together, so
                     # processed audio only moves forward once a batch is
@@ -989,6 +1011,13 @@ class Scheduler:
                 self.metrics.inc("quota_cancellations")
 
     def _emit(self, session: Session, kind: str, payload: dict) -> None:
+        if (kind == "final" and session.store_content
+                and self._content_recorder is not None):
+            self._content_recorder.transcript(session, payload)
+        if (kind == "completed" and session.store_content
+                and self._content_recorder is not None):
+            self._content_recorder.close(session, sample_rate=self.config.sample_rate,
+                                         reason=payload.get("reason"))
         if kind == "completed" and self._usage_journal is not None:
             self._usage_journal.emit(session, sample_rate=self.config.sample_rate,
                                      terminal=True, reason=payload.get("reason"))

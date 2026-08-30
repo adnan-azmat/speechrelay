@@ -140,6 +140,11 @@ class ServiceConfig:
     # `usage_records_dropped` incrementing after writes have already failed.
     usage_checkpoint_seconds: float = 60.0
     usage_journal_path: str | None = None
+    # Local content spooling is an explicit worker-level opt-in. Retention is
+    # capped here so a client can never exceed the published seven-day limit.
+    content_spool_path: str | None = None
+    content_max_retention_seconds: int = 604800
+    content_default_retention_seconds: int = 86400
     # SR-098 same-instance resume. DEFAULT OFF deliberately: a session that
     # outlives its transport keeps holding its worker slot, and this repo's
     # capacity model is one session per two physical cores — a grace window
@@ -176,6 +181,8 @@ class ServiceConfig:
             "batch_wait_ms": self.batch_wait_ms,
             "drain_timeout_seconds": self.drain_timeout_seconds,
             "usage_checkpoint_seconds": self.usage_checkpoint_seconds,
+            "content_max_retention_seconds": self.content_max_retention_seconds,
+            "content_default_retention_seconds": self.content_default_retention_seconds,
             "resume_buffer_events": self.resume_buffer_events,
             "resume_grace_seconds": self.resume_grace_seconds,
         }
@@ -186,6 +193,10 @@ class ServiceConfig:
             raise ValueError("max_sessions_per_key must be positive when set")
         if self.quota_grace_multiplier < 1.0:
             raise ValueError("quota_grace_multiplier must be at least 1.0")
+        if self.content_max_retention_seconds <= 0:
+            raise ValueError("content_max_retention_seconds must be positive")
+        if self.content_default_retention_seconds <= 0:
+            raise ValueError("content_default_retention_seconds must be positive")
         if (type(self.max_speakers_per_session) is not int
                 or not 1 <= self.max_speakers_per_session <= 4):
             raise ValueError("max_speakers_per_session must be between 1 and 4")
@@ -270,3 +281,12 @@ def resume_config_from_env(env: Mapping[str, str]) -> dict:
         if overrides["resume_grace_seconds"] <= 0:
             raise ValueError(f"{RESUME_GRACE_ENV} must be positive")
     return overrides
+
+
+CONTENT_SPOOL_ENV = "DICON_CONTENT_SPOOL"
+
+
+def content_config_from_env(env: Mapping[str, str]) -> dict:
+    """Return the optional content-spool override without changing its default."""
+    path = env.get(CONTENT_SPOOL_ENV)
+    return {} if not path else {"content_spool_path": path}

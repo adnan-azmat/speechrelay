@@ -353,9 +353,36 @@ write_files:
 
       [Install]
       WantedBy=timers.target
+  - path: /etc/systemd/system/dicon-content-reap.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Delete expired DiCoN session recordings
+      After=network-online.target docker.service
+      Wants=network-online.target
+      Requires=docker.service
+
+      [Service]
+      Type=oneshot
+      ExecStartPre=-/usr/bin/docker rm -f dicon-content-reap
+      ExecStart=/usr/bin/docker run --rm --name dicon-content-reap --read-only -v /var/lib/dicon/content:/var/lib/dicon/content -e DICON_CONTENT_SPOOL=/var/lib/dicon/content -e DICON_CONTENT_BLOB_ACCOUNT=__CONTENT_BLOB_ACCOUNT__ -e DICON_CONTENT_BLOB_CONTAINER=__CONTENT_BLOB_CONTAINER__ --entrypoint dicon-serve __CONTAINER_IMAGE__ content reap
+  - path: /etc/systemd/system/dicon-content-reap.timer
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Daily deletion of expired DiCoN session recordings
+
+      [Timer]
+      OnBootSec=5min
+      OnUnitActiveSec=1d
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
 runcmd:
   - [systemctl, daemon-reload]
   - [systemctl, enable, --now, dicon-provision.service]
   - [bash, -c, 'for worker_index in $(seq 0 $((__WORKERS_PER_VM__ - 1))); do systemctl enable --now dicon-serve@${worker_index}.service; done']
   - [systemctl, enable, --now, dicon-usage-ship.timer]
   - [systemctl, enable, --now, dicon-content-ship.timer]
+  - [systemctl, enable, --now, dicon-content-reap.timer]

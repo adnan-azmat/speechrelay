@@ -111,8 +111,10 @@ BASE_WRITE_FILE_PATHS = [
     "/etc/systemd/system/dicon-usage-ship.timer",
     "/etc/systemd/system/dicon-content-ship.service",
     "/etc/systemd/system/dicon-content-ship.timer",
+    "/etc/systemd/system/dicon-content-reap.service",
+    "/etc/systemd/system/dicon-content-reap.timer",
 ]
-BASE_RUNCMD_COUNT = 5
+BASE_RUNCMD_COUNT = 6
 
 # Offline stand-ins for substitutions whose real values need Azure (the ACR
 # login server is a reference() call). Only STRUCTURE is under test in the
@@ -787,6 +789,25 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
            and "-v /var/lib/dicon/content:/var/lib/dicon/content" in start_dicon,
            "worker does not create and bind-mount its protected host content spool")
     results.append(("PASS", "content spool host mount and five-minute ship timer are wired"))
+
+    content_reap_service = _write_file(cloud_config, "/etc/systemd/system/dicon-content-reap.service")
+    content_reap_timer = _write_file(cloud_config, "/etc/systemd/system/dicon-content-reap.timer")
+    _check(bool(content_reap_service) and bool(content_reap_timer),
+           "content reap service and timer must exist in write_files")
+    for required in ("Type=oneshot", "--entrypoint dicon-serve", "content reap",
+                     "--read-only", "DICON_CONTENT_SPOOL=/var/lib/dicon/content",
+                     "DICON_CONTENT_BLOB_ACCOUNT=", "DICON_CONTENT_BLOB_CONTAINER=",
+                     "-v /var/lib/dicon/content:/var/lib/dicon/content"):
+        _check(required in content_reap_service, f"content reap service lost {required!r}")
+    _check("--network host" not in content_reap_service,
+           "content reap must not run with --network host; the default bridge was measured sufficient to reach IMDS")
+    for required in ("OnBootSec=5min", "OnUnitActiveSec=1d", "Persistent=true"):
+        _check(required in content_reap_timer, f"content reap timer lost {required!r}")
+    _check(any("enable --now dicon-content-reap.timer"
+               in (" ".join(entry) if isinstance(entry, list) else str(entry))
+               for entry in cloud_config["runcmd"]),
+           "runcmd does not enable the content reap timer")
+    results.append(("PASS", "content retention reaper is read-only and runs daily"))
 
     # The worker document no longer branches on enableCloudflareTunnel. A
     # previous splice could leak tunnel machinery into worker customData, so

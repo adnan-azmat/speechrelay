@@ -130,32 +130,73 @@ def _content_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     ship = commands.add_parser("ship", help="upload completed session recordings")
     ship.add_argument("--dry-run", action="store_true")
+    reap = commands.add_parser("reap", help="delete expired uploaded session recordings")
+    reap.add_argument("--dry-run", action="store_true")
+    delete = commands.add_parser("delete", help="delete a project's or session's uploaded recordings")
+    delete.add_argument("--project-id")
+    delete.add_argument("--session-id")
+    delete.add_argument("--dry-run", action="store_true")
     return parser
 
 
 def _content_command(argv: list[str]) -> int:
     args = _content_parser().parse_args(argv)
-    from dicon_serve.service.content_ship import (AzureBlobUploader, complete_sessions,
-                                                  default_identity, ship_once)
-
     spool = os.environ.get("DICON_CONTENT_SPOOL")
     account = os.environ.get("DICON_CONTENT_BLOB_ACCOUNT")
     if not spool or not account:
         raise SystemExit("DICON_CONTENT_SPOOL and DICON_CONTENT_BLOB_ACCOUNT must be configured")
     prefix = os.environ.get("DICON_CONTENT_BLOB_PREFIX", "content/v1")
     container = os.environ.get("DICON_CONTENT_BLOB_CONTAINER", "content")
-    now, hostname, pid = default_identity()
-    if args.dry_run:
-        for session in complete_sessions(spool):
-            total = sum((session / name).stat().st_size
-                        for name in ("audio.pcm", "transcript.jsonl", "manifest.json")
-                        if (session / name).exists())
-            print(f"{session.name}\t{total}")
+    usage_container = os.environ.get("DICON_USAGE_BLOB_CONTAINER", "usage")
+    if args.command != "ship" and container == usage_container:
+        raise SystemExit("content and usage blob containers match; refusing to reap content")
+    if args.command == "ship":
+        from dicon_serve.service.content_ship import (AzureBlobUploader, complete_sessions,
+                                                      default_identity, ship_once)
+        now, hostname, pid = default_identity()
+        if args.dry_run:
+            for session in complete_sessions(spool):
+                total = sum((session / name).stat().st_size
+                            for name in ("audio.pcm", "transcript.jsonl", "manifest.json")
+                            if (session / name).exists())
+                print(f"{session.name}\t{total}")
+            return 0
+        result = ship_once(spool, AzureBlobUploader(account, container), prefix=prefix,
+                           now=now, hostname=hostname, pid=pid)
+        if result.failed:
+            print(f"content ship failed for {result.failed} session(s)", file=sys.stderr)
+            return 1
         return 0
-    result = ship_once(spool, AzureBlobUploader(account, container), prefix=prefix,
-                       now=now, hostname=hostname, pid=pid)
+
+    if args.command == "delete" and not (args.project_id or args.session_id):
+        raise SystemExit("content delete requires --project-id or --session-id")
+    from dicon_serve.service.content_reap import AzureBlobLister, reap_once, reap_spool, single_reaper
+    now = datetime.now(timezone.utc)
+    lister = AzureBlobLister(account, container)
+    if args.dry_run:
+        class _PreviewDeleter:
+            def delete(self, name: str) -> None:
+                print(name)
+        result = reap_once(lister, _PreviewDeleter(), prefix=prefix, now=now,
+                           project_id=getattr(args, "project_id", None),
+                           session_id=getattr(args, "session_id", None))
+        if args.command == "reap":
+            from pathlib import Path
+            cutoff = now.timestamp() - int(os.environ.get("DICON_CONTENT_SPOOL_ORPHAN_SECONDS", "86400"))
+            for path in Path(spool).glob("*"):
+                if path.is_dir() and not (path / "manifest.json").exists() and path.stat().st_mtime < cutoff:
+                    print(path)
+        return 1 if result.failed else 0
+    with single_reaper(spool) as acquired:
+        if not acquired:
+            return 0
+        result = reap_once(lister, lister, prefix=prefix, now=now,
+                           project_id=getattr(args, "project_id", None),
+                           session_id=getattr(args, "session_id", None))
+        if args.command == "reap":
+            reap_spool(spool, now, int(os.environ.get("DICON_CONTENT_SPOOL_ORPHAN_SECONDS", "86400")))
     if result.failed:
-        print(f"content ship failed for {result.failed} session(s)", file=sys.stderr)
+        print(f"content {args.command} failed for {result.failed} session(s)", file=sys.stderr)
         return 1
     return 0
 

@@ -1365,7 +1365,21 @@ for drivers**, which removes the confound. The cluster regenerated a
 **byte-identical clip** (`cfaaec21…`), so the only differences are silicon
 (Intel, not the deployment AMD) and driver isolation.
 
-**Practical reading either way:** the shipped `MEASURED_MAX_SESSIONS[4] = 1`
+**The Intel re-run collapsed too, and it settles the confound.** Slurm job
+`5746`, `node08`, 24 CPUs allocated with 16 for the model and **8 reserved for
+the drivers**, identical clip: `4x4:8` ran **five minutes** of real streaming —
+`worker.ready` at 00:15:07, two `session.created` per worker, all four workers
+dead by 00:20:07 — with the same `1011 keepalive ping timeout`. Drivers that
+are not competing for the model's cores still could not be served, so **the
+collapse is the workers, not the harness.** It failed sooner than on AMD
+(5 min vs ~9 min), which is the direction §17 already established for this
+silicon.
+
+**Conclusion: two 2-speaker sessions do not fit on a 4-core worker**, on either
+silicon, with or without driver isolation. The playground's 2-speaker cap is a
+product decision and **buys no concurrency**.
+
+**Practical reading:** the shipped `MEASURED_MAX_SESSIONS[4] = 1`
 — one session per 4-core worker — is what both FLAT arms support, and nothing
 here justifies raising it for 2-speaker traffic. **Do not assume the playground
 cap buys concurrency.** It was adopted as a product decision, and its capacity

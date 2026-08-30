@@ -125,6 +125,41 @@ def _usage_command(argv: list[str]) -> int:
     return 0
 
 
+def _content_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="dicon_serve content")
+    commands = parser.add_subparsers(dest="command", required=True)
+    ship = commands.add_parser("ship", help="upload completed session recordings")
+    ship.add_argument("--dry-run", action="store_true")
+    return parser
+
+
+def _content_command(argv: list[str]) -> int:
+    args = _content_parser().parse_args(argv)
+    from dicon_serve.service.content_ship import (AzureBlobUploader, complete_sessions,
+                                                  default_identity, ship_once)
+
+    spool = os.environ.get("DICON_CONTENT_SPOOL")
+    account = os.environ.get("DICON_CONTENT_BLOB_ACCOUNT")
+    if not spool or not account:
+        raise SystemExit("DICON_CONTENT_SPOOL and DICON_CONTENT_BLOB_ACCOUNT must be configured")
+    prefix = os.environ.get("DICON_CONTENT_BLOB_PREFIX", "content/v1")
+    container = os.environ.get("DICON_CONTENT_BLOB_CONTAINER", "content")
+    now, hostname, pid = default_identity()
+    if args.dry_run:
+        for session in complete_sessions(spool):
+            total = sum((session / name).stat().st_size
+                        for name in ("audio.pcm", "transcript.jsonl", "manifest.json")
+                        if (session / name).exists())
+            print(f"{session.name}\t{total}")
+        return 0
+    result = ship_once(spool, AzureBlobUploader(account, container), prefix=prefix,
+                       now=now, hostname=hostname, pid=pid)
+    if result.failed:
+        print(f"content ship failed for {result.failed} session(s)", file=sys.stderr)
+        return 1
+    return 0
+
+
 def read_wav(path: str, sample_rate: int = 16000) -> np.ndarray:
     import soundfile as sf
 
@@ -198,6 +233,8 @@ def main(argv=None) -> int:
         return asyncio.run(_key_command(raw_argv[1:]))
     if raw_argv and raw_argv[0] == "usage":
         return _usage_command(raw_argv[1:])
+    if raw_argv and raw_argv[0] == "content":
+        return _content_command(raw_argv[1:])
     args = build_parser().parse_args(raw_argv)
     if args.prequant_engine and not args.prequant_artifact:
         raise SystemExit("--prequant-engine requires --prequant-artifact")

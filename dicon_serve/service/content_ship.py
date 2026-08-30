@@ -1,0 +1,170 @@
+"""Ship completed local session recordings without involving the worker process."""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import logging
+import os
+import shutil
+import socket
+import stat
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from dicon_serve.service.usage_ship import BlobUploader
+
+
+_IMDS_URL = (
+    "http://169.254.169.254/metadata/identity/oauth2/token?"
+    "api-version=2018-02-01&resource=https://storage.azure.com/"
+)
+_LOGGER = logging.getLogger("dicon_serve.content_ship")
+
+
+class AzureBlobUploader:
+    """Azure Blob uploader using managed identity and only the standard library."""
+
+    def __init__(self, account: str, container: str) -> None:
+        self._account = account
+        self._container = container
+
+    def put(self, name: str, data: bytes) -> None:
+        token_request = urllib.request.Request(_IMDS_URL, headers={"Metadata": "true"})
+        with urllib.request.urlopen(token_request, timeout=10) as response:
+            if not 200 <= response.status < 300:
+                raise OSError(f"IMDS returned HTTP {response.status}")
+            token = json.load(response)["access_token"]
+        blob = "/".join(
+            urllib.parse.quote(part, safe="")
+            for part in (self._container, *name.split("/"))
+        )
+        content_type = {
+            "audio.pcm": "application/octet-stream",
+            "transcript.jsonl": "application/x-ndjson",
+            "manifest.json": "application/json",
+        }.get(name.rsplit("/", 1)[-1], "application/octet-stream")
+        upload_request = urllib.request.Request(
+            f"https://{self._account}.blob.core.windows.net/{blob}",
+            data=data,
+            method="PUT",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "x-ms-blob-type": "BlockBlob",
+                "x-ms-version": "2021-08-06",
+                "Content-Type": content_type,
+            },
+        )
+        with urllib.request.urlopen(upload_request, timeout=60) as response:
+            if not 200 <= response.status < 300:
+                raise OSError(f"Blob upload returned HTTP {response.status}")
+
+
+@dataclass(frozen=True)
+class ContentShipResult:
+    shipped: int = 0
+    skipped_incomplete: int = 0
+    failed: int = 0
+    bytes_uploaded: int = 0
+    deleted: int = 0
+
+
+def _tighten_content_mode(path: Path) -> None:
+    if stat.S_IMODE(path.stat().st_mode) != 0o600:
+        os.chmod(path, 0o600)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def complete_sessions(spool_path: str) -> list[Path]:
+    """Return complete session directories oldest-first by their directory names."""
+    spool = Path(spool_path)
+    if not spool.exists():
+        return []
+    return sorted((path for path in spool.iterdir()
+                   if path.is_dir() and (path / "manifest.json").is_file()),
+                  key=lambda path: path.name)
+
+
+def _blob_name(prefix: str, manifest: dict[str, object]) -> str:
+    ended = datetime.fromisoformat(str(manifest["ended_utc"]).replace("Z", "+00:00"))
+    project_id = manifest.get("project_id")
+    project = "_noproject" if project_id is None else str(project_id)
+    session_id = str(manifest["session_id"])
+    segments = (*prefix.strip("/").split("/"), project, ended.date().isoformat(), session_id)
+    return "/".join(urllib.parse.quote(segment, safe="") for segment in segments)
+
+
+def _read_content(path: Path) -> bytes:
+    if not path.exists():
+        return b""
+    _tighten_content_mode(path)
+    return path.read_bytes()
+
+
+def ship_once(spool_path: str, uploader: BlobUploader, *, prefix: str,
+              now: datetime, hostname: str, pid: int) -> ContentShipResult:
+    """Upload completed session directories oldest-first, deleting only full successes."""
+    del now, hostname, pid  # Kept parallel to usage_ship's deterministic public boundary.
+    spool = Path(spool_path)
+    spool.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock_path = spool / ".shiplock"
+    lock_fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            _LOGGER.info("content.ship_locked")
+            return ContentShipResult()
+
+        complete = complete_sessions(spool_path)
+        skipped_incomplete = sum(1 for path in spool.iterdir()
+                                 if path.is_dir() and path not in complete)
+        shipped = failed = bytes_uploaded = deleted = 0
+        for session in complete:
+            try:
+                manifest_path = session / "manifest.json"
+                _tighten_content_mode(manifest_path)
+                manifest_data = manifest_path.read_bytes()
+                manifest = json.loads(manifest_data)
+                base_name = _blob_name(prefix, manifest)
+                files = (("audio.pcm", "audio.pcm"),
+                         ("transcript.jsonl", "transcript.jsonl"),
+                         ("manifest.json", "manifest.json"))
+                session_bytes = 0
+                for local_name, blob_leaf in files:
+                    data = manifest_data if local_name == "manifest.json" else _read_content(session / local_name)
+                    uploader.put(f"{base_name}/{blob_leaf}", data)
+                    session_bytes += len(data)
+            except Exception as exc:
+                # Type and directory name only: manifests contain key_ids, and
+                # an exception string is not a safe place to risk one.
+                _LOGGER.error("content.ship_upload_failed name=%s error=%s",
+                              session.name, type(exc).__name__)
+                failed += 1
+                continue
+            try:
+                shutil.rmtree(session)
+            except Exception as exc:
+                _LOGGER.error("content.ship_delete_failed name=%s error=%s",
+                              session.name, type(exc).__name__)
+                failed += 1
+                continue
+            shipped += 1
+            bytes_uploaded += session_bytes
+            deleted += 1
+        return ContentShipResult(shipped=shipped, skipped_incomplete=skipped_incomplete,
+                                 failed=failed, bytes_uploaded=bytes_uploaded,
+                                 deleted=deleted)
+    finally:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        finally:
+            os.close(lock_fd)
+
+
+def default_identity() -> tuple[datetime, str, int]:
+    """Runtime values kept out of the deterministic shipping core."""
+    return datetime.now(timezone.utc), socket.gethostname(), os.getpid()

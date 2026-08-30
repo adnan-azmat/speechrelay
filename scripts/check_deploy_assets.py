@@ -89,7 +89,7 @@ ACR_BUILD = ROOT / "scripts" / "acr_build.sh"
 # retains customData and parameter values in deployment history.
 EXPECTED_PARAMETERS = {
     "storageAccountName", "storageResourceGroupName", "modelContainerName",
-    "usageContainerName", "modelVersion", "containerImage", "containerRegistryName",
+    "usageContainerName", "contentContainerName", "modelVersion", "containerImage", "containerRegistryName",
     "registryResourceGroupName", "sshPublicKey", "location", "vmSku",
     "workerCores", "workersPerVm", "instanceCount", "adminUsername", "ingressSubnetPrefix",
     "ingressSourcePrefix",
@@ -109,8 +109,10 @@ BASE_WRITE_FILE_PATHS = [
     "/etc/systemd/system/dicon-serve@.service",
     "/etc/systemd/system/dicon-usage-ship.service",
     "/etc/systemd/system/dicon-usage-ship.timer",
+    "/etc/systemd/system/dicon-content-ship.service",
+    "/etc/systemd/system/dicon-content-ship.timer",
 ]
-BASE_RUNCMD_COUNT = 4
+BASE_RUNCMD_COUNT = 5
 
 # Offline stand-ins for substitutions whose real values need Azure (the ACR
 # login server is a reference() call). Only STRUCTURE is under test in the
@@ -128,6 +130,8 @@ SENTINELS = {
     "__IDENTITY_CLIENT_ID__": "33333333-3333-3333-3333-333333333333",
     "__USAGE_BLOB_ACCOUNT__": "storageexampleinvalid",
     "__USAGE_BLOB_CONTAINER__": "usage",
+    "__CONTENT_BLOB_ACCOUNT__": "storageexampleinvalid",
+    "__CONTENT_BLOB_CONTAINER__": "content",
     "__TUNNEL_ID__": "44444444-4444-4444-4444-444444444444",
     "__TUNNEL_HOSTNAME__": "relay.example.invalid",
     "__TUNNEL_SECRET_URL__":
@@ -588,6 +592,28 @@ def _assert_no_secret_in_argv(texts: dict[str, str],
     results.append(("PASS", "no secret reaches argv or a log line"))
 
 
+def check_cloud_init_placeholders_are_substituted(results: list[tuple[str, str]]) -> None:
+    """Every `__PLACEHOLDER__` in a cloud-init template must be substituted.
+
+    An unsubstituted placeholder is invisible offline and fatal on a host: the
+    literal text `__CONTENT_BLOB_ACCOUNT__` reaches the instance as an
+    environment value and the unit starts against a storage account that does
+    not exist. Measured 2026-08-30: the content-shipping units were added to
+    cloud-init.yaml with no matching `replace()` in main.bicep, and every other
+    check in this file still passed.
+    """
+    bicep = BICEP.read_text()
+    for template in (CLOUD_INIT, INGRESS_CLOUD_INIT):
+        if not template.exists():
+            continue
+        placeholders = set(re.findall(r"__[A-Z0-9_]+__", template.read_text()))
+        missing = sorted(name for name in placeholders if f"'{name}'" not in bicep)
+        _check(not missing,
+               f"{template.name} placeholders are never substituted in "
+               f"main.bicep: {', '.join(missing)}")
+    results.append(("PASS", "every cloud-init placeholder is substituted by main.bicep"))
+
+
 def check_cloud_init(results: list[tuple[str, str]]) -> None:
     raw = CLOUD_INIT.read_text()
     _check(raw.startswith("#cloud-config\n"), "cloud-init.yaml lost its header")
@@ -738,6 +764,29 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
            and "-v /var/lib/dicon/usage:/var/lib/dicon/usage" in start_dicon,
            "worker does not create and bind-mount its protected host usage journal")
     results.append(("PASS", "usage journal host mount and five-minute ship timer are wired"))
+
+    content_service = _write_file(cloud_config, "/etc/systemd/system/dicon-content-ship.service")
+    content_timer = _write_file(cloud_config, "/etc/systemd/system/dicon-content-ship.timer")
+    _check(bool(content_service) and bool(content_timer),
+           "content ship service and timer must exist in write_files")
+    for required in ("Type=oneshot", "--entrypoint dicon-serve", "content ship",
+                     "DICON_CONTENT_SPOOL=/var/lib/dicon/content",
+                     "DICON_CONTENT_BLOB_ACCOUNT=", "DICON_CONTENT_BLOB_CONTAINER=",
+                     "-v /var/lib/dicon/content:/var/lib/dicon/content"):
+        _check(required in content_service, f"content ship service lost {required!r}")
+    _check("--network host" not in content_service,
+           "content ship must not run with --network host; the default bridge "
+           "was measured sufficient to reach IMDS")
+    for required in ("OnBootSec=5min", "OnUnitActiveSec=5min", "Persistent=true"):
+        _check(required in content_timer, f"content ship timer lost {required!r}")
+    _check(any("enable --now dicon-content-ship.timer"
+               in (" ".join(entry) if isinstance(entry, list) else str(entry))
+               for entry in cloud_config["runcmd"]),
+           "runcmd does not enable the content ship timer")
+    _check("install -d -m 0700 -o 1000 -g 1000 /var/lib/dicon/content" in start_dicon
+           and "-v /var/lib/dicon/content:/var/lib/dicon/content" in start_dicon,
+           "worker does not create and bind-mount its protected host content spool")
+    results.append(("PASS", "content spool host mount and five-minute ship timer are wired"))
 
     # The worker document no longer branches on enableCloudflareTunnel. A
     # previous splice could leak tunnel machinery into worker customData, so
@@ -958,6 +1007,7 @@ def main() -> int:
         check_acr_task(results)
         check_bicep(results)
         check_cloud_init(results)
+        check_cloud_init_placeholders_are_substituted(results)
     except Failure as failure:
         for status, message in results:
             print(f"{status}: {message}")

@@ -16,6 +16,9 @@ param modelContainerName string = 'models'
 @description('Private container receiving rotated usage journals.')
 param usageContainerName string = 'usage'
 
+@description('Private container receiving opted-in session audio and transcripts.')
+param contentContainerName string = 'content'
+
 @description('Immutable blob prefix, for example dicon-serve/2026-08-05.')
 param modelVersion string
 
@@ -167,7 +170,7 @@ var tunnelGuard = [true][enableCloudflareTunnel && (empty(tunnelId) || empty(tun
 var ingressCloudInitPinned = replace(replace(ingressCloudInitTemplate,
   '__CLOUDFLARED_VERSION__', cloudflaredVersion),
   '__CLOUDFLARED_SHA256__', cloudflaredSha256)
-var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
+var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
   cloudInitTemplate,
   '__MODEL_URL__', modelUrl),
   '__CONTAINER_IMAGE__', containerImage),
@@ -178,7 +181,9 @@ var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(
   '__AUTH_SECRET_URL__', authSecretUrl),
   '__IDENTITY_CLIENT_ID__', workerIdentity.properties.clientId),
   '__USAGE_BLOB_ACCOUNT__', storageAccountName),
-  '__USAGE_BLOB_CONTAINER__', usageContainerName)
+  '__USAGE_BLOB_CONTAINER__', usageContainerName),
+  '__CONTENT_BLOB_ACCOUNT__', storageAccountName),
+  '__CONTENT_BLOB_CONTAINER__', contentContainerName)
 var ingressCloudInit = replace(replace(replace(replace(replace(
   ingressCloudInitPinned,
   '__TUNNEL_ID__', tunnelId),
@@ -541,6 +546,21 @@ module blobWriterAssignment 'modules/storage-blob-writer.bicep' = {
   params: {
     storageAccountName: storageAccountName
     containerName: usageContainerName
+    seedId: workerIdentity.id
+    principalId: workerIdentity.properties.principalId
+  }
+}
+
+// Session content is customer audio and transcripts, so the worker gets the
+// same write-only data-plane grant it has for usage journals -- a separate
+// container, never a broader scope. Data-plane RBAC is independent of the
+// control plane: subscription Owner grants no Blob data access at all.
+module contentBlobWriterAssignment 'modules/storage-blob-writer.bicep' = {
+  name: 'dicon-content-blob-writer-assignment'
+  scope: resourceGroup(storageResourceGroupName)
+  params: {
+    storageAccountName: storageAccountName
+    containerName: contentContainerName
     seedId: workerIdentity.id
     principalId: workerIdentity.properties.principalId
   }

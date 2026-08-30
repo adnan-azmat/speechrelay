@@ -13,7 +13,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 
 PROTOCOL_VERSION = "1.0"
@@ -48,6 +48,10 @@ class SessionCreate(StrictModel):
     expected_num_speakers: ExpectedSpeakerCount = "auto"
     client_request_id: str | None = Field(
         default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
+    # Content retention is explicitly opt-in.  Absent (including malformed
+    # input rejected by the strict model) must never enable recording.
+    store_content: StrictBool | None = None
+    retention_seconds: int | None = None
 
 
 class WebSocketSessionCreate(SessionCreate):

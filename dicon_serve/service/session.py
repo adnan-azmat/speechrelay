@@ -68,6 +68,10 @@ class Session:
     quota_audio_seconds: float | None = None
     quota_consumed_at_admission: float = 0.0
     quota_warned: bool = False
+    # Default-off content capture. These are set only after engine.open()
+    # succeeds and all worker-side gates have been resolved.
+    store_content: bool = False
+    content_retention_seconds: int = 0
     # Same-instance reattach retains this accumulating total. Cross-instance
     # resume (#66) is not solved here, so it is outside this dedupe guarantee.
     usage_record_seq: int = 0

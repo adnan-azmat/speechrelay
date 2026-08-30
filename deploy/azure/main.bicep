@@ -401,7 +401,7 @@ resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = {
       '${workerIdentity.id}': {}
     }
   }
-  // Roles-first: the VMSS must not deploy until all five role assignments
+  // Roles-first: the VMSS must not deploy until all six role assignments
   // exist, or the deadlock this resource exists to break is unfixed while
   // looking fixed (SR-093). workerIdentity alone only makes roles-first
   // POSSIBLE by giving ARM a principalId that doesn't depend on the VMSS;
@@ -409,6 +409,7 @@ resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = {
   dependsOn: [
     blobReaderAssignment
     blobWriterAssignment
+    contentBlobWriterAssignment
     tableContributorAssignment
     registryPullAssignment
     secretsUserAssignment

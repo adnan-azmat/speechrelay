@@ -458,6 +458,23 @@ def check_bicep(results: list[tuple[str, str]]) -> None:
            "worker VMSS maxUnhealthyInstancePercent does not use rollingUnhealthyPercent")
     results.append(("PASS", "worker rolling-upgrade health gate opens at capacity below three"))
 
+    role_modules = []
+    for deployment in (item for item in resources
+                       if item["type"] == "Microsoft.Resources/deployments"):
+        nested_resources = deployment.get("properties", {}).get("template", {}).get("resources", [])
+        if any(nested["type"] == "Microsoft.Authorization/roleAssignments"
+               for nested in nested_resources):
+            role_modules.append(deployment["name"])
+    worker_role_modules = [name for name in role_modules if "ingress" not in name]
+    worker_depends_on = worker_vmss.get("dependsOn", [])
+    missing_role_modules = [name for name in worker_role_modules
+                            if not any(name in dependency for dependency in worker_depends_on)]
+    _check(not missing_role_modules,
+           "worker VMSS dependsOn is missing role assignment module(s): "
+           f"{', '.join(missing_role_modules)}; a role assignment outside dependsOn lets "
+           "ARM create the scale set before the grant exists")
+    results.append(("PASS", f"worker VMSS gates {len(worker_role_modules)} worker role modules"))
+
     # Worker and ingress identities require separate secret scopes; a
     # vault-wide assignment lets either tier read the other's credential.
     assignments = {item["name"]: item for item in resources

@@ -2169,3 +2169,39 @@ Copy rules that follow from this, and must not drift: **do not say the API is
 unfinished, in beta or overloaded** (two of those are untrue), and **do not
 invent scarcity** — there is no seat limit, and inventing one is a lie a
 customer could catch.
+
+## Go-live shape — owner, 2026-08-30 (four answers)
+
+1. **Hosting: Vercel + managed Postgres.** All four sites are Next.js. Azure
+   keeps only the transcription workers. Accepts two extra vendors in exchange
+   for a much faster, cheaper launch.
+2. **Launch on the Visual Studio Enterprise subscription; move later.**
+   **I flagged the risk and the owner accepted it, on the record:** VS Enterprise
+   Azure credits are licensed for dev/test, not public production workloads.
+   Microsoft can suspend the subscription, and a suspension takes a live
+   playground down with no warning. **#9 stays P0 and becomes urgent the moment
+   real users depend on this**, not something to forget.
+3. **Day one = the playground, live and registration-gated.** Real sign-ups,
+   real transcription. Not the dashboard, not the paid API.
+4. **Budget ~$500/month.**
+
+### What the budget actually buys, and the conflict inside it
+
+One `F16als_v6` is **$0.6260/hr = ~$457/month**, leaving ~$43 for Vercel and
+Postgres. That fits on free/cheap tiers, and it means:
+
+* **No redundancy.** One VM. If it dies the playground is down.
+* **Six concurrent 2-speaker sessions**, from §23. The seventh gets a retryable
+  `overload` refusal — the graceful boundary proved in §22, not a drop.
+* **The fleet must be `2x8`, not the template's current `4x4`.** `4x4` carries
+  four sessions; `2x8` carries six on the same VM. The template
+  (`workersPerVm=4, workerCores=4`) has to change, and the fleet must set
+  `DICON_MAX_SPEAKERS_PER_SESSION=2` — that is the opt-in that unlocks
+  `(8, 2): 3` instead of the safe default of 1.
+
+### The quota blocker
+
+`centralindia` is **16/20 vCPUs, all 16 held by `sr-mt-01`** — a deallocated VM
+still holds its quota. A production fleet therefore needs **#10 (raise the
+quota)** or the deletion of `sr-mt-01`, which is the benchmarking rig with the
+`~/sr073` harness on it. **#10 is now on the critical path**; it was not before.

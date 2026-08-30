@@ -1264,3 +1264,109 @@ DIVERGING above 1.0 or slope >= 0.01), and reproduces §16 field for field:
 non-diverging arms. The remaining five arms are the COLLAPSED ones, which
 produced no partials. Use `--pool` for multi-worker layouts — without it the
 tool judges eight one-session arms instead of one eight-session layout.
+
+## 18. Long-session soak, 2026-08-30 — SR-073, the marginal arm was not marginal
+
+§17's AMD sweep ran 150 s sessions. #53 exists because 150 s is not a meeting,
+and because the **MARGINAL** verdict on the `4x4` layout — the fleet shape the
+$0.90 price rests on — was the last real uncertainty under the cost basis.
+
+Host `sr-mt-01` (`Standard_F16als_v6`, EPYC 9V74, 16 physical cores,
+`centralindia`), started and deallocated the same session. Sessions are
+**900 s**, six times §17's. Clip `mix_4spk_900s.wav`
+(`1362f964…`, 4 speakers, 148 turns, measured overlap 0.244, **peak
+simultaneity 3**). `DICON_BENCH_MODEL_CORES=16 DICON_BENCH_MIN_CPUS=16`, so the
+drivers share the model's cores, exactly as §16 did.
+
+| layout | sessions | lag p99 | drift | host CPU | tier | $/session-hr |
+|---|---:|---:|---:|---:|---|---:|
+| `2x8` | 2 | 1.86 s | **0.04 s** | 48.5% | **FLAT** | $0.313 |
+| `4x4` | 4 | 2.24 s | **0.06 s** | 81.5% | **FLAT** | $0.157 |
+
+**The `4x4` arm reads FLAT at 900 s where the same arm read MARGINAL at 150 s.**
+Drift fell from 0.206 s to 0.06 s while lag p99 barely moved (2.26 s → 2.24 s).
+That is the answer #53 was asked for: the marginal call at 150 s was **not** a
+worker sitting below realtime and quietly accumulating a deficit. A worker
+below realtime produces a rising lag curve, and six times the audio would have
+made it worse, not better.
+
+**The comparison is like-for-like on audio structure**, which is the only
+reason it means anything: the 150 s and 900 s 4-speaker clips both carry 4
+distinct speakers at peak simultaneity 3, with measured overlap 0.241 and
+0.244. Same generator, same seed policy, same host type.
+
+**This strengthens the $0.157/session-hour cost basis** under the $0.90 price
+(#30), because that basis is exactly the `4x4` arm.
+
+### What this does NOT establish
+
+* **One run of one arm.** No repeats, so no confidence interval (#52). A
+  single 900 s sample is not a distribution.
+* **Host CPU rose**, 76.4% → 81.5% at `4x4`. Flat drift at 81.5% is a smaller
+  margin than flat drift at 76.4%, and the headroom above it is unmeasured.
+* **No accuracy was measured.** Not one cpWER or DER number came from this run.
+  Flatness is a throughput property and says nothing about transcript quality.
+* **Collapse thresholds are NOT comparable with §16/§17.** These arms ran with
+  `ws_ping_timeout` explicitly set to 60 s (#58, `ba0b071`); every earlier
+  campaign inherited uvicorn's unchosen 20 s default. Neither arm here
+  collapsed, so the lag and drift figures stand on their own — but do not
+  compare a *collapse* boundary across that change.
+* 900 s is fifteen minutes. Meetings are hours; **3600 s remains unmeasured**
+  at these layouts.
+
+## 19. Does a 2-speaker cap buy playground capacity? 2026-08-30 — not the way it looks
+
+The owner capped the playground at 2 speakers (#33) and asked whether that
+"may allow more MT ASR sessions in playground mode". It was worth measuring
+rather than assuming, because the arithmetic looks encouraging: 8 sessions x 2
+speakers is **16 speaker-rows**, exactly what the FLAT `4x4` 4-speaker arm in
+§18 carries at 4 sessions.
+
+Same host and method as §18. Clip `mix_2spk_900s.wav` (`cfaaec21…`, 2
+speakers, peak simultaneity 2, measured overlap 0.243), 900 s sessions.
+
+| arm | speakers | sessions | lag p99 | drift | host CPU | tier |
+|---|---:|---:|---:|---:|---:|---|
+| `4x4` (§18) | 4 | 4 | 2.24 s | 0.06 s | 81.5% | FLAT |
+| `4x4` | **2** | 4 | 2.02 s | 0.02 s | **61.0%** | **FLAT** |
+| `4x4` | **2** | **8** | — | — | — | **COLLAPSED (4 of 4 workers)** |
+
+**Halving the speaker count did NOT halve the cost.** At the same 4 sessions,
+host CPU went 81.5% → 61.0%, not 81.5% → ~41%. Two points are enough to see
+why: fit `cpu_per_session = fixed + per_speaker x speakers` to
+`a + 2b = 15.25` and `a + 4b = 20.375` (points of host CPU per session) and
+the fixed term is **~10.1 of ~15.25 — about two thirds of a 2-speaker
+session's cost.** That is the per-session diarizer, which runs once per
+session regardless of how many people are in the room. It is #8's premise
+appearing directly in a capacity measurement.
+
+**This is a two-point decomposition, not a model.** It is offered as the
+explanation for the third row, not as a capacity claim, and nothing here
+licenses extrapolating to session counts that were not run.
+
+It does explain the collapse: eight 2-speaker sessions would need roughly
+`8 x 15.25 = 122%` of the host, which the host does not have. The arm ran for
+about nine minutes of real streaming — models loaded, `session.created` logged
+with `expected_num_speakers: 2` — before all four workers died with
+`1011 keepalive ping timeout`.
+
+### The caveat that keeps this from being conclusive on its own
+
+**The AMD collapse is not cleanly attributable.** The failure signature is the
+*server* closing because it never received a pong from the *client* within the
+60 s `ws_ping_timeout`, and on this fixed 16-core VM
+`DICON_BENCH_MODEL_CORES=16 DICON_BENCH_MIN_CPUS=16`, so the benchmark drivers
+share the model's cores. Starving a driver produces exactly that signature —
+`slurm/benchmark_mt_layouts.sbatch` carries a comment warning about it, and a
+wrong diagnosis of this kind was already made and corrected once on 2026-08-30.
+
+So the same arm was re-run on the free Slurm cluster with **8 CPUs reserved
+for drivers**, which removes the confound. The cluster regenerated a
+**byte-identical clip** (`cfaaec21…`), so the only differences are silicon
+(Intel, not the deployment AMD) and driver isolation.
+
+**Practical reading either way:** the shipped `MEASURED_MAX_SESSIONS[4] = 1`
+— one session per 4-core worker — is what both FLAT arms support, and nothing
+here justifies raising it for 2-speaker traffic. **Do not assume the playground
+cap buys concurrency.** It was adopted as a product decision, and its capacity
+benefit is, at best, not yet demonstrated.

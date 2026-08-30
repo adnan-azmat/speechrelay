@@ -1936,3 +1936,68 @@ Note that Email Routing handles **receiving** only. Sending from the domain —
 #68's Auth.js login mail and Stripe receipts — additionally needs SPF, DKIM and
 DMARC, which the zone still does not publish.
 
+
+## Overload, quota and the playground cap — 2026-08-30 (second session)
+
+### The overload boundary refuses by speaker count, and the keepalive is chosen (#58)
+
+`MEASURED_MAX_SPEAKERS = {2: 2, 4: 4}`, resolved by worker width exactly as
+`MEASURED_MAX_SESSIONS` is, and `Scheduler._create` refuses a declared count
+above the cap with the **same retryable `Overloaded`** every other ceiling
+raises. Evidence is #51: no 2-core worker served a 4-speaker session
+acceptably, and TS was not exempt.
+
+Two consequences that were decided rather than fallen into:
+
+* **`auto` counts as 4.** It already reserves four ASR rows and the true talker
+  count is unknown until the diarizer runs, so exempting it would be a hole
+  through the cap that every default request takes.
+* **On the shipped 4-core fleet the cap is 4, so nothing changes.** This only
+  bites a worker configured narrower than its traffic.
+
+`ws_ping_timeout` is now set explicitly to **60 s**
+(`DICON_WS_PING_TIMEOUT_SECONDS`). Uvicorn's unchosen 20 s default was
+deciding where "degraded" became "dead" — an event loop blocked past it closed
+every session with a hard `1011` instead of a retryable `overload`. **60 is a
+chosen policy value, not a measurement.** Do not cite it as measured, and note
+that changing it moves the collapse boundary, so campaign arms either side of
+this change are not comparable on collapse.
+
+### The audio quota warns, then cuts at 1.25x (#29)
+
+Owner's choice among three options. A running session that crosses its key's
+quota gets **one** `quota.warning` event and keeps transcribing; it is
+cancelled at `quota * 1.25`. **1.25 is a chosen policy value, not a
+measurement**, configurable as `DICON_QUOTA_GRACE_MULTIPLIER`.
+
+Rejected: cutting exactly at the quota (stops a paying customer's live
+transcript mid-sentence) and enforcing only at admission (the status quo, under
+which one session admitted just under its quota could run a full hour unbilled
+against its limit).
+
+The three inversions that would be expensive to get wrong, each now pinned by a
+test: a `null` quota means **unlimited, not zero**; `key_id is None` is an
+operational principal and is never capped; billing counts audio **processed**.
+
+### The playground is capped at two speakers (#33)
+
+Owner decision. The playground sends `expected_num_speakers: 2` rather than
+`"auto"` (which meant 4), and points visitors at the API for more. **Whether
+this buys more concurrent playground sessions per worker was explicitly
+measured rather than assumed** — see `AZURE_VALIDATION.md` §18/§19. Do not
+assume a 2-speaker cap doubles playground capacity without reading it.
+
+### The Azure template expresses four workers per VM (#38)
+
+`workersPerVm=4`, `workerCores=4`, worker *i* on port `8000+i` with its own NSG
+rule, LB probe and LB rule; a `dicon-serve@.service` template unit; provisioning
+moved to a one-shot unit so the model copy happens once per host. **Not
+deployed.** Instance health remains a single per-VM signal keyed off worker 0 —
+recorded in `OPEN_ITEMS.md` rather than half-solved.
+
+A trap worth keeping: **a Bicep `[for ...]` loop compiles to an ARM `copy`
+block and OMITS the property**, so a checker reading `properties["securityRules"]`
+raises `KeyError` and any assertion on a literal N-element array is asserting on
+something that does not exist. Validate the copy's `count` and `input` instead —
+which binds the count to `workersPerVm` rather than to a hard-coded number, and
+is the stronger check.

@@ -27,9 +27,11 @@ chunks behind a FastAPI/WebSocket service. The fine-tuned checkpoint is
 
 ## Tests
 
-The fast tier is pure unit/integration, no model, no audio — **427 passed, 13
-skipped**, measured 2026-08-29 after today's four landed lanes; the immediately
-preceding clean-checkout baseline at `8a55368` was **386 passed, 13 skipped**.
+The fast tier is pure unit/integration, no model, no audio — **551 passed, 13
+skipped**, measured 2026-08-30 after that day's seven landed lanes (`776ecd7`),
+in 21 s on the login node. It was **530 passed** at the start of that session,
+and **427 passed, 13 skipped** on 2026-08-29; the clean-checkout baseline at
+`8a55368` was **386 passed, 13 skipped**.
 Earlier the same day it was 391 collected (378 passed, 13 skipped) after #33's
 scoped short-lived tokens and the WebSocket subprotocol credential, and 376
 collected (363 passed) before that work.

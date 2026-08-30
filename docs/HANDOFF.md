@@ -9,6 +9,27 @@ which issue you are taking and why before writing anything.
 
 ---
 
+## 2026-08-30 (late) — the 4x4 fleet is FLAT at 900 s
+
+#53's soak ran 900 s sessions on AMD `sr-mt-01`, six times the 150 s arms
+below. **`4x4` reads FLAT where it previously read MARGINAL** (drift
+0.206 s -> 0.06 s, lag p99 2.26 s -> 2.24 s, host CPU 81.5%), and `2x8` is
+FLAT at 0.04 s drift and 48.5%. The marginal call at 150 s was not a worker
+sitting below realtime: six times the audio would have made a real deficit
+worse, not better. **This strengthens the $0.157/session-hour basis under the
+$0.90 price.** One run of one arm, no repeats (#52), no accuracy measured.
+
+**A 2-speaker cap does NOT obviously buy capacity.** At 4 sessions, halving
+speakers moved host CPU 81.5% -> 61.0% — not halved — because roughly two
+thirds of a 2-speaker session's cost is the per-session diarizer. Eight
+2-speaker sessions collapsed. See `AZURE_VALIDATION.md` §18 and §19, including
+why the AMD collapse alone is not conclusive.
+
+**Collapse thresholds are no longer comparable with §16/§17**: `ws_ping_timeout`
+is now explicitly 60 s where those campaigns inherited uvicorn's unchosen 20 s.
+
+---
+
 ## 2026-08-30 — capacity measurement, and what it costs to trust a number
 
 **#51 is MEASURED AND CLOSED: a genuine 4-speaker session costs EXACTLY TWICE
@@ -24,18 +45,22 @@ VM started and **deallocated the same session**:
 
 Against §16's 2-speaker arms: FLAT 2 sessions vs 4, MARGINAL 4 vs 8 — exactly
 half, at matching CPU. An Intel sweep predicted both points first, so the
-ratio is not silicon-specific. **Price `max_speakers=4` at twice the
-2-speaker rate.**
+ratio is not silicon-specific. **Superseded on price:** the owner chose a
+**flat $0.90/audio-hour for every speaker count**, which is correct *because*
+the fleet is now 4x4 — both speaker counts occupy one worker for the same
+time. **Superseded on the `4x4` tier too:** at 900 s that arm reads **FLAT**,
+not marginal (§18).
 
 **THE OPERATIONAL PROBLEM, and it is live:** `8x2` — the layout
 `DEPLOYMENT.md` tells operators to configure, `DICON_THREADS=2` /
 `DICON_MAX_SESSIONS=1` per 2-core worker, the one the $0.078 price rests on —
 **collapses under 4-speaker traffic on AMD.** Four of eight workers died; the
 four SURVIVORS were diverging at 29.03 s drift. **No 2-core worker served a
-4-speaker session acceptably.** Nothing has been implemented about this: the
-options are capping `max_speakers` on narrow workers, routing 4-speaker
-traffic to wider ones, or refusing at admission with a retryable `overload`
-(closest to #58's intent). It needs a product decision. See #51 and #58.
+4-speaker session acceptably.** **This is now IMPLEMENTED** (2026-08-30,
+`ba0b071`): admission refuses a declared speaker count above the worker's
+measured cap with a retryable `overload`, and `DEPLOYMENT.md` plus the Azure
+template now describe a 4x4 fleet rather than 8x2. On a 4-core worker the cap
+is 4, so the shipped fleet is unaffected. See #51, #58 and #38.
 
 **COLLAPSED means the server killed its own connections on a websocket
 keepalive**, not admission control: `DICON_WS_PING_SECONDS=120` is passed as

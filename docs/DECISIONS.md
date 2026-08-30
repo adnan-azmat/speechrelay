@@ -2001,3 +2001,54 @@ raises `KeyError` and any assertion on a literal N-element array is asserting on
 something that does not exist. Validate the copy's `count` and `input` instead —
 which binds the count to `workersPerVm` rather than to a hard-coded number, and
 is the stronger check.
+
+## Retention shortened, and voiceprints will be stored with consent — owner, 2026-08-30 (late)
+
+### Retention: playground **24 hours**, API **7 days**
+
+Supersedes the 7-day / 30-day durations published earlier the same day. Those
+were my proposal, confirmed once and then shortened by the owner on the
+reasoning that **a shorter promise is cheaper to keep and safer to make, and
+shortening a published duration after launch is worse than getting it right
+before anyone is relying on it.**
+
+Nothing about the defaults changed: playground storage is still **on** by
+default, API storage still **off** and opt-in per project, and usage records
+(account id, project id, audio-seconds — no content) still survive content
+deletion because they are billing data.
+
+**The storage this describes still does not exist.** The worker persists no
+audio and no transcripts. The docs site says so in a sentence pinned by a test,
+and that sentence must survive every future edit to these durations.
+
+Open and deliberately unanswered: **the storage cost of even this shorter
+policy has never been estimated.** The durations were chosen for prudence, not
+from a bill.
+
+### Voiceprints: to be stored, but only behind real opt-in consent
+
+Reverses "the enrollment cache stays off". The owner wants a user to be able to
+save their voiceprint and skip re-recording 12 seconds every session.
+
+**This is not a config flag and must never be shipped as one.** A voiceprint is
+biometric special-category data — the same legal category as a fingerprint or a
+face scan. Building it means, at minimum:
+
+* explicit opt-in consent, with a durable record of **who** consented, to
+  **what**, and **when**;
+* a stated lawful basis, and a plain-language explanation of what is kept;
+* a deletion path that actually removes the voiceprint;
+* a look from an actual lawyer.
+
+Until all of that exists, **the privacy policy's "Voice and biometric data are
+not stored." stays exactly as written.** It is true today — the service derives
+a voiceprint, uses it for the session and discards it — and a true protective
+statement must not be softened into "we might" ahead of the machinery that
+would make the softer version necessary. This is the one place where the
+project's "documents may describe the INTENDED product" rule does **not**
+apply, for the same reason the DPA's security-measures list does not: it is a
+representation about what we hold, not a roadmap.
+
+Sequencing consequence: this lands **after** #47's storage layer, not with it.
+It is weeks of work with a legal dependency, and it is the only part of the
+retention story that carries special-category obligations.

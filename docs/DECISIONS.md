@@ -2228,3 +2228,48 @@ still holds its quota. So a second 16-core host cannot be created at all. Either
 `sr-mt-01`, which is the benchmarking rig carrying the `~/sr073` harness.
 **Recommendation: file #10 now.** It costs nothing, takes time to be granted,
 and blocks everything if left to the last moment.
+
+## Who starts the VM, and what happens when it is full — owner, 2026-08-30
+
+**The owner starts and stops the VM by hand.** No auto-start, no scheduler, no
+Azure credential in the control plane. Simplest possible thing, and it removes
+the whole service-principal surface.
+
+**At capacity, free users are asked to wait; paid users get priority.**
+
+### The refusal already exists — this is UI work, not scheduler work
+
+The seventh concurrent 2-speaker session already gets an HTTP 503 with
+`{"code": "overload", "retryable": true}`, and §22 proved the sessions already
+running are undisturbed by the attempt (p99 moved 0.036-0.079 s). **The
+playground only has to render that politely and offer a retry.** Nothing in
+admission needs to change to say "please wait".
+
+### Three things flagged to the owner
+
+1. **"We are upgrading our compute soon" is a claim about the future, and there
+   is no funded plan behind it.** The budget is a ~$500/month ceiling with one
+   on-demand VM. This project's standing rule is that we do not publish things
+   that are not true, and a promise of imminent capacity is one a customer can
+   later notice we did not keep. **Honest alternative that costs nothing: "All
+   sessions are busy right now. Please try again in a few minutes."** Use the
+   honest version unless the owner directs otherwise.
+
+2. **There are no paid users yet**, so priority has nothing to prioritise. The
+   paid tier is the four-speaker entitlement, which is built and **switched off**
+   pending Stripe keys (#28). Priority becomes real work the day that flips, and
+   not before.
+
+   When it is built, the shape is **reserved slots, never preemption.** Bumping
+   a live free session to admit a paid one kills a transcription mid-sentence —
+   that is precisely the failure #58 was opened to remove, and reintroducing it
+   deliberately would be worse than the bug. Reserve N of the six slots for
+   entitled principals and let admission refuse the rest as it already does.
+
+3. **Manual start/stop means the demand experiment produces no data unless the
+   misses are captured.** If the VM is off when someone arrives, they see a dark
+   playground and we learn nothing — which defeats the reason the API was held
+   back. **Log every attempt that arrives while the fleet is down.** That
+   "someone wanted a session and we were off" count is the actual demand signal,
+   it is cheap, and without it the owner is choosing to run an experiment that
+   cannot report a result.

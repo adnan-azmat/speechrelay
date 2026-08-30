@@ -1463,3 +1463,49 @@ refusal-and-non-disturbance result, **not** a capacity or accuracy one. Arms 2
 and 3 raise `--max-sessions` to 4 only so the session cap cannot fire before the
 speaker cap — **not a capacity claim**. The 0.50 s p99-delta and 0.01 s/s slope
 are **CHOSEN POLICY VALUES, NOT MEASUREMENTS.**
+
+## 23. AMD, 2-speaker layouts at 900 s — `2x8` carries SIX, flat — 2026-08-30
+
+`sr-mt-01` (`F16als_v6`, EPYC 9V74, 16 cores, SMT off), started and deallocated
+the same session — **34.6 min, ~$0.36**. Clip **byte-identical** to the Intel
+run (`cfaaec21…`, 900 s, 2 speakers, peak simultaneity 2, overlap 0.243), so
+§21 and this are like-for-like on audio. Fixed 16-core host, so `driver_group()`
+is empty and drivers are **unpinned across all 16** while each service is pinned
+to its own cores — verified live (`drivers 0-15`, servers on 0/2/4/…/14). That
+is still driver *sharing*, but no longer driver *pinning onto the service's own
+saturated pair*, which is what §20 fixed.
+
+| layout | sessions | lag p99 | drift | verdict | host CPU | $/session-hr |
+|---|---:|---:|---:|---|---:|---:|
+| `8x2:8` | 8 | 10.61 s | **3.87 s** | **diverging** | 96.9% | — |
+| `2x8:6` | 6 | 2.58 s | **0.06 s** | **FLAT** | 94.7% | **$0.104** |
+
+**`2x8` carries six 2-speaker sessions at 900 s, FLAT** — 50% more sessions than
+`4x4`'s four, at **$0.104/session-hour against $0.157**. Per-session slope was
+0.0001 s/s; all six sessions agree to 0.02 s on p99.
+
+**`8x2:8` completed but is NOT usable.** All eight workers survived where Intel
+lost three, but lag rose on **every** worker: per-worker drift 2.5-8.5 s, slopes
+0.0038-0.0103 s/s, all positive. Completing is not the criterion — **lag must be
+FLAT, not merely small**, and a rising curve only gets worse. Treat `8x2:8` as
+below realtime.
+
+**This overturns §21's reading onto AMD, as §21 said it might.** Intel collapsed
+both arms; AMD is ~22% cheaper per unit work and clears `2x8:6` comfortably.
+§21's Intel result stands for Intel and was correctly not generalised.
+
+### Before anyone deploys `2x8`
+
+* **94.7% host CPU is almost no headroom**, and nothing above it is measured.
+* **One run of one arm, no repeat** (#52). No accuracy number came from it.
+* **2-speaker traffic ONLY.** §18 measured `2x8` at *two* 4-speaker sessions as
+  FLAT (48.5% CPU); six 4-speaker sessions on this layout is unmeasured and
+  would very likely fail.
+* **Admission does NOT fence an 8-core worker.** `resolve_max_sessions(8, None)`
+  returns the legacy default **4** ("may over-admit") and
+  `resolve_max_speakers(8, None)` returns a permissive **4** ("unmeasured").
+  Both warn, neither protects. Deploying `2x8` for the playground without
+  measured entries would over-admit on both axes.
+* The constants are keyed by **width alone** and cannot express "3 sessions if
+  2-speaker, 1 if 4-speaker", which is what the evidence actually supports. That
+  is a modelling gap, not a value to tweak.

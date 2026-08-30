@@ -1583,11 +1583,15 @@ Known edges, all deliberate:
 * **Spool files are not mode 0600.** The session directory is 0700, so access
   is closed, but `usage_ship.py` tightens its own files to 0600 and this path
   does not.
-* ~~Parts 3, 4 and 5 of #47 do not exist.~~ **Built 2026-08-30** (`content reap`
-  and `content delete`), but like everything else in this path **they have never
-  run against real Azure Blob Storage.** The reaper deletes real customer
-  content, so it is the one component where offline-only testing is least
-  comfortable.
+* ~~Parts 3, 4 and 5 of #47 do not exist.~~ **Built and PROVEN against real
+  Azure Blob Storage 2026-08-30** — `scripts/verify_content_blob.py`, 18 gates,
+  all passed on a throwaway container (created and deleted the same hour):
+  real PUTs, real List Blobs XML paginated across **5 pages** with a real
+  `NextMarker`, real DELETEs removing exactly the expired sessions, an
+  idempotent second pass, and the usage prefix untouched. **Only the IMDS token
+  hop is still unproven** — it exists solely on an Azure VM. Nothing has run
+  under a real managed identity, and cloud-init has not been booted with the
+  reap timer.
 * **Storage cost and egress are still unbudgeted and unmeasured.**
 
 ### 10. The overload arm has run and PASSED — read its scope narrowly (#58)

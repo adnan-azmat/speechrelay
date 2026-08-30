@@ -20,8 +20,13 @@ admissions can each see the same remaining balance, and the verification cache
 (five seconds by default) plus storage propagation can make that balance stale.
 It bounds abuse rather than providing a hard spending limit.
 
-``TableKeyStore`` is intentionally unverified against real Azure Table
-Storage.  Its Azure imports are lazy because the SDK is not part of this image.
+``TableKeyStore`` is verified against real Azure Table Storage (SR-030, #27).
+Its Azure imports remain lazy so this module imports on hosts without the SDK.
+The SDK is hash-pinned into the serving image as of 5aa71b1 (#67), with all
+196/196 constraint pins matched, so ``DICON_KEYSTORE=table`` runs there.  Imports
+occur at construction and raise ``RuntimeError`` when the packages are absent,
+so configuring this backend against an image that lacks them yields a worker
+that does not start at all, rather than one that fails later on a request.
 
 Verification cache misses can be guarded by a global token bucket.  Its default
 of 100 storage lookups/second with a 200-lookup burst is a judgement call, not

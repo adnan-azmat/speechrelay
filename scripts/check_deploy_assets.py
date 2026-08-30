@@ -532,7 +532,7 @@ def _write_file(cloud_config: dict, path: str) -> str:
     return ""
 
 
-def _measured_max_sessions() -> dict[int, int]:
+def _measured_max_sessions() -> dict[tuple[int, int], int]:
     """Read MEASURED_MAX_SESSIONS out of config.py without importing the package.
 
     The checker must stay runnable with no torch/NeMo present, so this parses
@@ -634,39 +634,45 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     _check("workers_per_vm=4" in _render_worker()
            and "worker_cores=4" in _render_worker(),
            "rendered worker defaults must be workers_per_vm=4 and worker_cores=4")
-    admission_line = next((line for line in start_dicon.splitlines()
-                           if "DICON_MAX_SESSIONS=" in line), "")
-    admission_value = admission_line.split("DICON_MAX_SESSIONS=", 1)[-1].split()[0] \
-        if admission_line else ""
     # A literal here is what let a 2-core worker admit 4 sessions and drop all
-    # of them (issue #58). Bind to the exact variable the case statement
-    # assigns: accepting any `$...` would pass a regression that routed the
-    # value through an unrelated, never-derived variable.
-    _check(admission_value.strip('"\\') == "$max_sessions",
-           "container DICON_MAX_SESSIONS must expand $max_sessions, the "
-           f"variable derived from $worker_cores (found {admission_value!r})")
+    # of them (issue #58). The fix used to be a bash `case` deriving the value;
+    # it is now that cloud-init sets NOTHING and the worker derives it from
+    # MEASURED_MAX_SESSIONS, keyed by (cores, speaker cap). Absence is the
+    # correct state, so assert absence -- a reintroduced literal or a
+    # reintroduced bash table both fail below.
+    _check(not any("DICON_MAX_SESSIONS=" in line
+                   for line in start_dicon.splitlines()),
+           "container must not set DICON_MAX_SESSIONS at all; the worker "
+           "derives admission from config.py's measured table")
 
     # Execute the derivation rather than grepping it, and hold it against the
     # Python table. These are two representations of the same measured fact
     # and nothing else stops them drifting apart.
-    case_line = next((line for line in start_dicon.splitlines()
-                      if "max_sessions=" in line and line.lstrip().startswith("case")), "")
-    _check(bool(case_line) and "$worker_cores" in case_line,
-           "start-dicon must derive max_sessions from $worker_cores in a case "
-           "statement")
+    # DICON_MAX_SESSIONS must NOT appear here. It used to be derived by a bash
+    # `case` table duplicating config.py's MEASURED_MAX_SESSIONS, and this check
+    # compared the two so they could not drift. That table cannot survive the
+    # real shape of the measurement: capacity is keyed by (cores, speaker cap)
+    # because `2x8` carries three 2-speaker sessions per worker but only one
+    # 4-speaker session (AZURE_VALIDATION.md §23, §18). Deleting the duplicate
+    # and letting the worker derive it is the stronger fix -- one representation
+    # cannot disagree with itself.
+    _check("DICON_MAX_SESSIONS=" not in start_dicon,
+           "start-dicon must NOT set DICON_MAX_SESSIONS: the worker derives it "
+           "from config.py's MEASURED_MAX_SESSIONS, and a second copy here is "
+           "exactly the drift this check exists to prevent")
+    _check("max_sessions=" not in start_dicon,
+           "start-dicon still computes a max_sessions value; remove it, the "
+           "worker owns this decision")
     measured = _measured_max_sessions()
     _check(bool(measured), "config.py exposes no MEASURED_MAX_SESSIONS table")
-    for width, expected in sorted(measured.items()) + [(1024, 4)]:
-        got = subprocess.run(
-            ["bash", "-c", f'worker_cores={width}; {case_line}; echo "$max_sessions"'],
-            capture_output=True, text=True).stdout.strip()
-        _check(got == str(expected),
-               f"start-dicon maps {width} cores to max_sessions={got!r}, but "
-               f"config.py's MEASURED_MAX_SESSIONS says {expected} "
-               f"(1024 is the unmeasured-width control, which must be 4)")
+    _check(all(isinstance(key, tuple) and len(key) == 2 for key in measured),
+           "config.py's MEASURED_MAX_SESSIONS must be keyed by "
+           "(cores, speaker cap); a width-only key cannot express that 2x8 "
+           "carries three 2-speaker sessions but one 4-speaker session")
     results.append(("PASS",
-                    f"container DICON_MAX_SESSIONS derives from worker cores and "
-                    f"agrees with config.py for widths {sorted(measured)} + default"))
+                    "container admission is derived by the worker, not duplicated "
+                    f"in cloud-init; config.py holds {len(measured)} measured "
+                    "(cores, speakers) points"))
 
     selector_line = next((line.strip() for line in start_dicon.splitlines()
                           if line.strip().startswith("cpuset=$(lscpu ")), "")

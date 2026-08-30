@@ -1620,14 +1620,12 @@ MEASUREMENTS.**
 
 ### 11. Re-run the service smoke gate for the shipped key-store image (#12)
 
-The template now ships `sha256:eb5a67e7…` because it is the only published image
-that can run `DICON_KEYSTORE=table`, and **it has never served a session** — no
-model load, no audio, no WebSocket. Smoke job 2893's 36 gates proved
-`sha256:95cc213c…`, which cannot run the table backend at all. Run
-`slurm/smoke_container.sbatch` against the shipped digest before the fleet
-carries real users.
-
-`TableKeyStore`'s storage contract already has real-Azure verification (item 8
-and the closed SR-030 entry); what is unexercised is this *image* reaching a
-real table as the deployed worker.
+**The gate has run.** Slurm job `5820`, 2026-08-31, ran
+`slurm/smoke_container.sbatch` against the shipped bytes: **all 36 gates true**,
+three arms, byte-identical transcripts, and `podman load` reported image id
+`ef5a0b4b…` — the config digest ACR's manifest `eb5a67e7…` names. So the image
+does load both models and serve a WebSocket session. **Still open**: no arm set
+`DICON_KEYSTORE=table`, so this *image* reaching a real table as the deployed
+worker is still unexercised. Scope: 32.79 s clip, one client, Intel artifact on
+an Intel cluster — no capacity, RTF or accuracy number comes from it.
 

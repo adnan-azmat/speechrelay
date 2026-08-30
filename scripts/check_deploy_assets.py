@@ -78,6 +78,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 BICEP = ROOT / "deploy" / "azure" / "main.bicep"
+TABLE_ROLE_MODULE = ROOT / "deploy" / "azure" / "modules" / "storage-table-contributor.bicep"
 CLOUD_INIT = ROOT / "deploy" / "azure" / "cloud-init.yaml"
 INGRESS_CLOUD_INIT = ROOT / "deploy" / "azure" / "cloud-init-ingress.yaml"
 TUNNEL_FRAGMENT = ROOT / "deploy" / "azure" / "cloud-init-tunnel.yaml"
@@ -85,12 +86,24 @@ ACR_TASK = ROOT / "deploy" / "azure" / "acr-task.yaml"
 ACR_BUILD = ROOT / "scripts" / "acr_build.sh"
 COMPILED_PARAMETERS = None
 
+# Image digests whose build carries azure-data-tables and azure-identity
+# (196/196 constraint pins). TableKeyStore imports them at CONSTRUCTION and
+# raises, so DICON_KEYSTORE=table on any other image is a worker that does not
+# start. Build 2892's sha256:95cc213c... is deliberately absent: it predates
+# commit 5aa71b1 (2026-08-25, #67) and has 188 pins.
+KEYSTORE_CAPABLE_IMAGE_DIGESTS = {
+    # ACR Tasks push `cu5`, 2026-08-29. 196/196 pins, in-image fast tier
+    # 425 passed / 15 skipped (docs/DEPLOYMENT.md section 13). UNPROVEN as a
+    # service: no model load, no audio, no WebSocket.
+    "sha256:eb5a67e70442b3d21ecc98b2b37a03d617a5c4ef790c9ee19cc432cd77196a56",
+}
+
 # Every parameter the template is allowed to take. A credential parameter must
 # never appear here: no secret VALUE may enter the template at all, because ARM
 # retains customData and parameter values in deployment history.
 EXPECTED_PARAMETERS = {
     "storageAccountName", "storageResourceGroupName", "modelContainerName",
-    "usageContainerName", "contentContainerName", "modelVersion", "containerImage", "containerRegistryName",
+    "usageContainerName", "contentContainerName", "keystoreTableName", "modelVersion", "containerImage", "containerRegistryName",
     "registryResourceGroupName", "sshPublicKey", "location", "vmSku",
     "workerCores", "workersPerVm", "maxSpeakersPerSession", "instanceCount", "adminUsername", "ingressSubnetPrefix",
     "ingressSourcePrefix",
@@ -129,6 +142,8 @@ SENTINELS = {
     "__WORKER_CORES__": "8",
     "__WORKERS_PER_VM__": "2",
     "__MAX_SPEAKERS_PER_SESSION__": "2",
+    "__KEYSTORE_TABLE_ENDPOINT__": "https://storageexampleinvalid.table.core.windows.net",
+    "__KEYSTORE_TABLE_NAME__": "apikeys",
     "__AUTH_SECRET_URL__":
         "https://vault.example.invalid/secrets/worker-auth-header?api-version=7.4",
     "__IDENTITY_CLIENT_ID__": "33333333-3333-3333-3333-333333333333",
@@ -239,6 +254,32 @@ def check_bicep(results: list[tuple[str, str]]) -> None:
     noise = (lint.stdout + lint.stderr).strip()
     _check(lint.returncode == 0 and not noise, f"az bicep lint reported:\n{noise}")
     results.append(("PASS", "az bicep lint reports nothing"))
+
+    # The key-store role must land on the TABLE, not the storage account. That
+    # account also holds the immutable model artifact and the usage and content
+    # containers, so an account-scoped Storage Table Data Contributor is a
+    # silent over-grant that compiles, lints and deploys exactly like the
+    # correct one. Read the compiled ARM, where the scope is an explicit
+    # resourceId() -- the bicep source only names a symbol.
+    module_build = subprocess.run(
+        ["az", "bicep", "build", "--file", str(TABLE_ROLE_MODULE), "--stdout"],
+        capture_output=True, text=True)
+    _check(module_build.returncode == 0,
+           f"az bicep build failed for the table role module:\n{module_build.stderr.strip()}")
+    module_arm = json.loads(module_build.stdout)
+    assignments = [resource for resource in module_arm["resources"]
+                   if resource["type"] == "Microsoft.Authorization/roleAssignments"]
+    _check(len(assignments) == 1,
+           f"the table role module must declare exactly one role assignment; got {len(assignments)}")
+    scope = assignments[0].get("scope", "")
+    _check("Microsoft.Storage/storageAccounts/tableServices/tables" in scope,
+           "the key-store role assignment must be scoped to the TABLE; its scope "
+           f"is {scope!r}, which grants more than the worker needs")
+    _check("0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3"
+           in str(assignments[0]["properties"]["roleDefinitionId"]),
+           "the key-store role must be Storage Table Data Contributor")
+    results.append(("PASS", "key-store role is Storage Table Data Contributor scoped "
+                            "to the table, not the storage account"))
 
     arm = json.loads(build.stdout)
     parameters = arm["parameters"]
@@ -702,6 +743,38 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
         _check(f"DICON_MAX_SPEAKERS_PER_SESSION={max_speakers}" in rendered_start_dicon,
                "rendered start-dicon does not set "
                f"DICON_MAX_SPEAKERS_PER_SESSION={max_speakers}")
+        _check("DICON_KEYSTORE=table" in rendered_start_dicon,
+               "worker with no key store refuses every per-user playground token")
+        _check("DICON_KEYSTORE_TABLE_ENDPOINT=" in rendered_start_dicon
+               and "DICON_KEYSTORE_TABLE_NAME=" in rendered_start_dicon,
+               "rendered start-dicon does not set the table key-store endpoint and name")
+        # The endpoint is an ADDRESS. ARM retains customData in deployment
+        # history, so a connection string arriving here would put an account
+        # key where anyone with deployments/read can retrieve it. Assert on the
+        # bicep expression, not on the rendered sentinel -- the sentinel is a
+        # value this file chose and proves nothing about the template.
+        bicep = BICEP.read_text()
+        substitution = re.search(
+            r"'__KEYSTORE_TABLE_ENDPOINT__',\s*([^\)]+)\)", bicep)
+        _check(substitution is not None,
+               "main.bicep does not substitute the table key-store endpoint")
+        endpoint_expression = substitution.group(1).strip() if substitution else ""
+        endpoint_var = re.search(r"var keystoreTableEndpoint = '([^']+)'", bicep)
+        rendered_endpoint = (endpoint_var.group(1)
+                             if endpoint_expression == "keystoreTableEndpoint" and endpoint_var
+                             else endpoint_expression)
+        _check(".table." in rendered_endpoint
+               and not any(token in rendered_endpoint for token in
+                           ("AccountKey", "SharedAccessSignature", "sig=")),
+               "table key-store endpoint must be an address, not a credential in ARM customData")
+        # DICON_KEYSTORE=table was asserted above, so this coupling is
+        # unconditional: the pinned image must be one recorded as carrying the
+        # Azure SDK, or the worker raises at construction and never starts.
+        digest = parameters["containerImage"]["defaultValue"].split("@", 1)[-1]
+        _check(digest in KEYSTORE_CAPABLE_IMAGE_DIGESTS,
+               f"containerImage digest {digest} predates the Azure SDK, so the "
+               "worker would fail to start with DICON_KEYSTORE=table")
+        results.append(("PASS", "table key store is wired and the pinned image is recorded as carrying the SDK"))
         sessions_per_worker = measured[(worker_cores, max_speakers)]
         results.append(("PASS",
                         f"go-live fleet shape: two 8-core workers with a "
@@ -772,7 +845,8 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
            "cloud-init.yaml has no __AUTH_SECRET_URL__ placeholder to substitute")
     bicep_text = BICEP.read_text()
     for token in ("__AUTH_SECRET_URL__", "__MODEL_URL__", "__CONTAINER_IMAGE__",
-                  "__WORKER_CORES__", "__WORKERS_PER_VM__", "__MAX_SPEAKERS_PER_SESSION__", "__IDENTITY_CLIENT_ID__"):
+                  "__WORKER_CORES__", "__WORKERS_PER_VM__", "__MAX_SPEAKERS_PER_SESSION__",
+                  "__KEYSTORE_TABLE_ENDPOINT__", "__KEYSTORE_TABLE_NAME__", "__IDENTITY_CLIENT_ID__"):
         _check(f"'{token}'" in bicep_text,
                f"{token} is used in cloud-init.yaml but main.bicep never "
                f"substitutes it, so the literal placeholder would reach the host")

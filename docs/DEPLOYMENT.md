@@ -961,6 +961,11 @@ and acr-builder's `build:` step cannot parse `FROM --platform=...` (run `cu2`),
 so both builds are now `cmd` steps running `docker build` with byte-identical
 flags under `DOCKER_BUILDKIT=1`.
 
+The deployment template defaults to `eb5a67e7…` because it is the only
+published image that can run `DICON_KEYSTORE=table`. It has never served a
+session: smoke job 2893 proved `95cc213c…`, and that service-proven image cannot
+run the table backend.
+
 **Still not proven.** There is no byte identity with any cluster build: the
 builder differs (BuildKit/Moby 23.0.7 vs podman/buildah) and possibly the host
 microarchitecture, invariant 7 makes the int8 artifact build-architecture-

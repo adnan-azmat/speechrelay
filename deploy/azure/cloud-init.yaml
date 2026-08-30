@@ -201,6 +201,11 @@ write_files:
       # derives max_sessions from MEASURED_MAX_SESSIONS[(cores, speaker cap)].
       # Without it, the cap resolves to permissive unmeasured 4 and an 8-core
       # worker admits one session instead of three.
+      # Without a key store the worker accepts only the single fleet-wide static
+      # credential and refuses every per-user playground token, the whole reason
+      # the playground exists. This endpoint is an ADDRESS, never a credential:
+      # DefaultAzureCredential uses the worker managed identity, which receives
+      # Storage Table Data Contributor on this one table and nothing wider.
       exec docker run --rm --name dicon-serve-$worker_index --network host \
         --cpuset-cpus "$cpuset" --memory 6g --read-only \
         --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m \
@@ -218,6 +223,9 @@ write_files:
         -e DICON_PORT="$port" \
         -e DICON_THREADS="$worker_cores" \
         -e DICON_MAX_SPEAKERS_PER_SESSION=__MAX_SPEAKERS_PER_SESSION__ \
+        -e DICON_KEYSTORE=table \
+        -e DICON_KEYSTORE_TABLE_ENDPOINT=__KEYSTORE_TABLE_ENDPOINT__ \
+        -e DICON_KEYSTORE_TABLE_NAME=__KEYSTORE_TABLE_NAME__ \
         -e DICON_MAX_SORTFORMER_SESSIONS=4 -e DICON_MAX_ASR_ROWS=16 \
         -e DICON_MAX_ASR_BATCH_ROWS=2 \
         -e DICON_MAX_ENROLLED_ASR_ROWS=1 -e DICON_MAX_PENDING_SESSIONS=8 \

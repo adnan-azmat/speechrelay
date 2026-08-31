@@ -16,9 +16,12 @@ topology because separate connections can hash to different VMs.
 
 ## Public ingress: Cloudflare Tunnel (SR-040 / issue #31) — UNVERIFIED ON A HOST
 
-    Internet → Cloudflare edge → cloudflared (two ingress-tier replicas,
-        only ONE actually receives traffic) → private LB 10.42.1.10:8000 →
+    Internet → Cloudflare edge → cloudflared (one ingress-tier replica) →
+        private LB 10.42.1.10:8000 →
         any healthy worker
+
+One ingress replica preserves two vCPU of headroom under centralindia's binding
+20-vCPU regional quota: the 16-vCPU worker plus 2-vCPU ingress VM request 18.
 
 Default OFF (`enableCloudflareTunnel=false`): the `ingress` subnet
 (`10.42.2.0/24`) and its deny-all-inbound NSG are still created because they

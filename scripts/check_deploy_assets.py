@@ -98,6 +98,11 @@ KEYSTORE_CAPABLE_IMAGE_DIGESTS = {
     "sha256:eb5a67e70442b3d21ecc98b2b37a03d617a5c4ef790c9ee19cc432cd77196a56",
 }
 
+# Total Regional vCPUs is the binding Azure limit and counts every family, so a
+# 2-vCPU burstable ingress VM consumes it exactly like a worker core does. A
+# deallocated VM still holds its quota. centralindia is capped at 20.
+_SKU_VCPUS = {"Standard_F16als_v6": 16, "Standard_B2ts_v2": 2}
+
 # Every parameter the template is allowed to take. A credential parameter must
 # never appear here: no secret VALUE may enter the template at all, because ARM
 # retains customData and parameter values in deployment history.
@@ -740,6 +745,8 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     if COMPILED_PARAMETERS is None:
         results.append(("SKIP", "az not installed: the go-live fleet-layout "
                                 "check did not run"))
+        results.append(("SKIP", "az not installed: the go-live vCPU arithmetic "
+                                "check did not run"))
     else:
         parameters = COMPILED_PARAMETERS
         worker_cores = parameters["workerCores"]["defaultValue"]
@@ -754,6 +761,26 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
                and instance_count == 1,
                "go-live fleet shape must default to two 8-core workers, a "
                "2-speaker cap, and one instance")
+        worker_sku = parameters["vmSku"]["defaultValue"]
+        ingress_sku = parameters["ingressVmSku"]["defaultValue"]
+        ingress_instance_count = parameters["ingressInstanceCount"]["defaultValue"]
+        _check(worker_sku in _SKU_VCPUS,
+               f"worker VM SKU default {worker_sku!r} is not in _SKU_VCPUS; "
+               "the map needs updating")
+        _check(ingress_sku in _SKU_VCPUS,
+               f"ingress VM SKU default {ingress_sku!r} is not in _SKU_VCPUS; "
+               "the map needs updating")
+        total_vcpus = (instance_count * _SKU_VCPUS[worker_sku]
+                       + ingress_instance_count * _SKU_VCPUS[ingress_sku])
+        _check(total_vcpus <= 18,
+               "go-live vCPU arithmetic must leave at least two vCPU of "
+               f"headroom under centralindia's 20-vCPU cap: {instance_count} "
+               f"x {worker_sku} ({_SKU_VCPUS[worker_sku]} vCPU) + "
+               f"{ingress_instance_count} x {ingress_sku} "
+               f"({_SKU_VCPUS[ingress_sku]} vCPU) = {total_vcpus}/20")
+        results.append(("PASS", "go-live vCPU arithmetic requests "
+                        f"{total_vcpus}/20, leaving at least two vCPU of "
+                        "centralindia regional quota headroom"))
         rendered_start_dicon = _write_file(
             _parsed_cloud_config(_render_worker(), "worker render"),
             "/usr/local/sbin/start-dicon")

@@ -15,20 +15,28 @@ session. This skill is the checklist.
 
 | work | who |
 |---|---|
-| Investigation, judging evidence, deciding, reviewing | you (the orchestrator) |
-| Multi-file implementation from a written spec, or any edit to an existing / security-critical / vendored file | **`codex -m gpt-5.6-terra`** |
-| Creating NEW files against a precise spec; applying exact text; bounded edits | **`opencode -m opencode/muse-spark-1.2-contributor-free --variant high`** |
-| Bounded tickets, tests, prose that must judge what is now false | `.claude/agents/` subagents (Sonnet) |
+| Investigation, judging evidence, deciding, reviewing, verifying, committing, merging | the orchestrator (Opus) — never delegated |
+| Difficult or long work: multi-file implementation from a spec, security-critical or vendored files, anything where a wrong answer is expensive | `codex -m gpt-5.6-terra`, or `opencode -m opencode-go/qwen3.8-max --variant medium` |
+| Medium or easy work: new files against a precise spec, applying exact text, bounded single-file edits, config, boilerplate | `opencode -m opencode/muse-spark-1.2-contributor-free --variant high` |
+| Cluster/Slurm work | a Claude `general-purpose` subagent — codex cannot submit Slurm jobs (`workspace-write` blocks the controller) |
 
 `deepseek-v4-flash` and `ox-alpha-free` are **retired**.
 
-**Current opencode model, by owner instruction (2026-08-30):
-`opencode/muse-spark-1.2-contributor-free --variant high`.** `max` is a *qwen*
-variant value; this model takes `high`. Both were smoke-tested working.
-`qwen3.8-max` is not to be used until the owner says so — it exhausted the
-account balance mid-lane on 2026-08-30 (`Error: Insufficient balance`),
-producing nothing. If opencode fails for any reason, fall back to
-`codex -m gpt-5.6-terra`, which is the more capable model anyway.
+**Current opencode models, by owner instruction (2026-08-31):
+`opencode-go/qwen3.8-max --variant medium` for difficult/long work and
+`opencode/muse-spark-1.2-contributor-free --variant high` for medium/easy
+work.** The provider prefixes are NOT interchangeable — qwen lives under
+`opencode-go/` and muse-spark lives under `opencode/` (`opencode models` is
+the authority). Variant values are per-model and NOT interchangeable:
+`qwen3.8-max` takes `medium`, `muse-spark-1.2-contributor-free` takes `high`
+(and `--variant max` was a deepseek-era value that is not valid for either
+current model). `qwen3.8-max` is RE-ENABLED for difficult/long work by owner
+decision 2026-08-31; it carries a caution, not a ban: on 2026-08-30 it
+exhausted the account balance mid-lane (`Error: Insufficient balance`) and
+produced nothing, which looks identical to success if you only read the tail
+of a log. So always check exit status and `git status` in the worktree, and if
+it dies on balance, fall back to `codex -m gpt-5.6-terra` rather than
+retrying.
 
 **Stagger opencode launches.** Three started at once on 2026-08-30 and two died
 instantly with `database is locked`.
@@ -74,6 +82,10 @@ SP=<scratchpad>; WT=/home3/adnan/repos/SpeechRelay/wt-lane-x
 nohup timeout 21600 opencode run -m opencode/muse-spark-1.2-contributor-free \
   --variant high --auto --dir "$WT" --title "srXXX-task" \
   "$(cat $SP/spec.md)" > $SP/ox.log 2>&1 < /dev/null &
+
+nohup timeout 21600 opencode run -m opencode-go/qwen3.8-max \
+  --variant medium --auto --dir "$WT" --title "srXXX-task" \
+  "$(cat $SP/spec.md)" > $SP/qwen.log 2>&1 < /dev/null &
 
 # `--sandbox danger-full-access` is BLOCKED; `workspace-write` passes.
 # `nohup codex exec` needs `< /dev/null` or it exits immediately.

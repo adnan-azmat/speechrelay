@@ -32,7 +32,7 @@ the proof is named; where it has not, this file says so.
 | # | blocker | who | state |
 |---|---|---|---|
 | 1 | ~~The deployed worker has no key store, so no playground token can authenticate~~ | agent | **DONE** (`88810c1`) — `DICON_KEYSTORE=table`, the table-scoped role, and a checker gate coupling the two |
-| 2 | ~~The shipped image has never served a session~~ | done | **PARTLY DONE** (`1fab3d2`) — Slurm job `5820`, 36/36 gates true, image id ties the bytes to `eb5a67e7…`. **But no arm set `DICON_KEYSTORE=table`**, so the reason it is shipped is still unexercised (#12) |
+| 2 | ~~The shipped image has never served a session~~ | done | **PARTLY DONE** (`1fab3d2`) — Slurm job `5820`, 36/36 gates true, image id ties the bytes to `eb5a67e7…`. `slurm/smoke_container.sbatch` now has a fourth arm, `keystore`, which sets `DICON_KEYSTORE=table` against a deliberately unresolvable endpoint and adds three gates: an unknown token gets a real 401, the second static credential still returns 200, and `keystore.verify_failed` appears in the server log. Slurm job `5921`, 2026-08-31, `node01`, **48/48 gates true**, zero failures: `/ready` reached in 19 s with the table backend configured, an unknown well-formed token got 401, the second static credential got 200, and `keystore.verify_failed` appeared in the log. Archive sha256 `ecb762567c4d389c1c6df7256f8206ddd6640704bdc89d6c1a06a4cf9f179275`, evidence in `container_smoke/gh12-keystore-20260831/`. It proves the image can construct the table backend and fails closed when the table is unreachable; it proves nothing about a real table read, a managed-identity token, or a playground token authenticating against a deployed table (#72), and its 32.79 s clip supports no capacity, RTF or accuracy claim. #12 stays open for CI, registry push and digest-pinned deploy |
 | 3 | ~~`KEYSTORE_TABLE_ENDPOINT` is documented as a URL and crashes~~ | agent | **DONE** (`6c3da7c`) — validated at the seam, the SDK gives the verdict, docs corrected |
 | 4 | Vercel account, four projects, domains | **owner** | not started |
 | 5 | Managed Postgres, and `pnpm db:migrate` run against it | **owner** provisions, agent migrates | not started |
@@ -234,6 +234,7 @@ exists in any repo yet; this is greenfield.
 | `PLAYGROUND_TOKEN_TTL_SECONDS` | optional, default `600` |
 | `PLAYGROUND_AUDIO_SECONDS` | optional, default `300` — five minutes of audio per session |
 | `PLAYGROUND_GRANTS_PER_DAY` | optional, default `5` |
+| `PLAYGROUND_LIFETIME_AUDIO_SECONDS` | optional, default `3600` — one hour of processed audio per account, for the account's lifetime |
 | `WORKER_HEALTH_URL` | the worker's unauthenticated `/ready` URL |
 | `NODE_ENV` | `production` |
 
@@ -250,12 +251,16 @@ by how long the owner leaves the VM running ($0.6260/hr), not by how many
 accounts exist, so abuse crowds out real users rather than producing a surprise
 bill.
 
-**This is not what the code does today.** The current shape is
-`PLAYGROUND_GRANTS_PER_DAY` grants per day, each capped at
-`PLAYGROUND_AUDIO_SECONDS` of audio, with no lifetime accounting at all. A
-one-hour lifetime grant needs a per-user ledger keyed on the OAuth provider's
-stable account id — **never on the email address**, which a user can change to
-look like a new account. That ledger does not exist and is unbuilt work.
+The ledger is built (`speechrelay-control`, commit on `main` 2026-08-31): two
+tables, `playground_ledger` keyed on `(provider, provider_account_id)` and
+`playground_grants`, neither carrying a foreign key to `users`, so deleting
+and recreating the user row does not reset the budget. It bills
+`cumulative_audio_seconds` — audio PROCESSED — and aggregates by MAXIMUM per
+key, because key-store records are cumulative, never deltas. The per-day grant
+cap and the per-session audio cap remain as second, independent guards; they
+were not removed. The migration has never run against a real PostgreSQL
+instance — only replayed into PGlite by the test helper — and no real OAuth
+flow has been exercised.
 
 `WORKER_HEALTH_URL` unset is safe: the status route then answers `"unknown"` and
 never probes, and the playground treats `unknown` exactly like `up`.
@@ -320,7 +325,10 @@ year-long policy to nothing (#69).
   has been proven only in deploy-and-delete proofs (`tunnel-proof` 2026-08-24,
   `ingress-proof` 2026-08-28), never in production.
   Section 2.5 is the procedure that would change this.
-* **The playground's free tier is one hour of audio per account, once** (owner
-  decision, 2026-08-31), gated by OAuth-only sign-in. **It is not implemented**:
-  the code grants 5 sessions a day of 5 minutes each with no lifetime
-  accounting, and the per-user ledger it would need does not exist.
+* **The playground's free tier is one hour per account, once** (owner
+  decision, 2026-08-31), gated by OAuth-only sign-in. The ledger is **built**
+  and keys on the OAuth provider's stable account id, never the email
+  address; it carries no foreign key to `users`, so deleting and recreating
+  the user row does not reset the budget. **It has never run against a real
+  PostgreSQL instance** — only replayed into PGlite by the test helper — and
+  no real OAuth flow has been exercised.

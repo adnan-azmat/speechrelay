@@ -51,6 +51,7 @@ from dicon_serve.service.scheduler import (
     decode_audio_b64,
 )
 from dicon_serve.service.server import (
+    build_app_from_env,
     resolve_auth_credentials,
     resolve_bind_host,
 )
@@ -1212,6 +1213,113 @@ _BAD_CREDENTIALS = (
     _CREDENTIAL[:-1],                      # prefix of the credential
     _CREDENTIAL.lower(),                   # case differs
 )
+
+
+class _RejectingKeyStore:
+    """Records real authorization reaches without hashing or storage I/O."""
+
+    def __init__(self):
+        self.verifications = []
+
+    async def verify(self, authorization):
+        self.verifications.append(authorization)
+        return None
+
+    async def add_consumption(self, *_args):
+        pass
+
+    def set_metrics(self, _metrics):
+        pass
+
+    async def aclose(self):
+        pass
+
+
+def _throttle_test_app(config):
+    store = _RejectingKeyStore()
+    app = create_app(EchoEngine, config, store)
+    # The production policy stays unchanged; a one-token test bucket makes the
+    # distinct authorization paths observable with only a few requests.
+    app.state.auth_throttle.burst = 1
+    return app, store
+
+
+def test_throttle_forwarded_header_is_off_by_default():
+    app, store = _throttle_test_app(ServiceConfig(batch_wait_ms=1))
+    with TestClient(app, client=("10.0.0.5", 4242)) as client:
+        for forwarded in ("203.0.113.7", "203.0.113.8"):
+            response = client.post("/v1/sessions", json={"mode": "mt_asr"}, headers={
+                "Authorization": "Bearer invalid", "CF-Connecting-IP": forwarded})
+            assert response.status_code == 401
+    assert len(store.verifications) == 1
+
+
+def test_throttle_honours_forwarded_header_from_a_trusted_peer():
+    app, store = _throttle_test_app(ServiceConfig(
+        batch_wait_ms=1, throttle_trusted_peers="10.0.0.0/8",
+        throttle_client_header="cf-connecting-ip"))
+    with TestClient(app, client=("10.0.0.5", 4242)) as client:
+        for forwarded in ("203.0.113.7", "203.0.113.7", "203.0.113.8"):
+            response = client.post("/v1/sessions", json={"mode": "mt_asr"}, headers={
+                "Authorization": "Bearer invalid", "CF-Connecting-IP": forwarded})
+            assert response.status_code == 401
+    assert len(store.verifications) == 2
+
+
+def test_throttle_ignores_forwarded_header_from_an_untrusted_peer():
+    app, store = _throttle_test_app(ServiceConfig(
+        batch_wait_ms=1, throttle_trusted_peers="10.0.0.0/8",
+        throttle_client_header="CF-Connecting-IP"))
+    with TestClient(app, client=("192.0.2.5", 4242)) as client:
+        for forwarded in ("203.0.113.7", "203.0.113.8"):
+            response = client.post("/v1/sessions", json={"mode": "mt_asr"}, headers={
+                "Authorization": "Bearer invalid", "CF-Connecting-IP": forwarded})
+            assert response.status_code == 401
+    assert len(store.verifications) == 1
+
+
+def test_throttle_garbage_forwarded_header_falls_back_to_the_peer():
+    app, store = _throttle_test_app(ServiceConfig(
+        batch_wait_ms=1, throttle_trusted_peers="10.0.0.0/8",
+        throttle_client_header="CF-Connecting-IP"))
+    with TestClient(app, client=("10.0.0.5", 4242)) as client:
+        for forwarded in ("not-an-ip", "still-not-an-ip"):
+            response = client.post("/v1/sessions", json={"mode": "mt_asr"}, headers={
+                "Authorization": "Bearer invalid", "CF-Connecting-IP": forwarded})
+            assert response.status_code == 401
+    assert len(store.verifications) == 1
+
+
+def test_websocket_throttle_honours_forwarded_header_from_a_trusted_peer():
+    app, store = _throttle_test_app(ServiceConfig(
+        batch_wait_ms=1, throttle_trusted_peers="10.0.0.0/8",
+        throttle_client_header="CF-Connecting-IP"))
+    with TestClient(app, client=("10.0.0.5", 4242)) as client:
+        for forwarded in ("203.0.113.7", "203.0.113.7", "203.0.113.8"):
+            with pytest.raises(WebSocketDenialResponse) as excinfo:
+                with client.websocket_connect("/v1/stream", subprotocols=["dicon.v1"],
+                                              headers={"CF-Connecting-IP": forwarded}):
+                    pass
+            assert excinfo.value.status_code == 401
+    assert len(store.verifications) == 2
+
+
+def test_throttle_trusted_peer_misconfiguration_is_refused(monkeypatch):
+    monkeypatch.setenv("DICON_PREQUANT_ARTIFACT", "/not-used-by-app-construction")
+    monkeypatch.setenv("DICON_THROTTLE_TRUSTED_PEERS", "10.0.0.0/8,junk")
+    with pytest.raises(ValueError, match="junk"):
+        build_app_from_env()
+
+
+def test_drain_keeps_its_real_peer_when_throttle_headers_are_enabled():
+    app = create_app(EchoEngine, ServiceConfig(
+        batch_wait_ms=1, throttle_trusted_peers="10.0.0.0/8",
+        throttle_client_header="CF-Connecting-IP"))
+    with TestClient(app, client=("10.0.0.5", 4242)) as client:
+        response = client.post("/v1/admin/drain", headers={
+            "CF-Connecting-IP": "127.0.0.1"})
+        assert response.status_code == 401
+        assert client.get("/ready").status_code == 200
 
 
 @pytest.mark.parametrize("route", _WS_ROUTES)

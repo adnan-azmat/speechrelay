@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import ipaddress
 import json
 import logging
 import secrets
@@ -78,7 +79,7 @@ class _FailedAuthBucket:
 
 
 class _FailedAuthThrottle:
-    """Bound failed credential attempts per ASGI client address."""
+    """Bound failed credential attempts per configured throttle source."""
 
     def __init__(self, *, refill_per_second: float = _FAILED_AUTH_REFILL_PER_SECOND,
                  burst: int = _FAILED_AUTH_BURST,
@@ -216,7 +217,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     async def metadata(request: Request,
                        authorization: str | None = Header(default=None)) -> MetadataResponse:
         principal = await _authorize(cfg, authorization, key_store, auth_throttle,
-                                     _client_source(request))
+                                     _client_source(request, cfg))
         _enforce_scope(principal, "admin")
         return MetadataResponse(
             service="dicon-serve", service_version=__version__,
@@ -242,7 +243,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     async def metrics(request: Request,
                       authorization: str | None = Header(default=None)) -> Response:
         principal = await _authorize(cfg, authorization, key_store, auth_throttle,
-                                     _client_source(request))
+                                     _client_source(request, cfg))
         _enforce_scope(principal, "admin")
         return Response(scheduler.metrics.render(), media_type="text/plain; version=0.0.4")
 
@@ -258,7 +259,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         peer = request.client.host if request.client is not None else ""
         if auth_configured:
             principal = await _authorize(cfg, authorization, key_store, auth_throttle,
-                                         _client_source(request))
+                                         _client_source(request, cfg))
             _enforce_scope(principal, "admin")
         elif peer not in {"127.0.0.1", "::1"}:
             raise Unauthorized("remote drain is disabled")
@@ -277,7 +278,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     async def create_session(connection: Request, request: SessionCreate,
                              authorization: str | None = Header(default=None)):
         principal = await _authorize(cfg, authorization, key_store, auth_throttle,
-                                     _client_source(connection))
+                                     _client_source(connection, cfg))
         _enforce_quota(principal)
         _enforce_scope(principal, "asr")
         if not scheduler.ready:
@@ -301,7 +302,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         # end it. Quota is admission-time by design; see `_enforce_quota`.
         try:
             await _authorize(cfg, _websocket_credential(websocket), key_store,
-                             auth_throttle, _client_source(websocket))
+                             auth_throttle, _client_source(websocket, cfg))
         except ServiceError as exc:
             await _deny_websocket(websocket, exc)
             return
@@ -321,7 +322,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         """Create and stream on one connection; horizontal affinity is unnecessary."""
         try:
             principal = await _authorize(cfg, _websocket_credential(websocket), key_store,
-                                         auth_throttle, _client_source(websocket))
+                                         auth_throttle, _client_source(websocket, cfg))
             _enforce_quota(principal)
             _enforce_scope(principal, "asr")
         except ServiceError as exc:
@@ -379,7 +380,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     ) -> dict:
         """Compatibility endpoint; it feeds the same live scheduler in chunks."""
         principal = await _authorize(cfg, authorization, key_store, auth_throttle,
-                                     _client_source(request))
+                                     _client_source(request, cfg))
         _enforce_quota(principal)
         _enforce_scope(principal, "asr")
         try:
@@ -693,9 +694,30 @@ def _websocket_credential(websocket: WebSocket) -> str | None:
     return None
 
 
-def _client_source(connection: Request | WebSocket) -> str | None:
-    """Use only the ASGI peer address; proxy headers are untrusted by default."""
-    return connection.client.host if connection.client is not None else None
+def _client_source(connection: Request | WebSocket, config: ServiceConfig) -> str | None:
+    """Return the failed-auth throttle key without changing the ASGI peer.
+
+    This helper must never be used for `/v1/admin/drain`: that endpoint's
+    loopback exemption intentionally reads the raw ASGI peer directly.
+    """
+    peer = connection.client.host if connection.client is not None else None
+    if (peer is None or config.throttle_client_header is None
+            or not config.throttle_trusted_networks):
+        return peer
+    try:
+        peer_address = ipaddress.ip_address(peer)
+    except ValueError:
+        return peer
+    if not any(peer_address in network for network in config.throttle_trusted_networks):
+        return peer
+    forwarded = connection.headers.get(config.throttle_client_header)
+    if forwarded is None:
+        return peer
+    candidate = forwarded.split(",", 1)[0].strip()
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return peer
 
 
 async def _authorize(config: ServiceConfig, authorization: str | None,
@@ -729,8 +751,9 @@ async def _authorize(config: ServiceConfig, authorization: str | None,
     if matched:
         return Principal("static", None)
     # This check follows the complete constant-time static comparison, so a
-    # legitimate static credential is never throttled. It intentionally uses
-    # only the ASGI peer, never a caller-controlled forwarding header.
+    # legitimate static credential is never throttled. Its source defaults to
+    # the ASGI peer; a configured header is used only after `_client_source`
+    # has verified that same peer against the explicit trusted-network list.
     if key_store is not None and failed_throttle is not None and failed_throttle.exhausted(source):
         raise Unauthorized("authorization failed")
     if key_store is not None:

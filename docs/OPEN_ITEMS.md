@@ -6,6 +6,13 @@ These are the honest edges of what has been measured, ordered roughly by value.
 
 ## Known limits
 
+### Ingress throttle keys are not configured (#75, 2026-08-31)
+
+Behind ingress every client presents the same ASGI peer, so the 120-failure
+bucket becomes one global bucket shared by everyone. Only key-store principals
+— real playground users — are denied by it: the static fleet credential is
+compared first, and `/health` and `/ready` do not authorize.
+
 ### Four-worker Azure template health is only instance-level (#38, 2026-08-30)
 
 The template expresses four workers on ports `8000..8003`, but Azure's
@@ -1628,4 +1635,3 @@ does load both models and serve a WebSocket session. **Still open**: no arm set
 `DICON_KEYSTORE=table`, so this *image* reaching a real table as the deployed
 worker is still unexercised. Scope: 32.79 s clip, one client, Intel artifact on
 an Intel cluster — no capacity, RTF or accuracy number comes from it.
-

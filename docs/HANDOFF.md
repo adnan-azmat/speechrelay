@@ -9,7 +9,69 @@ which issue you are taking and why before writing anything.
 
 ---
 
-## 2026-08-31 (latest) — ingress is a blocker nobody had listed
+## 2026-08-31 (latest) — ingress is runnable, and its quota is no longer captive
+
+**The quota blocker is cleared; ingress now has its runbook, but nothing is
+deployed.** Owner chose to reuse `sr-mt-01`'s 16 vCPU, not its hand-built,
+unreproducible machine: production remains the `main.bicep` worker path (digest
+pin, Key Vault boot credential, table key store, metering), the path
+`scripts/check_deploy_assets.py` covers. Its home was archived first on the
+engineering host at `/home3/adnan/sr-mt-01-archive`: **281 files,
+91,937,689 bytes, `rsync` exit 0**, excluding reproducible bulk and all
+credential-bearing material. The archive holds primary evidence too:
+`sr073/out/sr090-2spk-amd/2x8_n6/verdict.json` reproduces
+`AZURE_VALIDATION.md` §23 exactly — **6 accepted sessions, 2.5828 s lag p99,
+0.0618 s drift, `flat`, 94.68% host CPU, $0.104/session-hour** — a result for
+that run, not a new deployment measurement. `az vm delete` and `az disk delete`
+both exited 0; `az vm list-usage` reads `centralindia` **16/20 → 0/20 vCPU**.
+Four harmless network orphans remain in `speechrelay-dev`
+(`sr-mt-01PublicIP`, `sr-mt-01NSG`, `sr-mt-01VNET`, `sr-mt-01VMNic`), while
+`kv-speechrelay-dev` was deliberately retained.
+
+**`GO_LIVE.md` §2.5 is now the ingress runbook.** It separates owner and agent
+work, gives the deploy command, and makes every verification rung say both what
+it proves and what it does not; only `wss://` proves the playground can
+transcribe. Run reachability from an **ingress** instance, never a worker: an
+Azure internal Standard LB does not hairpin (#31). Owner steps 1–2 are done;
+steps 3–5 — `cloudflared tunnel create`, placing its credential in Key Vault,
+and the `api` CNAME — remain owner work and block go-live. The CNAME stays gated
+on #69.
+
+`ingressInstanceCount` now defaults to **1**, making worker 16 plus ingress 2
+equal **18/20 vCPU** and leaving 2 vCPU for a rolling-update extra instance;
+the old default of 2 requested **20/20**, so it had no update headroom. This is
+not a resilience loss that replicas had demonstrated: the 2026-08-24 sample put
+**28 of 28 WebSocket connections** on one replica, and the worker tier is still
+single-instance. The deploy checker asserts this arithmetic rather than a magic
+count and rejects unknown SKUs.
+
+**#75 fixes the global failed-auth bucket that ingress would create, but it is
+not host-proven.** Behind cloudflared plus the internal LB, `_client_source()`
+used the common ASGI peer, collapsing the **120-failure per-source** bucket into
+one bucket for real users; the static fleet credential is compared before that
+throttle. `DICON_THROTTLE_TRUSTED_PEERS` and `DICON_THROTTLE_CLIENT_HEADER` now
+opt in only the throttle key. `/v1/admin/drain` deliberately retains the raw
+ASGI peer, guarded by a regression test; `DICON_FORWARDED_ALLOW_IPS` remains
+absent because rewriting `request.client.host` would expose its loopback
+exemption. `cloud-init.yaml` sets both variables unconditionally, preserving
+the byte-identical worker path across tunnel states; with no ingress tier, no
+request arrives from its subnet, so behaviour is unchanged. Neither variable
+has been read on a real host, and LB destination-NAT making the worker see the
+ingress address is a design expectation, **not measured** — #75 remains open.
+
+`speechrelay-play` now says exactly what is unproven: subprotocol credentials
+are implemented by `_websocket_credential()` and a `/v1/stream` test authenticates
+a real token; only tunnel exercise is unproven. `NEXT_PUBLIC_WORKER_WS_URL` has
+its eventual `wss://api.speechrelay.online/v1/stream` value while staying UNSET.
+The orchestrator re-ran the merged trunk: fast tier **608 passed, 13 skipped**
+(baseline 601/13; the seven additions are #75), and deploy assets **49 checks,
+exit 0, no SKIP lines** (was 47); each new check failed against reinjected,
+confirmed-applied broken input. These are handed-off results, not independently
+verified in this handoff edit.
+
+---
+
+## 2026-08-31 — ingress is a blocker nobody had listed
 
 **`GO_LIVE.md` listed eight blockers, and clearing all eight would still have
 produced a playground that could not transcribe.** Nothing on the list gave the

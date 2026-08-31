@@ -20,7 +20,8 @@
 # not in the production target, so the client cannot come from the image —
 # which makes it the better proof).
 #
-# TWO GATED ARMS, both of which must pass:
+# FOUR GATED ARMS, all of which must pass (except uid1000, which is conditional
+# on its id-mapping probe):
 #   arm 1  — the image with no container hardening. Answers "is the IMAGE
 #            sound?" independently of the run command.
 #   arm prod — deploy/azure/cloud-init.yaml's run-command flags: --read-only, a
@@ -55,8 +56,15 @@
 #            be tested until the image is rebuilt, and this job says so in
 #            result.json rather than failing a gate over code that is not in
 #            the artefact under test.
+#   arm keystore — the production run command with a mounted static credential
+#            and DICON_KEYSTORE=table. Its deliberately unresolvable endpoint
+#            proves the image constructs the SDK-carrying table backend, that
+#            an unreachable lookup fails closed as 401, and that static fleet
+#            credentials still work during that outage. It cannot prove a real
+#            Azure Table read, a managed-identity token, or playground-token
+#            authentication against a deployed table.
 #
-# ALL THREE arms also carry SR-014: `dicon-serve-api` is now
+# ALL FOUR arms also carry SR-014: `dicon-serve-api` is now
 # dicon_serve.service.entrypoint:main, which selects whole physical cores from
 # the container's OWN cgroup cpuset and pins to them BEFORE torch is imported.
 # Two gates per arm cover it — `threads_match_pinned_cores` (the worker's
@@ -141,6 +149,7 @@ done
 PORT=$(( 18000 + SLURM_JOB_ID % 20000 ))
 PORT_ARM2=$(( PORT + 1 ))
 PORT_ARM3=$(( PORT + 2 ))
+PORT_ARM4=$(( PORT + 3 ))
 BASE="http://127.0.0.1:${PORT}"
 
 # ---------------------------------------------------------------------------
@@ -283,6 +292,7 @@ MODELS="$STORE_BASE/models"
 # job, never echoed, never written to $OUTPUT_ROOT (which is on /home3 and
 # persists) and never near the repo. The cleanup trap removes it with the store.
 CRED_DIR="$STORE_BASE/etc-dicon"
+KS_CRED_DIR="$STORE_BASE/etc-dicon-keystore"
 mkdir -p "$STORE_BASE/store" "$XDG_RUNTIME_DIR" "$MODELS"
 
 PODMAN_ARGS=(--root "$STORE_BASE/store" --runroot "$XDG_RUNTIME_DIR" --storage-driver overlay)
@@ -297,11 +307,12 @@ PODMAN=(podman "${PODMAN_ARGS[@]}")
 CONTAINER_A1="dicon-smoke-${SLURM_JOB_ID}-a1"
 CONTAINER_A2="dicon-smoke-${SLURM_JOB_ID}-a2"
 CONTAINER_A3="dicon-smoke-${SLURM_JOB_ID}-a3"
+CONTAINER_A4="dicon-smoke-${SLURM_JOB_ID}-a4"
 
 # A leaked container keeps its rootfs busy and makes `rm -rf` fail, which would
 # leave a multi-GB store behind on the node. Tear containers down FIRST.
 cleanup() {
-    for name in "$CONTAINER_A1" "$CONTAINER_A2" "$CONTAINER_A3"; do
+    for name in "$CONTAINER_A1" "$CONTAINER_A2" "$CONTAINER_A3" "$CONTAINER_A4"; do
         "${PODMAN[@]}" rm -f -t 10 "$name" >/dev/null 2>&1 || true
     done
     chmod -R u+w "$STORE_BASE" 2>/dev/null || true
@@ -310,7 +321,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "podman store: $STORE_BASE/store  ($(df -h "$STORE_BASE" | tail -1 | awk '{print $4}') free)"
-echo "port: $PORT (arm 1), $PORT_ARM2 (arm prod), $PORT_ARM3 (arm uid1000)"
+echo "port: $PORT (arm 1), $PORT_ARM2 (arm prod), $PORT_ARM3 (arm uid1000), $PORT_ARM4 (arm keystore)"
 
 # ---------------------------------------------------------------------------
 # 1. Verify the archive BEFORE loading it. `podman load` is not a hash check.
@@ -418,7 +429,7 @@ cat >"$STORE_BASE/fetch_json.py" <<'PY'
 
 DICON_AUTHORIZATION is sent when set. It is unset for arms 1 and prod, which
 configure no credential, so their behaviour is byte-for-byte what it was; the
-uid1000 arm sets it because /v1/metadata is an authenticated route.
+uid1000 and keystore arms set it because /v1/metadata is an authenticated route.
 """
 import os, shutil, sys, urllib.request
 
@@ -437,9 +448,10 @@ PY
 cat >"$STORE_BASE/expect_status.py" <<'PY'
 """Print the HTTP status a URL returns. Sends DICON_AUTHORIZATION when set.
 
-Used only by the uid1000 arm, to check the two ends of _authorize() from the
-HOST against a real listener: no header must be 401, and the SECOND line of the
-credential file must be 200 (SR-092's rotation property).
+Used by the uid1000 and keystore arms to check _authorize() from the HOST
+against a real listener. uid1000 checks no-header 401 and its SECOND credential
+line 200; keystore checks an unknown token's fail-closed 401 and its SECOND
+static credential line's 200 (SR-092's rotation property).
 """
 import os, sys, urllib.error, urllib.request
 
@@ -482,7 +494,7 @@ wait_for_ready() {
     echo "$label: ready=$READY_RESULT elapsed=${READY_ELAPSED}s ${READY_ABORT_REASON}"
 }
 
-# The env both arms share. `--network=host` is what production uses, and
+# The env all arms share. `--network=host` is what production uses, and
 # DICON_HOST is pinned to 127.0.0.1 here so the listener is confined to this
 # compute node's own loopback — _authorize() is a complete no-op with
 # DICON_AUTH_HEADER unset. Since SR-020 that is also server.py's default, and a
@@ -694,7 +706,7 @@ run_arm prod "$CONTAINER_A2" "$PORT_ARM2" "${PROD_FLAGS[@]}"
 #                             on container root.
 #   --user 1000:2000          podman 4.9.4 is last-wins for --user, and run_arm
 #                             appends these flags AFTER "${RUN_USER[@]}", so
-#                             this overrides the --user 0 the other two arms
+#                             this overrides the --user 0 the other three arms
 #                             carry with no change to run_arm at all.
 #   --read-only-tmpfs=false   REQUIRED, and measured. Plain --read-only makes
 #                             podman mount a rw tmpfs on /run, and crun then
@@ -798,7 +810,7 @@ PY
         done
         # --runtime is a GLOBAL podman flag, so it goes before the subcommand.
         # Named explicitly rather than relying on the runtime podman recorded
-        # for the container, which the other two arms' teardown does rely on.
+        # for the container, which the other three arms' teardown does rely on.
         podman "${PODMAN_ARGS[@]}" --runtime crun exec "$CONTAINER_A3" id -u \
             >"$STORE_BASE/uid1000_exec_id" 2>/dev/null || true
         # PID 1 is the entrypoint, i.e. the server itself. Its capability sets
@@ -843,19 +855,117 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 7. result.json. `complete` is DERIVED from the gates, never asserted — the
+# 7. ARM keystore — construct the Azure Table backend and exercise its
+#    unreachable failure path. This arm is unconditional and runs as the
+#    default user: it is an image/SDK check, not an id-mapping check.
+#
+# The endpoint hostname deliberately does not resolve and never will. This arm
+# asserts the UNREACHABLE case on purpose: this cluster has no outbound network,
+# so it cannot contact Azure Table Storage, obtain a managed-identity token, or
+# complete a table read. /ready proves TableKeyStore constructed and therefore
+# imported azure.data.tables, azure.core and azure.identity. The side checks
+# then prove a failed lookup returns 401 while the second static credential
+# remains accepted before that lookup is attempted.
+# ---------------------------------------------------------------------------
+echo "=== keystore: credential fixture ==="
+# Like uid1000, use two independently generated valid static credentials. They
+# are never echoed, passed as -e DICON_AUTH_HEADER, or recorded in result.json.
+install -d -m 0750 "$KS_CRED_DIR"
+( umask 077; "$CLIENT_PYTHON" - >"$KS_CRED_DIR/credential" <<'PY'
+import secrets
+print("Bearer " + secrets.token_hex(16))
+print("Bearer " + secrets.token_hex(16))
+PY
+)
+chmod 0640 "$KS_CRED_DIR/credential"
+KS_CRED_1=$(head -1 "$KS_CRED_DIR/credential")
+KS_CRED_2=$(sed -n 2p "$KS_CRED_DIR/credential")
+# This must be well-formed: dicon_serve/service/keystore.py:130-144 rejects a
+# malformed token before any lookup, so it never reaches the table, raises, or
+# logs keystore.verify_failed — making the gate false while code is correct.
+# Its lowercase-base32 alphabet is defined at dicon_serve/service/keystore.py:65.
+KS_CRED_UNKNOWN=$("$CLIENT_PYTHON" - "$KS_CRED_DIR/credential" <<'PY'
+import secrets
+import sys
+
+credentials = set(open(sys.argv[1]).read().splitlines())
+alphabet = "abcdefghijklmnopqrstuvwxyz234567"
+while True:
+    key_id = "".join(secrets.choice(alphabet) for _ in range(16))
+    secret = "".join(secrets.choice(alphabet) for _ in range(32))
+    credential = f"Bearer srk_{key_id}_{secret}"
+    if credential not in credentials:
+        print(credential)
+        break
+PY
+)
+echo "  $KS_CRED_DIR/credential: $(wc -l <"$KS_CRED_DIR/credential") credentials," \
+     "mode $(stat -c '%a' "$KS_CRED_DIR/credential") (values deliberately not printed)"
+
+KEYSTORE_FLAGS=(
+    "${PROD_FLAGS[@]}"
+    -v "$KS_CRED_DIR":/etc/dicon:ro
+    -e DICON_AUTH_HEADER_FILE=/etc/dicon/credential
+    -e DICON_KEYSTORE=table
+    -e DICON_KEYSTORE_TABLE_ENDPOINT=https://srsmokenoexist.table.core.windows.net
+    -e DICON_KEYSTORE_TABLE_NAME=apikeys
+)
+
+# run_arm removes its container before it returns, so these observations must
+# be made by a watcher. As with uid1000_side_checks, once it has seen the
+# container alive it gives up immediately if it disappears and cannot outlive
+# the arm.
+: >"$STORE_BASE/keystore_unknown_token_status"
+: >"$STORE_BASE/keystore_static_status"
+keystore_side_checks() {
+    local base="http://127.0.0.1:${PORT_ARM4}" waited=0 status seen=0
+    while [ "$waited" -lt 260 ]; do
+        status=$("${PODMAN[@]}" inspect -f '{{.State.Status}}' "$CONTAINER_A4" 2>/dev/null || echo missing)
+        if [ "$status" = running ]; then
+            seen=1
+            if "$CLIENT_PYTHON" "$STORE_BASE/probe_ready.py" "$base/ready"; then
+                break
+            fi
+        elif [ "$seen" -eq 1 ]; then
+            echo "keystore side checks: container is '$status'; nothing left to observe"
+            return 0
+        fi
+        sleep 2
+        waited=$(( waited + 2 ))
+    done
+    DICON_AUTHORIZATION="$KS_CRED_UNKNOWN" "$CLIENT_PYTHON" "$STORE_BASE/expect_status.py" \
+        "$base/v1/metadata" >"$STORE_BASE/keystore_unknown_token_status" 2>/dev/null || true
+    DICON_AUTHORIZATION="$KS_CRED_2" "$CLIENT_PYTHON" "$STORE_BASE/expect_status.py" \
+        "$base/v1/metadata" >"$STORE_BASE/keystore_static_status" 2>/dev/null || true
+    echo "keystore side checks: unknown-token=$(tr -d '[:space:]' <"$STORE_BASE/keystore_unknown_token_status")" \
+         "static-credential=$(tr -d '[:space:]' <"$STORE_BASE/keystore_static_status")"
+}
+
+export DICON_AUTHORIZATION="$KS_CRED_1"
+keystore_side_checks &
+KEYSTORE_SIDE_PID=$!
+run_arm keystore "$CONTAINER_A4" "$PORT_ARM4" "${KEYSTORE_FLAGS[@]}"
+wait "$KEYSTORE_SIDE_PID" || true
+unset DICON_AUTHORIZATION
+
+KEYSTORE_UNKNOWN_TOKEN_STATUS=$(tr -d '[:space:]' <"$STORE_BASE/keystore_unknown_token_status")
+KEYSTORE_STATIC_STATUS=$(tr -d '[:space:]' <"$STORE_BASE/keystore_static_status")
+export KEYSTORE_UNKNOWN_TOKEN_STATUS KEYSTORE_STATIC_STATUS
+
+# ---------------------------------------------------------------------------
+# 8. result.json. `complete` is DERIVED from the gates, never asserted — the
 #    build job wrote it unconditionally once and a real drift would have
 #    exited 0 (docs/OPEN_ITEMS.md). The job then re-reads the file and exits on
 #    the same verdict, so exit status and recorded verdict cannot disagree.
 #
 #    Three gates are run-level (archive, load, architecture) and are not
 #    duplicated per arm. The nine per-arm gates appear once bare for arm 1,
-#    once prod_-prefixed and once uid1000_-prefixed, so failed_gates stays
-#    readable at a glance. The uid1000 arm adds five gates of its own that no
-#    other arm can carry: 3 + 9 + 9 + 9 + 3 = 33 against an image that predates
-#    SR-092, 36 against one that supports it, and 21 when the probe skipped the
-#    arm entirely. complete stays all(gates.values()): new gates are
-#    added as keys, never as a second verdict.
+#    once prod_-prefixed, once uid1000_-prefixed when its probe permits it,
+#    and once keystore_-prefixed. The keystore arm adds three gates of its own:
+#    3 + 9 + 9 + 12 = 33 when uid1000 is skipped, 3 + 9 + 9 + 9 + 3 + 12 = 45
+#    against an image that predates SR-092, and 3 + 9 + 9 + 9 + 6 + 12 = 48
+#    against one that supports it. complete stays all(gates.values()): new
+#    gates are added as keys, never as a second verdict.
 # ---------------------------------------------------------------------------
 export SMOKE_OUTPUT_ROOT="$OUTPUT_ROOT" SMOKE_IMAGE_REF="$IMAGE_REF" \
        SMOKE_IMAGE_ID="$IMAGE_ID" SMOKE_IMAGE_DIGEST="$IMAGE_DIGEST" \
@@ -1031,10 +1141,29 @@ def evaluate(label, suffix, check_writability=False):
 
 arm1_gates, arm1_diag = evaluate("arm1", "")
 prod_gates, prod_diag = evaluate("prod", "-prod", check_writability=True)
+# check_writability remains false here: WRITABILITY_MARKERS documents the
+# SR-085 cache/tmpfs regressions for prod and uid1000, while this arm's new
+# assertion is the unreachable table lookup itself.
+keystore_gates, keystore_diag = evaluate("keystore", "-keystore")
+try:
+    keystore_log = (root / "server-keystore.log").read_text(errors="replace")
+except OSError:
+    keystore_log = ""
+keystore_unknown_token_status = os.environ.get("KEYSTORE_UNKNOWN_TOKEN_STATUS", "")
+keystore_static_status = os.environ.get("KEYSTORE_STATIC_STATUS", "")
+keystore_extra = {
+    "keystore_unknown_token_401": keystore_unknown_token_status == "401",
+    "keystore_static_credential_accepted": keystore_static_status == "200",
+    "keystore_lookup_attempted": "keystore.verify_failed" in keystore_log,
+}
+keystore_diag["unknown_token_metadata_status"] = keystore_unknown_token_status
+keystore_diag["static_credential_metadata_status"] = keystore_static_status
+keystore_diag["keystore_verify_failed_in_log"] = (
+    "keystore.verify_failed" in keystore_log)
 
 # The uid1000 arm runs only where the probe said the node can map the ids. When
 # it did not run it contributes NO gate keys at all, so a node without crun
-# reports 21 gates and a recorded skip rather than a red job.
+# reports 33 gates and a recorded skip rather than a red job.
 uid1000_ran = os.environ.get("SMOKE_UID1000_RAN") == "1"
 uid1000_diag = None
 uid1000_gates = {}
@@ -1104,6 +1233,9 @@ gates = {
 }
 gates.update(arm1_gates)
 gates.update(dict(("prod_" + name, ok) for name, ok in prod_gates.items()))
+gates.update(dict(("keystore_" + name, ok)
+                  for name, ok in keystore_gates.items()))
+gates.update(keystore_extra)
 if uid1000_ran:
     gates.update(dict(("uid1000_" + name, ok)
                       for name, ok in uid1000_gates.items()))
@@ -1123,6 +1255,17 @@ does_not_prove = [
     f"{expected_seconds} s and CLAUDE.md requires >= 120 s for any capacity "
     "claim (SR-008)",
     "nothing about transcript ACCURACY: no reference, no cpWER (SR-070)",
+    "no table read ever succeeded: no row was written or fetched",
+    "no managed-identity token was ever obtained; DefaultAzureCredential was "
+    "never successfully exercised",
+    "no real Azure Table Storage endpoint was contacted: the endpoint hostname "
+    "does not resolve, by design",
+    "the keystore arm proves the image can construct and run the table backend "
+    "and fails closed when the table is unreachable; it does not prove that a "
+    "playground token can authenticate against a real table. That remains open "
+    "and needs a deployed worker (#72)",
+    f"the keystore arm's {expected_seconds} s clip is far under the 120 s CLAUDE.md requires "
+    "for a capacity claim, so it supports no capacity, RTF or accuracy claim",
 ]
 if uid1000_ran:
     does_not_prove += [
@@ -1163,7 +1306,7 @@ if uid1000_ran:
 else:
     does_not_prove.append(
         "nothing about the image's USER 1000: the uid1000 arm did not run on "
-        "this node, so all three arms were --user 0. Probe said: "
+        "this node, so arms 1, prod and keystore were --user 0. Probe said: "
         + os.environ.get("SMOKE_UID1000_PROBE", "(no probe output)"))
 does_not_prove += [
     "nothing about \`docker --cpuset-cpus\` on cgroup v2: no arm passes "
@@ -1185,8 +1328,8 @@ does_not_prove += [
     + (". The uid1000 arm does configure a credential, so _authorize() is "
        "exercised for real — but on loopback" if uid1000_ran else
        ", or the credential such a bind now requires"),
-    "nothing about deploy/azure/cloud-init.yaml as a whole: the prod and "
-    "uid1000 arms reproduce its docker run FLAGS only. The surrounding script "
+    "nothing about deploy/azure/cloud-init.yaml as a whole: the prod, uid1000 "
+    "and keystore arms reproduce its docker run FLAGS only. The surrounding script "
     "is still unexecuted on any host",
     "nothing about CI, registry push or a digest-pinned deploy",
 ]
@@ -1198,7 +1341,8 @@ result = {
     "ticket": (
         "SR-004 (service smoke-test half, and the uid-1000 slice) + SR-085 "
         "(production run command) + SR-014 (portable CPU pinning) + SR-086 "
-        "(baked cache env) + SR-092 (credential from a file)"
+        "(baked cache env) + SR-092 (credential from a file) + #12 "
+        "(Azure Table key store)"
     ),
     "proves": (
         "the published image's entrypoint starts the service, loads both "
@@ -1214,6 +1358,12 @@ result = {
         "is the Slurm step's cgroup cpuset rather than docker --cpuset-cpus, "
         "but it is the identical code path — sched_getaffinity plus sysfs "
         "topology — reading a differently-imposed mask"
+        + (". #12 keystore slice: a fourth arm constructed the table backend, "
+           "logged keystore.verify_failed for an unreachable lookup, returned "
+           "401 for an unknown token, and accepted a static credential during "
+           "that outage. See does_not_prove: it does not prove a real Azure "
+           "Table read, managed-identity token, or playground-token "
+           "authentication")
         + ((". SR-004 uid-1000 slice: a third arm ran the SAME production run "
             "command as the image's real USER 1000 — uid "
             + os.environ.get("UID1000_EXEC_ID", "?") + ", CapEff "
@@ -1237,13 +1387,13 @@ result = {
     "node": os.uname().nodename,
     "subid_mode": os.environ["SMOKE_SUBID_MODE"],
     "ran_as_user": (
-        "arms 1 and prod: 0. arm uid1000: 1000:2000, reached by spending the "
+        "arms 1, prod and keystore: 0. arm uid1000: 1000:2000, reached by spending the "
         "single mapped id on container uid 1000 with --uidmap 1000:0:1 "
         "--gidmap 2000:0:1 --user 1000:2000 under crun. A plain --user 1000 "
         "does fail under rootless single mapping; that is not the same as uid "
         "1000 being unreachable, which this file asserted until 2026-08-22"
         if uid1000_ran else
-        "0 for every arm: the uid1000 arm was skipped on this node, so the "
+        "0 for arms 1, prod and keystore: the uid1000 arm was skipped on this node, so the "
         "image's USER 1000 is NOT exercised by this job"
     ),
     "uid1000_arm": (
@@ -1268,6 +1418,16 @@ result = {
          "published.")
         if uid1000_ran else "n/a: the uid1000 arm did not run"
     ),
+    "keystore_arm_flags": [
+        "(everything in prod_arm_flags, plus:)",
+        "-v <node-local keystore credential dir>:/etc/dicon:ro",
+        "-e DICON_AUTH_HEADER_FILE=/etc/dicon/credential",
+        "-e DICON_KEYSTORE=table",
+        "-e DICON_KEYSTORE_TABLE_ENDPOINT=https://srsmokenoexist.table.core.windows.net",
+        "-e DICON_KEYSTORE_TABLE_NAME=apikeys",
+        "(the endpoint is deliberately unresolvable; credentials are generated "
+        "per job, never echoed, never recorded here, and removed by cleanup)",
+    ],
     "image_ref": os.environ["SMOKE_IMAGE_REF"],
     "oci_archive": os.environ["SMOKE_ARCHIVE"],
     "artifact_source": os.environ["SMOKE_ARTIFACT_SRC"],
@@ -1321,6 +1481,7 @@ result = {
         "podman_load_seconds": int("$LOAD_SECONDS"),
         "prod": prod_diag,
         "uid1000": uid1000_diag,
+        "keystore": keystore_diag,
         **arm1_diag,
     },
 }
@@ -1343,6 +1504,8 @@ if [ -n "$FAILED_GATES" ]; then
     echo "  uid1000_* gate names -> the image as its own USER 1000 with a"
     echo "                          file-delivered credential: SR-004's uid-1000"
     echo "                          item stays open."
+    echo "  keystore_* gate names -> the table backend's unreachable fail-closed"
+    echo "                          path: #12 stays open."
     exit 1
 fi
 "$CLIENT_PYTHON" -c '
@@ -1350,4 +1513,5 @@ import json, sys
 print("uid1000 arm:", json.load(open(sys.argv[1]))["uid1000_credential_gates"])
 ' "$OUTPUT_ROOT/result.json"
 echo "all gates passed; the entrypoint runs and returns a transcript, bare and"
-echo "under the production run command's --read-only hardening"
+echo "under the production run command's --read-only hardening, including the"
+echo "table backend's unreachable fail-closed path"

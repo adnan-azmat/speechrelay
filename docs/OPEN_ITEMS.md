@@ -6,6 +6,11 @@ These are the honest edges of what has been measured, ordered roughly by value.
 
 ## Known limits
 
+### Dangling SpeechRelay role assignments are not fixed (#76, 2026-08-31)
+
+Eight role assignments on SpeechRelay scopes name deleted principals. Removal
+is blocked on tooling and tracked in #76; this is **not fixed**.
+
 ### Ingress throttle keys are not configured (#75, 2026-08-31)
 
 Behind ingress every client presents the same ASGI peer, so the 120-failure

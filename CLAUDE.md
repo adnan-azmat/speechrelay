@@ -194,22 +194,23 @@ not measured.
 
 ## Delegating to other CLI models
 
-`codex` (`gpt-5.6-terra`) and `opencode` (`opencode-go/deepseek-v4-flash`) are
-installed on the login node and verified working, alongside `.claude/agents/`
-subagents on **Sonnet**. **Capability order for delegated work is `terra` >
-`sonnet` > `deepseek-v4-flash`** — match the model to the DIFFICULTY of the task:
+`codex` (`gpt-5.6-terra`) and `opencode` (`opencode-go/qwen3.8-max` and
+`opencode/muse-spark-1.2-contributor-free`) are installed on the login node
+and verified working, alongside `.claude/agents/` subagents on **Sonnet**.
+**Capability order for delegated work is `terra` ≈ `qwen3.8-max` > `sonnet` >
+`muse-spark`** — match the model to the DIFFICULTY of the task:
 
-| work | send it to |
+| work | who |
 |---|---|
-| Investigation, judging evidence, deciding, reviewing — anything where being wrong is expensive | the orchestrating session (Opus) |
-| The hardest delegated work: multi-file implementation from a written spec | **codex** (`gpt-5.6-terra`) |
-| Bounded tickets end to end; prose that must judge which existing passages are now false | a `.claude/agents/` subagent on **Sonnet** |
-| Basic and mechanical only: single-file edits, config, boilerplate, applying text written for it | **opencode** (`deepseek-v4-flash`) |
+| Investigation, judging evidence, deciding, reviewing, verifying, committing, merging | the orchestrator (Opus) — never delegated |
+| Difficult or long work: multi-file implementation from a spec, security-critical or vendored files, anything where a wrong answer is expensive | `codex -m gpt-5.6-terra`, or `opencode -m opencode-go/qwen3.8-max --variant medium` |
+| Medium or easy work: new files against a precise spec, applying exact text, bounded single-file edits, config, boilerplate | `opencode -m opencode/muse-spark-1.2-contributor-free --variant high` |
+| Cluster/Slurm work | a Claude `general-purpose` subagent — codex cannot submit Slurm jobs (`workspace-write` blocks the controller) |
 
 **The expensive model does the thinking and the reviewing; the cheap models do
 the typing** — hand them the answer to type, not the problem to solve.
-`deepseek-v4-flash` gets basic work only: if a task needs judgment about this
-repo's invariants, it is a Sonnet or terra task. Naming the tier is not enough —
+`muse-spark` gets medium/easy work only: if a task needs judgment about this
+repo's invariants, it is a Sonnet, terra or qwen task. Naming the tier is not enough —
 **name the specific files or edits that go to the cheap model**, because a brief
 that delegates in the abstract does not get followed (measured 2026-08-23: a
 whole session ran without invoking either CLI once).

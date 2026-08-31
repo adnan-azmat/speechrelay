@@ -14,18 +14,18 @@ heavier through `slurm/`.
 
 ## Which model for what
 
-| work | send it to |
+| work | who |
 |---|---|
-| Investigation, architecture, judging evidence, deciding, reviewing — anything where being wrong is expensive | the orchestrating Claude session (Opus) |
-| The hardest delegated work: multi-file implementation from a written spec, refactors that must not break behaviour | **codex** (`gpt-5.6-terra`) |
-| Bounded tickets end to end in this repo; moderate reasoning with repo context | a `.claude/agents/` subagent on **Sonnet** (`model: sonnet`) |
-| Basic and mechanical only: single-file insertions, config/YAML/JSON, boilerplate, applying text written for it | **opencode** (`deepseek-v4-flash`) |
+| Investigation, judging evidence, deciding, reviewing, verifying, committing, merging | the orchestrator (Opus) — never delegated |
+| Difficult or long work: multi-file implementation from a spec, security-critical or vendored files, anything where a wrong answer is expensive | `codex -m gpt-5.6-terra`, or `opencode -m opencode-go/qwen3.8-max --variant medium` |
+| Medium or easy work: new files against a precise spec, applying exact text, bounded single-file edits, config, boilerplate | `opencode -m opencode/muse-spark-1.2-contributor-free --variant high` |
+| Cluster/Slurm work | a Claude `general-purpose` subagent — codex cannot submit Slurm jobs (`workspace-write` blocks the controller) |
 
-**Capability order for delegated work is `terra` > `sonnet` > `deepseek-v4-flash`.**
-Match the model to the DIFFICULTY of the task, not to habit. `deepseek-v4-flash`
-gets basic work only — if a task needs judgment about this repo's invariants, it
-is a Sonnet or terra task. The orchestrator still does the thinking and the
-reviewing; what changes is that the typing tier now has three rungs, and picking
+**Capability order for delegated work is `terra` ≈ `qwen3.8-max` > `sonnet` > `muse-spark`.**
+Match the model to the DIFFICULTY of the task, not to habit. `muse-spark` gets
+easy/medium work only — if a task needs judgment about this repo's invariants, it
+is a Sonnet, terra or qwen task. The orchestrator still does the thinking and the
+reviewing; what changes is that the typing tier now has four rungs, and picking
 the bottom rung for a hard task wastes more time in correction than it saves.
 
 **Parallelize by default.** Independent tasks on DISJOINT file sets should run at
@@ -38,27 +38,53 @@ pretending to parallelize.
 
 ---
 
-## opencode — `opencode-go/deepseek-v4-flash`
+## opencode — `opencode-go/qwen3.8-max` and `opencode/muse-spark-1.2-contributor-free`
+
+Current opencode models (owner instruction 2026-08-31):
+`opencode-go/qwen3.8-max --variant medium` for difficult/long work and
+`opencode/muse-spark-1.2-contributor-free --variant high` for medium/easy
+work. The provider prefixes are NOT interchangeable — qwen lives under
+`opencode-go/` and muse-spark lives under `opencode/` (`opencode models` is
+the authority). Variant values are per-model and NOT interchangeable:
+`qwen3.8-max` takes `medium`, `muse-spark-1.2-contributor-free` takes `high`.
+`--variant max` was a deepseek-era value and is not a valid variant for either
+current model.
 
 ```bash
 REPO=/home3/adnan/repos/SpeechRelay/dicon_serve
+# difficult/long work — qwen takes --variant medium
 timeout 7200 opencode run \
-  -m opencode-go/deepseek-v4-flash \
-  --variant max \
+  -m opencode-go/qwen3.8-max \
+  --variant medium \
+  --auto \
+  --dir "$REPO" \
+  --title "sr0xx-<stage>" \
+  "<the full spec>" 2>&1 | tail -40
+
+# medium/easy work — muse-spark takes --variant high
+timeout 7200 opencode run \
+  -m opencode/muse-spark-1.2-contributor-free \
+  --variant high \
   --auto \
   --dir "$REPO" \
   --title "sr0xx-<stage>" \
   "<the full spec>" 2>&1 | tail -40
 ```
 
-- `--variant max` = maximum reasoning effort. `--auto` auto-approves tools.
+- `--variant medium` (qwen) / `--variant high` (muse-spark) = per-model
+  reasoning effort. `--auto` auto-approves tools.
 - `--dir` always explicit. `--title` must be unique and greppable.
 - **Iterate in the SAME session** — this is the point, it keeps context:
 
 ```bash
 SID=$(opencode session list | awk '/sr0xx-<stage>/{print $1; exit}')
+# resume with the same model/variant you started with
 timeout 7200 opencode run --session "$SID" \
-  -m opencode-go/deepseek-v4-flash --variant max --auto --dir "$REPO" \
+  -m opencode-go/qwen3.8-max --variant medium --auto --dir "$REPO" \
+  "Your X has these problems: ... Fix only those." 2>&1 | tail -40
+# or for muse-spark:
+timeout 7200 opencode run --session "$SID" \
+  -m opencode/muse-spark-1.2-contributor-free --variant high --auto --dir "$REPO" \
   "Your X has these problems: ... Fix only those." 2>&1 | tail -40
 ```
 
@@ -96,10 +122,15 @@ generous ceiling:
 SP=/tmp/.../scratchpad          # spec and log live here, never in the repo
 REPO=/home3/adnan/repos/SpeechRelay/dicon_serve
 
-# opencode — basic mechanical edits
-nohup timeout 7200 opencode run -m opencode-go/deepseek-v4-flash \
-  --variant max --auto --dir "$REPO" --title "sr0xx-<stage>" \
+# opencode — medium/easy: muse-spark --variant high
+nohup timeout 7200 opencode run -m opencode/muse-spark-1.2-contributor-free \
+  --variant high --auto --dir "$REPO" --title "sr0xx-<stage>" \
   "$(cat "$SP/spec.md")" > "$SP/oc.log" 2>&1 &
+# opencode — difficult/long: qwen --variant medium (stagger launches by a
+# couple seconds; three at once on 2026-08-30 died with "database is locked")
+# nohup timeout 7200 opencode run -m opencode-go/qwen3.8-max --variant medium
+# --auto --dir "$REPO" --title "sr0xx-<stage>" "$(cat "$SP/spec.md")" >
+# "$SP/qwen.log" 2>&1 &
 
 # codex — multi-file implementation from a written spec
 nohup timeout 7200 codex exec -m gpt-5.6-terra \
@@ -166,7 +197,11 @@ glance at the summary.
 The Bicep half of the same run was good. Reject the bad file, keep the rest —
 do not throw away a whole lane for one bad artifact.
 
-## Measured behaviour — trust accordingly
+## Retired models — measured history
+
+`deepseek-v4-flash` (`opencode-go/deepseek-v4-flash`) and `ox-alpha-free` are
+**retired** and must no longer be used as the current opencode model. The
+measurements below are kept as the record of what they did — do not delete.
 
 **opencode / deepseek-v4-flash**, over two real tasks:
 
@@ -195,6 +230,8 @@ do not throw away a whole lane for one bad artifact.
    anything you were not asked to change; no new dependencies."
 
 ---
+
+## Judge by progress, not the clock — measured 2026-08-23
 
 **Judge a delegated CLI run by PROGRESS, not by the clock — measured
 2026-08-23.** Two runs were lost that day to a caller-side timeout, not to the

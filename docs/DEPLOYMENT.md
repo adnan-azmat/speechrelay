@@ -462,8 +462,19 @@ verification of a worker instance that has no public IP.
 **Teardown ordering, load-bearing.** The three role assignments were deleted
 **first** — they sit on scopes *outside* the deployment RG (the ACR, the
 storage account, the vault), so `az group delete` alone orphans them — then
-the RG. Verified after deletion: RG absent, 0 role assignments left for the
-identity, no VMSS anywhere, and regional vCPU usage then back to 4/20.
+the RG. Verified after deletion: RG absent, no VMSS anywhere, and regional
+vCPU usage then back to 4/20. The verification check for role assignments was
+scoped to the deployment RG and therefore missed eight assignments to
+now-deleted principals that were later found subscription-wide; #76 tracks
+their removal. Teardown verification must enumerate assignments across the
+subscription and resolve every principal, not list assignments by resource
+group:
+
+```bash
+az role assignment list --all \
+  --query "[?contains(scope,'speechrelay')].{p:principalId,role:roleDefinitionName,scope:scope}" -o json
+# then, for each principalId: az ad sp show --id <id>   -- no output means orphaned
+```
 
 **Still not exercised by either proof deployment**: credential ROTATION at
 runtime (the server reads the file once at startup, before any model load, so

@@ -929,7 +929,8 @@ Two traps measured while attempting that proof, both new:
   VMs too**, not only the `vmss` form the skill already recorded. Plan the
   evidence channel (console via boot diagnostics, or self-upload) *before*
   creating the VM, because a VM with no public IP and no run-command is a VM you
-  cannot ask anything.
+  cannot ask anything. The same classifier blocks `az role assignment delete`
+  and `az network <type> delete`, so RBAC and orphan-network cleanup is owner work.
 
 ### #27 (SR-030) — usage metering: sub-part 1 (the worker's emit path) LANDED 2026-08-28
 

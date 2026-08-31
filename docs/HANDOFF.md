@@ -9,7 +9,69 @@ which issue you are taking and why before writing anything.
 
 ---
 
-## 2026-08-31 (latest) — ingress is runnable, and its quota is no longer captive
+## 2026-08-31 (latest) — the free tier has a ledger, and the key store is finally exercised
+
+**#12's key-store gap is closed: the shipped image has now run with `DICON_KEYSTORE=table`.**
+The ticket itself stays open for CI, registry push and digest-pinned deploy. A
+fourth arm, `keystore`, joined `slurm/smoke_container.sbatch`: the production
+run command plus a mounted static credential, `DICON_KEYSTORE=table`, and an
+endpoint hostname that deliberately does not resolve. Slurm job **`5921`**,
+2026-08-31, `node01`: **48/48 gates true, zero failures** (36 -> 48: 3
+run-level + 9 arm1 + 9 prod + (9+3) keystore + (9+6) uid1000). Archive under
+test: `image_build/cu5-20260831/dicon-serve-cu5.docker.tar`, sha256
+`ecb762567c4d389c1c6df7256f8206ddd6640704bdc89d6c1a06a4cf9f179275`, verified by
+the job's own `archive_sha256_verified` gate; evidence in
+`container_smoke/gh12-keystore-20260831/`. The arm measured: `/ready` reached
+in **19 s** with the table backend configured; an unknown well-formed token got
+a **401**; the second static credential line got **200**;
+`keystore.verify_failed` appeared in the server log; two transcript finals over
+a real WebSocket; clean shutdown. Reaching `/ready` at all is the SDK proof —
+`build_key_store_from_env` constructs `TableKeyStore` eagerly, and its
+`__init__` raises `RuntimeError` without `azure.data.tables`, `azure.core` and
+`azure.identity`. **What it does NOT prove:** no table read ever succeeded, no
+managed-identity token was obtained, no real Azure Table Storage was
+contacted; nothing about a playground token against a real table (#72). 32.79 s
+clip, one client — **no capacity, RTF or accuracy claim**. The local podman
+digest reads `446aad7d…`, a LOCAL-store digest not comparable to a registry
+digest; per CLAUDE.md compare `oci_archive_sha256`, never `image_digest`.
+Whether these bytes equal registry digest `eb5a67e7…` rests on job 5820's own
+record and was not re-verified here.
+
+**#74: the free-tier lifetime ledger is built** (`speechrelay-control`,
+`main`). Two tables, `playground_ledger` (PK `(provider,
+provider_account_id)`) and `playground_grants`, carry **no foreign key to
+`users`** — so deleting and recreating the user row does not reset the budget.
+That is the whole gate: `providerAccountId` survives account deletion,
+`users.id` does not. Aggregates by **maximum** per key, never a sum —
+key-store records are cumulative, not deltas — and the issued quota is clamped
+to the remaining budget. **87 tests passed in 13 files** (baseline 79 in 12;
++8 new, none deleted); format:check, lint, typecheck and build all clean. Both
+acceptance properties were proved by reinjecting the defect: summing instead
+of max failed the max-not-sum test; keying on `users.id` failed the
+delete-and-recreate test. **NOT verified:** the migration has never run
+against a real PostgreSQL instance — only replayed into PGlite by the test
+helper. No real OAuth flow.
+
+**The delegation policy files were wrong.** `CLAUDE.md`,
+`docs/DELEGATION.md` and `.claude/skills/delegating-lanes/SKILL.md` named the
+retired `deepseek-v4-flash` as current and banned `qwen3.8-max`, which the
+owner re-enabled. All three now carry the current table; the measured history
+of the retired models is kept under a retired-models heading, not deleted.
+
+**Azure cleanup (#76) is quantified and is the OWNER's to run.** The real
+count is **nine** dangling role assignments subscription-wide — not the eight
+the issue recorded — held by five service principals all gone from the
+directory. Four orphaned network resources remain in `speechrelay-dev`;
+`sr-mt-01VMNic` must be deleted first because it holds the public IP, the
+subnet and the NSG. `sr-mt-01PublicIP` is Standard/Static and bills while it
+exists. The agent cannot run either delete verb.
+
+**#69 (the Cloudflare tunnel) is still the top blocker and is owner-only** —
+nothing in ingress can proceed until the tunnel exists.
+
+---
+
+## 2026-08-31 — ingress is runnable, and its quota is no longer captive
 
 **The quota blocker is cleared; ingress now has its runbook, but nothing is
 deployed.** Owner chose to reuse `sr-mt-01`'s 16 vCPU, not its hand-built,

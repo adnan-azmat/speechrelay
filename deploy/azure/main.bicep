@@ -167,8 +167,14 @@ param loadBalancerPrivateIp string = '10.42.1.10'
 @description('VM SKU for the ingress-only cloudflared tier; it pulls no model or container.')
 param ingressVmSku string = 'Standard_B2ts_v2'
 
-@description('''Ingress replicas are failover/HA only, not throughput: measured tunnel replicas do not load balance, so a second replica buys availability rather than capacity.''')
-param ingressInstanceCount int = 2
+@description('''Ingress replicas are failover/HA only, not throughput: measured
+tunnel replicas do not load balance, so a second replica buys availability rather
+than capacity. Defaults to one ingress instance by owner decision (2026-08-31):
+centralindia has a binding 20-vCPU Total Regional vCPU cap that counts every VM
+family; one Standard_F16als_v6 worker (16 vCPU) plus one Standard_B2ts_v2 ingress
+VM (2 vCPU) requests 18/20 vCPU, leaving two vCPU of headroom for a rolling
+update. Two ingress instances request 20/20 with no headroom.''')
+param ingressInstanceCount int = 1
 
 var prefix = 'dicon'
 var modelUrl = 'https://${storageAccountName}.blob.${environment().suffixes.storage}/${modelContainerName}/${modelVersion}'

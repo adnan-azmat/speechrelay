@@ -9,7 +9,73 @@ which issue you are taking and why before writing anything.
 
 ---
 
-## 2026-08-31 (latest) — the three blockers are down to owner account work
+## 2026-08-31 (latest) — ingress is a blocker nobody had listed
+
+**`GO_LIVE.md` listed eight blockers, and clearing all eight would still have
+produced a playground that could not transcribe.** Nothing on the list gave the
+playground a `wss://` endpoint. Verified, not inferred:
+
+- `deploy/azure/main.bicep:87` — `enableCloudflareTunnel` defaults to `false`
+- `main.bicep:288` via `:164` — the worker NSG admits only the ingress subnet
+- `main.bicep:322` — the VMSS public IP is outbound-only
+- `dicon_serve/service/server.py` and `app.py` terminate no TLS
+- `speechrelay-play/src/app/playground.tsx:229` opens a browser WebSocket to
+  `NEXT_PUBLIC_WORKER_WS_URL`; `:43` falls back to a `"not configured"` phase
+
+A page served over HTTPS cannot open a `ws://` socket, so `wss://` is mandatory,
+which needs a certificate, which needs a hostname. The only public path to the
+worker is the Cloudflare tunnel, off by default and requiring
+`api.speechrelay.online` — which #69 gates on "ingress genuinely serves
+production". So `NEXT_PUBLIC_WORKER_WS_URL` has **no legal value** today. This
+is now **blocker 9** in `GO_LIVE.md`.
+
+It was found by auditing the runbook's own environment-variable table against
+the code, not by working the list. **Check that the plan reaches the goal before
+working the plan.**
+
+**Owner decision: Option B — go live actually working**, not as a
+demand-collector. Ingress is the critical path.
+
+**Owner decision: the free tier is ONE HOUR of audio per account, once** — a
+lifetime budget, not a daily one — gated by **OAuth-only sign-in**
+(Google/GitHub), with deliberately no email-password, magic-link, phone or card
+verification. The reasoning is recorded because it should not be relitigated:
+cost exposure is bounded by **VM uptime** ($0.6260/hr), **not by account
+count** — the host costs the same idle or saturated — so abuse crowds out real
+users rather than producing a surprise bill, and expensive identity checks are a
+bad trade. **It is not implemented.** The code does per-day grants
+(`PLAYGROUND_GRANTS_PER_DAY=5`) with a per-session cap
+(`PLAYGROUND_AUDIO_SECONDS=300`) and no lifetime accounting. The ledger it needs
+must key on the OAuth provider's stable account id, **never on the email
+address**, which a user can change to look like a new account.
+
+**The quota arithmetic is exactly binding.** `centralindia` reads **16/20 vCPU
+with `sr-mt-01` deallocated**, which confirms live that a deallocated VM keeps
+its quota — it must be **deleted**, not deallocated, to free those 16. The
+worker (`Standard_F16als_v6`, 16) plus the ingress tier (`Standard_B2ts_v2` x 2,
+4) is **20 vCPU — the entire cap, zero headroom**, so any rolling update needing
+a temporary extra instance fails. Recommendation not yet put to the owner:
+`ingressInstanceCount=1` for 18/20.
+
+**Three undocumented playground variables surfaced.**
+`PLAYGROUND_TOKEN_TTL_SECONDS`, `PLAYGROUND_AUDIO_SECONDS` and
+`PLAYGROUND_GRANTS_PER_DAY` were read by the control plane and documented
+nowhere, so the free tier's shape was set by values nobody had seen.
+
+**`speechrelay-play/.gitignore` was hiding its own example file.** The `.env.*`
+pattern matched `.env.example`, so the file was invisible to git and could never
+have been committed. Fixed with the `!.env.example` negation
+`speechrelay-control` already used; `git check-ignore` confirms `.env` and
+`.env.local` are still ignored. The lane that created the file found this and
+reported it instead of reporting success.
+
+**Still open on #12:** job 5820 returned 36/36 gates true on the shipped image
+and **no arm set `DICON_KEYSTORE=table`**, the only reason that image ships.
+A gate that passes can still leave the thing you cared about untested.
+
+---
+
+## 2026-08-31 — the three known blockers cleared, and a fourth was found
 
 Everything found on 2026-08-30 has been fixed or measured, in five delegated lanes.
 

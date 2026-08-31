@@ -143,9 +143,9 @@ exists in any repo yet; this is greenfield.
 | `KEYSTORE_TABLE_ENDPOINT` | **a connection string**, see 2.1 |
 | `KEYSTORE_TABLE_NAME` | `apikeys` |
 | `PLAYGROUND_ORIGIN` | `https://play.speechrelay.online` |
-| `PLAYGROUND_TOKEN_TTL_SECONDS` | optional, default `600`. **Never owner-decided** |
-| `PLAYGROUND_AUDIO_SECONDS` | optional, default `300` — five minutes of audio per grant. **Never owner-decided** |
-| `PLAYGROUND_GRANTS_PER_DAY` | optional, default `5`. **Never owner-decided** |
+| `PLAYGROUND_TOKEN_TTL_SECONDS` | optional, default `600` |
+| `PLAYGROUND_AUDIO_SECONDS` | optional, default `300` — five minutes of audio per session |
+| `PLAYGROUND_GRANTS_PER_DAY` | optional, default `5` |
 | `WORKER_HEALTH_URL` | the worker's unauthenticated `/ready` URL |
 | `NODE_ENV` | `production` |
 
@@ -153,11 +153,21 @@ Leave every `STRIPE_*` variable **unset**. Billing is built and switched off
 behind a 503 `billing_disabled` gate pending real keys (#28); setting them is
 what turns the paid four-speaker tier on, and there are no paid users yet.
 
-Those three defaults set the free tier's actual shape — five sessions a day of
-five minutes each — and no owner decision stands behind them. They are an
-agent's placeholder values, flagged as such in
-`speechrelay-control/src/lib/playground.ts`. Decide them before launch or ship
-them knowingly.
+**Free tier, decided by the owner 2026-08-31: one hour of audio per account,
+once — a lifetime budget, not a daily one.** The gate is OAuth-only sign-in
+(Google and GitHub); there is deliberately no email-password or magic-link
+signup, because an OAuth account cannot be minted from an email alias the way
+`you+1@gmail.com` can. No phone or card verification: cost exposure is bounded
+by how long the owner leaves the VM running ($0.6260/hr), not by how many
+accounts exist, so abuse crowds out real users rather than producing a surprise
+bill.
+
+**This is not what the code does today.** The current shape is
+`PLAYGROUND_GRANTS_PER_DAY` grants per day, each capped at
+`PLAYGROUND_AUDIO_SECONDS` of audio, with no lifetime accounting at all. A
+one-hour lifetime grant needs a per-user ledger keyed on the OAuth provider's
+stable account id — **never on the email address**, which a user can change to
+look like a new account. That ledger does not exist and is unbuilt work.
 
 `WORKER_HEALTH_URL` unset is safe: the status route then answers `"unknown"` and
 never probes, and the playground treats `unknown` exactly like `up`.
@@ -221,6 +231,7 @@ year-long policy to nothing (#69).
   The Cloudflare tunnel is the sole design for ingress and defaults to off. It
   has been proven only in deploy-and-delete proofs (`tunnel-proof` 2026-08-24,
   `ingress-proof` 2026-08-28), never in production.
-* **The playground's free-tier limits are undecided.** 600 s token TTL, 300 s of
-  audio per grant, 5 grants per day are agent-chosen defaults, not product
-  decisions.
+* **The playground's free tier is one hour of audio per account, once** (owner
+  decision, 2026-08-31), gated by OAuth-only sign-in. **It is not implemented**:
+  the code grants 5 sessions a day of 5 minutes each with no lifetime
+  accounting, and the per-user ledger it would need does not exist.

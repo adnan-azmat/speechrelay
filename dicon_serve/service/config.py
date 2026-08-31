@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from ipaddress import IPv4Network, IPv6Network, ip_network
 from typing import Mapping
 
 
@@ -176,6 +177,13 @@ class ServiceConfig:
     # deciding whether auth is configured or what a caller may present.
     auth_header: str | None = None
     auth_headers: tuple[str, ...] = ()
+    # This deliberately exists beside, rather than within, uvicorn's proxy
+    # header configuration. It selects a failed-auth throttle key only; it must
+    # never rewrite the ASGI peer used by the unauthenticated drain exemption.
+    throttle_trusted_peers: str | None = None
+    throttle_client_header: str | None = None
+    throttle_trusted_networks: tuple[IPv4Network | IPv6Network, ...] = field(
+        init=False, repr=False)
 
     def __post_init__(self) -> None:
         positive = {
@@ -227,6 +235,18 @@ class ServiceConfig:
             validate_auth_credential(self.auth_header)
         for credential in self.auth_headers:
             validate_auth_credential(credential)
+        trusted_peers = (self.throttle_trusted_peers or "").strip()
+        client_header = (self.throttle_client_header or "").strip()
+        object.__setattr__(self, "throttle_trusted_peers", trusted_peers or None)
+        object.__setattr__(self, "throttle_client_header", client_header or None)
+        networks = []
+        for entry in trusted_peers.split(",") if trusted_peers else ():
+            try:
+                networks.append(ip_network(entry.strip(), strict=False))
+            except ValueError as exc:
+                raise ValueError("invalid DICON_THROTTLE_TRUSTED_PEERS entry: "
+                                 f"{entry.strip()!r}") from exc
+        object.__setattr__(self, "throttle_trusted_networks", tuple(networks))
 
     @property
     def accepted_auth_headers(self) -> tuple[str, ...]:

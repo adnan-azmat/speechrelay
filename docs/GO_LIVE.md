@@ -39,6 +39,7 @@ the proof is named; where it has not, this file says so.
 | 6 | OAuth apps (GitHub, Google) with production callback URLs | **owner** | not started |
 | 7 | The `apikeys` Azure Table, and the credential each side uses to reach it | **owner** approves, agent deploys | not started |
 | 8 | DNS: `app`, `play`, `www`, `docs` records | **owner** (Cloudflare) | zone exists, **no A/CNAME at all**, so nothing resolves |
+| 9 | **Ingress: nothing gives the playground a `wss://` endpoint.** The worker has no TLS and no inbound public path; the Cloudflare tunnel is off by default (`main.bicep:87`) and needs `api.speechrelay.online`, gated by #69 | **owner** decides, agent deploys | not started — **#69 is open and labelled `blocked`** |
 
 `api` stays uncreated (#69). The API is not opening.
 
@@ -47,6 +48,13 @@ with all 16 held by `sr-mt-01`, and a deallocated VM keeps holding its quota.
 The owner chose to reuse that host. The consequence: **no second host is
 possible**, so there is no zonal pair, no staging host, and no blue/green.
 `main.bicep` defaults to `instanceCount=1` for exactly this reason.
+
+**Blocker 9 is new as of 2026-08-31 and was not in this file's original list.**
+Clearing blockers 4-8 deploys four Next.js sites and a database; it does not
+give the playground a worker to talk to. `NEXT_PUBLIC_WORKER_WS_URL` has no
+legal value until ingress exists, because a page served over HTTPS cannot open
+a `ws://` socket and the worker terminates no TLS of its own. Until then the
+playground renders its honest `"not configured"` state and transcribes nothing.
 
 ---
 
@@ -135,12 +143,21 @@ exists in any repo yet; this is greenfield.
 | `KEYSTORE_TABLE_ENDPOINT` | **a connection string**, see 2.1 |
 | `KEYSTORE_TABLE_NAME` | `apikeys` |
 | `PLAYGROUND_ORIGIN` | `https://play.speechrelay.online` |
+| `PLAYGROUND_TOKEN_TTL_SECONDS` | optional, default `600`. **Never owner-decided** |
+| `PLAYGROUND_AUDIO_SECONDS` | optional, default `300` — five minutes of audio per grant. **Never owner-decided** |
+| `PLAYGROUND_GRANTS_PER_DAY` | optional, default `5`. **Never owner-decided** |
 | `WORKER_HEALTH_URL` | the worker's unauthenticated `/ready` URL |
 | `NODE_ENV` | `production` |
 
 Leave every `STRIPE_*` variable **unset**. Billing is built and switched off
 behind a 503 `billing_disabled` gate pending real keys (#28); setting them is
 what turns the paid four-speaker tier on, and there are no paid users yet.
+
+Those three defaults set the free tier's actual shape — five sessions a day of
+five minutes each — and no owner decision stands behind them. They are an
+agent's placeholder values, flagged as such in
+`speechrelay-control/src/lib/playground.ts`. Decide them before launch or ship
+them knowingly.
 
 `WORKER_HEALTH_URL` unset is safe: the status route then answers `"unknown"` and
 never probes, and the playground treats `unknown` exactly like `up`.
@@ -150,7 +167,7 @@ never probes, and the playground treats `unknown` exactly like `up`.
 | variable | value |
 |---|---|
 | `NEXT_PUBLIC_APP_ORIGIN` | `https://app.speechrelay.online` |
-| `NEXT_PUBLIC_WORKER_WS_URL` | the worker WebSocket URL |
+| `NEXT_PUBLIC_WORKER_WS_URL` | the worker WebSocket URL — **no legal value exists until blocker 9 clears.** Leave it UNSET to get the honest "not configured" state; a `ws://` value is blocked by the browser as mixed content |
 | `NEXT_PUBLIC_API_WAITLIST_URL` | the `www` waitlist page |
 
 These are `NEXT_PUBLIC_`, so they are **compiled into the page and are public**.
@@ -199,3 +216,11 @@ year-long policy to nothing (#69).
 * **The legal documents have had no review by a lawyer.**
 * **We never train on customer data**, and no unmeasured number is published —
   every front-end repo enforces that with an executable test.
+* **No public path to the worker exists today.** The worker terminates no TLS,
+  its NSG admits only the ingress subnet, and its public IP is outbound-only.
+  The Cloudflare tunnel is the sole design for ingress and defaults to off. It
+  has been proven only in deploy-and-delete proofs (`tunnel-proof` 2026-08-24,
+  `ingress-proof` 2026-08-28), never in production.
+* **The playground's free-tier limits are undecided.** 600 s token TTL, 300 s of
+  audio per grant, 5 grants per day are agent-chosen defaults, not product
+  decisions.

@@ -629,7 +629,7 @@ command, on the grounds that the opened port stated the intended topology.
 made a non-loopback bind without a credential refuse to start, so
 `cloud-init.yaml` no longer needs a corrective flag — it inherits the safe
 behaviour by omission. The template has still **never been deployed**
-(`sr-mt-01` runs pinned systemd workers, not cloud-init).
+(the now-deleted dev VM ran pinned systemd workers, not cloud-init).
 
 What replaced it is a *functional* defect in the same unused template, in the
 safe direction: `main.bicep:129,136-143` probes and routes port 8000 at each

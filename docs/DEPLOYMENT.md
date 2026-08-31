@@ -463,8 +463,7 @@ verification of a worker instance that has no public IP.
 **first** — they sit on scopes *outside* the deployment RG (the ACR, the
 storage account, the vault), so `az group delete` alone orphans them — then
 the RG. Verified after deletion: RG absent, 0 role assignments left for the
-identity, no VMSS anywhere, regional vCPU usage back to 4/20, `sr-mt-01`
-untouched and still deallocated.
+identity, no VMSS anywhere, and regional vCPU usage then back to 4/20.
 
 **Still not exercised by either proof deployment**: credential ROTATION at
 runtime (the server reads the file once at startup, before any model load, so
@@ -714,9 +713,9 @@ build-architecture-specific (invariant 7); arm64 is ruled out (invariant 8).
 so every data-plane call is Entra-authenticated (`--auth-mode login`).
 Anonymous/public blob access is disabled, HTTPS-only, TLS 1.2 minimum. Consumers
 authenticate with a **system-assigned managed identity** holding **Storage Blob
-Data Reader** scoped to the *container*, not the account. `sr-mt-01` has such an
-identity, configured by hand, and it is the only role assignment that identity
-holds anywhere in the subscription. No SAS token is issued or stored anywhere.
+Data Reader** scoped to the *container*, not the account. The former
+hand-configured dev identity had that sole role assignment. No SAS token is
+issued or stored anywhere.
 
 Only the role *definition* id `2a2b9908-6ea1-4ae2-8e65-a410df84e7d1` matches
 `main.bicep`. **The IaC grant is broader than the hand-configured VM:**

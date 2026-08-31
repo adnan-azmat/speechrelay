@@ -49,13 +49,15 @@ bad trade. **It is not implemented.** The code does per-day grants
 must key on the OAuth provider's stable account id, **never on the email
 address**, which a user can change to look like a new account.
 
-**The quota arithmetic is exactly binding.** `centralindia` reads **16/20 vCPU
-with `sr-mt-01` deallocated**, which confirms live that a deallocated VM keeps
-its quota — it must be **deleted**, not deallocated, to free those 16. The
-worker (`Standard_F16als_v6`, 16) plus the ingress tier (`Standard_B2ts_v2` x 2,
-4) is **20 vCPU — the entire cap, zero headroom**, so any rolling update needing
-a temporary extra instance fails. Recommendation not yet put to the owner:
-`ingressInstanceCount=1` for 18/20.
+**The quota arithmetic is exactly binding.** Before deletion, `centralindia`
+read **16/20 vCPU with `sr-mt-01` deallocated**, confirming live that a
+deallocated VM keeps its quota — it had to be **deleted**, not deallocated, to
+free those 16. `centralindia` now reads **0/20 vCPU**. The worker
+(`Standard_F16als_v6`, 16) plus the ingress default (`Standard_B2ts_v2` x 1,
+2) is **18/20 vCPU, with two vCPU of headroom**. The
+`scripts/check_deploy_assets.py` gate reads the compiled ARM's counts and SKU
+defaults, requires the calculated total to be at most 18, and fails on an
+unknown SKU.
 
 **Three undocumented playground variables surfaced.**
 `PLAYGROUND_TOKEN_TTL_SECONDS`, `PLAYGROUND_AUDIO_SECONDS` and
@@ -169,9 +171,9 @@ started by hand after SSH rather than by systemd during boot. **"A minute or
 two" is supportable; nothing tighter is.** No audio was sent — no capacity, RTF
 or accuracy claim comes from it.
 
-**Quota (#10) is deliberately NOT being raised.** Owner decision: reuse
-`sr-mt-01`'s 16 vCPU. `centralindia` is 16/20 with all 16 held by that
-deallocated VM, and a deallocated VM keeps its quota. The consequence, recorded
+**Quota (#10) is deliberately NOT being raised.** Owner decision: reuse the 16
+vCPU freed by deleting `sr-mt-01`; `centralindia` is now 0/20. A deallocated VM
+keeps its quota, which is why deletion was required. The consequence, recorded
 so it is not rediscovered: **no second host is possible** — no zonal pair, no
 staging host, no blue/green. #10 becomes urgent the moment redundancy or #44 is
 wanted.
@@ -1271,10 +1273,10 @@ with a public path.
   always say where a number came from and what it does not cover.
 - **Never expose the service publicly without a credential.** `_authorize()`
   is still a no-op when no credential is configured; what SR-020 changed is
-  that the worker will not bind a routable address in that state. On
-  `sr-mt-01` the service listens on `127.0.0.1:8000` — reach it with
-  `ssh -L 8000:127.0.0.1:8000`. Opening a public port remains a deliberate,
-  owner-approved act. TLS still terminates nowhere in production: #31's
+  that the worker will not bind a routable address in that state. The deleted
+  dev VM's service listened on `127.0.0.1:8000` and was reached with
+  `ssh -L 8000:127.0.0.1:8000`; no current dev host exists. Opening a public
+  port remains a deliberate, owner-approved act. TLS still terminates nowhere in production: #31's
   tunnel is proven working end to end on a real host (`sr-ingress-proof`,
   2026-08-28) but `enableCloudflareTunnel` still defaults off and no
   production deployment uses it.
@@ -1302,18 +1304,12 @@ with a public path.
 
 ## Infrastructure that exists
 
-- **`sr-mt-01`** — Azure **`Standard_F16als_v6`**, `centralindia`, RG
-  `speechrelay-dev`, **16 physical EPYC 9V74 cores, $0.6260/hr** (verified
-  against the live resource 2026-08-30). Currently deallocated. It was an
-  `F4als_v6` at $0.157/hr when §15 measured it and has since been resized;
-  that stale figure survived in three docs because $0.157 is *also* the
-  correct per-session-hour price at the 4x4 MT layout. Two pinned 2-core
-  systemd workers (`dicon@0`/`dicon@1`, ports 8001/8002) date from the 4-core
-  era. `az vm deallocate` stops billing; `az vm stop` does not. **A
-  deallocated VM still holds quota**: as of 2026-08-25 `centralindia` is
-  16/20 Total Regional vCPUs, all 16 held by this VM, leaving only 4 free —
-  not enough to add an ingress VM alongside a worker in that region. The
-  #31 LB-hop proof (2026-08-28, RG `sr-ingress-proof`) ran in **`eastus`**
+- **Orphaned after `sr-mt-01` deletion** — `sr-mt-01PublicIP`, `sr-mt-01NSG`,
+  `sr-mt-01VNET`, and `sr-mt-01VMNic` remain harmlessly in
+  `speechrelay-dev`. `az vm deallocate` stops billing; `az vm stop` does not.
+  **A deallocated VM still holds quota**; deletion released the former VM's 16
+  vCPU and `centralindia` now reads 0/20. The #31 LB-hop proof (2026-08-28, RG
+  `sr-ingress-proof`) ran in **`eastus`**
   instead: `southindia` was ruled out for good, not just by quota — it offers
   **zero VM SKUs** to this subscription at all (`az vm list-skus` returns
   nothing, regionCategory "Other"). `eastus`, `westus2` and `westeurope` all
@@ -1327,6 +1323,10 @@ with a public path.
 - **`kv-speechrelay-dev`** — Key Vault, RG `speechrelay-dev`, `centralindia`,
   RBAC mode, soft-delete 90 days. Holds secret `worker-auth-header` (48
   characters — never print or commit it). Billing is operations-only.
+- **Benchmark archive** — `/home3/adnan/sr-mt-01-archive` on the engineering
+  host, 281 files / 91,937,689 bytes. It contains the raw `verdict.json`
+  capacity evidence as well as scripts; re-running a benchmark requires a new
+  host.
 - **`speechrelay.online`** — registered at Spaceship, DNS delegated to
   Cloudflare (zone active; **5 records as of 2026-08-30** — 3 MX, SPF and DKIM
   TXT, from Email Routing; no A/CNAME, so nothing resolves to a host). Ingress
@@ -1351,9 +1351,9 @@ before publishing any of these.
   2.29 s lag p99, flat — only as **two 2-core workers** (one 4-core worker
   does 1; a 1-core worker fails outright at 28.36 s lag p99). Scaling the
   16-core profile down predicted 3 sessions on 4 cores — never extrapolate.
-  Measured on `sr-mt-01` while it was still a 4-core `F4als_v6`; it is a
-  16-core host now, so this is a statement about **four cores**, not about
-  that VM today.
+  Measured on `sr-mt-01` while it was still a 4-core `F4als_v6`; it was later
+  resized to 16 cores, so this is a statement about **four cores**, not about
+  that VM's later configuration.
 - **Silence buys no capacity.** A 32-turn conversation with 38% near-silence
   cost the same as continuous full overlap; the fp32 diarizer, not the ASR,
   is the dominant idle cost (SR-009).

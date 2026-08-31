@@ -94,8 +94,9 @@ VM. The first-run RBAC deadlock is fixed (`cff138f`) and was re-proved on
 **These defaults have never been deployed.** The pair actually proven end to end
 is `Standard_F4als_v6 x1` with `workerCores=4`.
 
-`sr-mt-01` holds the only 16 vCPU available, so **it must be freed before a VMSS
-can be created at all.** It currently carries the `~/sr073` benchmarking rig.
+`sr-mt-01` and its OS disk were deleted, freeing its 16 vCPU; the `~/sr073`
+benchmarking rig is archived on the engineering host. A VMSS can now be created
+within the go-live 18/20-vCPU shape, but these defaults remain undeployed.
 
 ### 2.4 Day-one operating procedure
 
@@ -136,11 +137,12 @@ at `instanceCount=1`, and supports no capacity, RTF or accuracy claim.
    numbers exactly: 6 accepted sessions, lag p99 2.5828 s, drift 0.0618 s,
    verdict `flat`, host CPU 94.68%, and $0.104 per session-hour.
 2. ~~Delete, do not deallocate, `sr-mt-01` to free its 16 vCPU before creating a
-   VMSS. One worker uses 16 and one ingress `Standard_B2ts_v2` uses 2, so the
-   go-live shape is 16 + 2 = 18/20 vCPU in `centralindia`; a deallocated VM
-   still holds quota.~~ **DONE (2026-08-31)** — `sr-mt-01` and its OS disk were
-   deleted (`az vm delete` and `az disk delete`, both exit 0). `az vm list-usage`
-   confirmed `centralindia` Total Regional vCPU usage went from 16/20 to 0/20.
+   VMSS.~~ **DONE (2026-08-31)** — `sr-mt-01` and its OS disk were deleted
+   (`az vm delete` and `az disk delete`, both exit 0). One worker uses 16 and
+   one ingress `Standard_B2ts_v2` uses 2, so the go-live shape is 16 + 2 =
+   18/20 vCPU in `centralindia`; a deallocated VM still holds quota. `az vm
+   list-usage` confirmed `centralindia` Total Regional vCPU usage went from
+   16/20 to 0/20.
    Four harmless orphaned resources remain in `speechrelay-dev`:
    `sr-mt-01PublicIP`, `sr-mt-01NSG`, `sr-mt-01VNET`, and `sr-mt-01VMNic`.
    Key Vault `kv-speechrelay-dev` was deliberately kept.

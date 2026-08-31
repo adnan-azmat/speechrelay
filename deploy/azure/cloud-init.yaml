@@ -197,6 +197,10 @@ write_files:
       #
       # This still opens NOTHING by itself: the NSG admits worker ports only
       # from ingressSourcePrefix.
+      # These throttle settings are intentionally unconditional. Without an
+      # ingress tier, no request can arrive from ingressSubnetPrefix, so the
+      # worker keeps using the ASGI peer exactly as it did before; conditional
+      # settings would break the byte-identical worker path across deployment states.
       # The speaker cap is the other half of the admission key: the worker
       # derives max_sessions from MEASURED_MAX_SESSIONS[(cores, speaker cap)].
       # Without it, the cap resolves to permissive unmeasured 4 and an 8-core
@@ -216,6 +220,8 @@ write_files:
         -v /var/lib/dicon/content:/var/lib/dicon/content \
         -e DICON_HOST=0.0.0.0 \
         -e DICON_AUTH_HEADER_FILE=/etc/dicon/credential \
+        -e DICON_THROTTLE_CLIENT_HEADER=cf-connecting-ip \
+        -e DICON_THROTTLE_TRUSTED_PEERS=__INGRESS_SUBNET_PREFIX__ \
         -e DICON_USAGE_JOURNAL=/var/lib/dicon/usage/usage.jsonl \
         -e DICON_CONTENT_SPOOL=/var/lib/dicon/content \
         -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \

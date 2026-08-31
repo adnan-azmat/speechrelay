@@ -149,6 +149,7 @@ SENTINELS = {
     "__MAX_SPEAKERS_PER_SESSION__": "2",
     "__KEYSTORE_TABLE_ENDPOINT__": "https://storageexampleinvalid.table.core.windows.net",
     "__KEYSTORE_TABLE_NAME__": "apikeys",
+    "__INGRESS_SUBNET_PREFIX__": "10.42.2.0/24",
     "__AUTH_SECRET_URL__":
         "https://vault.example.invalid/secrets/worker-auth-header?api-version=7.4",
     "__IDENTITY_CLIENT_ID__": "33333333-3333-3333-3333-333333333333",
@@ -697,6 +698,16 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     _check("workers_per_vm=2" in _render_worker()
            and "worker_cores=8" in _render_worker(),
            "rendered worker defaults must be workers_per_vm=2 and worker_cores=8")
+    rendered_start_dicon = _write_file(
+        _parsed_cloud_config(_render_worker(), "worker render"),
+        "/usr/local/sbin/start-dicon")
+    _check("DICON_THROTTLE_CLIENT_HEADER=cf-connecting-ip" in rendered_start_dicon
+           and f"DICON_THROTTLE_TRUSTED_PEERS={SENTINELS['__INGRESS_SUBNET_PREFIX__']}"
+               in rendered_start_dicon,
+           "rendered start-dicon must set cf-connecting-ip throttle keys trusted "
+           "only from the ingress subnet prefix")
+    results.append(("PASS", "rendered worker trusts cf-connecting-ip for throttle "
+                            "keys only from ingressSubnetPrefix"))
     # A literal here is what let a 2-core worker admit 4 sessions and drop all
     # of them (issue #58). The fix used to be a bash `case` deriving the value;
     # it is now that cloud-init sets NOTHING and the worker derives it from

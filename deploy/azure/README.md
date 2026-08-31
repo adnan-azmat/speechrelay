@@ -87,6 +87,10 @@ requires the configured credential, `_authorize()` still runs on every route,
 and there is deliberately no bypass, allowlist or trusted-proxy exemption.
 `DICON_FORWARDED_ALLOW_IPS` stays unset — trusting forwarded headers would let
 a caller forge the loopback peer address that `/v1/admin/drain` exempts.
+The worker instead uses `CF-Connecting-IP` only for failed-auth throttle keys
+when the ASGI peer is in `ingressSubnetPrefix` (`10.42.2.0/24`). These two
+settings are unconditional: without ingress, no request can arrive from that
+subnet, so the worker continues to use the ASGI peer.
 
 Nothing above has been deployed: the Bicep and cloud-init changes are
 unverified on any real host, and the offline checks have historically passed

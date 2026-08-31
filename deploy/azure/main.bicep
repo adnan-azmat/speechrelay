@@ -206,7 +206,7 @@ var tunnelGuard = [true][enableCloudflareTunnel && (empty(tunnelId) || empty(tun
 var ingressCloudInitPinned = replace(replace(ingressCloudInitTemplate,
   '__CLOUDFLARED_VERSION__', cloudflaredVersion),
   '__CLOUDFLARED_SHA256__', cloudflaredSha256)
-var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
+var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
   cloudInitTemplate,
   '__MODEL_URL__', modelUrl),
   '__CONTAINER_IMAGE__', containerImage),
@@ -222,7 +222,8 @@ var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(
   '__CONTENT_BLOB_ACCOUNT__', storageAccountName),
   '__CONTENT_BLOB_CONTAINER__', contentContainerName),
   '__KEYSTORE_TABLE_ENDPOINT__', keystoreTableEndpoint),
-  '__KEYSTORE_TABLE_NAME__', keystoreTableName)
+  '__KEYSTORE_TABLE_NAME__', keystoreTableName),
+  '__INGRESS_SUBNET_PREFIX__', ingressSubnetPrefix)
 var ingressCloudInit = replace(replace(replace(replace(replace(
   ingressCloudInitPinned,
   '__TUNNEL_ID__', tunnelId),

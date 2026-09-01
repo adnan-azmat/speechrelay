@@ -81,14 +81,29 @@ write_files:
       }
       provisioned=0
       for attempt in $(seq 1 60); do
-        if fetch_credential \
-            && login_registry \
-            && AZCOPY_AUTO_LOGIN_TYPE=MSI azcopy copy '__MODEL_URL__/*' \
-               /srv/dicon/models --recursive=true; then
+        if ! fetch_credential; then
+          echo "credential not ready: IMDS token or Key Vault fetch failed (identity/RBAC propagation) (attempt $attempt/60)" >&2
+          sleep 10
+          continue
+        fi
+        if ! login_registry; then
+          echo "registry login / ACR pull role not ready (attempt $attempt/60)" >&2
+          sleep 10
+          continue
+        fi
+        if ! AZCOPY_AUTO_LOGIN_TYPE=MSI azcopy copy '__MODEL_URL__/*' \
+            /srv/dicon/models --recursive=true; then
+          echo "model artifact copy failed (attempt $attempt/60)" >&2
+          sleep 10
+          continue
+        fi
+        if test -f /srv/dicon/models/se_dicon_int8/manifest.json \
+            && test -f /srv/dicon/models/sortformer.nemo \
+            && test -f /srv/dicon/models/SHA256SUMS; then
           provisioned=1
           break
         fi
-        echo "identity/RBAC or artifact provisioning not ready (attempt $attempt/60)" >&2
+        echo "model artifact copy from __MODEL_URL__ exited 0 but /srv/dicon/models is missing an expected artifact; a copy that transfers zero blobs also exits 0, and the usual cause is a modelVersion missing its dicon-serve/ prefix (attempt $attempt/60)" >&2
         sleep 10
       done
       if [ "$provisioned" -ne 1 ]; then
@@ -100,7 +115,7 @@ write_files:
         # reimage in a loop, SSH a fresh one inside that grace period and read
         # `journalctl -u dicon-serve`.
         echo "dicon.provisioning_failed attempts=60 secret_url=__AUTH_SECRET_URL__" \
-             "detail=credential, registry login or model copy never succeeded;" \
+             "detail=credential, registry login, model copy failure, or a zero-transfer model copy never produced all artifacts;" \
              "this instance will be reimaged in ~15 min and its journal lost" >&2
         exit 1
       fi

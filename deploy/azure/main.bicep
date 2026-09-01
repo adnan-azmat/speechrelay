@@ -159,6 +159,23 @@ Combined with vmSku this determines total vCPU requested -- see the quota
 warning on vmSku above. rollingUnhealthyPercent already opens the rolling gate
 to 100% below three instances.''')
 param instanceCount int = 1
+
+// On 2026-08-31 ApplicationHealthLinux HTTP probes caused 15-minute
+// delete-and-recreate loops because neither endpoint returned
+// ApplicationHealthState. Ingress now has a passing TCP probe, so its repairs
+// default on; worker repairs stay off until a published image whose /ready
+// returns ApplicationHealthState is verified on a booted instance.
+@description('''Controls automatic repairs for workers. Defaults false because
+the current worker /ready response cannot pass ApplicationHealthLinux HTTP
+health checks. Set true only after a published image whose /ready returns
+ApplicationHealthState has been verified on a booted instance.''')
+param enableWorkerAutomaticRepairs bool = false
+
+@description('''Controls automatic repairs for ingress. Defaults true because
+the cloudflared TCP health probe can pass by connecting to its metrics
+listener.''')
+param enableIngressAutomaticRepairs bool = true
+
 param adminUsername string = 'diconops'
 param ingressSubnetPrefix string = '10.42.2.0/24'
 param ingressSourcePrefix string = ingressSubnetPrefix
@@ -434,7 +451,7 @@ resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = {
         maxSurge: true
       }
     }
-    automaticRepairsPolicy: { enabled: true, gracePeriod: 'PT15M' }
+    automaticRepairsPolicy: { enabled: enableWorkerAutomaticRepairs, gracePeriod: 'PT15M' }
     virtualMachineProfile: {
       osProfile: {
         computerNamePrefix: prefix
@@ -474,6 +491,7 @@ resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = {
           {
             name: 'ready-health'
             // Instance-level auto-repair keys off worker 0; workers 1..3 can be dead while the instance still reports healthy, and the per-worker LB probes are what keep traffic off a dead worker.
+            // ApplicationHealthLinux HTTP reports "Response body key 'ApplicationHealthState' has invalid value ''" until the worker image changes /ready; that separately tracked image has not been published (issue #12).
             properties: {
               publisher: 'Microsoft.ManagedServices'
               type: 'ApplicationHealthLinux'
@@ -511,7 +529,7 @@ resource ingressVmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = if
         maxSurge: true
       }
     }
-    automaticRepairsPolicy: { enabled: true, gracePeriod: 'PT15M' }
+    automaticRepairsPolicy: { enabled: enableIngressAutomaticRepairs, gracePeriod: 'PT15M' }
     virtualMachineProfile: {
       osProfile: {
         computerNamePrefix: '${prefix}ing'
@@ -541,12 +559,13 @@ resource ingressVmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = if
         extensions: [
           {
             name: 'ready-health'
+            // cloudflared's response body cannot be changed and does not carry ApplicationHealthState, so HTTP can never pass here. TCP to its metrics listener on 2000 proves the daemon is up and listening; it deliberately does not prove the tunnel is connected to Cloudflare's edge, a known accepted weakness of this probe.
             properties: {
               publisher: 'Microsoft.ManagedServices'
               type: 'ApplicationHealthLinux'
               typeHandlerVersion: '2.0'
               autoUpgradeMinorVersion: true
-              settings: { protocol: 'http', port: 2000, requestPath: '/ready', intervalInSeconds: 10, numberOfProbes: 3, gracePeriod: 300 }
+              settings: { protocol: 'tcp', port: 2000, intervalInSeconds: 10, numberOfProbes: 3, gracePeriod: 300 }
             }
           }
         ]

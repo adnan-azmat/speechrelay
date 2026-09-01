@@ -637,19 +637,69 @@ narrowed to **int8 ASR execution on AMD**.
 This run also found a **session-killing service crash** on a short final audio
 tail (#64, fixed in `7cb9071`) — 2.9% of this corpus ends in such a tail.
 
-## 9c. TS cross-host accuracy harness exists, but has not run (SR-091, #59, 2026-09-01)
+## 9c. Full-corpus TS baseline exposes wrong-speaker locks (SR-091, #59, 2026-09-01)
 
-`scripts/evaluate_ts_accuracy.py` via `slurm/ts_accuracy.sbatch` now enumerates
-the full Libri2Mix-max manifest with independent, non-leaky LibriSpeech
-enrollment and emits a pairable per-session report. It records the enumerated
-trial hash, present and absent outcomes separately, the pinned +0.10 pp
-non-inferiority margin, host/torch provenance, and the signed int8 artifact
-identity so Intel and AMD arms can be compared by
-`scripts/pair_accuracy_runs.py` without changing that tool.
+Slurm job `6205` completed in `03:50:14` with exit `0:0`. It ran
+`scripts/evaluate_ts_accuracy.py` via `slurm/ts_accuracy.sbatch` on `node01`
+(Intel), torch `2.6.0+cu124`, 16 physical cores, using the published int8
+artifact `state_file_sha256`
+`32e7ef5975fa877c6be2e946816fd359ed41b9fe17a16c9a693a72141b2bb198` — the
+`32e7ef59…` lineage named elsewhere in this file. This is the production
+non-oracle path: real streaming Sortformer STNO, no oracle activity.
 
-**It has not been run.** There is no TS AMD number and no TS AMD verdict. The
-AMD arm requires an owner-approved cost ceiling before it can be provisioned;
-until then this is evaluation infrastructure, not an accuracy result.
+Corpus: the full Libri2Mix-max test manifest with independent, non-leaky
+LibriSpeech enrollment. `requested_cuts` and `completed_cuts` were both
+`3000`; `enrollment_excluded_cuts` was `0`; `gate_eligible` was `true`; and
+`limit` was `null`. `cutset_sha256` was
+`6b213f69bffcc8127243fd6bf44cb642e51c440de0b5e1480690fa6956490c29` and
+`source_manifest_sha256` was
+`f7e1ecdec5933e165a79e686339fbdaa2bcaa5bbc8011bb64859c78667704b32`.
+
+| result | measured value |
+|---|---:|
+| target-present sessions | 2400 |
+| target-absent sessions | 600 |
+| correct target locks | 1902/2400 (**79.25%**) |
+| false rejection | 261/2400 (**10.875%**) |
+| **wrong-speaker lock** | **237/2400 (9.875%)** |
+| target-absent false accept | 2/600 (**0.333%**) |
+| mean audio time to correct lock | **1.550 s** |
+| target cpWER micro / macro | **25.114% / 27.159%** |
+| cp errors / cp length | 11,372 / 45,282 |
+| decode time / audio | 2,144.1 s / 25,244.7 s |
+| model load | 39.76 s |
+| peak RSS | 8.61 GB |
+
+**§9's warning is now discharged with data, and it was right.** At 2400
+target-present sessions, the wrong-speaker lock rate is **9.875%**: 237
+sessions where the service locked onto and transcribed the wrong speaker. Zero
+wrong-speaker locks in §9's 32 present sessions was a small-sample artifact.
+Correct locks fall from 90.63% to 79.25%, and target cpWER rises from 16.85% to
+25.11%. §9's 40 sessions and this 3000-cut run are not the same corpus
+selection, so the gap is not attributable to sample size alone — §9 was a
+curated 32-present/8-absent screen, while this is the full test manifest. What
+is established is that the full-corpus rates are these, and that §9's zeros do
+not survive contact with the population.
+
+186 of the 3000 trials required more than one enrollment utterance to reach the
+mandatory full 12 s. The concatenation fix preserves that full 12 s enrollment;
+silence padding was rejected. Before the fix, the first such trial aborted the
+entire run: job `6177` died at trial 37 of 3000, making 6.2% of this corpus
+unreachable.
+
+This is Intel only. `node01` is an Intel cluster node; there is no AMD arm and
+no paired verdict. This is a **BASELINE**, not a gate, and nothing here
+validates TS accuracy on the AMD hosts that actually serve traffic (#59).
+
+`tcpWER` from this harness is not trustworthy. The scorer emits the collar
+warning throughout because references are utterance-level and mean word length
+exceeds the 5 s collar. cpWER is not collar-sensitive. The tcpWER figures
+(27.744% micro / 30.859% macro) are recorded as untrustworthy and are not an
+accuracy claim.
+
+The decode/audio ratio, 2144.1 / 25244.7 = **0.085**, is an offline
+batch-of-one scoring figure on 16 cores. It is not a serving RTF and supports
+no capacity claim.
 
 ## 10. What the model is, in accuracy terms
 

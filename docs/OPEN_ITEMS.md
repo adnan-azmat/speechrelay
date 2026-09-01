@@ -1647,3 +1647,33 @@ Worker automatic repairs are OFF by default. Turn them on only after a published
 image whose `/ready` returns `ApplicationHealthState` has been verified on a
 booted instance. Nothing in this lane has run on an Azure host: it is template
 and offline-render work only.
+
+### 13. The nginx ingress fan-out is unproven
+
+The ingress nginx fan-out has never carried real traffic. The fleet is scaled to
+0, and nothing in this path was deployed to a host. nginx is deliberately the
+only unpinned binary on the ingress tier, from the distro archive — an explicit
+exception to this repository's hash-pinning.
+
+### 14. No worker image carries the health response
+
+`/ready` now returns `ApplicationHealthState`, but no container image carrying
+that response has been built or published. The worker health probe therefore
+still cannot pass, and worker automatic repairs remain off.
+
+### 15. Deployed cloud-init remains unverifiable (#75)
+
+`az vmss show` returns the deployed VMSS model's `customData` as `null`, so the
+cloud-init content it actually carries — including the throttle variables — is
+unknown. A rolling upgrade does not rerun cloud-init. Confirm with
+`az vmss run-command invoke` against a live instance.
+
+### 16. The TS harness has no accuracy result (#59)
+
+Job 6176 was a three-cut plumbing check, not an accuracy result. Job 6177, the full 3000-cut Intel baseline, **FAILED** after 37 of 3000 trials on the short-enrollment defect: `choose_enrollment()` returns a single LibriSpeech utterance, routinely shorter than the required 12 s, so the harness raised and aborted the run. The 12 s assertion is correct and stays. The harness has therefore **still** produced no accuracy result.
+
+### 17. Storage remains future behaviour and unrun against the real path
+
+The legal pages describe the storage that does not exist as future behaviour.
+The content-recording machinery below `BlobUploader` has still never run
+against real Azure Blob Storage.

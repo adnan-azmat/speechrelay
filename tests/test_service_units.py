@@ -20,6 +20,7 @@ import pytest
 import soundfile as sf
 import torch
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from starlette.testclient import WebSocketDenialResponse
 from starlette.websockets import WebSocketDisconnect
 
@@ -36,7 +37,7 @@ from dicon_serve.service.errors import (
 )
 from dicon_serve.service.keystore import FileKeyStore, _StoredKey, _replace
 from dicon_serve.service.metrics import Metrics
-from dicon_serve.service.protocol import Mode, SessionCreate
+from dicon_serve.service.protocol import Mode, ReadyResponse, SessionCreate
 from dicon_serve.service.real_engine import (
     RealStreamingEngine,
     _Transcript,
@@ -996,7 +997,8 @@ def test_http_health_readiness_metadata_and_websocket_protocol():
     app = create_app(EchoEngine, ServiceConfig(max_sessions=2, batch_wait_ms=1))
     with TestClient(app) as client:
         assert client.get("/health").json() == {"status": "ok"}
-        assert client.get("/ready").json() == {"ready": True, "reason": None}
+        assert client.get("/ready").json() == {
+            "ready": True, "reason": None, "ApplicationHealthState": "Healthy"}
         metadata = client.get("/v1/metadata").json()
         assert metadata["protocol_version"] == "1.0"
         accepted = client.post("/v1/sessions", json={
@@ -1014,6 +1016,45 @@ def test_http_health_readiness_metadata_and_websocket_protocol():
             seen = {ws.receive_json()["type"], ws.receive_json()["type"],
                     ws.receive_json()["type"]}
             assert {"transcript.partial", "transcript.final", "session.completed"} == seen
+
+
+def test_ready_probe_emits_azure_healthy_state():
+    app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1))
+    with TestClient(app) as client:
+        response = client.get("/ready")
+    body = response.json()
+    assert response.status_code == 200
+    assert body["ApplicationHealthState"] == "Healthy"
+    assert body["ready"] is True
+
+
+def test_not_ready_probe_emits_azure_unhealthy_state_and_reason():
+    app = create_app(EchoEngine, ServiceConfig(
+        auth_header=_CREDENTIAL, batch_wait_ms=1, drain_timeout_seconds=.01))
+    with TestClient(app) as client:
+        client.post("/v1/admin/drain", headers={"Authorization": _CREDENTIAL})
+        response = client.get("/ready")
+    body = response.json()
+    assert response.status_code == 503
+    assert body["ApplicationHealthState"] == "Unhealthy"
+    assert body["ready"] is False
+    assert body["reason"] == "draining_or_loading"
+
+
+def test_ready_probe_uses_exact_azure_wire_key():
+    app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1))
+    with TestClient(app) as client:
+        body = client.get("/ready").json()
+    assert "ApplicationHealthState" in body
+
+
+def test_ready_response_health_state_is_derived_from_ready():
+    assert ReadyResponse(ready=True).model_dump(by_alias=True)[
+        "ApplicationHealthState"] == "Healthy"
+    assert ReadyResponse(ready=False).model_dump(by_alias=True)[
+        "ApplicationHealthState"] == "Unhealthy"
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        ReadyResponse(ready=True, ApplicationHealthState="Unhealthy")
 
 
 def test_single_connection_create_and_stream_needs_no_worker_affinity():

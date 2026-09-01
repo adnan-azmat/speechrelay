@@ -13,7 +13,14 @@ from __future__ import annotations
 from enum import Enum
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    computed_field,
+    field_validator,
+)
 
 
 PROTOCOL_VERSION = "1.0"
@@ -250,3 +257,8 @@ class HealthResponse(StrictModel):
 class ReadyResponse(StrictModel):
     ready: bool
     reason: str | None = None
+
+    @computed_field(alias="ApplicationHealthState")
+    @property
+    def application_health_state(self) -> Literal["Healthy", "Unhealthy"]:
+        return "Healthy" if self.ready else "Unhealthy"

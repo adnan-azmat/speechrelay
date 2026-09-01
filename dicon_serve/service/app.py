@@ -206,7 +206,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     async def health() -> HealthResponse:
         return HealthResponse()
 
-    @app.get("/ready", response_model=ReadyResponse)
+    @app.get("/ready", response_model=ReadyResponse, response_model_by_alias=True)
     async def ready(response: Response) -> ReadyResponse:
         if scheduler.ready:
             return ReadyResponse(ready=True)

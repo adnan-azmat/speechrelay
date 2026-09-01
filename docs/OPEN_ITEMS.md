@@ -1668,9 +1668,11 @@ cloud-init content it actually carries — including the throttle variables — 
 unknown. A rolling upgrade does not rerun cloud-init. Confirm with
 `az vmss run-command invoke` against a live instance.
 
-### 16. The TS harness has no accuracy result (#59)
+### 16. TS accuracy lacks the AMD arm and paired verdict (#59)
 
-Job 6176 was a three-cut plumbing check, not an accuracy result. Job 6177, the full 3000-cut Intel baseline, **FAILED** after 37 of 3000 trials on the short-enrollment defect: `choose_enrollment()` returns a single LibriSpeech utterance, routinely shorter than the required 12 s, so the harness raised and aborted the run. The 12 s assertion is correct and stays. The harness has therefore **still** produced no accuracy result.
+Job 6176 was a three-cut plumbing check, not an accuracy result. Job 6177, the full 3000-cut Intel baseline, **FAILED** after 37 of 3000 trials on the short-enrollment defect: `choose_enrollment()` returned a single LibriSpeech utterance, routinely shorter than the required 12 s, so the harness raised and aborted the run. The 12 s assertion is correct and stays. The fix concatenates further independent utterances from the same speaker until the full 12 s is reached, never padding with silence.
+
+The Intel full-corpus baseline now exists: job 6205 completed all 3000 requested cuts; the result is recorded in `docs/ACCURACY.md` §9c. What remains is the AMD arm and the paired verdict. The owner declined to run the AMD arm on 2026-09-01: `sr-mt-01`, which held the environment, has been deleted, so it is now a from-scratch build — venv with torch/NeMo/lhotse/meeteval plus the local `dicon` eval tree (the serving image does not carry the eval stack), a 2.4 GB corpus upload, and a ~4 h run, roughly 6-9 h wall clock for ~$4-6 of the approved $10 ceiling. The ~$10 approval still stands for whenever it is done.
 
 ### 17. Storage remains future behaviour and unrun against the real path
 

@@ -637,6 +637,20 @@ narrowed to **int8 ASR execution on AMD**.
 This run also found a **session-killing service crash** on a short final audio
 tail (#64, fixed in `7cb9071`) — 2.9% of this corpus ends in such a tail.
 
+## 9c. TS cross-host accuracy harness exists, but has not run (SR-091, #59, 2026-09-01)
+
+`scripts/evaluate_ts_accuracy.py` via `slurm/ts_accuracy.sbatch` now enumerates
+the full Libri2Mix-max manifest with independent, non-leaky LibriSpeech
+enrollment and emits a pairable per-session report. It records the enumerated
+trial hash, present and absent outcomes separately, the pinned +0.10 pp
+non-inferiority margin, host/torch provenance, and the signed int8 artifact
+identity so Intel and AMD arms can be compared by
+`scripts/pair_accuracy_runs.py` without changing that tool.
+
+**It has not been run.** There is no TS AMD number and no TS AMD verdict. The
+AMD arm requires an owner-approved cost ceiling before it can be provisioned;
+until then this is evaluation infrastructure, not an accuracy result.
+
 ## 10. What the model is, in accuracy terms
 
 For context on why the enrollment path exists at all — from the training

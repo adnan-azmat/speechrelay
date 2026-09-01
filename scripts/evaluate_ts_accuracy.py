@@ -58,9 +58,25 @@ def _artifact_metadata(artifact: Path) -> dict[str, Any]:
     if not manifest.is_file():
         raise FileNotFoundError(f"int8 artifact has no manifest: {manifest}")
     payload = json.loads(manifest.read_text())
-    if not isinstance(payload.get("files"), dict):
-        raise ValueError("int8 artifact manifest has no file hashes")
-    return {"manifest_sha256": _sha256(manifest), "manifest": payload}
+    for key in ("state_file", "state_bytes", "torch_version"):
+        if key not in payload:
+            raise ValueError(f"int8 artifact manifest has no {key}")
+    state_file = artifact / payload["state_file"]
+    if not state_file.is_file():
+        raise FileNotFoundError(f"int8 artifact state file is missing: {state_file}")
+    metadata = {
+        "manifest_sha256": _sha256(manifest),
+        "state_file_sha256": _sha256(state_file),
+        "state_bytes": payload["state_bytes"],
+        "torch_version": payload["torch_version"],
+        "quantized_engine": payload.get("quantized_engine"),
+        "precision": payload.get("precision"),
+        "manifest": payload,
+    }
+    sums = artifact / "SHA256SUMS"
+    if sums.is_file():
+        metadata["sha256sums_sha256"] = _sha256(sums)
+    return metadata
 
 
 def _environment(args: argparse.Namespace, pipeline: Any) -> dict[str, Any]:
@@ -241,6 +257,7 @@ def main() -> None:
         raise FileNotFoundError("manifest, enrollment index, and artifact directory must exist")
     report: dict[str, Any] = {"status": "failed", "mode": "ts_accuracy", "started_unix_s": time.time()}
     try:
+        artifact_metadata = _artifact_metadata(artifact)
         trials = _enumerate_trials(manifest, eval_root, enroll_index)
         if not trials:
             raise ValueError("manifest selected no trials")
@@ -260,7 +277,7 @@ def main() -> None:
         _assert_serving_defaults(pipeline)
         diarizer = BatchedSortformerStreamingStno.from_loaded(pipeline.diarizer.model, pipeline.aligner, "cpu")
         report = build_report(trials=trials, limit=args.limit, environment=_environment(args, pipeline),
-                              artifact_metadata=_artifact_metadata(artifact))
+                              artifact_metadata=artifact_metadata)
         report.update({"started_unix_s": time.time(), "model_load_s": time.perf_counter() - load_started,
                        "source_manifest_sha256": _sha256(manifest)})
         _write_json(output, report)

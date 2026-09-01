@@ -1066,9 +1066,6 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
         _check(expected in enabled_paths, f"enabled render is missing {expected}")
     _assert_scripts_clean(_scripts(enabled), "ingress render", results)
 
-    # Ingress targets the PRIVATE LB, never localhost. The measured reasoning
-    # (28/28 connections on one replica) lives in the fragment; this enforces
-    # the mechanics so nobody "simplifies" it to localhost.
     config_entry = next(e for e in enabled["write_files"]
                         if e["path"] == "/etc/cloudflared/config.yml")
     # Parse the rules; do not match lines. Both properties here are structural
@@ -1084,14 +1081,8 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     first_rule = ingress_rules[0] if ingress_rules else {}
     _check(bool((first_rule or {}).get("hostname")),
            "first ingress rule has no hostname; it would shadow every route")
-    _check((first_rule or {}).get("service") == "http://10.42.1.10:8000",
-           f"first hostname rule must target http://<loadBalancerPrivateIp>:8000; got {first_rule}")
-    services = [str((rule or {}).get("service", "")) for rule in ingress_rules]
-    for bad in ("localhost", "127.0.0.1"):
-        _check(all(bad not in svc for svc in services),
-               f"ingress targets {bad}: replicas do NOT load balance (measured "
-               f"2026-08-24), so local targets funnel every session onto one "
-               f"instance")
+    _check((first_rule or {}).get("service") == "http://127.0.0.1:8080",
+           f"first hostname rule must target http://127.0.0.1:8080; got {first_rule}")
     # A rule with no `hostname:` IS the catch-all, so nothing may follow it --
     # cloudflared calls that fatal, not untidy. An earlier revision ended this
     # list with `http_status:404` believing a trailing catch-all was mandatory;
@@ -1105,7 +1096,62 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     _check((last_rule or {}).get("service") == "http_status:404"
            and not (last_rule or {}).get("hostname"),
            "last ingress rule must be the hostname-less http_status:404 catch-all")
-    results.append(("PASS", "first ingress rule has a hostname and targets the private LB; http_status:404 is last"))
+    results.append(("PASS", "first ingress rule has a hostname and targets the local nginx balancer; http_status:404 is last"))
+
+    nginx_script = _write_file(enabled, "/usr/local/sbin/configure-nginx")
+    _check(bool(nginx_script), "enabled render is missing /usr/local/sbin/configure-nginx")
+    with tempfile.TemporaryDirectory() as tmp:
+        nginx_config_path = Path(tmp) / "speech-relay.conf"
+        generated = subprocess.run(
+            ["bash", "-c", nginx_script], capture_output=True, text=True,
+            env={**os.environ, "NGINX_CONFIG_PATH": str(nginx_config_path),
+                 "NGINX_SKIP_TEST": "1"})
+        _check(generated.returncode == 0 and nginx_config_path.exists(),
+               "configure-nginx does not render an nginx config: "
+               f"{generated.stderr.strip()}")
+        nginx_config = (nginx_config_path.read_text(encoding="utf-8")
+                        if nginx_config_path.exists() else "")
+
+    workers_per_vm = int(SENTINELS["__WORKERS_PER_VM__"])
+    upstream_servers = re.findall(r"^\s*server 10\.42\.1\.10:(\d+);\s*$",
+                                 nginx_config, re.MULTILINE)
+    expected_ports = [str(8000 + index) for index in range(workers_per_vm)]
+    _check(upstream_servers == expected_ports,
+           "nginx upstream must contain one server per rendered worker on ports "
+           f"{expected_ports}; got {upstream_servers}")
+    results.append(("PASS", "rendered nginx upstream contains one server per worker index"))
+
+    timeout = re.search(r"^\s*proxy_read_timeout\s+(\d+)s;\s*$",
+                        nginx_config, re.MULTILINE)
+    _check("least_conn;" in nginx_config
+           and "proxy_http_version 1.1;" in nginx_config
+           and "proxy_set_header Host $host;" in nginx_config
+           and "proxy_set_header Upgrade $http_upgrade;" in nginx_config
+           and "proxy_set_header Connection $connection_upgrade;" in nginx_config
+           and timeout is not None and int(timeout.group(1)) >= 3600,
+           "nginx must use least_conn, WebSocket Upgrade/Connection headers, and proxy_read_timeout of at least 3600s")
+    results.append(("PASS", "nginx uses least_conn with WebSocket proxying and a 3600 s read timeout"))
+
+    _check("proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;" in nginx_config
+           and re.search(r"(?i)X-Forwarded-|X-Real-IP", enabled_raw) is None,
+           "nginx must forward CF-Connecting-IP and ingress render must not contain X-Forwarded- or X-Real-IP")
+    results.append(("PASS", "nginx preserves CF-Connecting-IP and adds no forwarded-address headers"))
+
+    _check("listen 127.0.0.1:8080;" in nginx_config
+           and not re.search(r"^\s*listen\s+8080;", nginx_config, re.MULTILINE)
+           and "0.0.0.0" not in nginx_config,
+           "nginx must bind only 127.0.0.1:8080, never bare listen 8080 or 0.0.0.0")
+    results.append(("PASS", "nginx binds its ingress listener only to 127.0.0.1:8080"))
+
+    ingress_runcmd_text = [" ".join(entry) if isinstance(entry, list) else str(entry)
+                            for entry in enabled["runcmd"]]
+    _check("apt-get install -y nginx" in "\n".join(ingress_runcmd_text)
+           and "systemctl enable --now nginx.service" in "\n".join(ingress_runcmd_text)
+           and "After=network-online.target nginx.service" in next(
+               e["content"] for e in enabled["write_files"]
+               if e["path"] == "/etc/systemd/system/cloudflared-tunnel.service"),
+           "nginx must be installed from apt and started before cloudflared")
+    results.append(("PASS", "nginx is installed from the distro archive and ordered before cloudflared"))
 
     # Validate with the PINNED BINARY ITSELF rather than by matching a shape.
     # This is the check that would have caught the unreachable-rule defect
@@ -1229,7 +1275,7 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     # instance; the old unused fragment made this kind of drift easy to miss.
     for token in ("__TUNNEL_ID__", "__TUNNEL_HOSTNAME__", "__TUNNEL_SECRET_URL__",
                   "__LOAD_BALANCER_IP__", "__CLOUDFLARED_VERSION__",
-                  "__CLOUDFLARED_SHA256__"):
+                  "__CLOUDFLARED_SHA256__", "__WORKERS_PER_VM__"):
         _check(token in ingress_raw,
                f"{token} vanished from cloud-init-ingress.yaml; update this checker")
         _check(f"'{token}'" in bicep_text or token in

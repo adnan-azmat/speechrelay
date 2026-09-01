@@ -116,9 +116,11 @@ def _environment(args: argparse.Namespace, pipeline: Any) -> dict[str, Any]:
 
 def _trial_hash_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """The complete, stable trial identity; source-manifest bytes alone are insufficient."""
-    return [{key: row[key] for key in (
+    return [{**{key: row[key] for key in (
         "session_id", "mix_clean", "textgrid", "target_present", "target_speaker",
-        "enrollment_audio", "enrollment_source_id")}
+        "enrollment_audio", "enrollment_source_id")},
+             "enrollment_utterance_ids": row.get(
+                 "enrollment_utterance_ids", [row["enrollment_source_id"]])}
             for row in sorted(rows, key=lambda item: str(item["session_id"]))]
 
 
@@ -131,6 +133,42 @@ def _speakers(session: str, tiers: dict[str, Any]) -> list[str]:
     ids = [session.split("_", 1)[0].split("-")[0], session.split("_", 1)[1].split("-")[0]]
     found = [speaker for speaker in ids if speaker in tiers]
     return found if len(found) == 2 else sorted(tiers)
+
+
+def enrollment_utterances(index: dict[str, list[list[Any]]], speaker: str, session: str,
+                          first_path: str, choose_enrollment: Any) -> list[list[Any]]:
+    """Return the selected first utterance plus independent fillers in index order."""
+    entries = index.get(str(speaker), [])
+    first = next((entry for entry in entries if str(entry[1]) == str(first_path)), None)
+    if first is None:
+        raise ValueError(f"{session}: selected enrollment is absent from index")
+    selected = [first]
+    first_used = False
+    for entry in entries:
+        if not first_used and entry is first:
+            first_used = True
+            continue
+        # Calling the published chooser on a singleton deliberately reuses its
+        # non-leaky utterance-id rule rather than duplicating it here.
+        if choose_enrollment({str(speaker): [entry]}, speaker, session) is not None:
+            selected.append(entry)
+    return selected
+
+
+def build_enrollment(index: dict[str, list[list[Any]]], speaker: str, session: str,
+                     first_path: str, choose_enrollment: Any, load_wav: Any
+                     ) -> tuple[np.ndarray, list[str]] | None:
+    """Concatenate independent speech until the exact 12-second enrollment is ready."""
+    samples: list[np.ndarray] = []
+    utterance_ids: list[str] = []
+    for utterance_id, path, _ in enrollment_utterances(
+            index, speaker, session, first_path, choose_enrollment):
+        samples.append(load_wav(Path(path)))
+        utterance_ids.append(str(utterance_id))
+        if sum(len(audio) for audio in samples) >= 12 * 16_000:
+            enrollment = np.concatenate(samples)[:12 * 16_000]
+            return enrollment, utterance_ids
+    return None
 
 
 def _enumerate_trials(manifest: Path, eval_root: Path, enroll_index: Path) -> list[dict[str, Any]]:
@@ -210,15 +248,34 @@ def _summary(rows: list[dict[str, Any]], aggregate) -> dict[str, Any]:
 
 
 def build_report(*, trials: list[dict[str, Any]], limit: int | None,
-                 environment: dict[str, Any], artifact_metadata: dict[str, Any]) -> dict[str, Any]:
-    """Construct the checkpointable schema; kept model-free for fast tests."""
-    selected = trials if limit is None else trials[:limit]
+                 environment: dict[str, Any], artifact_metadata: dict[str, Any],
+                 requested_cuts: int | None = None,
+                 excluded_enrollment_session_ids: list[str] | None = None,
+                 requested_trials: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Construct the checkpointable schema from the trials the caller selected."""
+    planned = trials if requested_trials is None else requested_trials
+    excluded = [] if excluded_enrollment_session_ids is None else excluded_enrollment_session_ids
     return {"status": "running", "mode": "ts_accuracy", "protocol_version": 1,
-            "cutset": "enumerated_libri2mix_max_trials", "cutset_sha256": corpus_sha256(selected),
-            "source_manifest_sha256": None, "requested_cuts": len(selected), "completed_cuts": 0,
+            "cutset": "enumerated_libri2mix_max_trials", "cutset_sha256": corpus_sha256(trials),
+            "source_manifest_sha256": None,
+            "requested_cuts": len(planned) if requested_cuts is None else requested_cuts,
+            "completed_cuts": 0, "enrollment_excluded_cuts": len(excluded),
+            "excluded_enrollment_session_ids": excluded,
             "limit": limit, "gate_eligible": limit is None,
             "config": _config(limit), "environment": environment,
             "artifact_metadata": artifact_metadata, "sessions": []}
+
+
+def build_prepared_report(*, prepared_trials: list[dict[str, Any]], limit: int | None,
+                          environment: dict[str, Any], artifact_metadata: dict[str, Any],
+                          requested_cuts: int, excluded_enrollment_session_ids: list[str],
+                          requested_trials: list[dict[str, Any]]) -> dict[str, Any]:
+    """Build a report after selection and enrollment filtering have completed."""
+    return build_report(
+        trials=prepared_trials, limit=limit, environment=environment,
+        artifact_metadata=artifact_metadata, requested_cuts=requested_cuts,
+        excluded_enrollment_session_ids=excluded_enrollment_session_ids,
+        requested_trials=requested_trials)
 
 
 def _assert_serving_defaults(pipeline: Any) -> None:
@@ -269,22 +326,38 @@ def main() -> None:
         from dicon_serve.pipeline import Pipeline, PipelineConfig
         from dicon_serve.runtime import current_rss_gb, peak_rss_gb
         from dicon_serve.streaming.diarizer_batch import BatchedSortformerStreamingStno
-        from evaluate_target_profile import greedy_map, hyp_segments, load_wav, parse_textgrid, ref_segments, tier_activity
+        from evaluate_target_profile import (choose_enrollment, greedy_map, hyp_segments, load_wav,
+                                             parse_textgrid, ref_segments, tier_activity)
 
         load_started = time.perf_counter()
         pipeline = Pipeline(PipelineConfig(prequant_artifact=str(artifact), threads=args.threads,
                                            diar_mask_mode="soft", blank_bias=0.5))
         _assert_serving_defaults(pipeline)
         diarizer = BatchedSortformerStreamingStno.from_loaded(pipeline.diarizer.model, pipeline.aligner, "cpu")
-        report = build_report(trials=trials, limit=args.limit, environment=_environment(args, pipeline),
-                              artifact_metadata=artifact_metadata)
+        prepared: list[tuple[dict[str, Any], np.ndarray]] = []
+        excluded_session_ids: list[str] = []
+        index = json.loads(enroll_index.read_text())
+        for trial in selected:
+            enrollment_data = build_enrollment(
+                index, trial["target_speaker"], trial["session_id"], trial["enrollment_audio"],
+                choose_enrollment, load_wav)
+            if enrollment_data is None:
+                excluded_session_ids.append(trial["session_id"])
+                continue
+            enrollment, utterance_ids = enrollment_data
+            trial = {**trial, "enrollment_utterance_ids": utterance_ids}
+            prepared.append((trial, enrollment))
+        report = build_prepared_report(
+            prepared_trials=[trial for trial, _ in prepared], limit=args.limit,
+            environment=_environment(args, pipeline), artifact_metadata=artifact_metadata,
+            requested_cuts=len(selected),
+            excluded_enrollment_session_ids=excluded_session_ids, requested_trials=selected)
         report.update({"started_unix_s": time.time(), "model_load_s": time.perf_counter() - load_started,
                        "source_manifest_sha256": _sha256(manifest)})
         _write_json(output, report)
         norm, decode_s = get_text_norm("whisper_nsf"), 0.0
-        for number, trial in enumerate(selected, 1):
+        for number, (trial, enrollment) in enumerate(prepared, 1):
             audio = load_wav(eval_root / trial["mix_clean"])
-            enrollment = load_wav(Path(trial["enrollment_audio"]), 12.0)
             if len(enrollment) != 12 * 16_000:
                 raise ValueError(f"{trial['session_id']}: enrollment must provide the full 12 s")
             tiers = parse_textgrid(eval_root / trial["textgrid"])
@@ -326,7 +399,7 @@ def main() -> None:
             report["completed_cuts"] = number
             if number % args.checkpoint_every == 0:
                 _write_json(output, report)
-            print(f"[{number}/{len(selected)}] {trial['session_id']} admitted={admitted}", flush=True)
+            print(f"[{number}/{len(prepared)}] {trial['session_id']} admitted={admitted}", flush=True)
         summary = _summary(report["sessions"], aggregate)
         arm = {"status": "passed", "summary": summary["target_cpwer"]}
         report.update({"status": "passed", "summary": summary, "baseline": arm,

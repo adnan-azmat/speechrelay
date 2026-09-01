@@ -241,13 +241,14 @@ var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(
   '__KEYSTORE_TABLE_ENDPOINT__', keystoreTableEndpoint),
   '__KEYSTORE_TABLE_NAME__', keystoreTableName),
   '__INGRESS_SUBNET_PREFIX__', ingressSubnetPrefix)
-var ingressCloudInit = replace(replace(replace(replace(replace(
+var ingressCloudInit = replace(replace(replace(replace(replace(replace(
   ingressCloudInitPinned,
   '__TUNNEL_ID__', tunnelId),
   '__TUNNEL_HOSTNAME__', tunnelHostname),
   '__TUNNEL_SECRET_URL__', tunnelSecretUrl),
   '__IDENTITY_CLIENT_ID__', ingressIdentity!.properties.clientId),
-  '__LOAD_BALANCER_IP__', loadBalancerPrivateIp)
+  '__LOAD_BALANCER_IP__', loadBalancerPrivateIp),
+  '__WORKERS_PER_VM__', string(workersPerVm))
 // At capacity 1-2 there is no such thing as a safe rolling upgrade -- a single
 // unhealthy instance is already 50-100% of the fleet, so a 50% gate makes the
 // scale set permanently un-updatable (measured on RG sr-tunnel-proof,

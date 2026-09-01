@@ -5,6 +5,17 @@ creation, a bidirectional WebSocket, and a whole-file compatibility endpoint.
 Public TLS and user identity normally terminate at a gateway. There is no
 gateway today, so the worker is the edge and enforces the check in-process.
 
+## Platform probes
+
+`GET /health` remains `{"status":"ok"}`. `GET /ready` remains unauthenticated by
+design and returns 200 when ready or 503 when not ready. Its JSON body retains
+`ready` and `reason`, and additionally carries the exact key
+`ApplicationHealthState`: `Healthy` when `ready` is true and `Unhealthy` when it
+is false. This key exists for the platform probe: Azure ApplicationHealthLinux v2
+with an HTTP probe reads it from the response body, and without it reports the
+empty value (`Response body key 'ApplicationHealthState' has invalid value ''`).
+No image carrying this change has been built or deployed yet.
+
 ## Authentication
 
 `DICON_AUTH_HEADER_FILE` (deployed) or `DICON_AUTH_HEADER` (development)

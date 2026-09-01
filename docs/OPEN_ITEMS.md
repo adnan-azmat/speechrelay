@@ -1640,3 +1640,10 @@ does load both models and serve a WebSocket session. **Still open**: no arm set
 `DICON_KEYSTORE=table`, so this *image* reaching a real table as the deployed
 worker is still unexercised. Scope: 32.79 s clip, one client, Intel artifact on
 an Intel cluster — no capacity, RTF or accuracy number comes from it.
+
+### 12. Worker automatic repairs remain off pending a passing health probe
+
+Worker automatic repairs are OFF by default. Turn them on only after a published
+image whose `/ready` returns `ApplicationHealthState` has been verified on a
+booted instance. Nothing in this lane has run on an Azure host: it is template
+and offline-render work only.

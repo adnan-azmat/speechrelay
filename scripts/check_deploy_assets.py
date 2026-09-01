@@ -115,6 +115,7 @@ EXPECTED_PARAMETERS = {
     "loadBalancerPrivateIp", "keyVaultName", "keyVaultResourceGroupName",
     "authSecretName", "enableCloudflareTunnel", "tunnelId", "tunnelSecretName",
     "tunnelHostname", "ingressVmSku", "ingressInstanceCount",
+    "enableWorkerAutomaticRepairs", "enableIngressAutomaticRepairs",
 }
 # Names that would suggest a credential value is being passed in as a parameter.
 CREDENTIAL_PARAMETER_HINTS = ("authheader", "credential", "password", "token",
@@ -464,6 +465,39 @@ def check_bicep(results: list[tuple[str, str]]) -> None:
            "worker VMSS maxUnhealthyInstancePercent does not use rollingUnhealthyPercent")
     results.append(("PASS", "worker rolling-upgrade health gate opens at capacity below three"))
 
+    def health_settings(vmss: dict) -> dict:
+        extensions = vmss["properties"]["virtualMachineProfile"]["extensionProfile"]["extensions"]
+        matches = [extension for extension in extensions
+                   if extension.get("name") == "ready-health"
+                   and extension.get("properties", {}).get("type") == "ApplicationHealthLinux"]
+        _check(len(matches) == 1,
+               f"{vmss['name']} must declare exactly one ApplicationHealthLinux ready-health extension")
+        return matches[0]["properties"].get("settings", {})
+
+    ingress_health = health_settings(ingress_vmss)
+    _check(ingress_health.get("protocol") == "tcp"
+           and ingress_health.get("port") == 2000
+           and "requestPath" not in ingress_health,
+           "ingress ApplicationHealthLinux must use TCP on port 2000 with no requestPath")
+    results.append(("PASS", "compiled ingress ApplicationHealthLinux uses TCP on 2000 with no requestPath"))
+
+    worker_health = health_settings(worker_vmss)
+    _check(worker_health.get("protocol") == "http"
+           and worker_health.get("port") == 8000
+           and worker_health.get("requestPath") == "/ready",
+           "worker ApplicationHealthLinux must keep HTTP /ready on port 8000")
+    results.append(("PASS", "compiled worker ApplicationHealthLinux keeps HTTP /ready on 8000"))
+
+    def default_enabled(vmss: dict) -> object:
+        enabled = vmss["properties"].get("automaticRepairsPolicy", {}).get("enabled")
+        match = re.fullmatch(r"\[parameters\('([^']+)'\)\]", str(enabled))
+        return parameters[match.group(1)].get("defaultValue") if match else enabled
+
+    _check(default_enabled(worker_vmss) is False
+           and default_enabled(ingress_vmss) is True,
+           "automaticRepairsPolicy defaults must be worker=false and ingress=true")
+    results.append(("PASS", "automatic repairs default worker=false and ingress=true"))
+
     role_modules = []
     for deployment in (item for item in resources
                        if item["type"] == "Microsoft.Resources/deployments"):
@@ -701,6 +735,22 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     rendered_start_dicon = _write_file(
         _parsed_cloud_config(_render_worker(), "worker render"),
         "/usr/local/sbin/start-dicon")
+    artifact_paths = (
+        "/srv/dicon/models/se_dicon_int8/manifest.json",
+        "/srv/dicon/models/sortformer.nemo",
+        "/srv/dicon/models/SHA256SUMS",
+    )
+    loop_start = "for attempt in $(seq 1 60); do"
+    loop_end = "done\nif [ \"$provisioned\""
+    retry_loop = rendered_start_dicon.split(loop_start, 1)[-1]
+    retry_loop = retry_loop.split(loop_end, 1)[0]
+    _check(loop_start in rendered_start_dicon and loop_end in rendered_start_dicon
+           and all(f"test -f {path}" in retry_loop for path in artifact_paths)
+           and ("model artifact copy from " + SENTINELS["__MODEL_URL__"]
+                + " exited 0 but /srv/dicon/models is missing an expected artifact; a copy that transfers zero blobs also exits 0, and the usual cause is a modelVersion missing its dicon-serve/ prefix") in retry_loop
+           and "credential not ready: IMDS token or Key Vault fetch failed (identity/RBAC propagation)" in retry_loop,
+           "rendered provisioning retry must assert all model artifacts and diagnose a zero-transfer copy from the model URL")
+    results.append(("PASS", "rendered provisioning retry asserts all artifacts, diagnoses zero-transfer model copies, and logs credential propagation failures"))
     _check("DICON_THROTTLE_CLIENT_HEADER=cf-connecting-ip" in rendered_start_dicon
            and f"DICON_THROTTLE_TRUSTED_PEERS={SENTINELS['__INGRESS_SUBNET_PREFIX__']}"
                in rendered_start_dicon,

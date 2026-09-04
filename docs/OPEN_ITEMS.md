@@ -1679,3 +1679,37 @@ The Intel full-corpus baseline now exists: job 6205 completed all 3000 requested
 The legal pages describe the storage that does not exist as future behaviour.
 The content-recording machinery below `BlobUploader` has still never run
 against real Azure Blob Storage.
+
+---
+
+## 2026-09-04 amendments from the live go-live deployment
+
+The items below supersede the older statements in this file that the deployed
+cloud-init, nginx fan-out, and worker health response had not been observed.
+
+### Every WebSocket session closes 1006, including successful ones (#79)
+
+Across five live runs today (1- and 2-session, 150 s and 300 s), every session
+delivered `session.completed`, produced a full transcript with zero
+dropped-partial gaps and zero error events, and still closed **1006** ("no close
+frame received or sent"). No instance replacement occurred and nothing drained.
+A client therefore cannot use the close code to distinguish success from
+network failure, because 1000 never occurs. This is distinct from #66, which
+is 1006 when the serving path goes away mid-session. Worker logs contain
+`session.created` and no terminal event, so nothing server-side records how the
+socket ended.
+
+### The throttle's resolved key is still unobserved (#75)
+
+Every INPUT to `_client_source()` (`dicon_serve/service/app.py:698`) is
+verified on the running fleet: nginx forwards the header, both variables are
+set on both workers, and the worker peer is inside the trusted `10.42.2.0/24`.
+But the worker emits no log line on failed auth carrying the resolved source,
+so the OUTPUT was not observed. A deliberate wrong credential returned 401
+through the tunnel; which bucket it counted against is unknown. Closing this
+needs a log line on failed auth or an introspection route.
+
+### The 6-concurrent-session figure is still unmeasured
+
+Today proves 2. The per-worker `max_sessions` is 3 and there are 2 workers, but
+nothing has exercised more than one session per worker.

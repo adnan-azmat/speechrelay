@@ -5,7 +5,7 @@ one is the playground, registration-gated, free, two speakers. Not the
 dashboard, not the paid API — the API is a waitlist (#71).
 
 This file is a checklist with owner steps and agent steps kept apart, because
-several steps need an account only the owner has. Updated 2026-09-01.
+several steps need an account only the owner has. Updated 2026-09-04.
 
 Where a step has been proven in production the proof is named; where it has
 not, this file says so.
@@ -43,12 +43,14 @@ not, this file says so.
 
 ### What still blocks launch
 
-None of these is done.
+Items 1-4 were closed on 2026-09-04 and are struck through below. **Items 5 and
+6 remain open and both still block launch.** Nothing here declares the
+playground launched or launch-ready; it records only what was proven on a host.
 
-1. **Nothing has ever been tested with two real concurrent users.** Every latency number on record is one client. The stated capacity of six concurrent 2-speaker sessions per host has never been observed with real users.
-2. **Half the worker capacity was unreachable until 2026-09-01 and the fix is undeployed.** `workersPerVm=2` starts workers on 8000 and 8001, but the tunnel targeted 8000 only, so `dicon-serve-1` served zero sessions. An nginx fan-out on the ingress VM now targets both; **it has never carried real traffic** and the running fleet still has the old configuration. Until it is deployed and observed, real capacity is unknown and may be half the stated figure.
-3. **There is no self-healing** (#12). Azure's `ApplicationHealthLinux` v2 HTTP probe requires `ApplicationHealthState` in the response body. `/ready` now returns it, but **no container image carrying that change has been built or published**, so `enableWorkerAutomaticRepairs` defaults FALSE and a genuinely dead VM stays dead.
-4. **The deploy templates changed and have not been deployed.** Health probes, `automaticRepairsPolicy` gating, the #77 provisioning fix and the nginx fan-out are all committed and gated offline, and **none has run on a host**. A rolling upgrade does NOT re-run cloud-init — `customData` executes on first boot only — so `az vmss reimage` is required for any of it to take effect.
+1. ~~Nothing has ever been tested with two real concurrent users.~~ **DONE 2026-09-04** — two real concurrent MT sessions held realtime for 300 s through `wss://api.speechrelay.online`; the lag was flat. This is two sessions, not six, and #79's close code remains.
+2. ~~Half the worker capacity was unreachable until 2026-09-01 and the fix is undeployed.~~ **DONE 2026-09-04** — the deployed nginx fan-out carries traffic to both workers: during the two-session soak, `dicon_active_sessions` was 1 on each worker at all three samples. Real capacity is now known for the two-session case, not the six-session figure.
+3. ~~There is no self-healing (#12).~~ **DONE 2026-09-04** — the published image's `/ready` returned `ApplicationHealthState` on a booted instance, Azure reported `HealthState/healthy`, and worker automatic repairs are enabled.
+4. ~~The deploy templates changed and have not been deployed.~~ **DONE 2026-09-04** — the ingress TCP health probe, auto-repair gating, #77 provisioning retry fix, and nginx fan-out were all exercised on a real host.
 5. **HSTS is not enabled** (#69). Neither Cloudflare token can write zone settings. SSL/TLS is `full`; the plan says `full (strict)`.
 6. **#66** — WebSocket sessions die 1006 on instance replacement and there is no session resume.
 
@@ -59,6 +61,23 @@ there is no zonal pair, no staging host, and no blue/green. `main.bicep`
 defaults to `instanceCount=1` for exactly this reason.
 
 Ingress exists and `NEXT_PUBLIC_WORKER_WS_URL` is set to its `wss://` endpoint.
+
+### 2026-09-01 remaining-session status
+
+1. *Deploy the changed templates and prove them on a host* — **DONE 2026-09-04.**
+   The ingress TCP health probe, auto-repair gating, #77 provisioning retry fix,
+   and nginx fan-out were all exercised on a real host. Real capacity is no
+   longer unknown for the two-session case.
+2. *Publish an image carrying `ApplicationHealthState` and re-enable auto-repair*
+   — **DONE 2026-09-04.** Image `sha256:978e3eb4cf66…` was published and
+   deployed; `/ready` returned the key on a booted instance, Azure reported
+   `HealthState/healthy`, and `enableWorkerAutomaticRepairs` was flipped to true.
+3. *Two real concurrent users + a >=120 s soak* — **DONE 2026-09-04**, at 300 s
+   rather than 120 s, flat. The residual is #79's close code, and this was two
+   sessions, not six.
+
+This records what was proven; it does not declare the playground launched or
+launch-ready.
 
 ---
 

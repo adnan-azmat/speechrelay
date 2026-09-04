@@ -2273,3 +2273,40 @@ admission needs to change to say "please wait".
    "someone wanted a session and we were off" count is the actual demand signal,
    it is cheap, and without it the owner is choosing to run an experiment that
    cannot report a result.
+
+## Measurement: pace from an absolute clock, and report the sender's drift — 2026-09-04
+
+The first live concurrency harness originally paced each chunk with
+`await asyncio.sleep(0.32)`. That cumulative sleep accumulates overshoot: at
+roughly 1.3 ms per iteration, the client falls ~0.004 s behind its own audio
+clock per second of audio. Content latency is `recv_wall - (stream_start +
+audio_end_s)`, so that sender drift is reported as rising server lag. Its
+signature is indistinguishable from a worker below realtime.
+
+This was measured, not hypothetical, on the live fleet minutes apart with the
+same audio and fleet:
+
+| pacing | sessions | slope (s/s) | p50 |
+|---|---:|---:|---:|
+| cumulative | 1 | **+0.0041** | 2.550 s |
+| cumulative | 2 | **+0.0057** | 2.580 / 2.600 s |
+| absolute | 1 | **-0.0000038** | 1.737 s |
+| absolute | 2 | **-0.000135** | 1.683 / 1.973 s |
+
+The absolute scheduler sleeps to a deadline derived from `stream_start` and
+reports `sender_drift_s`, the sender's final displacement from its own
+schedule. It read 0.94 ms, 0.78 ms, and 1.12 ms in the runs recorded in
+`AZURE_VALIDATION.md`; that is what licenses reading their slope as a statement
+about the server. The false conclusion narrowly avoided here was that the
+worker was below realtime at one client; the apparent effect belonged entirely
+to the measuring instrument.
+
+The same path needed a separate correction: pace **before** each send, not
+after. Audio covering `[t-0.32, t)` does not exist until `t` on a real
+microphone. Sending it at `t-0.32` runs 320 ms ahead of realtime and biases
+latency by -0.32 s. Against a local fake worker holding a fixed 50 ms delay,
+p50 was **-0.26 s** (= -0.32 + 0.05) before the correction and **+0.060 s**
+after.
+
+**General rule: an instrument that derives its reference clock from its own
+progress will report its own deficiencies as the system's.**

@@ -1714,7 +1714,7 @@ needs a log line on failed auth or an introspection route.
 Today proves 2. The per-worker `max_sessions` is 3 and there are 2 workers, but
 nothing has exercised more than one session per worker.
 
-### Cloudflare settings apply only to `api`; HTTPS redirect and minimum TLS need owner decisions
+### Cloudflare settings apply only to `api`
 
 Only `api.speechrelay.online` is Cloudflare-proxied. `www`, `app`, `play`,
 `docs`, and the apex are DNS-only, straight to Vercel, so Cloudflare never sees
@@ -1727,11 +1727,45 @@ DNS-only, the `includeSubDomains` sent from `api` covers only
 `*.api.speechrelay.online`, which does not exist; it becomes meaningful only if
 a host is ever proxied at the apex.
 
-Two zone findings were read and deliberately left unchanged because neither was
-part of the agreed plan; each requires an owner decision and one API call:
+Two zone findings were originally read and deliberately left unchanged because
+neither was part of the agreed plan; each required an owner decision and one
+API call. The owner decided both on 2026-09-04 and both were applied the same
+day. Before:
 
-* `always_use_https` is OFF. Plain `http://` is not redirected to HTTPS. HSTS
-  protects only a browser that has already seen an HTTPS response, so a genuine
-  first contact over http is unprotected.
-* `min_tls_version` is 1.0. TLS 1.0 and 1.1 are deprecated and are exactly what
-  a security review flags.
+```
+always_use_https   "off"
+min_tls_version    "1.0"
+http://api.speechrelay.online/ready  ->  530, no redirect
+```
+
+Applied:
+
+* `always_use_https` -> **`on`**
+* `min_tls_version` -> **`1.2`**
+
+`1.2` was chosen over `1.3` deliberately: 1.2 is the standard security baseline
+and what a review expects, while a 1.3 floor would break older client stacks
+(old OpenSSL and Python SDKs) for no meaningful gain on a public API.
+
+Verified against live traffic, not by reading the setting back:
+
+| check | result |
+|---|---|
+| `http://api.speechrelay.online/ready` | **301** -> `https://api.speechrelay.online/ready` |
+| TLS 1.1 handshake | **refused** (curl exit 35, SSL connect error) |
+| TLS 1.2 handshake | works, reaches the edge |
+| TLS 1.3 handshake | works, reaches the edge |
+
+The `530` seen on the TLS 1.2/1.3 checks is the expected origin-unreachable
+code with the fleet at capacity 0; it confirms the handshake succeeded and the
+request reached Cloudflare, and is not a failure of these settings.
+
+The five DNS-only Vercel hosts were re-checked afterwards and are
+**unaffected**, as expected for hosts Cloudflare does not proxy: `www`, `app`,
+`play`, `docs` and the apex each return **https 200** and **http 308**. Vercel
+was already redirecting `http` -> `https` itself. **So the gap these two
+settings closed was `api` alone** — which is the same shape as the HSTS finding
+recorded just above: `api` was the only host missing a protection the others
+already had. **The estate is now consistent** — every host redirects `http` to
+`https`, and `api` additionally enforces a TLS 1.2 floor. These are no longer
+open items.

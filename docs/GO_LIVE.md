@@ -43,15 +43,15 @@ not, this file says so.
 
 ### What still blocks launch
 
-Items 1-4 were closed on 2026-09-04 and are struck through below. **Items 5 and
-6 remain open and both still block launch.** Nothing here declares the
+Items 1-5 were closed on 2026-09-04 and are struck through below. **Item 6
+remains open and still blocks launch.** Nothing here declares the
 playground launched or launch-ready; it records only what was proven on a host.
 
 1. ~~Nothing has ever been tested with two real concurrent users.~~ **DONE 2026-09-04** — two real concurrent MT sessions held realtime for 300 s through `wss://api.speechrelay.online`; the lag was flat. This is two sessions, not six, and #79's close code remains.
 2. ~~Half the worker capacity was unreachable until 2026-09-01 and the fix is undeployed.~~ **DONE 2026-09-04** — the deployed nginx fan-out carries traffic to both workers: during the two-session soak, `dicon_active_sessions` was 1 on each worker at all three samples. Real capacity is now known for the two-session case, not the six-session figure.
 3. ~~There is no self-healing (#12).~~ **DONE 2026-09-04** — the published image's `/ready` returned `ApplicationHealthState` on a booted instance, Azure reported `HealthState/healthy`, and worker automatic repairs are enabled.
 4. ~~The deploy templates changed and have not been deployed.~~ **DONE 2026-09-04** — the ingress TCP health probe, auto-repair gating, #77 provisioning retry fix, and nginx fan-out were all exercised on a real host.
-5. **HSTS is not enabled** (#69). Neither Cloudflare token can write zone settings. SSL/TLS is `full`; the plan says `full (strict)`.
+5. ~~HSTS is not enabled (#69). Neither Cloudflare token can write zone settings. SSL/TLS is `full`; the plan says `full (strict)`.~~ **DONE 2026-09-04** — HSTS was already live on the Vercel hosts, so the Cloudflare change affected `api.speechrelay.online` only; it now serves `strict-transport-security: max-age=31536000; includeSubDomains`, and SSL/TLS is `full (strict)`.
 6. **#66** — WebSocket sessions die 1006 on instance replacement and there is no session resume.
 
 **Quota (#10) is deliberately NOT being raised.** `centralindia` now has all

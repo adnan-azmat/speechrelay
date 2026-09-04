@@ -1713,3 +1713,25 @@ needs a log line on failed auth or an introspection route.
 
 Today proves 2. The per-worker `max_sessions` is 3 and there are 2 workers, but
 nothing has exercised more than one session per worker.
+
+### Cloudflare settings apply only to `api`; HTTPS redirect and minimum TLS need owner decisions
+
+Only `api.speechrelay.online` is Cloudflare-proxied. `www`, `app`, `play`,
+`docs`, and the apex are DNS-only, straight to Vercel, so Cloudflare never sees
+their traffic and a Cloudflare zone setting cannot add, remove, or alter their
+headers. HSTS was already live on those Vercel hosts as
+`max-age=63072000` (2 years), with no `includeSubDomains`; that is Vercel's
+default and would have to be changed in each Vercel project's headers config.
+The HSTS change on 2026-09-04 therefore affects `api` only. Because the apex is
+DNS-only, the `includeSubDomains` sent from `api` covers only
+`*.api.speechrelay.online`, which does not exist; it becomes meaningful only if
+a host is ever proxied at the apex.
+
+Two zone findings were read and deliberately left unchanged because neither was
+part of the agreed plan; each requires an owner decision and one API call:
+
+* `always_use_https` is OFF. Plain `http://` is not redirected to HTTPS. HSTS
+  protects only a browser that has already seen an HTTPS response, so a genuine
+  first contact over http is unprotected.
+* `min_tls_version` is 1.0. TLS 1.0 and 1.1 are deprecated and are exactly what
+  a security review flags.

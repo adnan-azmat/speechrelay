@@ -1040,3 +1040,22 @@ health on both scale sets, unauthenticated and authenticated metadata, a wrong
 credential, both running image digests, service and protocol versions, and the
 service's `max_asr_batch_rows` and `max_sessions`. See `AZURE_VALIDATION.md`
 §24 for the exact results and the narrowly scoped two-session measurement.
+
+### Cloudflare HSTS and strict TLS — 2026-09-04
+
+The owner created a purpose-scoped Cloudflare token with **Zone Settings:Edit**
+for `speechrelay.online` only. It applied both halves of #69, now **CLOSED**:
+`api.speechrelay.online` now serves
+`strict-transport-security: max-age=31536000; includeSubDomains`, and SSL/TLS
+mode moved from `full` to **`strict`**. `preload` is off deliberately: it is
+browser-baked and painful to reverse.
+
+`full (strict)` was verified on a live origin rather than assumed. The fleet was
+raised for **7m38s** (18:48:47Z-18:56:25Z, cost ~$0.09) solely for that
+verification, then returned to capacity 0. Through the tunnel, `/ready`
+returned **200** with body
+`{"ready":true,"reason":null,"ApplicationHealthState":"Healthy"}`;
+unauthenticated `/v1/metadata` returned **401**; and a real two-session
+`wss://` soak completed with **61 samples each, zero dropped partials, zero
+error events**, p50 **1.541 / 1.551 s**. `full (strict)` therefore does not
+break the Cloudflare Tunnel origin.

@@ -195,7 +195,7 @@ not measured.
 ## Delegating to other CLI models
 
 `codex` (`gpt-5.6-terra`) and `opencode` (`opencode-go/qwen3.8-max` and
-`opencode/muse-spark-1.2-contributor-free`) are installed on the login node
+`opencode/muse-spark-1.3-contributor-free`) are installed on the login node
 and verified working, alongside `.claude/agents/` subagents on **Sonnet**.
 **Capability order for delegated work is `terra` ≈ `qwen3.8-max` > `sonnet` >
 `muse-spark`** — match the model to the DIFFICULTY of the task:
@@ -204,7 +204,7 @@ and verified working, alongside `.claude/agents/` subagents on **Sonnet**.
 |---|---|
 | Investigation, judging evidence, deciding, reviewing, verifying, committing, merging | the orchestrator (Opus) — never delegated |
 | Difficult or long work: multi-file implementation from a spec, security-critical or vendored files, anything where a wrong answer is expensive | `codex -m gpt-5.6-terra`, or `opencode -m opencode-go/qwen3.8-max --variant medium` |
-| Medium or easy work: new files against a precise spec, applying exact text, bounded single-file edits, config, boilerplate | `opencode -m opencode/muse-spark-1.2-contributor-free --variant high` |
+| Medium or easy work: new files against a precise spec, applying exact text, bounded single-file edits, config, boilerplate | `opencode -m opencode/muse-spark-1.3-contributor-free --variant high` |
 | Cluster/Slurm work | a Claude `general-purpose` subagent — codex cannot submit Slurm jobs (`workspace-write` blocks the controller) |
 
 **The expensive model does the thinking and the reviewing; the cheap models do

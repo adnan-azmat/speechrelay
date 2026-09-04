@@ -17,18 +17,18 @@ session. This skill is the checklist.
 |---|---|
 | Investigation, judging evidence, deciding, reviewing, verifying, committing, merging | the orchestrator (Opus) — never delegated |
 | Difficult or long work: multi-file implementation from a spec, security-critical or vendored files, anything where a wrong answer is expensive | `codex -m gpt-5.6-terra`, or `opencode -m opencode-go/qwen3.8-max --variant medium` |
-| Medium or easy work: new files against a precise spec, applying exact text, bounded single-file edits, config, boilerplate | `opencode -m opencode/muse-spark-1.2-contributor-free --variant high` |
+| Medium or easy work: new files against a precise spec, applying exact text, bounded single-file edits, config, boilerplate | `opencode -m opencode/muse-spark-1.3-contributor-free --variant high` |
 | Cluster/Slurm work | a Claude `general-purpose` subagent — codex cannot submit Slurm jobs (`workspace-write` blocks the controller) |
 
 `deepseek-v4-flash` and `ox-alpha-free` are **retired**.
 
 **Current opencode models, by owner instruction (2026-08-31):
 `opencode-go/qwen3.8-max --variant medium` for difficult/long work and
-`opencode/muse-spark-1.2-contributor-free --variant high` for medium/easy
+`opencode/muse-spark-1.3-contributor-free --variant high` for medium/easy
 work.** The provider prefixes are NOT interchangeable — qwen lives under
 `opencode-go/` and muse-spark lives under `opencode/` (`opencode models` is
 the authority). Variant values are per-model and NOT interchangeable:
-`qwen3.8-max` takes `medium`, `muse-spark-1.2-contributor-free` takes `high`
+`qwen3.8-max` takes `medium`, `muse-spark-1.3-contributor-free` takes `high`
 (and `--variant max` was a deepseek-era value that is not valid for either
 current model). `qwen3.8-max` is RE-ENABLED for difficult/long work by owner
 decision 2026-08-31; it carries a caution, not a ban: on 2026-08-30 it
@@ -79,7 +79,7 @@ straight through.
 ```bash
 SP=<scratchpad>; WT=/home3/adnan/repos/SpeechRelay/wt-lane-x
 
-nohup timeout 21600 opencode run -m opencode/muse-spark-1.2-contributor-free \
+nohup timeout 21600 opencode run -m opencode/muse-spark-1.3-contributor-free \
   --variant high --auto --dir "$WT" --title "srXXX-task" \
   "$(cat $SP/spec.md)" > $SP/ox.log 2>&1 < /dev/null &
 

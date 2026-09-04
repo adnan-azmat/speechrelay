@@ -18,7 +18,7 @@ heavier through `slurm/`.
 |---|---|
 | Investigation, judging evidence, deciding, reviewing, verifying, committing, merging | the orchestrator (Opus) — never delegated |
 | Difficult or long work: multi-file implementation from a spec, security-critical or vendored files, anything where a wrong answer is expensive | `codex -m gpt-5.6-terra`, or `opencode -m opencode-go/qwen3.8-max --variant medium` |
-| Medium or easy work: new files against a precise spec, applying exact text, bounded single-file edits, config, boilerplate | `opencode -m opencode/muse-spark-1.2-contributor-free --variant high` |
+| Medium or easy work: new files against a precise spec, applying exact text, bounded single-file edits, config, boilerplate | `opencode -m opencode/muse-spark-1.3-contributor-free --variant high` |
 | Cluster/Slurm work | a Claude `general-purpose` subagent — codex cannot submit Slurm jobs (`workspace-write` blocks the controller) |
 
 **Capability order for delegated work is `terra` ≈ `qwen3.8-max` > `sonnet` > `muse-spark`.**
@@ -38,15 +38,28 @@ pretending to parallelize.
 
 ---
 
-## opencode — `opencode-go/qwen3.8-max` and `opencode/muse-spark-1.2-contributor-free`
+## opencode — `opencode-go/qwen3.8-max` and `opencode/muse-spark-1.3-contributor-free`
+
+**muse-spark moved 1.2 -> 1.3 on 2026-09-04, by owner instruction, and 1.3 was
+verified before the docs were switched — not assumed from the model listing.**
+`opencode models` lists both `opencode/muse-spark-1.3-contributor-free` (free,
+the one this project uses) and `opencode-go/muse-spark-1.3-contributor`. 1.3 was
+smoke-tested on a throwaway git repo with an exact one-line substitution, which
+it applied correctly and without collateral edits, and `--variant high` was
+accepted unchanged. It then performed the repo-wide 1.2 -> 1.3 substitution in
+this file, `CLAUDE.md` and `.claude/skills/delegating-lanes/SKILL.md` — 13
+occurrences across 3 files, 13 insertions and 13 deletions, zero leftovers and
+zero mangled strings, with the provider prefixes and the `high` variant left
+intact. Every measured statement elsewhere in this file about muse-spark's past
+behaviour refers to **1.2** and was deliberately left unrewritten.
 
 Current opencode models (owner instruction 2026-08-31):
 `opencode-go/qwen3.8-max --variant medium` for difficult/long work and
-`opencode/muse-spark-1.2-contributor-free --variant high` for medium/easy
+`opencode/muse-spark-1.3-contributor-free --variant high` for medium/easy
 work. The provider prefixes are NOT interchangeable — qwen lives under
 `opencode-go/` and muse-spark lives under `opencode/` (`opencode models` is
 the authority). Variant values are per-model and NOT interchangeable:
-`qwen3.8-max` takes `medium`, `muse-spark-1.2-contributor-free` takes `high`.
+`qwen3.8-max` takes `medium`, `muse-spark-1.3-contributor-free` takes `high`.
 `--variant max` was a deepseek-era value and is not a valid variant for either
 current model.
 
@@ -63,7 +76,7 @@ timeout 7200 opencode run \
 
 # medium/easy work — muse-spark takes --variant high
 timeout 7200 opencode run \
-  -m opencode/muse-spark-1.2-contributor-free \
+  -m opencode/muse-spark-1.3-contributor-free \
   --variant high \
   --auto \
   --dir "$REPO" \
@@ -84,7 +97,7 @@ timeout 7200 opencode run --session "$SID" \
   "Your X has these problems: ... Fix only those." 2>&1 | tail -40
 # or for muse-spark:
 timeout 7200 opencode run --session "$SID" \
-  -m opencode/muse-spark-1.2-contributor-free --variant high --auto --dir "$REPO" \
+  -m opencode/muse-spark-1.3-contributor-free --variant high --auto --dir "$REPO" \
   "Your X has these problems: ... Fix only those." 2>&1 | tail -40
 ```
 
@@ -123,7 +136,7 @@ SP=/tmp/.../scratchpad          # spec and log live here, never in the repo
 REPO=/home3/adnan/repos/SpeechRelay/dicon_serve
 
 # opencode — medium/easy: muse-spark --variant high
-nohup timeout 7200 opencode run -m opencode/muse-spark-1.2-contributor-free \
+nohup timeout 7200 opencode run -m opencode/muse-spark-1.3-contributor-free \
   --variant high --auto --dir "$REPO" --title "sr0xx-<stage>" \
   "$(cat "$SP/spec.md")" > "$SP/oc.log" 2>&1 &
 # opencode — difficult/long: qwen --variant medium (stagger launches by a

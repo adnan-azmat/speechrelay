@@ -1285,6 +1285,65 @@ def _throttle_test_app(config):
     return app, store
 
 
+def test_failed_authorization_logs_the_resolved_throttle_source(caplog):
+    source = "203.0.113.7"
+    throttle = app_module._FailedAuthThrottle(burst=2, clock=lambda: 0.0)
+    with caplog.at_level(logging.WARNING, logger="dicon_serve.auth"):
+        with pytest.raises(Unauthorized):
+            asyncio.run(app_module._authorize(
+                _AUTH, "Bearer invalid", _RejectingKeyStore(), throttle, source))
+    records = [record for record in caplog.records
+               if record.getMessage() == "auth.failed"]
+    assert len(records) == 1
+    fields = records[0].fields
+    assert fields["throttle_source"] == source
+    assert fields["throttle_exhausted"] is False
+    assert fields["budget_remaining"] is True
+
+
+def test_exhausted_failed_authorization_logs_exhausted_bucket(caplog):
+    source = "203.0.113.8"
+    throttle = app_module._FailedAuthThrottle(burst=1, clock=lambda: 0.0)
+    with pytest.raises(Unauthorized):
+        asyncio.run(app_module._authorize(
+            _AUTH, "Bearer invalid", _RejectingKeyStore(), throttle, source))
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="dicon_serve.auth"):
+        with pytest.raises(Unauthorized):
+            asyncio.run(app_module._authorize(
+                _AUTH, "Bearer invalid", _RejectingKeyStore(), throttle, source))
+    records = [record for record in caplog.records
+               if record.getMessage() == "auth.failed"]
+    assert len(records) == 1
+    fields = records[0].fields
+    assert fields["throttle_source"] == source
+    assert fields["throttle_exhausted"] is True
+    assert "budget_remaining" not in fields
+
+
+def test_failed_authorization_logs_never_contain_the_credential(caplog):
+    credential = "Bearer srk_leakcanary_value"
+    throttle = app_module._FailedAuthThrottle(burst=2, clock=lambda: 0.0)
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(Unauthorized):
+            asyncio.run(app_module._authorize(
+                _AUTH, credential, _RejectingKeyStore(), throttle, "203.0.113.9"))
+    for record in caplog.records:
+        assert "leakcanary" not in record.getMessage()
+        for value in getattr(record, "fields", {}).values():
+            assert "leakcanary" not in str(value)
+
+
+def test_successful_authorization_does_not_log_failed_auth(caplog):
+    throttle = app_module._FailedAuthThrottle(burst=2, clock=lambda: 0.0)
+    with caplog.at_level(logging.WARNING, logger="dicon_serve.auth"):
+        principal = asyncio.run(app_module._authorize(
+            _AUTH, _CREDENTIAL, _RejectingKeyStore(), throttle, "203.0.113.10"))
+    assert principal.kind == "static"
+    assert not [record for record in caplog.records
+                if record.getMessage() == "auth.failed"]
+
+
 def test_throttle_forwarded_header_is_off_by_default():
     app, store = _throttle_test_app(ServiceConfig(batch_wait_ms=1))
     with TestClient(app, client=("10.0.0.5", 4242)) as client:

@@ -767,6 +767,12 @@ async def _authorize(config: ServiceConfig, authorization: str | None,
     # the ASGI peer; a configured header is used only after `_client_source`
     # has verified that same peer against the explicit trusted-network list.
     if key_store is not None and failed_throttle is not None and failed_throttle.exhausted(source):
+        # Deliberately record a client network address on failed authorization
+        # only; successful requests are never logged this way.
+        logging.getLogger("dicon_serve.auth").warning("auth.failed", extra={"fields": {
+            "throttle_source": source or "<unknown-client>",
+            "throttle_exhausted": True,
+        }})
         raise Unauthorized("authorization failed")
     if key_store is not None:
         try:
@@ -784,7 +790,12 @@ async def _authorize(config: ServiceConfig, authorization: str | None,
     if not expected and key_store is None:
         return Principal("anonymous", None)
     if failed_throttle is not None:
-        failed_throttle.record_failure(source)
+        budget_remaining = failed_throttle.record_failure(source)
+        logging.getLogger("dicon_serve.auth").warning("auth.failed", extra={"fields": {
+            "throttle_source": source or "<unknown-client>",
+            "throttle_exhausted": False,
+            "budget_remaining": budget_remaining,
+        }})
     raise Unauthorized("authorization failed")
 
 

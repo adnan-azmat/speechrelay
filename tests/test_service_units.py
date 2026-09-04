@@ -2450,14 +2450,35 @@ def test_a_resume_request_against_a_worker_with_resume_disabled_is_refused():
         assert accepted["session_id"] in app.state.scheduler._event_queues
 
 
-def _read_until_close(ws):
-    """Collect events until the server closes; return (events, close code)."""
-    events = []
-    while True:
-        try:
-            events.append(ws.receive_json())
-        except WebSocketDisconnect as exc:
-            return events, exc.code
+def _read_until_close(ws, timeout: float = 5.0):
+    """Collect events until the server closes; return (events, close code).
+
+    Bounded deliberately. ``ws.receive_json()`` blocks forever when the server
+    never sends a close frame, so an unbounded loop turns a close-code
+    regression (#79) into a HUNG test run instead of a failing one — measured:
+    with the explicit close removed from ``_serve_claimed_websocket``, the two
+    end-to-end close-code tests produced no output at all until an external
+    watchdog killed them, while the ``_RecordingTransport`` test failed in
+    3.04 s. A healthy server closes immediately, so this ceiling is never
+    reached and costs no wall time.
+    """
+    def collect():
+        events = []
+        while True:
+            try:
+                events.append(ws.receive_json())
+            except WebSocketDisconnect as exc:
+                return events, exc.code
+
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        return pool.submit(collect).result(timeout=timeout)
+    except concurrent.futures.TimeoutError:
+        raise AssertionError(
+            "server never sent a close frame within "
+            f"{timeout}s; a real client observes that as an abrupt 1006 (#79)")
+    finally:
+        pool.shutdown(wait=False)
 
 
 class _RecordingTransport:

@@ -9,6 +9,17 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import benchmark_overload as overload
 
+_SLURM_DIR = Path(__file__).resolve().parents[1] / "slurm"
+
+# slurm/ is excluded from the container build context (.dockerignore), while
+# tests/ is COPY'd in, so this test runs in the image with no file to read.
+# Skip on a MISSING DIRECTORY only: if it is present, a missing file is a real
+# regression and must still fail.
+requires_repo_slurm = pytest.mark.skipif(
+    not _SLURM_DIR.is_dir(),
+    reason="slurm/ is not present (packaged image, not a source checkout)",
+)
+
 
 def _session(*, post_lags=(0.105, 0.11), completed=True, close_code=None):
     return {"index": 0, "completed": completed, "close_code": close_code,
@@ -74,6 +85,7 @@ def test_arm_service_cpus_refuses_a_mask_too_narrow_for_the_arm():
         overload.arm_service_cpus("28,29", 4)
 
 
+@requires_repo_slurm
 def test_sbatch_does_not_assign_to_the_special_SECONDS_variable():
     """`SECONDS` is a bash builtin that counts up from its assignment.
 

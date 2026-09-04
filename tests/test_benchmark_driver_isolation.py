@@ -20,7 +20,17 @@ from pathlib import Path
 import pytest
 
 _SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
-_SBATCH = Path(__file__).resolve().parents[1] / "slurm" / "benchmark_mt_layouts.sbatch"
+_SLURM_DIR = Path(__file__).resolve().parents[1] / "slurm"
+_SBATCH = _SLURM_DIR / "benchmark_mt_layouts.sbatch"
+
+# slurm/ is excluded from the container build context (.dockerignore), while
+# tests/ is COPY'd in, so these tests run in the image with no files to read.
+# Skip on a MISSING DIRECTORY only: if it is present, a missing file is a real
+# regression and must still fail.
+requires_repo_slurm = pytest.mark.skipif(
+    not _SLURM_DIR.is_dir(),
+    reason="slurm/ is not present (packaged image, not a source checkout)",
+)
 
 
 def _load_benchmark_service():
@@ -58,6 +68,7 @@ def test_benchmark_service_exposes_the_service_cpus_flag():
     assert '"--service-cpus"' in source
 
 
+@requires_repo_slurm
 def test_sbatch_pins_the_service_to_the_model_cores():
     """The real launch must pass the model mask through --service-cpus."""
     source = _SBATCH.read_text()
@@ -65,6 +76,7 @@ def test_sbatch_pins_the_service_to_the_model_cores():
     assert '--service-cpus "$mask"' in launch
 
 
+@requires_repo_slurm
 def test_sbatch_does_not_pin_the_driver_to_the_model_cores():
     """`taskset -c "$mask"` on the driver is the defect itself."""
     source = _SBATCH.read_text()
@@ -72,6 +84,7 @@ def test_sbatch_does_not_pin_the_driver_to_the_model_cores():
     assert "taskset -c %q env" not in source
 
 
+@requires_repo_slurm
 def test_sbatch_places_drivers_on_the_cpus_beyond_the_model_cores():
     source = _SBATCH.read_text()
     assert "driver_group() {" in source
@@ -83,6 +96,7 @@ def test_sbatch_places_drivers_on_the_cpus_beyond_the_model_cores():
     assert re.search(r'driver_prefix=\(taskset -c "\$driver_mask"\)', source)
 
 
+@requires_repo_slurm
 def test_sbatch_tolerates_an_allocation_with_no_spare_cpus():
     """A fixed 16-core host has no driver cores; it must still launch."""
     source = _SBATCH.read_text()

@@ -23,6 +23,15 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCS_DIR = REPO_ROOT / "docs"
 DICON_SERVE_DIR = REPO_ROOT / "dicon_serve"
 
+# docs/ is excluded from the container build context (.dockerignore), while
+# tests/ is COPY'd in, so these tests run in the image with no files to read.
+# Skip on a MISSING DIRECTORY only: if it is present, a missing file is a real
+# regression and must still fail.
+requires_repo_docs = pytest.mark.skipif(
+    not DOCS_DIR.is_dir(),
+    reason="docs/ is not present (packaged image, not a source checkout)",
+)
+
 
 def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
@@ -64,6 +73,7 @@ def _contains_broken_vm_price(text: str) -> bool:
 
 
 # ------------------------------------------------------------------ 1. width
+@requires_repo_docs
 def test_shipped_worker_width_is_four_cores() -> None:
     path = DOCS_DIR / "DEPLOYMENT.md"
     text = _read_text(path)
@@ -85,6 +95,7 @@ def test_shipped_worker_width_is_four_cores() -> None:
 
 
 # --------------------------------------------------------------- 2. pricing
+@requires_repo_docs
 def test_amd_host_price_appears_consistently() -> None:
     deployment = _read_text(DOCS_DIR / "DEPLOYMENT.md")
     validation = _read_text(DOCS_DIR / "AZURE_VALIDATION.md")
@@ -114,6 +125,7 @@ def test_no_document_claims_dev_vm_costs_0157_per_hour() -> None:
 
 
 # ------------------------------------------------------ 3. 4-speaker §17
+@requires_repo_docs
 def test_four_speaker_measurement_recorded_with_caveats() -> None:
     text = _read_text(DOCS_DIR / "AZURE_VALIDATION.md")
     section = _extract_section17(text)
@@ -210,6 +222,7 @@ def test_max_asr_batch_rows_is_two() -> None:
 
 
 # --------------------------------------------- 6. measured capacity map
+@requires_repo_docs
 def test_measured_capacity_map_matches_docs() -> None:
     from dicon_serve.service.config import MEASURED_MAX_SESSIONS
 
@@ -241,5 +254,4 @@ def test_measured_capacity_map_matches_docs() -> None:
             "MEASURED_MAX_SESSIONS but DEPLOYMENT.md does not mention that "
             "width — the map and the docs must agree"
         )
-
 

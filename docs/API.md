@@ -93,13 +93,19 @@ cannot make a remote caller look local. Do not expose this endpoint directly to
 the public Internet.
 
 An intentional drain is announced: every live session receives one
-**`drain.notice`** event when draining starts, and when the drain ends a live
-session's WebSocket is closed with a real close frame — **1001 Going Away**,
-reason `server draining` — instead of dying as an abrupt 1006. A client can
-therefore tell "we are rolling" from "the network broke". Be honest about the
-limit: only the *intentional* path closes cleanly. A SIGKILL, a host that
-disappears or a network partition can never deliver a close frame; those remain
-abrupt on the wire, and instance replacement is not transparent to clients.
+**`drain.notice`** event when draining starts. The service then closes its
+WebSocket with the following codes:
+
+| when | code |
+|---|---|
+| normal completion (`session.completed` delivered) | `1000` |
+| terminal event during an intentional drain | `1001`, reason `server draining` |
+| protocol/validation failure on an established stream | `4400`, or `1013` when retryable |
+| SIGKILL, host loss, network partition | abrupt, no close frame — the peer sees `1006` |
+
+A client can therefore tell normal completion or "we are rolling" from "the
+network broke". A SIGKILL, a host that disappears or a network partition can
+never deliver a close frame; instance replacement is not transparent to clients.
 
 ## Create and stream (production path)
 

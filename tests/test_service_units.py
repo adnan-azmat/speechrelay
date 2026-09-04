@@ -2512,8 +2512,9 @@ def test_drain_terminal_event_closes_the_socket_with_code_1001():
     asyncio.run(scenario())
 
 
-def test_no_drain_terminal_keeps_today_implicit_close():
-    """Outside a drain, completion behaviour is untouched: no explicit close."""
+def test_terminal_completion_closes_the_socket_with_code_1000():
+    """Without this close, clients see 1006 and cannot distinguish success
+    from a network failure."""
 
     async def scenario():
         engine = EchoEngine()
@@ -2529,11 +2530,47 @@ def test_no_drain_terminal_keeps_today_implicit_close():
             transport = _RecordingTransport()
             await app_module._serve_claimed_websocket(
                 transport, scheduler, sid, config)
-            assert transport.closed == []
+            assert transport.closed == [(1000, "session completed")]
+            assert transport.sent[-1] == "session.completed"
         finally:
             await scheduler.shutdown()
 
     asyncio.run(scenario())
+
+
+def test_successful_session_closes_with_code_1000():
+    engine = EchoEngine()
+    app = create_app(lambda: engine, ServiceConfig(
+        auth_header=_CREDENTIAL, batch_wait_ms=1))
+    headers = {"Authorization": _CREDENTIAL}
+    with TestClient(app) as client:
+        accepted = client.post("/v1/sessions", json={"mode": "mt_asr"},
+                               headers=headers).json()
+        with client.websocket_connect(accepted["websocket_url"],
+                                      subprotocols=["dicon.v1"],
+                                      headers=headers) as ws:
+            ws.send_json({"type": "stream.start"})
+            assert ws.receive_json()["type"] == "session.state"
+            ws.send_json({"type": "stream.end"})
+            events, close_code = _read_until_close(ws)
+    assert events[-1]["type"] == "session.completed"
+    assert close_code == 1000
+
+
+def test_established_stream_validation_failure_delivers_error_then_closes():
+    app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1))
+    with TestClient(app) as client:
+        accepted = client.post("/v1/sessions", json={"mode": "mt_asr"}).json()
+        with client.websocket_connect(accepted["websocket_url"],
+                                      subprotocols=["dicon.v1"]) as ws:
+            ws.send_json({"type": "stream.start"})
+            assert ws.receive_json()["type"] == "session.state"
+            ws.send_json({"type": "not-a-real-message"})
+            events, close_code = _read_until_close(ws)
+    assert events[0]["type"] == "error"
+    assert events[0]["code"] == "validation"
+    assert events[0]["retryable"] is False
+    assert close_code == 4400
 
 
 def test_admin_drain_endpoint_produces_the_same_notice_and_1001_close():

@@ -433,14 +433,12 @@ async def _serve_claimed_websocket(websocket: WebSocket, scheduler: Scheduler,
                                    already_accepted: bool = False) -> None:
     """Own one live transport until the session completes or the client leaves.
 
-    SR-098 Part 1: when the terminal event arrives because an intentional
-    drain cancelled the session, the WebSocket is closed here with a real
-    close frame — 1001 (going away), reason ``server draining`` — instead of
-    being left to die as an abrupt 1006. Be honest about the limit: this makes
-    only the INTENTIONAL path clean. A SIGKILL, a host that disappears, or a
-    network partition can never deliver a close frame from this process, so
-    those remain abrupt on the wire. Instance replacement is therefore not
-    transparent to clients; see docs/API.md.
+    SR-098 Part 1: terminal sessions close here with a real close frame: 1001
+    (going away), reason ``server draining``, during an intentional drain;
+    otherwise 1000, reason ``session completed``. A SIGKILL, a host that
+    disappears, or a network partition can never deliver a close frame from
+    this process, so those remain abrupt on the wire. Instance replacement is
+    therefore not transparent to clients; see docs/API.md.
 
     With resume enabled (cfg.resume_enabled) an abrupt transport loss hands
     the session to the scheduler's grace window via ``detach_transport``
@@ -459,10 +457,20 @@ async def _serve_claimed_websocket(websocket: WebSocket, scheduler: Scheduler,
             (receiver, sender), return_when=asyncio.FIRST_COMPLETED)
         if sender in done:
             terminal = sender.result()
-            if terminal and scheduler.draining:
+            # uvicorn's websockets_sansio_impl.py run_asgi unconditionally
+            # calls transport.close() when this ASGI callable returns. Without
+            # an explicit close frame, the peer measures that as 1006 and
+            # cannot distinguish completed work from a network failure.
+            if terminal:
                 try:
-                    await websocket.close(code=1001, reason="server draining")
-                except RuntimeError:
+                    if scheduler.draining:
+                        await websocket.close(code=1001, reason="server draining")
+                    else:
+                        await websocket.close(code=1000, reason="session completed")
+                # uvicorn's sansio send raises
+                # uvicorn.protocols.utils.ClientDisconnected (an OSError) when
+                # the peer has already gone.
+                except (RuntimeError, OSError):
                     pass
         else:
             receiver.result()
@@ -504,6 +512,10 @@ async def _serve_claimed_websocket(websocket: WebSocket, scheduler: Scheduler,
                                            "message": str(exc), "retryable": retryable})
             except RuntimeError:
                 pass
+        try:
+            await websocket.close(code=1013 if retryable else 4400)
+        except (RuntimeError, OSError):
+            pass
     except Exception as exc:
         logging.getLogger("dicon_serve.transport").exception(
             "websocket.failed", extra={"fields": {

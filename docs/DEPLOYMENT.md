@@ -998,3 +998,45 @@ artifact to date came from, and nothing in `slurm/` was removed.
 The zone publishes no MX, SPF or DMARC. That is a real spoofing exposure but it
 belongs with whoever wires transactional email (#68's Auth.js mail, Stripe
 receipts), not here.
+
+## ACR image and live deployment — 2026-09-04
+
+Two ACR Task runs from `scripts/acr_build.sh` (Azure-native, not Slurm) settled
+the image-context failure. `cu6` **FAILED**: its in-image fast tier was `9
+failed, 615 passed, 15 skipped`, while the login-node tier was `626 passed, 13
+skipped`. The totals reconcile exactly: 615 + 9 + 15 = 639 = 626 + 13. Those
+nine tests were the only difference between checkout and image.
+
+Root cause: `.dockerignore` lines 39-40 exclude `docs` and `slurm` from the
+build context, while `docker/Dockerfile` line 356 COPYs `tests` in. Nine tests
+read files from those directories via `Path(__file__).resolve().parents[1]` and
+raised `FileNotFoundError: ... '/opt/dicon_serve/docs/AZURE_VALIDATION.md'` and
+the same for `docs/DEPLOYMENT.md`. They pass in a checkout and can never pass
+in the image. The previously published image was built 2026-08-29 and all nine
+tests were added after that date, so nothing had caught it.
+
+Commit `bf201c5` fixes this by guarding every affected test on the **directory**
+being absent, never the file: a missing `docs/` directory means packaged image
+(skip); present `docs/` with `DEPLOYMENT.md` missing is genuine doc-deletion
+drift and still FAILS.
+
+`cu7` **SUCCEEDED** in 4m22s, built from commit `305c63a`. Its gates were
+`constraint pins matched: 196/196`, amd64 architecture, and in-image fast tier
+`615 passed, 24 skipped`; the nine tests became skips (15 + 9 = 24). It pushed
+`speechrelayacr.azurecr.io/dicon-serve@sha256:978e3eb4cf66b724c8e59fd87908e55f7d3845436b3143674980f9fa37f40772`.
+`docker images` reported **3.23 GB** on the host.
+
+The image was built from `305c63a`. Later commits `2341934`, `3b1e6eb`, and
+`49ad3b9` add only `scripts/soak_concurrent.py`, a benchmarking script. The
+service package `dicon_serve/` is byte-identical between `305c63a` and current
+HEAD, but the image does not contain the soak harness.
+
+The image was deployed to `speechrelay-dev`, `centralindia` by
+`sr-golive-20260904-imagefix` and then `sr-golive-20260904-autorepair`, both
+`Succeeded`. The first ARM result was `Succeeded` in **68 seconds**; as this
+document's standing caveat requires, that green result was not treated as fleet
+health. Host checks separately verified `/ready`, `/health`, Azure instance
+health on both scale sets, unauthenticated and authenticated metadata, a wrong
+credential, both running image digests, service and protocol versions, and the
+service's `max_asr_batch_rows` and `max_sessions`. See `AZURE_VALIDATION.md`
+§24 for the exact results and the narrowly scoped two-session measurement.

@@ -1513,3 +1513,80 @@ both arms; AMD is ~22% cheaper per unit work and clears `2x8:6` comfortably.
 * The constants are keyed by **width alone** and cannot express "3 sessions if
   2-speaker, 1 if 4-speaker", which is what the evidence actually supports. That
   is a modelling gap, not a value to tweak.
+
+## Live go-live deployment and first real concurrent-client measurement — 2026-09-04
+
+Two deployments into `speechrelay-dev`, `centralindia` succeeded:
+`sr-golive-20260904-imagefix` and `sr-golive-20260904-autorepair`. The first
+ARM result was `Succeeded` in **68 seconds**. A green deployment is not evidence
+of a working fleet; health was confirmed separately on the running host.
+
+The deployed shape is `instanceCount=1`, `ingressInstanceCount=1`,
+`workersPerVm=2`, `workerCores=8`, `vmSku=Standard_F16als_v6`, and
+`ingressVmSku=Standard_B2ts_v2`.
+
+| check | result |
+|---|---|
+| `/ready` body through the tunnel | `{"ready":true,"reason":null,"ApplicationHealthState":"Healthy"}` |
+| `/health` | `{"status":"ok"}`, unchanged |
+| Azure instance health, both scale sets | `HealthState/healthy` |
+| unauthenticated / authenticated `/v1/metadata` | **401** / **200**, `auth_configured: true` |
+| deliberate wrong credential | **401** |
+| running image on the host | `sha256:978e3eb4cf66…`, both worker containers |
+| `service_version` / `protocol_version` | `1.1.0` / `1.0` |
+| `max_asr_batch_rows` / `max_sessions` | **2** (invariant intact) / **3** per worker |
+
+Both workers took traffic. During a two-session soak, `dicon_active_sessions`
+sampled on `127.0.0.1:8000` and `:8001` three times, 12 s apart, was **1 and
+1 every time**. `dicon-serve-1` had served zero sessions in its life before
+today.
+
+The deployed nginx has `least_conn` over `server 10.42.1.10:8000` and
+`server 10.42.1.10:8001`, `listen 127.0.0.1:8080`, `proxy_buffering off`,
+`proxy_read_timeout 3600s`, `proxy_send_timeout 3600s`, and
+`proxy_set_header CF-Connecting-IP $http_cf_connecting_ip`. `nginx -T` found
+no `X-Forwarded-*` and no `X-Real-IP` anywhere in the effective configuration;
+the distro's `/etc/nginx/proxy_params` defines them but is never `include`d.
+
+Both workers carry `DICON_THROTTLE_CLIENT_HEADER=cf-connecting-ip`,
+`DICON_THROTTLE_TRUSTED_PEERS=10.42.2.0/24`,
+`DICON_AUTH_HEADER_FILE=/etc/dicon/credential`, `DICON_HOST=0.0.0.0`, and
+`DICON_THREADS=8`. `automaticRepairsPolicy` is now
+`{"enabled": true, "gracePeriod": "PT15M"}` on both scale sets. The worker
+policy changed from false only after `/ready` returned `ApplicationHealthState`
+on a booted instance; the 2026-09-01 worker-false/ingress-true asymmetry is
+resolved to true/true.
+
+### First full-path concurrency run
+
+`scripts/soak_concurrent.py` used **321.055 s** of audio made by concatenating
+**33 distinct** Libri2Mix `mix_clean` 2-speaker mixtures, with no looping.
+Sessions were `mt_asr`, `expected_num_speakers=2`, through
+`wss://api.speechrelay.online`: Cloudflare tunnel → cloudflared → nginx →
+worker. Content latency is `recv_wall - (stream_start + audio_end_s)`, sampled
+once per `transcript.partial`.
+
+| 1 concurrent session, 300 s | value |
+|---|---:|
+| p50 / p90 / p99 / max | **1.737 s** / 2.085 s / 2.215 s / 2.434 s |
+| samples; gaps / error events | 290; 0 / 0 |
+| slope | **-3.826e-06 s per second of audio** |
+| sender drift | 0.94 ms over 321 s |
+
+| 2 concurrent sessions, 300 s each | session 0 | session 1 |
+|---|---:|---:|
+| p50 / p90 / p99 / max | **1.683 s** / 2.027 s / 2.215 s / 2.765 s | **1.973 s** / 2.327 s / 2.432 s / 2.544 s |
+| samples; gaps / errors | 290; 0 / 0 | 290; 0 / 0 |
+| sender drift | 0.78 ms | 1.12 ms |
+
+The combined slope was **-1.349e-04 s per second of audio**. The per-30 s
+buckets across the 300 s were 1.712, 1.769, 1.831, 1.838, 1.821, 1.836, 1.856,
+1.736, 1.839, 1.744 s. The lag is flat, not merely small: this is the first
+demonstration with more than one client.
+
+Read this narrowly: one client host, one Cloudflare edge, `instanceCount=1`,
+one `F16als_v6` running 2 workers x 8 threads. It supports the claim that **2
+concurrent MT sessions hold realtime for 300 s on this host**. It does not
+support the 6-concurrent-session figure (2 workers x `max_sessions` 3), which
+remains unmeasured. No RTF or accuracy claim comes from these runs. Every
+session closed **1006** despite completing successfully; this is issue #79.

@@ -1702,15 +1702,17 @@ and a local uvicorn probe prove those worker paths; nothing has yet been observe
 on the live fleet. SIGKILL, host loss, and network partitions remain abrupt 1006
 on the wire because no close frame can be delivered.
 
-### The throttle's resolved key is still unobserved (#75)
+### The throttle's resolved key is observable, but not live-verified (#75)
 
 Every INPUT to `_client_source()` (`dicon_serve/service/app.py:698`) is
 verified on the running fleet: nginx forwards the header, both variables are
 set on both workers, and the worker peer is inside the trusted `10.42.2.0/24`.
-But the worker emits no log line on failed auth carrying the resolved source,
-so the OUTPUT was not observed. A deliberate wrong credential returned 401
-through the tunnel; which bucket it counted against is unknown. Closing this
-needs a log line on failed auth or an introspection route.
+The worker now emits `auth.failed` on failed authorization with the resolved
+`throttle_source`, so the bucket key is readable on a running worker. Failed
+authorizations now record a client network address in worker logs, relevant to
+#46/#47. Nothing has been observed on the live fleet from this change yet,
+however: a failed authorization from client A not consuming client B's budget
+remains unproven on a real deployment.
 
 ### The 6-concurrent-session figure is still unmeasured
 

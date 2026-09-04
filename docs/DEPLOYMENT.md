@@ -1059,3 +1059,32 @@ unauthenticated `/v1/metadata` returned **401**; and a real two-session
 `wss://` soak completed with **61 samples each, zero dropped partials, zero
 error events**, p50 **1.541 / 1.551 s**. `full (strict)` therefore does not
 break the Cloudflare Tunnel origin.
+
+The same day the owner also decided the two zone findings that had been read
+and deliberately left unchanged, and both were applied. Before the change,
+`always_use_https` was `"off"`, `min_tls_version` was `"1.0"`, and
+`http://api.speechrelay.online/ready` returned **530** with no redirect. The
+settings now in force:
+
+* `always_use_https` -> **`on`**
+* `min_tls_version` -> **`1.2`**
+
+`1.2` was chosen over `1.3` deliberately: 1.2 is the standard security
+baseline and what a review expects, while a 1.3 floor would break older client
+stacks (old OpenSSL and Python SDKs) for no meaningful gain on a public API.
+
+Verified against live traffic, not by reading the settings back:
+
+| check | result |
+|---|---|
+| `http://api.speechrelay.online/ready` | **301** -> `https://api.speechrelay.online/ready` |
+| TLS 1.1 handshake | **refused** (curl exit 35, SSL connect error) |
+| TLS 1.2 handshake | works, reaches the edge |
+| TLS 1.3 handshake | works, reaches the edge |
+
+The `530` seen on the TLS 1.2/1.3 checks is the expected origin-unreachable
+code with the fleet at capacity 0; it confirms the handshake succeeded and the
+request reached Cloudflare, and is not a failure of these settings. Like the
+HSTS change above, both settings apply to `api` alone — the only proxied host
+— and the estate is now consistent: every host redirects `http` to `https`,
+and `api` additionally enforces a TLS 1.2 floor.

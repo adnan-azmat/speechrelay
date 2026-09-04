@@ -1689,15 +1689,18 @@ cloud-init, nginx fan-out, and worker health response had not been observed.
 
 ### Every WebSocket session closes 1006, including successful ones (#79)
 
-Across five live runs today (1- and 2-session, 150 s and 300 s), every session
-delivered `session.completed`, produced a full transcript with zero
-dropped-partial gaps and zero error events, and still closed **1006** ("no close
-frame received or sent"). No instance replacement occurred and nothing drained.
-A client therefore cannot use the close code to distinguish success from
-network failure, because 1000 never occurs. This is distinct from #66, which
-is 1006 when the serving path goes away mid-session. Worker logs contain
-`session.created` and no terminal event, so nothing server-side records how the
-socket ended.
+Cause found and fixed in the worker: uvicorn's sansio
+`websockets_sansio_impl.py` `run_asgi` unconditionally calls `transport.close()`
+when an ASGI WebSocket handler returns. Returning without an explicit close frame
+therefore made the peer see 1006, including after `session.completed`. No tunnel,
+nginx, or cloudflared hop was involved.
+
+The worker now explicitly closes normal completion with 1000, intentional drain
+with 1001 and reason `server draining`, and established-stream protocol failures
+with 4400 (or 1013 when retryable), after delivering the error event. Unit tests
+and a local uvicorn probe prove those worker paths; nothing has yet been observed
+on the live fleet. SIGKILL, host loss, and network partitions remain abrupt 1006
+on the wire because no close frame can be delivered.
 
 ### The throttle's resolved key is still unobserved (#75)
 

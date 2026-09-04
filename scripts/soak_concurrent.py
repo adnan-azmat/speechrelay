@@ -100,7 +100,8 @@ async def one_session(index: int, url: str, pcm: bytes, headers: dict[str, str],
                       readiness: asyncio.Queue[None]) -> dict[str, Any]:
     result: dict[str, Any] = {"session_index": index, "samples": [], "gaps": {},
                               "error_events": 0, "completed": False,
-                              "close_code": None, "failure": None}
+                              "close_code": None, "failure": None,
+                              "sender_drift_s": None}
     view = TranscriptAccumulator()
     websocket = None
     stream_start: float | None = None
@@ -151,18 +152,32 @@ async def one_session(index: int, url: str, pcm: bytes, headers: dict[str, str],
             # Creating the receiver before audio begins prevents client-side
             # buffering from masquerading as server latency.
             stream_start = time.perf_counter()
+            sent_samples = 0
             for offset in range(0, len(pcm), CHUNK_BYTES):
                 chunk = pcm[offset:offset + CHUNK_BYTES]
-                # Pace BEFORE the send, never after. A chunk covering audio
-                # [t - 0.32, t) does not exist until t on a real microphone;
-                # sending it at t - 0.32 runs this client 320 ms ahead of
-                # realtime and biases every content latency by -0.32 s.
-                # Measured against a fake worker holding a fixed 50 ms delay:
-                # p50 read -0.26 s, i.e. -0.32 + 0.05. The bias is constant, so
-                # it does not move the flatness slope, but it does move every
-                # absolute p50/p90 this harness reports.
-                await asyncio.sleep(len(chunk) / 2 / SAMPLE_RATE)
+                sent_samples += len(chunk) // 2
+                # Pace against an ABSOLUTE schedule, and send at the END of the
+                # window the chunk covers. Two separate corrections:
+                #
+                # 1. Audio covering [t - 0.32, t) does not exist until t on a
+                #    real microphone. Sending it at t - 0.32 runs 320 ms ahead
+                #    of realtime and biases every latency by -0.32 s.
+                # 2. Per-chunk `sleep(0.32)` ACCUMULATES overshoot. At ~1.3 ms
+                #    per iteration the client falls ~0.004 s behind its own
+                #    audio clock per second of audio, which is reported as
+                #    rising content latency and is indistinguishable from a
+                #    worker below realtime. Sleeping until an absolute deadline
+                #    derived from stream_start removes that drift entirely.
+                target = stream_start + sent_samples / SAMPLE_RATE
+                delay = target - time.perf_counter()
+                if delay > 0:
+                    await asyncio.sleep(delay)
                 await websocket.send(chunk)
+            # How far the SENDER itself ended up from its own schedule. Near
+            # zero means the rising-lag verdict below describes the server, not
+            # this client. Report it rather than assuming it.
+            result["sender_drift_s"] = (
+                time.perf_counter() - (stream_start + sent_samples / SAMPLE_RATE))
             await websocket.send(json.dumps({"type": "stream.end"}))
             try:
                 await asyncio.wait_for(receiver, timeout=180)
@@ -262,7 +277,7 @@ def main() -> int:
         print(f"session {result['session_index']}: close={result['close_code']} samples={len(values)} "
               f"p50={percentile(values, 50)} p90={percentile(values, 90)} p99={percentile(values, 99)} "
               f"max={max(values) if values else None} gaps={result['gaps']} errors={result['error_events']} "
-              f"completed={result['completed']}")
+              f"completed={result['completed']} sender_drift_s={result['sender_drift_s']}")
     print(f"audio: wav_duration={wav_duration:.3f}s looped={looped} loop_count={loop_count}")
     print("buckets (combined sessions; by audio_end_s): start_s samples p50_s p90_s max_s")
     for bucket in buckets:

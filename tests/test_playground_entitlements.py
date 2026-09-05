@@ -50,7 +50,11 @@ def test_scoped_key_enforces_mode_speaker_and_retention_entitlements(tmp_path):
             {"mode": "ts_asr"},
             {"mode": "mt_asr", "expected_num_speakers": 4},
             {"mode": "mt_asr", "expected_num_speakers": "auto"},
-            {"mode": "mt_asr", "store_content": True},
+            # expected_num_speakers is pinned to 2 here on purpose. It defaults
+            # to "auto", which counts as 4, so without the pin this case is
+            # refused by the SPEAKER branch and would still pass with the
+            # store_content check deleted entirely.
+            {"mode": "mt_asr", "expected_num_speakers": 2, "store_content": True},
         ):
             response = client.post("/v1/sessions", json=request, headers=headers)
             assert response.status_code == 403
@@ -154,6 +158,25 @@ def test_malformed_speaker_entitlement_fails_closed(tmp_path):
         }, headers=_headers(typo))
         assert response.status_code == 403
         assert response.json()["error"]["code"] == "forbidden"
+
+
+def test_store_content_scope_grants_what_its_absence_refuses(tmp_path):
+    """The positive half of the retention entitlement, on a recording worker."""
+    async def prepare():
+        store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
+        return store, await store.issue(
+            label="retain",
+            scopes=("asr", "mode_mt", "speakers_2", "store_content"))
+
+    store, retain = asyncio.run(prepare())
+    app = create_app(EchoEngine, ServiceConfig(
+        batch_wait_ms=1, drain_timeout_seconds=.01,
+        content_spool_path=str(tmp_path / "spool")), store)
+    with TestClient(app) as client:
+        response = client.post("/v1/sessions", json={
+            "mode": "mt_asr", "expected_num_speakers": 2, "store_content": True,
+        }, headers=_headers(retain))
+        assert response.status_code == 200
 
 
 def _close_for(client, url, headers):

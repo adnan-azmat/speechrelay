@@ -16,6 +16,7 @@ from dicon_serve.service.app import create_app
 from dicon_serve.service.config import (
     ServiceConfig,
     host_slot_config_from_env,
+    resolve_max_asr_rows,
     resolve_max_speakers,
     resolve_max_sessions,
     validate_auth_credential,
@@ -50,6 +51,17 @@ def build_app_from_env():
                 "max_sessions": max_sessions,
                 "detail": admission_warning,
             }})
+    max_asr_rows, rows_warning = resolve_max_asr_rows(
+        threads, _optional_int("DICON_MAX_ASR_ROWS"), max_sessions, max_speakers)
+    if rows_warning is not None:
+        logging.getLogger("dicon_serve.server").warning(
+            "admission.rows_unreachable", extra={"fields": {
+                "threads": threads,
+                "max_sessions": max_sessions,
+                "max_speakers": max_speakers,
+                "max_asr_rows": max_asr_rows,
+                "detail": rows_warning,
+            }})
     host_slot_overrides, host_slot_warning = host_slot_config_from_env(
         os.environ, threads, max_speakers)
     if host_slot_warning is not None:
@@ -64,7 +76,7 @@ def build_app_from_env():
         max_sessions=max_sessions,
         max_sortformer_sessions=_int("DICON_MAX_SORTFORMER_SESSIONS", 4),
         max_speakers_per_session=max_speakers,
-        max_asr_rows=_int("DICON_MAX_ASR_ROWS", 16),
+        max_asr_rows=max_asr_rows,
         max_asr_batch_rows=_int("DICON_MAX_ASR_BATCH_ROWS", 2),
         max_enrolled_asr_rows=_int("DICON_MAX_ENROLLED_ASR_ROWS", 1),
         max_sessions_with_enrollment=_int("DICON_MAX_SESSIONS_WITH_ENROLLMENT", 1),

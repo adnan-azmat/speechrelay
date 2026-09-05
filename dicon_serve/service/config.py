@@ -107,6 +107,32 @@ def resolve_max_speakers(threads: int, configured: int | None) -> tuple[int, str
                "legacy permissive cap of 4, which is unmeasured")
 
 
+def resolve_max_asr_rows(threads: int, configured: int | None,
+                         max_sessions: int, max_speakers: int,
+                         ) -> tuple[int, str | None]:
+    """Resolve ASR rows from admission caps without inventing a capacity point.
+
+    ``Scheduler._create`` reserves ``expected_num_speakers`` rows for an MT
+    session and four for ``auto``; both are bounded by ``max_speakers``. A TS
+    session reserves exactly one row, so no admissible session mix can reserve
+    more than ``max_sessions * max_speakers`` rows. Where no measured width is
+    available, the existing resolvers yield 4 * 4 = 16, preserving the legacy
+    default; this only tightens the default at an already measured point.
+    """
+    reachable_ceiling = max_sessions * max_speakers
+    if configured is None:
+        return reachable_ceiling, None
+    if configured > reachable_ceiling:
+        warning = (
+            f"worker width {threads} with session cap {max_sessions} and "
+            f"speaker cap {max_speakers} has configured ASR-row cap {configured} "
+            f"above reachable ceiling {reachable_ceiling}; "
+            "the configured cap never binds"
+        )
+        return configured, warning
+    return configured, None
+
+
 def validate_auth_credential(value: str) -> None:
     """Reject a credential the worker could never accept, or one too weak to hold.
 

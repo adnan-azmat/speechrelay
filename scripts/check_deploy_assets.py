@@ -768,6 +768,18 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
                    for line in start_dicon.splitlines()),
            "container must not set DICON_MAX_SESSIONS at all; the worker "
            "derives admission from config.py's measured table")
+    # `partition` rather than `split(...)[1]`: if the run line is ever renamed,
+    # this must fail a check, not raise IndexError and take the whole checker
+    # down with it.
+    _, run_marker, container_run = start_dicon.partition("exec docker run")
+    _check(bool(run_marker),
+           "start-dicon must contain the container run line the checks below read")
+    _check("DICON_MAX_ASR_ROWS=" not in start_dicon,
+           "start-dicon must NOT set DICON_MAX_ASR_ROWS: a second cap here "
+           "can never bind at some measured widths and hides misconfiguration")
+    _check("DICON_MAX_SORTFORMER_SESSIONS=4" in container_run,
+           "container run must retain DICON_MAX_SORTFORMER_SESSIONS=4: exactly "
+           "four Sortformer speaker slots is the measured invariant beside the row cap")
 
     # Execute the derivation rather than grepping it, and hold it against the
     # Python table. These are two representations of the same measured fact

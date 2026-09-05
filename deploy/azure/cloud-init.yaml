@@ -172,6 +172,8 @@ write_files:
       # worker (§25) but only one 4-speaker session; the HOST total is bounded
       # separately by the #58 slot budget. A bash table here could not
       # express that, and duplicating the numbers is how the two drift apart.
+      # DICON_MAX_ASR_ROWS is also deliberately NOT set here for the same
+      # reason: issue #39 derives its reachable ceiling from those caps.
       # --read-only is kept. NUMBA_CACHE_DIR and MPLCONFIGDIR are what make it
       #   work, and as of SR-086 the IMAGE supplies both (docker/Dockerfile's
       #   ENV block) so this command no longer passes them. Both point into
@@ -263,7 +265,7 @@ write_files:
         -e DICON_KEYSTORE=table \
         -e DICON_KEYSTORE_TABLE_ENDPOINT=__KEYSTORE_TABLE_ENDPOINT__ \
         -e DICON_KEYSTORE_TABLE_NAME=__KEYSTORE_TABLE_NAME__ \
-        -e DICON_MAX_SORTFORMER_SESSIONS=4 -e DICON_MAX_ASR_ROWS=16 \
+        -e DICON_MAX_SORTFORMER_SESSIONS=4 \
         -e DICON_MAX_ASR_BATCH_ROWS=2 \
         -e DICON_MAX_ENROLLED_ASR_ROWS=1 -e DICON_MAX_PENDING_SESSIONS=8 \
         -e DICON_MAX_SESSIONS_WITH_ENROLLMENT=1 \

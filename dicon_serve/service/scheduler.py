@@ -29,6 +29,7 @@ from dicon_serve.service.errors import (
     ServiceError,
     SessionNotFound,
 )
+from dicon_serve.service.host_slots import HostSlotPool
 from dicon_serve.service.metrics import Metrics
 from dicon_serve.service.protocol import Mode, SessionAccepted, SessionCreate
 from dicon_serve.service.session import Session, SessionState
@@ -207,6 +208,17 @@ class Scheduler:
                                if self.config.usage_journal_path is not None else None)
         self._content_recorder = (ContentRecorder(self.config.content_spool_path, self.metrics)
                                   if self.config.content_spool_path is not None else None)
+        # PER-HOST admission budget shared with co-tenant worker processes
+        # through advisory locks on a shared directory (issue #58). Both
+        # settings must be present; the default is no pool at all, so an
+        # undeployed worker behaves exactly as before.
+        self._host_slots = (
+            HostSlotPool(self.config.host_slot_dir, self.config.host_max_sessions)
+            if self.config.host_slot_dir is not None
+            and self.config.host_max_sessions is not None else None)
+        self.metrics.set("host_slot_budget",
+                         float(self.config.host_max_sessions or 0))
+        self.metrics.set("host_slots_held", 0.0)
         self._on_usage = on_usage
         # Strong references to in-flight quota writes. asyncio keeps only a
         # WEAK reference to a bare `create_task`, so an unreferenced task can
@@ -485,6 +497,7 @@ class Scheduler:
                 if self._stop_requested.is_set():
                     self._stop_sessions(sessions, engine, {}, set(), {})
                     break
+                self._sync_host_slots(sessions)
                 commands = self._collect_commands()
                 if not commands:
                     self._expire_idle(sessions, engine)
@@ -625,6 +638,8 @@ class Scheduler:
             self.metrics.set("worker_ready", 0)
             if engine is not None:
                 engine.close()
+            if self._host_slots is not None:
+                self._host_slots.close()
 
     def _stop_sessions(self, sessions: OrderedDict[str, Session],
                        engine: InferenceEngine,
@@ -716,6 +731,12 @@ class Scheduler:
         if request.mode is Mode.TS and enrolled_rows + 1 > self.config.max_enrolled_asr_rows:
             self.metrics.inc("session_rejections")
             raise Overloaded("enrolled ASR-row admission limit reached")
+        # Claimed last, so a cheaper rejection never burns a host slot. This is
+        # the only cross-process check: every other limit above is per worker.
+        if self._host_slots is not None and not self._host_slots.claim():
+            self.metrics.inc("session_rejections")
+            self.metrics.inc("host_slot_rejections")
+            raise Overloaded("host session budget reached")
         sid = uuid.uuid4().hex
         rid = request.client_request_id or uuid.uuid4().hex
         session = Session(sid, rid, request.mode, request.expected_num_speakers,
@@ -729,6 +750,8 @@ class Scheduler:
             engine.open(session)
         except Exception:
             # open() may have installed only part of the backend state.
+            # The session is never inserted, so the next reconciliation drops
+            # this claimed fd; there is deliberately no second release site.
             try:
                 engine.cancel(sid)
             except Exception:
@@ -759,6 +782,20 @@ class Scheduler:
             websocket_url=f"/v1/sessions/{sid}/stream",
             enrollment_required=request.mode is Mode.TS,
         )
+
+    def _sync_host_slots(self, sessions: OrderedDict[str, Session]) -> None:
+        """Hold exactly one host slot per live session.
+
+        Claiming happens in `_create`; releasing happens only here. Both run on
+        the sole model-owner thread, so a claim and its session insertion are
+        atomic with respect to this reconciliation and a slot can never be
+        released out from under an admitted session.
+        """
+        if self._host_slots is None:
+            return
+        live = sum(1 for session in sessions.values() if not session.state.terminal)
+        self._host_slots.release_to(live)
+        self.metrics.set("host_slots_held", float(self._host_slots.held))
 
     def _enroll(self, sessions: OrderedDict[str, Session], engine: InferenceEngine,
                 session_id: str | None, audio: np.ndarray) -> None:

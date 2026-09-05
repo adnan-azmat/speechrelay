@@ -798,6 +798,31 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
                     f"in cloud-init; config.py holds {len(measured)} measured "
                     "(cores, speakers) points"))
 
+    _check("install -d -m 0770 -o 1000 -g 1000 /run/dicon/slots" in start_dicon,
+           "the host slot directory must be created per worker start rather than "
+           "in runcmd, because runcmd runs at first boot only and a reboot would "
+           "otherwise disable the host budget silently")
+    _check("/run/dicon/slots" in start_dicon,
+           "the host slot directory must be /run/dicon/slots on tmpfs, so a reboot "
+           "cannot leave a stale lock file behind")
+    _check("-v /run/dicon/slots:/var/lib/dicon/slots" in start_dicon
+           and "-e DICON_HOST_SLOT_DIR=/var/lib/dicon/slots" in start_dicon,
+           "the host slot directory must be mounted where the worker can see it; "
+           "a slot directory the worker cannot see enforces nothing")
+    _check("-e DICON_WORKERS_PER_VM=\"$workers_per_vm\"" in start_dicon
+           and "workers_per_vm=2" in rendered_start_dicon,
+           "the host budget is keyed by (workers_per_vm, cores, speaker cap) and "
+           "without this the worker cannot resolve it and leaves the budget OFF")
+    _check("DICON_HOST_MAX_SESSIONS=" not in raw,
+           "cloud-init must NOT set DICON_HOST_MAX_SESSIONS: the host ceiling is "
+           "a measured constant that lives in config.py's MEASURED_HOST_MAX_SESSIONS, "
+           "and a second copy here is exactly the drift this check exists to prevent")
+    _check("--read-only" in start_dicon.split("exec docker run", 1)[1],
+           "the new rw bind mount must not have been bought by dropping the read-only rootfs")
+    results.append(("PASS", "host slot directory is tmpfs-backed, created per worker "
+                            "start, mounted into both workers, and its budget is "
+                            "derived rather than duplicated"))
+
     # The go-live fleet layout, read from Bicep's compiled ARM rather than
     # from a second parser. Without `az` there is no compiled ARM and
     # check_bicep has already recorded a SKIP; record one here too rather than

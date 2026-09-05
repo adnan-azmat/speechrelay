@@ -122,6 +122,9 @@ Service variables:
 | `DICON_MAX_ENROLLED_ASR_ROWS` | 1 | aggregate admitted TS row budget; measured safe 16-core default |
 | `DICON_MAX_SESSIONS_WITH_ENROLLMENT` | 1 | total sessions allowed while any TS session is active; job `617864` measured 1 TS + 2 MT at 81.2% CPU/2.35 s lag with no MT-specific penalty, but one campaign does not raise a shipped limit; see OPEN_ITEMS |
 | `DICON_MAX_SESSIONS_PER_KEY` | unset (no cap) | per-worker ceiling on concurrent sessions holding one issued key (#29); refused with the same retryable `overload` as every other admission ceiling. A worker cannot see other workers' sessions, so this is not a fleet-wide cap. Static fleet credentials and anonymous callers are never capped. |
+| `DICON_HOST_SLOT_DIR` | unset (feature OFF) | directory shared by every co-tenant worker process on one host, used to enforce a PER-HOST session budget (#58). Each slot is a file the worker locks with `flock(LOCK_EX\|LOCK_NB)` and holds open for the session's lifetime; the kernel releases the lock when the process dies, so a crashed worker frees its slots with no reaper. This is the master switch: with no directory there is nothing to share and behaviour is unchanged. Must be on a filesystem both containers bind-mount from the same host path, and should be tmpfs so a reboot leaves no stale slot file. |
+| `DICON_HOST_MAX_SESSIONS` | derived from the measured host table | the per-host budget. Left unset, the worker resolves it from `MEASURED_HOST_MAX_SESSIONS[(workers_per_vm, threads, speaker cap)]` in `config.py`, using `DICON_WORKERS_PER_VM`; an unmeasured layout leaves the budget OFF rather than guessing a number. Deliberately NOT derived from `DICON_MAX_SESSIONS`: that one is per worker PROCESS and this one is per HOST, and collapsing them is the defect #58 exists to fix. |
+| `DICON_WORKERS_PER_VM` | unset | how many worker containers share this host. A layout fact the worker cannot otherwise learn, not a measurement. Only used to resolve `DICON_HOST_MAX_SESSIONS`. |
 | `DICON_MAX_PENDING_SESSIONS` | 8 | pending command/admission queue sizing |
 | `DICON_QUOTA_GRACE_MULTIPLIER` | 1.25 | chosen policy value, not a measurement: a key is warned after its quota is crossed and its running session is cancelled at quota × this multiplier |
 | `DICON_MAX_AUDIO_SECONDS` | 3600 | hard per-session duration limit |
@@ -229,6 +232,56 @@ access logs and referrers — but any intermediary that logs full request header
 still captures it. It is one reason browser-facing tokens are issued
 short-lived and scope-limited rather than as durable API keys. This has never
 been observed through a real proxy.
+
+### The per-host session budget (#58)
+
+`DICON_MAX_SESSIONS` is a **per worker process** ceiling. A production host runs
+two 8-thread worker containers, and each one independently believes it may take
+its own full allowance, so nothing stopped the pair from admitting more sessions
+than the HOST can serve.
+
+The budget is enforced with one advisory lock per slot on a shared directory.
+Slot `i` is the file `<DICON_HOST_SLOT_DIR>/<i>`; a worker claims it with
+`open()` + `flock(LOCK_EX | LOCK_NB)` and holds the file descriptor for the
+session's lifetime. Releasing is closing the fd.
+
+Three properties made this the chosen mechanism:
+
+* **The kernel is the reaper.** An flock is released when the holding process
+  dies, so a crashed or OOM-killed worker frees its slots with no reaper
+  process, no timeout and no liveness check.
+* **It works across containers.** The lock lives on the inode, so two containers
+  bind-mounting the same host path contend correctly.
+* **Reaping by pid liveness would NOT work here.** The two workers are separate
+  containers with separate PID namespaces, so a pid recorded by one worker means
+  nothing to the other. A shared counter file would leak a slot on every
+  mid-session crash.
+
+The claim is taken **after** every per-worker admission check, immediately before
+the session is constructed, so a rejection on any cheaper axis never consumes a
+host slot. A refusal raises the same retryable `overload` as every other
+admission ceiling — HTTP 503, or WebSocket close 1013 — and does not disturb
+sessions already established.
+
+Both settings default to OFF. A worker with no `DICON_HOST_SLOT_DIR` behaves
+exactly as it did before.
+
+Two metrics expose the state on `/metrics`: `dicon_host_slot_budget` (0 when the
+feature is off) and `dicon_host_slots_held`, plus the
+`dicon_host_slot_rejections_total` counter, which is a subset of
+`dicon_session_rejections_total`.
+
+**Where the number four comes from.** `MEASURED_HOST_MAX_SESSIONS[(2, 8, 2)] = 4`
+was measured on 2026-09-05 on one `F16als_v6` (`instanceCount=1`) through the
+production path — Cloudflare edge, cloudflared, nginx `least_conn`, two 8-thread
+workers — on 321.055 s of concatenated Libri2Mix 2-speaker audio. Four concurrent
+sessions were FLAT at 300 s (slope -2.598e-04) and FLAT again on a 600 s repeat
+(slope -2.084e-04). Five was marginal (+1.401e-03); six was below realtime
+(+1.103e-02), with per-session p50 reaching 4.35 s.
+
+The budget is per HOST and not per worker because on that 600 s repeat nginx
+distributed the four sessions **3+1**, and the worker carrying three was still
+FLAT. Three sessions on one worker is fine; a host total above four is not.
 
 ## 6. Choosing a configuration
 

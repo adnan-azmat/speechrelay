@@ -55,6 +55,37 @@ def resolve_max_sessions(threads: int, configured: int | None,
                "legacy DICON_MAX_SESSIONS default of 4, which may over-admit")
 
 
+# Measured 2026-09-05 on one F16als_v6 (instanceCount=1) through the production
+# path: Cloudflare edge -> cloudflared -> nginx least_conn -> two 8-thread
+# workers. 321.055 s of concatenated Libri2Mix 2-speaker audio.
+# Four concurrent sessions were FLAT at 300 s (slope -2.598e-04, per-session
+# p50 1.908 / 1.939 / 1.924 / 1.912 s) and FLAT again on a 600 s repeat (slope
+# -2.084e-04). Five was marginal (+1.401e-03) and six was below realtime
+# (+1.103e-02, p50 up to 4.35 s).
+# On the 600 s repeat the four served sessions were distributed 3+1 by nginx and
+# the worker carrying THREE was still FLAT. That is the reason this budget is
+# per HOST and not per worker: three on one worker is fine, a host total above
+# four is not. ONLY measured points appear here. Capacity in this project is
+# never extrapolated.
+MEASURED_HOST_MAX_SESSIONS: dict[tuple[int, int, int], int] = {
+    (2, 8, 2): 4,
+}
+
+
+def resolve_host_max_sessions(workers_per_vm: int | None, threads: int,
+                              speakers: int, configured: int | None,
+                              ) -> tuple[int | None, str | None]:
+    """Resolve a host ceiling only from an explicit setting or measured layout."""
+    if configured is not None:
+        return configured, None
+    if (workers_per_vm is not None
+            and (workers_per_vm, threads, speakers) in MEASURED_HOST_MAX_SESSIONS):
+        return MEASURED_HOST_MAX_SESSIONS[(workers_per_vm, threads, speakers)], None
+    return None, (f"host layout workers_per_vm={workers_per_vm}, threads={threads}, "
+                  f"speakers={speakers} has no measured host capacity point; "
+                  "no host session budget is enforced")
+
+
 # A 2-core worker sustained a 2-speaker session and collapsed on 4-speaker
 # audio (#51, AMD sr-mt-01, 2026-08-30); a 4-core worker served four 4-speaker
 # sessions at MARGINAL. Three speakers is unmeasured at both widths. ONLY
@@ -135,6 +166,12 @@ class ServiceConfig:
     # PER-WORKER cap -- a worker cannot see sessions held on other workers, so
     # it bounds what one key can occupy HERE, not across the fleet.
     max_sessions_per_key: int | None = None
+    # PER-HOST budget shared by co-tenant worker processes through advisory
+    # locks on a shared directory, distinct from per-process `max_sessions`.
+    # BOTH must be set for it to do anything; default OFF preserves local and
+    # undeployed workers exactly as before.
+    host_max_sessions: int | None = None
+    host_slot_dir: str | None = None
     # A chosen policy value, not a measurement: after a key crosses its quota,
     # one running session may process up to this multiple before cancellation.
     quota_grace_multiplier: float = 1.25
@@ -218,6 +255,12 @@ class ServiceConfig:
             raise ValueError(f"service limits must be positive: {', '.join(bad)}")
         if self.max_sessions_per_key is not None and self.max_sessions_per_key <= 0:
             raise ValueError("max_sessions_per_key must be positive when set")
+        if self.host_max_sessions is not None and self.host_max_sessions <= 0:
+            raise ValueError("host_max_sessions must be positive when set")
+        if self.host_slot_dir is not None and self.host_max_sessions is None:
+            raise ValueError("a host slot directory without a budget enforces nothing")
+        if self.host_max_sessions is not None and self.host_slot_dir is None:
+            raise ValueError("a host budget with no shared directory cannot be shared with a co-tenant")
         if self.quota_grace_multiplier < 1.0:
             raise ValueError("quota_grace_multiplier must be at least 1.0")
         if self.content_max_retention_seconds <= 0:
@@ -329,3 +372,36 @@ def content_config_from_env(env: Mapping[str, str]) -> dict:
     """Return the optional content-spool override without changing its default."""
     path = env.get(CONTENT_SPOOL_ENV)
     return {} if not path else {"content_spool_path": path}
+
+
+HOST_SLOT_DIR_ENV = "DICON_HOST_SLOT_DIR"
+HOST_MAX_SESSIONS_ENV = "DICON_HOST_MAX_SESSIONS"
+WORKERS_PER_VM_ENV = "DICON_WORKERS_PER_VM"
+
+
+def host_slot_config_from_env(env: Mapping[str, str], threads: int,
+                              speakers: int) -> tuple[dict, str | None]:
+    """Parse the opt-in shared host-slot budget without guessing a ceiling."""
+    slot_dir = env.get(HOST_SLOT_DIR_ENV, "").strip()
+    if not slot_dir:
+        return {}, None
+
+    def positive_int(name: str) -> int | None:
+        raw = env.get(name, "").strip()
+        if not raw:
+            return None
+        try:
+            value = int(raw)
+        except ValueError as exc:
+            raise ValueError(f"{name} must be an integer") from exc
+        if value <= 0:
+            raise ValueError(f"{name} must be positive")
+        return value
+
+    configured = positive_int(HOST_MAX_SESSIONS_ENV)
+    workers_per_vm = positive_int(WORKERS_PER_VM_ENV)
+    budget, warning = resolve_host_max_sessions(workers_per_vm, threads, speakers,
+                                                configured)
+    if budget is None:
+        return {}, warning
+    return {"host_slot_dir": slot_dir, "host_max_sessions": budget}, warning

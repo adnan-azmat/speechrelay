@@ -158,6 +158,13 @@ write_files:
       # and two co-located workers would both select cores 0..W-1 and collide.
       cpuset=$(lscpu -p=CPU,CORE,SOCKET | awk -F, -v want="$worker_cores" -v skip="$((worker_index * worker_cores))" '!/^#/ { k=$2 ":" $3; if (!seen[k]++ && n++ >= skip && taken++ < want) out=out (out?",":"") $1 } END { print out }')
       test "$(awk -F, '{print NF}' <<<"$cpuset")" -eq "$worker_cores"
+      # issue #58: the PER-HOST session budget is one advisory lock per slot on
+      # a directory shared by both co-tenant worker containers. On tmpfs, so a
+      # reboot cannot leave a stale lock file behind; created here rather than
+      # in runcmd, because runcmd runs at FIRST BOOT ONLY and a reboot would
+      # otherwise leave every worker with its host budget silently disabled.
+      # Both workers run as uid 1000 and create this idempotently.
+      install -d -m 0770 -o 1000 -g 1000 /run/dicon/slots
       # issue #58/#39: admission must not exceed what this width was MEASURED
       # to sustain. DICON_MAX_SESSIONS is deliberately NOT set here -- the
       # worker derives it from MEASURED_MAX_SESSIONS, which is keyed by
@@ -225,6 +232,11 @@ write_files:
       # the playground exists. This endpoint is an ADDRESS, never a credential:
       # DefaultAzureCredential uses the worker managed identity, which receives
       # Storage Table Data Contributor on this one table and nothing wider.
+      # The host ceiling is deliberately NOT set here -- it is a measured
+      # constant in config.py, keyed by (workers_per_vm, cores, speaker cap),
+      # and duplicating it here is how the two drift apart.
+      # DICON_WORKERS_PER_VM is a layout fact the worker cannot otherwise
+      # learn, so it is passed below.
       exec docker run --rm --name dicon-serve-$worker_index --network host \
         --cpuset-cpus "$cpuset" --memory 6g --read-only \
         --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m \
@@ -233,12 +245,15 @@ write_files:
         -v /etc/dicon:/etc/dicon:ro \
         -v /var/lib/dicon/usage:/var/lib/dicon/usage \
         -v /var/lib/dicon/content:/var/lib/dicon/content \
+        -v /run/dicon/slots:/var/lib/dicon/slots \
         -e DICON_HOST=0.0.0.0 \
         -e DICON_AUTH_HEADER_FILE=/etc/dicon/credential \
         -e DICON_THROTTLE_CLIENT_HEADER=cf-connecting-ip \
         -e DICON_THROTTLE_TRUSTED_PEERS=__INGRESS_SUBNET_PREFIX__ \
         -e DICON_USAGE_JOURNAL=/var/lib/dicon/usage/usage.jsonl \
         -e DICON_CONTENT_SPOOL=/var/lib/dicon/content \
+        -e DICON_HOST_SLOT_DIR=/var/lib/dicon/slots \
+        -e DICON_WORKERS_PER_VM="$workers_per_vm" \
         -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
         -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo \
         -e DICON_PORT="$port" \

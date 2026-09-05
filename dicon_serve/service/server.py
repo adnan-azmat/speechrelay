@@ -15,6 +15,7 @@ from dicon_serve.pipeline import PipelineConfig
 from dicon_serve.service.app import create_app
 from dicon_serve.service.config import (
     ServiceConfig,
+    host_slot_config_from_env,
     resolve_max_speakers,
     resolve_max_sessions,
     validate_auth_credential,
@@ -49,6 +50,16 @@ def build_app_from_env():
                 "max_sessions": max_sessions,
                 "detail": admission_warning,
             }})
+    host_slot_overrides, host_slot_warning = host_slot_config_from_env(
+        os.environ, threads, max_speakers)
+    if host_slot_warning is not None:
+        logging.getLogger("dicon_serve.server").warning(
+            "admission.host_budget_unmeasured", extra={"fields": {
+                "workers_per_vm": os.environ.get("DICON_WORKERS_PER_VM"),
+                "threads": threads,
+                "speakers": max_speakers,
+                "detail": host_slot_warning,
+            }})
     service = ServiceConfig(
         max_sessions=max_sessions,
         max_sortformer_sessions=_int("DICON_MAX_SORTFORMER_SESSIONS", 4),
@@ -75,6 +86,7 @@ def build_app_from_env():
         # empty credential file yields no credential rather than one nobody
         # can present.
         auth_headers=resolve_auth_credentials(os.environ),
+        **host_slot_overrides,
     )
     pipeline = PipelineConfig(
         prequant_artifact=artifact,

@@ -18,11 +18,9 @@ An image whose `/ready` carries `ApplicationHealthState` was built, deployed, an
 
 With `workersPerVm=2`, workers listen on 8000 and 8001. nginx on the ingress VM at `127.0.0.1:8080` fan-outs cloudflared traffic through a generated `least_conn` upstream using `__WORKERS_PER_VM__`; `Cf-Connecting-IP` is forwarded, no `X-Forwarded-*` or `X-Real-IP` is set, and `proxy_read_timeout` is 3600s. nginx carried real traffic on 2026-09-04: both workers concurrently had `dicon_active_sessions=1` at all three samples. It remains the ingress tier's sole unpinned binary, a deliberate distro-archive exception to hash-pinning.
 
-#79 is fixed in the worker but not live-verified. Uvicorn 0.50.2's `WebSocketsSansIOProtocol` unconditionally closes its transport when an ASGI handler returns without `websocket.close`, producing peer close code 1006; no tunnel, nginx, or cloudflared hop was involved. Normal completion now closes **1000** `session completed`; drain remains **1001** `server draining`; established-stream protocol failures send the error then **4400**, or **1013** when retryable, guarded for `(RuntimeError, OSError)` because `ClientDisconnected` subclasses `OSError`.
+#79 is **CLOSED**. Deployment `sr-79-75-verify` (2026-09-05) confirmed with `docker inspect` that both worker containers ran `speechrelayacr.azurecr.io/dicon-serve@sha256:991d18ccad881a39b68e28109c2d0c0b4f4ff72e29df4afdebff88211a932079` (ACR Tasks `cu8`); `/ready` was healthy and unauthenticated `/v1/metadata` returned 401. Through Cloudflare edge → cloudflared → nginx → worker, `scripts/soak_concurrent.py` completed one 90 s session with `close=1000 samples=110 p50=1.651 p90=2.057 gaps={} errors=0 completed=True`, `sender_drift_s=0.00140`, flatness FLAT, slope −0.00077, exit 0. This is the first observed 1000, but only a one-client-host, one-edge, `instanceCount=1` close-code proof — no capacity, RTF, or accuracy claim. SIGKILL, host loss, and network partition still end at 1006.
 
-Real-uvicorn, real-app `EchoEngine` tests proved the repair: a completed session changed from 1006 to 1000, and the protocol-error path closes 4400. `_read_until_close()` is bounded: reverting the repair makes the two end-to-end tests fail, rather than hang, in 22.08 s and 7.15 s.
-
-#75 remains open, but every INPUT was confirmed with `az vmss run-command invoke` on live instances on 2026-09-04. `_authorize()` now emits warning-level `auth.failed` with the exact `throttle_source` bucket key, `throttle_exhausted`, and `budget_remaining`; a leak canary proves the credential is absent. Still unproven under live traffic: a failed auth from client A does not consume client B's budget.
+#75 is **CLOSED**. Two deliberately wrong credentials from distinct public sources were charged their own real addresses in worker logs read with `az vmss run-command invoke`: `155.69.170.60` and `20.192.10.200`, rather than the `10.42.2.0/24` ingress peer; a no-credential request was also bucketed. Live exhaustion remains unmeasured: the 120-token burst and 1/s refill are unit-tested only. #80 is newly open (P2): nginx `least_conn` sent those requests to different processes, and `_FailedAuthThrottle` is per-process in-memory, so `workersPerVm=2` splits one client across two independent 120-token buckets; the 2x figure is arithmetic, not observed exhaustion.
 
 Issue #77 is closed: azcopy zero-transfer success no longer ends the RBAC retry early; all three artifacts are asserted and the three causes log distinct lines.
 
@@ -38,7 +36,9 @@ No MT or TS accuracy claim may be published for AMD hosts; every target host is 
 
 ACR Tasks run **`cu8`** (2026-09-05; 4 m 51 s) passed all gates: amd64, **196/196** constraint pins matched, and the in-image fast tier green. Published digest: `speechrelayacr.azurecr.io/dicon-serve@sha256:991d18ccad881a39b68e28109c2d0c0b4f4ff72e29df4afdebff88211a932079`; it supersedes `sha256:978e3eb4cf66…` from `cu7`, which the fleet last ran.
 
-**`cu8` has not been deployed.** Its deployment was blocked by the operating harness's permission classifier, not by any technical failure.
+**`cu8` was deployed and verified** by `sr-79-75-verify` on 2026-09-05: both
+worker containers were confirmed by `docker inspect` to run the published digest.
+The fleet scaled back to 0 at 03:38:28Z after ~10 minutes, about **$0.11**.
 
 ## Control plane and public wording
 

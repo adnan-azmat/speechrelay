@@ -797,6 +797,62 @@ The harder the path, the worse int8-on-AMD looks against int8-on-Intel.
 Cost: approximately 4.6 h of `F16als_v6` at $0.6260/hr, about **$2.9**, inside
 the ~$10 ceiling the owner approved; resource group deleted the same day.
 
+## 9e. The wrong-speaker TS locks concentrate by relative talk time (#78, 2026-09-05)
+
+This is a descriptive breakdown of the Intel full-corpus TS baseline, Slurm job
+`6205`, whose per-session rows are described in §9c. The 2,400 target-present
+sessions contain 237 wrong-speaker locks (9.875%) and 261 false rejections. The
+source, `scripts/analyze_ts_lock_failures.py` (added 2026-09-05), recomputes
+all three counts from the rows and refuses to run if they disagree with the
+run's own `summary`.
+
+The covariates are from the Libri2Mix TextGrids, not from the model.
+`target_active_s` and `other_active_s` are each speaker's total non-empty
+interval time. `target_activity_share` is `target_active_s / (target_active_s
++ other_active_s)`; `overlap_ratio_of_target` is both-active seconds divided by
+`target_active_s`.
+
+The quartile edges are 0.1552, 0.3943, 0.5030, 0.6111, and 0.8613.
+
+| quartile | share range | n | wrong locks | rate | Wilson 95% | false rejections | wrong \| admitted |
+|---|---|---:|---:|---:|---|---:|---:|
+| Q1 | 0.155–0.394 | 600 | 16 | 2.67% | [1.65%, 4.29%] | 86 | **3.11%** |
+| Q2 | 0.394–0.503 | 600 | 98 | 16.33% | [13.59%, 19.50%] | 68 | **18.42%** |
+| Q3 | 0.503–0.611 | 600 | 97 | 16.17% | [13.44%, 19.33%] | 75 | **18.48%** |
+| Q4 | 0.611–0.861 | 600 | 26 | 4.33% | [2.97%, 6.27%] | 32 | **4.58%** |
+
+The rates are unconditional. The last column conditions on admission, which
+matters because the quartiles reject at different rates. **The failures
+concentrate where the two speakers hold similar amounts of the conversation.**
+The middle two quartiles run about **6x** the wrong-lock rate of the outer two,
+and the Wilson intervals of Q2/Q3 do not overlap those of Q1/Q4. The effect
+survives conditioning on admission, so it is not an artifact of Q1 rejecting
+more often.
+
+Gender pairing is null: same is 125/1194 = 10.47% [8.86%, 12.33%]; different
+is 112/1206 = 9.29% [7.78%, 11.06%]; two-sided Fisher exact **p = 0.339**.
+Target gender is at most weak: F is 114/1248 = 9.13% [7.66%, 10.86%]; M is
+123/1152 = 10.68% [9.02%, 12.59%]. The intervals overlap.
+
+`overlap_ratio_of_target` is NOT independent evidence. It is rank-inverse to
+`target_activity_share`, **Spearman −0.88**, because Libri2Mix `max` mode
+contains the shorter utterance inside the longer one. Its quartiles are
+degenerate: the top bin holds 1,183 sessions pinned at ratio 1.0 and one bin
+holds only 17. They are not quoted as a separate result.
+
+`target_active_s` alone is a much weaker axis than the share: its quartile rates
+are 7.35%, 12.83%, 11.15%, and 8.17%. **Absolute** target talk time is not the
+driver; talk time **relative to the other speaker** is.
+
+This makes no causal claim and proposes no fix. No new inference run was made:
+no model was loaded and no audio was decoded. The scope is Intel job 6205,
+Libri2Mix-max 2-speaker, one run. §9d established that every TS locking metric
+is bit-identical on AMD, so this breakdown is expected to hold on AMD, but it
+was not recomputed there.
+
+This does not block launch: TS is not exposed by the playground, which
+hard-codes `mode: "mt_asr"`.
+
 ## 10. What the model is, in accuracy terms
 
 For context on why the enrollment path exists at all — from the training

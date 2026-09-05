@@ -1776,10 +1776,22 @@ one client's budget is split across two independent 120-token buckets. This is
 not a regression and does not reopen #75; the 2x figure is arithmetic from
 `workersPerVm=2`, not observed exhaustion.
 
-### The 6-concurrent-session figure is still unmeasured
+### The concurrent-session ceiling is measured: four (2026-09-05)
 
-Today proves 2. The per-worker `max_sessions` is 3 and there are 2 workers, but
-nothing has exercised more than one session per worker.
+Four is **FLAT**, five is marginal, and six is below realtime through the
+production path. [`AZURE_VALIDATION.md` §24](AZURE_VALIDATION.md#24-the-concurrent-session-ceiling-through-the-production-path--four-not-six--2026-09-05)
+has the numbers.
+
+**Admission still permits six.** `MEASURED_MAX_SESSIONS[(8, 2)] = 3` in
+`dicon_serve/service/config.py` is a **per-worker** constant, and two workers
+therefore admit six on a host that today held four.
+`deploy/azure/cloud-init.yaml` deliberately does not set `DICON_MAX_SESSIONS`,
+to stop the deployed value drifting from the measured table. **The gap is that
+nothing expresses a host-level budget across co-tenant worker processes** —
+§23 already called the width-keyed constants a modelling gap, and this is that
+gap with production numbers on it. This is #58's defect, not a value to tweak:
+lowering the constant to 2 would make a per-worker number stand in for a
+per-host limit and would be wrong for any other layout.
 
 ### Cloudflare settings apply only to `api`
 

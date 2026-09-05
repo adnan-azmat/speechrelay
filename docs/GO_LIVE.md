@@ -20,7 +20,7 @@ not, this file says so.
 | Database | **managed Postgres** (Neon or Supabase) |
 | Transcription workers | **Azure only** — one `Standard_F16als_v6`, `centralindia` |
 | Fleet mode | **on demand.** The owner starts and deallocates the VM by hand. No scheduler, no autoscaler, and deliberately no Azure credential in the control plane |
-| Capacity when up | **six** concurrent 2-speaker sessions (`AZURE_VALIDATION.md` §23) |
+| Capacity when up | **four** concurrent 2-speaker sessions (`AZURE_VALIDATION.md` §24, 2026-09-05); five is marginal and six is below realtime through this path |
 | Budget | ~$500/month **ceiling**. At 2 h/day the VM is ~$50/month; always-on would be ~$457 |
 
 `az vm deallocate` stops billing. **`az vm stop` does not.**
@@ -43,8 +43,8 @@ not, this file says so.
 
 ### What still blocks launch
 
-Items 1-5 were closed on 2026-09-04 and are struck through below. **Item 6
-remains open and still blocks launch.** Nothing here declares the
+Items 1-5 were closed on 2026-09-04 and are struck through below. **No item in
+this list blocks launch any more.** Nothing here declares the
 playground launched or launch-ready; it records only what was proven on a host.
 
 1. ~~Nothing has ever been tested with two real concurrent users.~~ **DONE 2026-09-04** — two real concurrent MT sessions held realtime for 300 s through `wss://api.speechrelay.online`; the lag was flat. This is two sessions, not six, and #79 is closed 2026-09-05: through the full tunnel path, a completed session closed 1000, verified on the deployed image `sha256:991d18cc…` (ACR run `cu8`).
@@ -52,7 +52,7 @@ playground launched or launch-ready; it records only what was proven on a host.
 3. ~~There is no self-healing (#12).~~ **DONE 2026-09-04** — the published image's `/ready` returned `ApplicationHealthState` on a booted instance, Azure reported `HealthState/healthy`, and worker automatic repairs are enabled.
 4. ~~The deploy templates changed and have not been deployed.~~ **DONE 2026-09-04** — the ingress TCP health probe, auto-repair gating, #77 provisioning retry fix, and nginx fan-out were all exercised on a real host.
 5. ~~HSTS is not enabled (#69). Neither Cloudflare token can write zone settings. SSL/TLS is `full`; the plan says `full (strict)`.~~ **DONE 2026-09-04** — HSTS was already live on the Vercel hosts, so the Cloudflare change affected `api.speechrelay.online` only; it now serves `strict-transport-security: max-age=31536000; includeSubDomains`, and SSL/TLS is `full (strict)`.
-6. **#66** — WebSocket sessions die 1006 on instance replacement and there is no session resume. The intentional paths now close cleanly — 1000 on normal completion and 1001 on drain — so #66 now covers only abrupt loss of the serving path (SIGKILL, host loss, instance replacement), where no close frame can be delivered, plus the absence of session resume.
+6. ~~**#66** — WebSocket sessions die 1006 on instance replacement and there is no session resume.~~ **DONE 2026-09-05** — intentional paths close 1000 on completion and 1001 on drain, proven live 2026-09-05 (#79); abrupt loss cannot deliver a close frame from a process that no longer exists, which is a property of TCP; cross-instance resume is out of scope and same-instance resume ships behind `DICON_SESSION_RESUME`, default OFF; the accepted cost is that a playground user retries. Carried forward as **#81**.
 
 **Quota (#10) is deliberately NOT being raised.** `centralindia` now has all
 20 vCPU free after `sr-mt-01` and its OS disk were deleted. The go-live shape

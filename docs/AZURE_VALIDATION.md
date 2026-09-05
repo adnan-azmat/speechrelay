@@ -1590,3 +1590,83 @@ concurrent MT sessions hold realtime for 300 s on this host**. It does not
 support the 6-concurrent-session figure (2 workers x `max_sessions` 3), which
 remains unmeasured. No RTF or accuracy claim comes from these runs. Every
 session closed **1006** despite completing successfully; this is issue #79.
+
+## 24. The concurrent-session ceiling through the production path — FOUR, not six — 2026-09-05
+
+The production path carries **four concurrent 2-speaker sessions, FLAT**. Five
+is marginal and six is below realtime. This is a latency result, not a failure
+result: nothing collapsed and nothing was rejected.
+
+The client was the login node. `scripts/soak_concurrent.py --min-seconds 300`
+connected to `wss://api.speechrelay.online`: Cloudflare edge → cloudflared →
+nginx `least_conn` → two workers x 8 threads on one `Standard_F16als_v6` in
+`centralindia`, `instanceCount=1`.
+
+Audio was **321.055 s**, the first **33** Libri2Mix `mix_clean` test mixtures
+in sorted filename order, concatenated with no looping. The built WAV was
+SHA-256 `017f6cf5ee2fe7fc299fe71dcb7862940ddfcf3cea326859ac204a6c501d9b85`.
+This reproduces the construction and exact duration of the clip used on
+2026-09-04, so the comparison is like-for-like; **the 2026-09-04 file itself
+was not retained, so byte-identity is inferred from the construction and
+duration, not verified.**
+
+| sessions | per-session p50 (s) | combined slope (s per audio s) | verdict |
+|---:|---|---:|---|
+| 1 (2026-09-04) | 1.737 | −3.826e-06 | FLAT |
+| 2 (2026-09-04) | 1.683 / 1.973 | −1.349e-04 | FLAT |
+| **4 (today)** | 1.908 / 1.939 / 1.924 / 1.912 | **−2.598e-04** | **FLAT** |
+| **5 (today)** | 1.875 / 2.642 / 1.936 / 2.623 / 2.613 | **+1.401e-03** | **marginal** |
+| **6 (today)** | 2.703 / 4.346 / 2.714 / 4.319 / 4.329 / 2.734 | **+1.103e-02** | **below realtime** |
+
+Every session in all three runs closed **1000**, `completed=True`, with **0
+gaps and 0 errors**, 286-291 latency samples each, and sender drift at most
+0.0038 s. Nothing collapsed and nothing was rejected — this is a latency
+result, not a failure result.
+
+### Four sessions
+
+At N=4, p90 was 2.32-2.35 s, p99 was 2.52-2.53 s, and max was 3.38 s. The
+per-30 s bucket p50 stayed within 1.65-2.00 s for the whole 300 s. All four
+sessions agree to 0.03 s on p50: a uniform 2+2 split across the workers.
+
+### Five sessions
+
+At N=5, the `least_conn` 3+2 split is directly visible. The two sessions on the
+2-session worker had p50 1.875 / 1.936 s; the three on the 3-session worker had
+p50 2.642 / 2.623 / 2.613 s, about **38% higher latency** for the same audio.
+p90 was 2.31 versus 3.44 s. The curve wanders rather than accumulates: bucket
+p50 rose to 3.17 s at 75 s, fell to 2.11 s at 135 s, and ended at 2.96 s.
+
+### Six sessions
+
+At N=6, the split was 3+3. Sessions separated into two tiers, p50 about 2.71
+and about 4.33 s. Bucket p50 climbed from 1.87 s to about 4.6 s and then
+plateaued; **p90 was still rising at the end of the run**, reaching 7.22 s in
+the final bucket, max 7.52 s.
+
+### Method note
+
+**The harness printed `PASS` and `FLAT` for all three runs, including N=6.**
+Its default `--max-slope` is 0.02 and it labels that threshold "a harness
+heuristic, not a measured system invariant". N=6's +0.011 slope passes that
+heuristic but fails this project's rule that **lag must be FLAT, not merely
+small**: it is positive, about 42x the magnitude of N=4's, and latency nearly
+tripled while the p90 tail was still growing when the audio ran out.
+
+**A green verdict from a threshold is not a flat curve. Read the bucket series,
+not the PASS line.**
+
+### Scope limits
+
+* This does **not** refute §23, which measured `2x8:6` FLAT at 900 s. §23 used
+  a different, **easier** clip — overlap 0.243 — on a bare benchmark host with
+  no tunnel and no nginx. Today's audio is 33 concatenated Libri2Mix `max`
+  mixtures, near-continuously overlapped, and the path includes the full
+  production ingress. **Today measures a harder condition, and the one the
+  playground will actually serve.** §23 itself warned that its 94.7% host CPU
+  left "almost no headroom, and nothing above it is measured."
+* One client host, one Cloudflare edge, `instanceCount=1`, 300 s, **one run per
+  arm, no repeat** (#52).
+* **No accuracy, RTF, or cost-per-session claim** comes from these runs.
+* The fleet was up 04:11:34Z-04:33:34Z, **22 minutes, about $0.24**, and both
+  scale sets were confirmed back at capacity 0 at 04:33:34Z.

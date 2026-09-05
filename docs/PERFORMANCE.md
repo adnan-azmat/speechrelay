@@ -446,6 +446,10 @@ small WER movement as noise/rounding benefit, not an accuracy claim. An
 additional six-second control produced identical identification/error rates
 between chunk 12 and 192, but production uses the conservative chunk-12 path
 for all enrollments shorter than 12 seconds.
+This is a 40-session setup-profile comparison, not a lock-rate measurement: the
+full-corpus rate is **9.875% wrong-speaker locks (237 of 2,400 target-present
+sessions)**, recorded in `ACCURACY.md` §9c and issue #78, so "no wrong-speaker
+admissions" here describes 32 trials and is not a rate.
 
 An optional exact-PCM LRU cache removes repeat setup for deployments that reuse
 the same enrollment recording. In the same job, the second identical request

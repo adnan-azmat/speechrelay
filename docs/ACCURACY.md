@@ -525,6 +525,13 @@ The rolling-gate output is `ts_prefill_rolling_gate/results.json`. A separate
 actual-service absent run (job `617792`) returned `target_not_found` and zero
 transcript rows for every completed absent session.
 
+**That caution is now discharged, and the zeros above did not hold.** The
+full-corpus run (Slurm job `6205`, 3,000 cuts, §9c) measured a **9.875%
+wrong-speaker lock rate** — 237 of 2,400 target-present sessions — beside
+10.875% false rejections and a 0.333% target-absent false-accept rate. The
+0/32 and 0/8 in the table above are a 32- and 8-trial screen and must never be
+quoted as a rate. §9c and §9e carry the numbers that may be.
+
 Rejected matchers were substantially worse on the same screen. TitaNet
 candidates derived from mixture masks achieved 23--50% identification; weighted
 WeSpeaker peaked at 59.4% with 15.6% misidentification. Direct causal

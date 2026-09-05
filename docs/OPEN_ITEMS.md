@@ -167,8 +167,12 @@ from the quantized int8 ASR, which is the only stage that moves between hosts.
 Closing SR-070 does not validate them. It also passed with only **0.018 pp of
 margin** on **120** discordant sessions (not 2,620 — the rest contribute exact
 zeros), at **16 threads while production serves 2**, where cpWER is
-unmeasured. Answering it needs a multi-speaker reference corpus and a harness
-that actually runs the diarizer; filed as **SR-091** (#59).
+unmeasured. The multi-speaker reference corpus and diarizer-running harness
+now exist and have both run: MT `scripts/evaluate_mt_accuracy.py`, 2620 cuts,
+2026-08-24; TS `scripts/evaluate_ts_accuracy.py`, 3000 cuts, 2026-09-05.
+**SR-091** (#59) is no longer blocked on instrumentation: both AMD arms failed
+the +0.10 pp non-inferiority rule, and it remains open for the owner's decision
+on what to do about that.
 
 **English only.** A multilingual backbone (`nemotron-3.5-asr-streaming-0.6b`)
 and a matching model line exist in the research repo. `load_dicon_model` rejects
@@ -1733,6 +1737,28 @@ emitted 1000. Read narrowly: one client host, one Cloudflare edge,
 `instanceCount=1`, 90 s, audio looped twice — a close-code proof only, with no
 capacity, RTF, or accuracy claim. SIGKILL, host loss, and network partitions
 remain abrupt 1006 on the wire because no close frame can be delivered.
+
+### Abrupt loss still closes 1006, and that is a documented limit (#66)
+
+The owner decided on 2026-09-05 that this does not block the playground launch.
+#66 is demoted from launch blocker to documented limit. **Intentional close
+paths now close cleanly:** **1000** on normal completion and **1001** on drain,
+proven on the live fleet 2026-09-05 through Cloudflare edge → cloudflared →
+nginx → worker (#79).
+
+**SIGKILL, host loss, and network partition are not fixed and cannot be:** a
+process that no longer exists cannot deliver a close frame, so a client sees
+1006. This is a property of TCP and is equally true behind an L4 load balancer;
+it is not specific to Cloudflare Tunnel. Cross-instance session resume would
+require serialising live Sortformer state, RNNT decoder state, and TS enrollment
+across hosts. It was judged not worth it and is explicitly out of scope.
+
+Same-instance resume already ships behind `DICON_SESSION_RESUME`, default
+**OFF**, deliberately: a detached session keeps holding its worker slot, and
+the capacity model is one session per two physical cores. **The accepted cost
+is that on instance replacement a playground user loses an in-flight session
+and must retry.** Day one is a free, registration-gated, two-speaker playground,
+so that costs the user a retry and nothing else.
 
 ### The throttle's resolved key is live-verified (#75, CLOSED)
 

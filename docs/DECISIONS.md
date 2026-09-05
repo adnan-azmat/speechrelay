@@ -2310,3 +2310,72 @@ after.
 
 **General rule: an instrument that derives its reference clock from its own
 progress will report its own deficiencies as the system's.**
+
+## The concurrent-session ceiling is four, and the harness said six was fine — 2026-09-05
+
+`GO_LIVE.md` §0 published **six** concurrent two-speaker sessions. That rested
+on §23's `2x8:6` arm: 900 s, FLAT, 94.7% host CPU, measured on a **bare
+benchmark host** with an easier clip (overlap 0.243) and no tunnel or nginx.
+
+The same question was measured again on 2026-09-05 through the real path:
+Cloudflare edge → cloudflared → nginx `least_conn` → two workers × 8 threads,
+one `F16als_v6`, `instanceCount=1`. Each arm ran for 300 s on 321.055 s of
+concatenated Libri2Mix two-speaker audio, which is **near-continuously
+overlapped and therefore harder than §23's clip**:
+
+| sessions | slope (s per audio s) | verdict |
+|---:|---:|---|
+| 4 | −2.598e-04 | **FLAT** |
+| 5 | +1.401e-03 | marginal |
+| 6 | +1.103e-02 | **below realtime** |
+
+**Verdict: publish four.** `GO_LIVE.md` §0 now says four. Five is marginal;
+six nearly tripled latency (bucket p50 1.87 s → ~4.6 s), with the p90 tail
+still rising at 7.22 s when the audio ran out.
+
+**This does not overturn §23.** Both can be true: §23 measured an easier clip
+on a bare host, while today measured a harder clip through production ingress.
+The playground serves the harder condition, so four is the number to publish.
+
+Nothing collapsed. Every session in every arm closed **1000** with 0 gaps and
+0 errors: this is a latency limit, not a failure limit.
+
+`scripts/soak_concurrent.py` printed `PASS` and `FLAT` for all three arms,
+including six, because its default `--max-slope` is 0.02. The harness itself
+labels that threshold "a harness heuristic, not a measured system invariant."
+
+**General rule: a threshold verdict is not a measurement; read the curve, not
+the PASS line.**
+
+## Do NOT lower MEASURED_MAX_SESSIONS to match the host ceiling — 2026-09-05
+
+The obvious reaction to "the host holds four but admission permits six" is to
+change `MEASURED_MAX_SESSIONS[(8, 2)]` from 3 to 2 in
+`dicon_serve/service/config.py`. **Rejected.**
+
+That constant is keyed by `(cores, speaker cap)` and is **per worker process**.
+Two co-tenant workers each admit 3. The binding constraint measured today is
+**per host**, and N=5 shows why the per-worker number is not itself wrong: one
+worker carried 3 sessions at p50 2.62 s while its two-session neighbour ran at
+1.88 s. Three per worker is achievable; 3+3 on one host is not.
+
+Setting it to 2 would make a per-worker constant stand in for a per-host limit.
+It would be wrong for any other layout — a `1x16` worker, or one worker per
+host — and it would make the documented number match the wrong model.
+
+`deploy/azure/cloud-init.yaml` deliberately does **not** set
+`DICON_MAX_SESSIONS`, precisely so the deployed value cannot drift from the
+measured table. Overriding it there was also rejected, for the same reason.
+
+**What is actually missing is a host-level admission budget across co-tenant
+worker processes.** Nothing expresses one. §23 already called the width-keyed
+constants a modelling gap; this is that gap with production numbers on it. It
+is tracked as **#58**, which now carries this evidence.
+
+The consequence is live: until #58 is fixed, **admission will accept a fifth
+and sixth session that the host cannot serve at realtime.** The published
+capacity is four; the enforced capacity is six.
+
+**General rule: a limit measured on the host must not be encoded in a constant
+scoped to the process; the fix for a wrong scope is a new mechanism, not a
+smaller number.**

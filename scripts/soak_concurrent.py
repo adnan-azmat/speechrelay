@@ -69,6 +69,29 @@ def percentile(values: list[float], q: float) -> float | None:
     return float(np.percentile(values, q)) if values else None
 
 
+def refusal_details(payload: dict[str, Any]) -> tuple[Any, Any, Any]:
+    """Return the admission-refusal details, preferring top-level fields."""
+    error = payload.get("error", {})
+    if not isinstance(error, dict):
+        error = {}
+    return (payload.get("code", error.get("code")),
+            payload.get("message", error.get("message")),
+            payload.get("retryable", error.get("retryable")))
+
+
+def connect_delay(index: int, stagger_seconds: float) -> float:
+    return index * stagger_seconds
+
+
+async def capture_close_code(websocket: Any, result: dict[str, Any]) -> None:
+    result["close_code"] = websocket.close_code
+    # A normal worker closes after completion.  If it leaves the socket open,
+    # close it cleanly so the observed code remains explicit.
+    if result["close_code"] is None:
+        await websocket.close()
+        result["close_code"] = websocket.close_code
+
+
 class TranscriptAccumulator:
     """Check the append-only partial contract while retaining final text.
 
@@ -97,23 +120,36 @@ class TranscriptAccumulator:
 
 async def one_session(index: int, url: str, pcm: bytes, headers: dict[str, str],
                       subprotocols: list[str], start_gate: asyncio.Event,
-                      readiness: asyncio.Queue[None]) -> dict[str, Any]:
+                      readiness: asyncio.Queue[None], connect_delay_seconds: float = 0.0) -> dict[str, Any]:
     result: dict[str, Any] = {"session_index": index, "samples": [], "gaps": {},
                               "error_events": 0, "completed": False,
                               "close_code": None, "failure": None,
+                              "refusal_code": None, "refusal_message": None,
+                              "refusal_retryable": None,
                               "sender_drift_s": None}
     view = TranscriptAccumulator()
     websocket = None
     stream_start: float | None = None
     try:
+        if connect_delay_seconds > 0:
+            # Stagger admission only; start_gate still releases all audio clocks together.
+            await asyncio.sleep(connect_delay_seconds)
         async with connect(url, subprotocols=subprotocols, additional_headers=headers or None,
                            max_size=2**20, ping_interval=None, proxy=None) as websocket:
             await websocket.send(json.dumps({"type": "session.create", "mode": "mt_asr",
                                               "expected_num_speakers": 2}))
             accepted = json.loads(await websocket.recv())
             if accepted.get("type") != "session.accepted":
-                result["failure"] = "session was not accepted"
+                (result["refusal_code"], result["refusal_message"],
+                 result["refusal_retryable"]) = refusal_details(accepted)
+                result["failure"] = (f"session was not accepted: {result['refusal_message']}"
+                                     if result["refusal_message"] is not None else "session was not accepted")
                 readiness.put_nowait(None)
+                try:
+                    await websocket.recv()
+                except ConnectionClosed as exc:
+                    result["close_code"] = exc.code
+                await capture_close_code(websocket, result)
                 return result
             readiness.put_nowait(None)
             await start_gate.wait()
@@ -185,12 +221,7 @@ async def one_session(index: int, url: str, pcm: bytes, headers: dict[str, str],
                 result["failure"] = "timed out waiting for session.completed"
             if not receiver.done():
                 receiver.cancel()
-            result["close_code"] = websocket.close_code
-            # A normal worker closes after completion.  If it leaves the socket
-            # open, close it cleanly so the observed code remains explicit.
-            if result["close_code"] is None:
-                await websocket.close()
-                result["close_code"] = websocket.close_code
+            await capture_close_code(websocket, result)
     except InvalidStatus as exc:
         status = exc.response.status_code
         result["failure"] = (f"authorization failure (HTTP {status}; credential "
@@ -226,12 +257,15 @@ def main() -> int:
     parser.add_argument("--min-seconds", type=float, default=120)
     parser.add_argument("--bucket-seconds", type=float, default=15)
     parser.add_argument("--max-slope", type=float, default=.02)
+    parser.add_argument("--connect-stagger-seconds", type=float, default=0.0)
     parser.add_argument("--auth-header", default=os.environ.get("DICON_AUTHORIZATION"))
     parser.add_argument("--bearer-subprotocol", default=os.environ.get("DICON_BEARER"))
     parser.add_argument("--json", dest="json_path")
     args = parser.parse_args()
     if args.sessions < 1 or args.min_seconds <= 0 or args.bucket_seconds <= 0:
         parser.error("--sessions, --min-seconds, and --bucket-seconds must be positive")
+    if args.connect_stagger_seconds < 0:
+        parser.error("--connect-stagger-seconds must be non-negative")
     try:
         pcm, wav_duration, looped, loop_count = load_pcm(args.wav, args.min_seconds)
     except ValueError as exc:
@@ -244,7 +278,8 @@ def main() -> int:
     async def run() -> list[dict[str, Any]]:
         gate = asyncio.Event()
         readiness: asyncio.Queue[None] = asyncio.Queue()
-        tasks = [asyncio.create_task(one_session(i, url, pcm, headers, subprotocols, gate, readiness))
+        tasks = [asyncio.create_task(one_session(i, url, pcm, headers, subprotocols, gate, readiness,
+                                                 connect_delay(i, args.connect_stagger_seconds)))
                  for i in range(args.sessions)]
         # All sessions perform admission independently; only then are their
         # stream clocks released together, making them genuine concurrent load.
@@ -264,7 +299,8 @@ def main() -> int:
     aggregate_values = [sample["latency_s"] for sample in samples]
     report = {"started_at_utc": started, "endpoint_url": url, "sessions": args.sessions,
               "min_seconds": args.min_seconds, "bucket_seconds": args.bucket_seconds,
-              "max_slope": args.max_slope, "wav_path": str(Path(args.wav)),
+              "max_slope": args.max_slope, "connect_stagger_seconds": args.connect_stagger_seconds,
+              "wav_path": str(Path(args.wav)),
               "wav_duration_s": wav_duration, "audio_looped": looped, "audio_loop_count": loop_count,
               "session_results": results, "raw_samples": samples, "buckets": buckets,
               "flatness": {"warmup_excluded_before_s": 30, "slope_s_per_audio_s": slope,
@@ -277,7 +313,15 @@ def main() -> int:
         print(f"session {result['session_index']}: close={result['close_code']} samples={len(values)} "
               f"p50={percentile(values, 50)} p90={percentile(values, 90)} p99={percentile(values, 99)} "
               f"max={max(values) if values else None} gaps={result['gaps']} errors={result['error_events']} "
-              f"completed={result['completed']} sender_drift_s={result['sender_drift_s']}")
+              f"completed={result['completed']} sender_drift_s={result['sender_drift_s']}"
+              + (f" refusal={result['refusal_message']}"
+                 if result["refusal_message"] is not None else ""))
+    refusals = defaultdict(int)
+    for result in results:
+        if result["failure"] is not None and result["failure"].startswith("session was not accepted"):
+            refusals[result["refusal_message"]] += 1
+    for message, count in refusals.items():
+        print(f'refusals: {count} x "{message if message is not None else "<no message>"}"')
     print(f"audio: wav_duration={wav_duration:.3f}s looped={looped} loop_count={loop_count}")
     print("buckets (combined sessions; by audio_end_s): start_s samples p50_s p90_s max_s")
     for bucket in buckets:

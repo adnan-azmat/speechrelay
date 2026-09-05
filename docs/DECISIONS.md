@@ -2213,6 +2213,11 @@ sessions against four on the same VM — with
 `DICON_MAX_SPEAKERS_PER_SESSION=2`, which is the opt-in that unlocks
 `(8, 2): 3` instead of the safe default of 1.
 
+**SUPERSEDED 2026-09-05:** the operating ceiling is now **four**, not six —
+see `AZURE_VALIDATION.md` §§24–26 and the #58 host budget (`One flock per slot
+is the host budget`, below). Six remains the §23 bare-host measurement, not
+the number to publish. Preserved as history.
+
 **Who starts it is the open design question.** Owner-triggered measures no
 demand (visitors find it dark). Scheduled hours are predictable but arbitrary.
 Auto-start on first request measures real demand and costs almost nothing, but
@@ -2238,6 +2243,9 @@ the whole service-principal surface.
 **At capacity, free users are asked to wait; paid users get priority.**
 
 ### The refusal already exists — this is UI work, not scheduler work
+*(Numbers superseded 2026-09-05: the enforced ceiling is now four, so the
+**fifth** concurrent session gets the refusal — see §26 and #58. The
+UI-work point stands.)*
 
 The seventh concurrent 2-speaker session already gets an HTTP 503 with
 `{"code": "overload", "retryable": true}`, and §22 proved the sessions already
@@ -2265,6 +2273,8 @@ admission needs to change to say "please wait".
    that is precisely the failure #58 was opened to remove, and reintroducing it
    deliberately would be worse than the bug. Reserve N of the six slots for
    entitled principals and let admission refuse the rest as it already does.
+   *(Six was the ceiling when written; the current ceiling is four — see
+   `AZURE_VALIDATION.md` §§24–26.)*
 
 3. **Manual start/stop means the demand experiment produces no data unless the
    misses are captured.** If the VM is off when someone arrives, they see a dark
@@ -2379,6 +2389,11 @@ is tracked as **#58**, which now carries this evidence.
 The consequence is live: until #58 is fixed, **admission will accept a fifth
 and sixth session that the host cannot serve at realtime.** The published
 capacity is four; the enforced capacity is six.
+
+**CLOSED 2026-09-05:** #58 is closed — the host budget (`One flock per slot is
+the host budget`, below; `AZURE_VALIDATION.md` §26) now enforces four across
+the co-tenant workers. The sentences above are preserved as the pre-fix
+record.
 
 **General rule: a limit measured on the host must not be encoded in a constant
 scoped to the process; the fix for a wrong scope is a new mechanism, not a

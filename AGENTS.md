@@ -1,6 +1,6 @@
 # SpeechRelay core working agreement
 
-This repository is the core service. Read `docs/DECISIONS.md` before changing a default and use the central queue: <https://github.com/adnan-azmat/speechrelay/issues>. At start, run `python scripts/session_doctor.py --json`, identify the `status:ready` issue and its owned paths, and announce it. At end, update the issue and any machine-readable state/check receipt required by that issue; no prose handoff, do not invent completed measurements.
+This repository is the core service. Read `docs/DECISIONS.md` before changing a default and use the central queue: <https://github.com/adnan-azmat/speechrelay/issues>. At start, run `PATH=/home3/adnan/conda-envs/dicon-cpu/bin:$PATH python scripts/session_doctor.py --json --probe-github`, identify the `status:ready` issue and its owned paths, and announce it. On another host, activate any README-supported Python >=3.10 environment instead. At end, update the issue and any machine-readable state/check receipt required by that issue; no prose handoff, do not invent completed measurements.
 
 ## Non-negotiable evidence and safety rules
 

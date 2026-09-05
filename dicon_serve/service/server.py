@@ -33,45 +33,65 @@ def build_app_from_env():
     artifact = _required("DICON_PREQUANT_ARTIFACT")
     threads = _int("DICON_THREADS", 16)
     max_speakers, speaker_warning = resolve_max_speakers(
-        threads, _optional_int("DICON_MAX_SPEAKERS_PER_SESSION"))
+        threads, _optional_int("DICON_MAX_SPEAKERS_PER_SESSION")
+    )
     if speaker_warning is not None:
         logging.getLogger("dicon_serve.server").warning(
-            "admission.speaker_width_unmeasured", extra={"fields": {
-                "threads": threads,
-                "max_speakers": max_speakers,
-                "detail": speaker_warning,
-            }})
+            "admission.speaker_width_unmeasured",
+            extra={
+                "fields": {
+                    "threads": threads,
+                    "max_speakers": max_speakers,
+                    "detail": speaker_warning,
+                }
+            },
+        )
     max_sessions, admission_warning = resolve_max_sessions(
-        threads, _optional_int("DICON_MAX_SESSIONS"), max_speakers)
+        threads, _optional_int("DICON_MAX_SESSIONS"), max_speakers
+    )
     if admission_warning is not None:
         logging.getLogger("dicon_serve.server").warning(
-            "admission.width_unmeasured", extra={"fields": {
-                "threads": threads,
-                "speakers": max_speakers,
-                "max_sessions": max_sessions,
-                "detail": admission_warning,
-            }})
+            "admission.width_unmeasured",
+            extra={
+                "fields": {
+                    "threads": threads,
+                    "speakers": max_speakers,
+                    "max_sessions": max_sessions,
+                    "detail": admission_warning,
+                }
+            },
+        )
     max_asr_rows, rows_warning = resolve_max_asr_rows(
-        threads, _optional_int("DICON_MAX_ASR_ROWS"), max_sessions, max_speakers)
+        threads, _optional_int("DICON_MAX_ASR_ROWS"), max_sessions, max_speakers
+    )
     if rows_warning is not None:
         logging.getLogger("dicon_serve.server").warning(
-            "admission.rows_unreachable", extra={"fields": {
-                "threads": threads,
-                "max_sessions": max_sessions,
-                "max_speakers": max_speakers,
-                "max_asr_rows": max_asr_rows,
-                "detail": rows_warning,
-            }})
+            "admission.rows_unreachable",
+            extra={
+                "fields": {
+                    "threads": threads,
+                    "max_sessions": max_sessions,
+                    "max_speakers": max_speakers,
+                    "max_asr_rows": max_asr_rows,
+                    "detail": rows_warning,
+                }
+            },
+        )
     host_slot_overrides, host_slot_warning = host_slot_config_from_env(
-        os.environ, threads, max_speakers)
+        os.environ, threads, max_speakers
+    )
     if host_slot_warning is not None:
         logging.getLogger("dicon_serve.server").warning(
-            "admission.host_budget_unmeasured", extra={"fields": {
-                "workers_per_vm": os.environ.get("DICON_WORKERS_PER_VM"),
-                "threads": threads,
-                "speakers": max_speakers,
-                "detail": host_slot_warning,
-            }})
+            "admission.host_budget_unmeasured",
+            extra={
+                "fields": {
+                    "workers_per_vm": os.environ.get("DICON_WORKERS_PER_VM"),
+                    "threads": threads,
+                    "speakers": max_speakers,
+                    "detail": host_slot_warning,
+                }
+            },
+        )
     service = ServiceConfig(
         max_sessions=max_sessions,
         max_sortformer_sessions=_int("DICON_MAX_SORTFORMER_SESSIONS", 4),
@@ -102,12 +122,17 @@ def build_app_from_env():
     )
     if os.environ.get("DICON_CONTENT_SPOOL") and service.content_spool_path is None:
         logging.getLogger("dicon_serve.server").warning(
-            "content.spool_configured_but_disabled", extra={"fields": {
-                "spool_configured": True,
-                "detail": (
-                    "This worker will accept no store_content request while #46 "
-                    "and #47 are open; the shipped spool will stay empty."),
-            }})
+            "content.spool_configured_but_disabled",
+            extra={
+                "fields": {
+                    "spool_configured": True,
+                    "detail": (
+                        "This worker will accept no store_content request while #46 "
+                        "and #47 are open; the shipped spool will stay empty."
+                    ),
+                }
+            },
+        )
     pipeline = PipelineConfig(
         prequant_artifact=artifact,
         require_artifact_hashes=True,
@@ -128,8 +153,9 @@ def build_app_from_env():
         target_prefill_chunk_frames=_int("DICON_TARGET_PREFILL_CHUNK_FRAMES", 192),
         enrollment_cache_entries=_int("DICON_ENROLLMENT_CACHE_ENTRIES", 0),
     )
-    return create_app(lambda: RealStreamingEngine(engine), service,
-                      build_key_store_from_env(os.environ))
+    return create_app(
+        lambda: RealStreamingEngine(engine), service, build_key_store_from_env(os.environ)
+    )
 
 
 def build_key_store_from_env(env: Mapping[str, str]) -> KeyStore | None:
@@ -139,10 +165,8 @@ def build_key_store_from_env(env: Mapping[str, str]) -> KeyStore | None:
         "cache_seconds": _float_from(env, "DICON_KEYSTORE_CACHE_SECONDS", 5),
         "last_used_seconds": _float_from(env, "DICON_KEYSTORE_LAST_USED_SECONDS", 60),
         "track_last_used": not _is_false(env.get("DICON_KEYSTORE_TRACK_LAST_USED", "1")),
-        "lookup_rate": _optional_positive_float_from(
-            env, "DICON_KEYSTORE_LOOKUP_RATE", 100),
-        "lookup_burst": _optional_positive_float_from(
-            env, "DICON_KEYSTORE_LOOKUP_BURST", 200),
+        "lookup_rate": _optional_positive_float_from(env, "DICON_KEYSTORE_LOOKUP_RATE", 100),
+        "lookup_burst": _optional_positive_float_from(env, "DICON_KEYSTORE_LOOKUP_BURST", 200),
     }
     if not kind:
         return None
@@ -152,8 +176,11 @@ def build_key_store_from_env(env: Mapping[str, str]) -> KeyStore | None:
             raise RuntimeError("DICON_KEYSTORE_PATH is required when DICON_KEYSTORE=file")
         return FileKeyStore(path, **common)
     if kind == "table":
-        return TableKeyStore(env.get("DICON_KEYSTORE_TABLE_ENDPOINT"),
-                             env.get("DICON_KEYSTORE_TABLE_NAME", "apikeys"), **common)
+        return TableKeyStore(
+            env.get("DICON_KEYSTORE_TABLE_ENDPOINT"),
+            env.get("DICON_KEYSTORE_TABLE_NAME", "apikeys"),
+            **common,
+        )
     raise RuntimeError("DICON_KEYSTORE must be unset, 'file', or 'table'")
 
 
@@ -188,12 +215,13 @@ def resolve_auth_credentials(env: Mapping[str, str]) -> tuple[str, ...]:
     ``validate_auth_credential`` loudly instead of being silently trimmed into
     something that would then 401 every caller.
     """
-    inline = env.get(AUTH_ENV) or None       # blank counts as unset, as before
+    inline = env.get(AUTH_ENV) or None  # blank counts as unset, as before
     path = env.get(AUTH_FILE_ENV) or None
     if inline and path:
         raise RuntimeError(
             f"{AUTH_ENV} and {AUTH_FILE_ENV} are both set; use one. The file is "
-            "the deployed form, the variable is for local development.")
+            "the deployed form, the variable is for local development."
+        )
     if path is not None:
         return _read_credential_file(path)
     if inline is None:
@@ -210,8 +238,7 @@ def _read_credential_file(path: str) -> tuple[str, ...]:
     try:
         raw = Path(path).read_bytes()
     except OSError as exc:
-        raise RuntimeError(f"{AUTH_FILE_ENV}={path!r} could not be read: "
-                           f"{exc.strerror}") from None
+        raise RuntimeError(f"{AUTH_FILE_ENV}={path!r} could not be read: {exc.strerror}") from None
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
@@ -228,8 +255,7 @@ def _read_credential_file(path: str) -> tuple[str, ...]:
             # `exc` is guaranteed by config.py to name the problem and not the
             # value; the line NUMBER is safe to add and is what an operator
             # needs. `from None` keeps the original off the traceback too.
-            raise ValueError(f"{AUTH_FILE_ENV}={path!r} line {number}: "
-                             f"{exc}") from None
+            raise ValueError(f"{AUTH_FILE_ENV}={path!r} line {number}: {exc}") from None
         credentials.append(line)
     return tuple(credentials)
 
@@ -249,7 +275,7 @@ def resolve_bind_host(env: Mapping[str, str]) -> str:
     is documented for the people who need it, in ``docs/CONFIGURATION.md``.
     """
     host = env.get("DICON_HOST", "127.0.0.1")
-    credentials = resolve_auth_credentials(env)   # validates, before any bind
+    credentials = resolve_auth_credentials(env)  # validates, before any bind
     # The SR-020 fence intentionally considers only static credentials: an
     # empty, unreachable, or misconfigured additive key store must never make
     # a routable worker appear protected. Production has the fleet credential.
@@ -259,21 +285,26 @@ def resolve_bind_host(env: Mapping[str, str]) -> str:
         # An error-level event, on every start, for the one condition nothing
         # else in the system records. Names the condition; never the value.
         logging.getLogger("dicon_serve.server").error(
-            "auth.disabled_on_routable_bind", extra={"fields": {
-                "auth_configured": False,
-                "bind_host": host,
-                "detail": "DICON_AUTH_DISABLED overrode the startup check: this "
-                          "worker is serving UNAUTHENTICATED on a non-loopback "
-                          "address. Every route except /health and /ready, "
-                          "/v1/admin/drain included, is open to anyone who can "
-                          "reach this address. Set DICON_AUTH_HEADER_FILE or "
-                          "DICON_AUTH_HEADER, or bind 127.0.0.1.",
-            }})
+            "auth.disabled_on_routable_bind",
+            extra={
+                "fields": {
+                    "auth_configured": False,
+                    "bind_host": host,
+                    "detail": "DICON_AUTH_DISABLED overrode the startup check: this "
+                    "worker is serving UNAUTHENTICATED on a non-loopback "
+                    "address. Every route except /health and /ready, "
+                    "/v1/admin/drain included, is open to anyone who can "
+                    "reach this address. Set DICON_AUTH_HEADER_FILE or "
+                    "DICON_AUTH_HEADER, or bind 127.0.0.1.",
+                }
+            },
+        )
         return host
-    raise RuntimeError(                    # names only; never the value itself
+    raise RuntimeError(  # names only; never the value itself
         f"refusing to serve unauthenticated on DICON_HOST={host!r}: it is not a "
         "loopback address and no credential is configured. Set "
-        "DICON_AUTH_HEADER_FILE (or DICON_AUTH_HEADER), or bind 127.0.0.1.")
+        "DICON_AUTH_HEADER_FILE (or DICON_AUTH_HEADER), or bind 127.0.0.1."
+    )
 
 
 def _is_truthy(value: str) -> bool:
@@ -294,8 +325,9 @@ def _float_from(env: Mapping[str, str], name: str, default: float) -> float:
     return value
 
 
-def _optional_positive_float_from(env: Mapping[str, str], name: str,
-                                  default: float) -> float | None:
+def _optional_positive_float_from(
+    env: Mapping[str, str], name: str, default: float
+) -> float | None:
     """Parse a positive limit; zero explicitly disables its associated guard."""
     try:
         value = float(env.get(name, str(default)))
@@ -324,7 +356,7 @@ def _is_loopback(host: str) -> bool:
 
 def main() -> None:
     configure_logging(os.environ.get("DICON_LOG_LEVEL", "INFO"))
-    host = resolve_bind_host(os.environ)   # before any model load
+    host = resolve_bind_host(os.environ)  # before any model load
     app = build_app_from_env()
     # uvicorn defaults to trusting X-Forwarded-For from 127.0.0.1. No proxy runs
     # in front of this worker, and a same-host proxy would otherwise let any
@@ -334,7 +366,7 @@ def main() -> None:
         app,
         host=host,
         port=_int("DICON_PORT", 8000),
-        workers=1,                         # one mutable model owner per process
+        workers=1,  # one mutable model owner per process
         proxy_headers=bool(forwarded),
         forwarded_allow_ips=forwarded or None,
         ws_max_size=_int("DICON_WS_MAX_BYTES", 1_048_576),
@@ -345,7 +377,7 @@ def main() -> None:
         # retryable overload (#51, #58). 60 is chosen policy, not a measurement.
         ws_ping_timeout=_float("DICON_WS_PING_TIMEOUT_SECONDS", 60),
         timeout_graceful_shutdown=_int("DICON_DRAIN_TIMEOUT_SECONDS", 45),
-        access_log=False,                  # paths may contain session IDs
+        access_log=False,  # paths may contain session IDs
         log_level=os.environ.get("DICON_UVICORN_LOG_LEVEL", "warning"),
     )
 

@@ -46,16 +46,19 @@ MEASURED_MAX_SESSIONS: dict[tuple[int, int], int] = {
 }
 
 
-def resolve_max_sessions(threads: int, configured: int | None,
-                         speakers: int) -> tuple[int, str | None]:
+def resolve_max_sessions(
+    threads: int, configured: int | None, speakers: int
+) -> tuple[int, str | None]:
     """Resolve admission capacity from an explicit setting or measured point."""
     if configured is not None:
         return configured, None
     if (threads, speakers) in MEASURED_MAX_SESSIONS:
         return MEASURED_MAX_SESSIONS[(threads, speakers)], None
-    return 4, (f"worker width {threads} with speaker cap {speakers} has no measured "
-               "capacity point; using the "
-               "legacy DICON_MAX_SESSIONS default of 4, which may over-admit")
+    return 4, (
+        f"worker width {threads} with speaker cap {speakers} has no measured "
+        "capacity point; using the "
+        "legacy DICON_MAX_SESSIONS default of 4, which may over-admit"
+    )
 
 
 # Measured 2026-09-05 on one F16als_v6 (instanceCount=1) through the production
@@ -75,18 +78,25 @@ MEASURED_HOST_MAX_SESSIONS: dict[tuple[int, int, int], int] = {
 }
 
 
-def resolve_host_max_sessions(workers_per_vm: int | None, threads: int,
-                              speakers: int, configured: int | None,
-                              ) -> tuple[int | None, str | None]:
+def resolve_host_max_sessions(
+    workers_per_vm: int | None,
+    threads: int,
+    speakers: int,
+    configured: int | None,
+) -> tuple[int | None, str | None]:
     """Resolve a host ceiling only from an explicit setting or measured layout."""
     if configured is not None:
         return configured, None
-    if (workers_per_vm is not None
-            and (workers_per_vm, threads, speakers) in MEASURED_HOST_MAX_SESSIONS):
+    if (
+        workers_per_vm is not None
+        and (workers_per_vm, threads, speakers) in MEASURED_HOST_MAX_SESSIONS
+    ):
         return MEASURED_HOST_MAX_SESSIONS[(workers_per_vm, threads, speakers)], None
-    return None, (f"host layout workers_per_vm={workers_per_vm}, threads={threads}, "
-                  f"speakers={speakers} has no measured host capacity point; "
-                  "no host session budget is enforced")
+    return None, (
+        f"host layout workers_per_vm={workers_per_vm}, threads={threads}, "
+        f"speakers={speakers} has no measured host capacity point; "
+        "no host session budget is enforced"
+    )
 
 
 # A 2-core worker sustained a 2-speaker session and collapsed on 4-speaker
@@ -103,13 +113,18 @@ def resolve_max_speakers(threads: int, configured: int | None) -> tuple[int, str
         return configured, None
     if threads in MEASURED_MAX_SPEAKERS:
         return MEASURED_MAX_SPEAKERS[threads], None
-    return 4, (f"worker width {threads} has no measured speaker cap; using the "
-               "legacy permissive cap of 4, which is unmeasured")
+    return 4, (
+        f"worker width {threads} has no measured speaker cap; using the "
+        "legacy permissive cap of 4, which is unmeasured"
+    )
 
 
-def resolve_max_asr_rows(threads: int, configured: int | None,
-                         max_sessions: int, max_speakers: int,
-                         ) -> tuple[int, str | None]:
+def resolve_max_asr_rows(
+    threads: int,
+    configured: int | None,
+    max_sessions: int,
+    max_speakers: int,
+) -> tuple[int, str | None]:
     """Resolve ASR rows from admission caps without inventing a capacity point.
 
     ``Scheduler._create`` reserves ``expected_num_speakers`` rows for an MT
@@ -153,16 +168,19 @@ def validate_auth_credential(value: str) -> None:
     Raises ``ValueError`` naming the problem and never the value.
     """
     if value != value.strip():
-        raise ValueError("auth_header must not begin or end with whitespace: "
-                         "HTTP strips it around a field value, so such a "
-                         "credential can never be presented (DICON_AUTH_HEADER)")
+        raise ValueError(
+            "auth_header must not begin or end with whitespace: "
+            "HTTP strips it around a field value, so such a "
+            "credential can never be presented (DICON_AUTH_HEADER)"
+        )
     if not value.isascii():
-        raise ValueError("auth_header must be ASCII: a non-ASCII credential can "
-                         "never be presented, because request headers arrive "
-                         "latin-1-decoded (DICON_AUTH_HEADER)")
+        raise ValueError(
+            "auth_header must be ASCII: a non-ASCII credential can "
+            "never be presented, because request headers arrive "
+            "latin-1-decoded (DICON_AUTH_HEADER)"
+        )
     if any(character < " " or character == "\x7f" for character in value):
-        raise ValueError("auth_header must not contain control characters "
-                         "(DICON_AUTH_HEADER)")
+        raise ValueError("auth_header must not contain control characters (DICON_AUTH_HEADER)")
     # "Bearer <token>" carries no secrecy in the scheme word, so measure only
     # what follows it. A value with no space is entirely secret.
     secret = value.rsplit(" ", 1)[-1]
@@ -171,7 +189,8 @@ def validate_auth_credential(value: str) -> None:
             f"auth_header is too weak: the secret must be at least "
             f"{_MIN_AUTH_SECRET_CHARS} characters after any scheme prefix such "
             f'as "Bearer ". Nothing rate-limits a failed authorization '
-            f"(DICON_AUTH_HEADER)")
+            f"(DICON_AUTH_HEADER)"
+        )
 
 
 @dataclass(frozen=True)
@@ -253,8 +272,7 @@ class ServiceConfig:
     # never rewrite the ASGI peer used by the unauthenticated drain exemption.
     throttle_trusted_peers: str | None = None
     throttle_client_header: str | None = None
-    throttle_trusted_networks: tuple[IPv4Network | IPv6Network, ...] = field(
-        init=False, repr=False)
+    throttle_trusted_networks: tuple[IPv4Network | IPv6Network, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         positive = {
@@ -289,15 +307,19 @@ class ServiceConfig:
         if self.host_slot_dir is not None and self.host_max_sessions is None:
             raise ValueError("a host slot directory without a budget enforces nothing")
         if self.host_max_sessions is not None and self.host_slot_dir is None:
-            raise ValueError("a host budget with no shared directory cannot be shared with a co-tenant")
+            raise ValueError(
+                "a host budget with no shared directory cannot be shared with a co-tenant"
+            )
         if self.quota_grace_multiplier < 1.0:
             raise ValueError("quota_grace_multiplier must be at least 1.0")
         if self.content_max_retention_seconds <= 0:
             raise ValueError("content_max_retention_seconds must be positive")
         if self.content_default_retention_seconds <= 0:
             raise ValueError("content_default_retention_seconds must be positive")
-        if (type(self.max_speakers_per_session) is not int
-                or not 1 <= self.max_speakers_per_session <= 4):
+        if (
+            type(self.max_speakers_per_session) is not int
+            or not 1 <= self.max_speakers_per_session <= 4
+        ):
             raise ValueError("max_speakers_per_session must be between 1 and 4")
         if self.sample_rate != 16_000:
             raise ValueError("the loaded checkpoints require 16 kHz audio")
@@ -306,8 +328,10 @@ class ServiceConfig:
         if self.max_asr_batch_rows > self.max_asr_rows:
             raise ValueError("max_asr_batch_rows cannot exceed max_asr_rows")
         if self.auth_header is not None and self.auth_headers:
-            raise ValueError("set auth_header or auth_headers, not both: two "
-                             "credential sources cannot both be authoritative")
+            raise ValueError(
+                "set auth_header or auth_headers, not both: two "
+                "credential sources cannot both be authoritative"
+            )
         if self.auth_header is not None:
             validate_auth_credential(self.auth_header)
         for credential in self.auth_headers:
@@ -321,8 +345,9 @@ class ServiceConfig:
             try:
                 networks.append(ip_network(entry.strip(), strict=False))
             except ValueError as exc:
-                raise ValueError("invalid DICON_THROTTLE_TRUSTED_PEERS entry: "
-                                 f"{entry.strip()!r}") from exc
+                raise ValueError(
+                    f"invalid DICON_THROTTLE_TRUSTED_PEERS entry: {entry.strip()!r}"
+                ) from exc
         object.__setattr__(self, "throttle_trusted_networks", tuple(networks))
 
     @property
@@ -408,8 +433,9 @@ HOST_MAX_SESSIONS_ENV = "DICON_HOST_MAX_SESSIONS"
 WORKERS_PER_VM_ENV = "DICON_WORKERS_PER_VM"
 
 
-def host_slot_config_from_env(env: Mapping[str, str], threads: int,
-                              speakers: int) -> tuple[dict, str | None]:
+def host_slot_config_from_env(
+    env: Mapping[str, str], threads: int, speakers: int
+) -> tuple[dict, str | None]:
     """Parse the opt-in shared host-slot budget without guessing a ceiling."""
     slot_dir = env.get(HOST_SLOT_DIR_ENV, "").strip()
     if not slot_dir:
@@ -429,8 +455,7 @@ def host_slot_config_from_env(env: Mapping[str, str], threads: int,
 
     configured = positive_int(HOST_MAX_SESSIONS_ENV)
     workers_per_vm = positive_int(WORKERS_PER_VM_ENV)
-    budget, warning = resolve_host_max_sessions(workers_per_vm, threads, speakers,
-                                                configured)
+    budget, warning = resolve_host_max_sessions(workers_per_vm, threads, speakers, configured)
     if budget is None:
         return {}, warning
     return {"host_slot_dir": slot_dir, "host_max_sessions": budget}, warning

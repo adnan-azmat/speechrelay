@@ -93,8 +93,7 @@ class _OutboundMailbox:
         """
         for index in range(len(self._items) - 1, -1, -1):
             old = self._items[index]
-            if (old["type"] != "transcript.partial"
-                    or old.get("speaker") != event.get("speaker")):
+            if old["type"] != "transcript.partial" or old.get("speaker") != event.get("speaker"):
                 continue
             if _partials_adjoin(old, event):
                 _absorb_partial(event, old)
@@ -130,9 +129,11 @@ class _OutboundMailbox:
             if old["type"] != "transcript.partial":
                 continue
             for later in itertools.islice(self._items, index + 1, None):
-                if (later["type"] == "transcript.partial"
-                        and later["speaker"] == old["speaker"]
-                        and _partials_adjoin(old, later)):
+                if (
+                    later["type"] == "transcript.partial"
+                    and later["speaker"] == old["speaker"]
+                    and _partials_adjoin(old, later)
+                ):
                     _absorb_partial(later, old)
                     break
             del self._items[index]
@@ -197,27 +198,37 @@ class Scheduler:
     and ASR rows across independent clients.
     """
 
-    def __init__(self, engine_factory: Callable[[], InferenceEngine],
-                 config: ServiceConfig | None = None, metrics: Metrics | None = None,
-                 on_usage: Callable[[str, float], Awaitable[None]] | None = None):
+    def __init__(
+        self,
+        engine_factory: Callable[[], InferenceEngine],
+        config: ServiceConfig | None = None,
+        metrics: Metrics | None = None,
+        on_usage: Callable[[str, float], Awaitable[None]] | None = None,
+    ):
         self.config = config or ServiceConfig()
         self.metrics = metrics or Metrics()
         # Disabled workers retain no journal object and pay only this branch at
         # each emit site; local durability is explicitly opt-in.
-        self._usage_journal = (UsageJournal(self.config.usage_journal_path, self.metrics)
-                               if self.config.usage_journal_path is not None else None)
-        self._content_recorder = (ContentRecorder(self.config.content_spool_path, self.metrics)
-                                  if self.config.content_spool_path is not None else None)
+        self._usage_journal = (
+            UsageJournal(self.config.usage_journal_path, self.metrics)
+            if self.config.usage_journal_path is not None
+            else None
+        )
+        self._content_recorder = (
+            ContentRecorder(self.config.content_spool_path, self.metrics)
+            if self.config.content_spool_path is not None
+            else None
+        )
         # PER-HOST admission budget shared with co-tenant worker processes
         # through advisory locks on a shared directory (issue #58). Both
         # settings must be present; the default is no pool at all, so an
         # undeployed worker behaves exactly as before.
         self._host_slots = (
             HostSlotPool(self.config.host_slot_dir, self.config.host_max_sessions)
-            if self.config.host_slot_dir is not None
-            and self.config.host_max_sessions is not None else None)
-        self.metrics.set("host_slot_budget",
-                         float(self.config.host_max_sessions or 0))
+            if self.config.host_slot_dir is not None and self.config.host_max_sessions is not None
+            else None
+        )
+        self.metrics.set("host_slot_budget", float(self.config.host_max_sessions or 0))
         self.metrics.set("host_slots_held", 0.0)
         self._on_usage = on_usage
         # Strong references to in-flight quota writes. asyncio keeps only a
@@ -228,9 +239,11 @@ class Scheduler:
         self._usage_tasks: set[asyncio.Task] = set()
         self._engine_factory = engine_factory
         self._commands: queue.Queue[_Command] = queue.Queue(
-            maxsize=self.config.max_pending_sessions * 8)
+            maxsize=self.config.max_pending_sessions * 8
+        )
         self._control: queue.Queue[_Command] = queue.Queue(
-            maxsize=self.config.max_pending_sessions * 4 + 8)
+            maxsize=self.config.max_pending_sessions * 4 + 8
+        )
         self._event_queues: dict[str, _OutboundMailbox] = {}
         # Keep owners exactly as long as mailboxes: either mismatch would leak
         # identity state or make a still-live session impossible to reattach.
@@ -281,21 +294,37 @@ class Scheduler:
         if self._failed_reason is not None:
             raise RuntimeError("inference worker failed during startup")
 
-    async def create(self, request: SessionCreate, *, key_id: str | None = None,
-                     principal_kind: str = "anonymous",
-                     project_id: str | None = None,
-                     quota_audio_seconds: float | None = None,
-                     quota_consumed_at_admission: float = 0.0) -> SessionAccepted:
-        accepted = await self._submit(_Kind.CREATE, None, (request, key_id, principal_kind,
-                                                            project_id, quota_audio_seconds,
-                                                            quota_consumed_at_admission))
+    async def create(
+        self,
+        request: SessionCreate,
+        *,
+        key_id: str | None = None,
+        principal_kind: str = "anonymous",
+        project_id: str | None = None,
+        quota_audio_seconds: float | None = None,
+        quota_consumed_at_admission: float = 0.0,
+    ) -> SessionAccepted:
+        accepted = await self._submit(
+            _Kind.CREATE,
+            None,
+            (
+                request,
+                key_id,
+                principal_kind,
+                project_id,
+                quota_audio_seconds,
+                quota_consumed_at_admission,
+            ),
+        )
         with self._event_lock:
             self._event_queues[accepted.session_id] = _OutboundMailbox(
-                self._loop, self.config.max_pending_events)
+                self._loop, self.config.max_pending_events
+            )
             self._session_owners[accepted.session_id] = (principal_kind, key_id)
             if self.config.resume_enabled:
                 self._resume_buffers[accepted.session_id] = deque(
-                    maxlen=self.config.resume_buffer_events)
+                    maxlen=self.config.resume_buffer_events
+                )
         return accepted
 
     async def enroll(self, session_id: str, pcm: bytes) -> None:
@@ -315,8 +344,9 @@ class Scheduler:
     async def cancel(self, session_id: str, reason: str = "cancelled") -> None:
         await self._submit(_Kind.CANCEL, session_id, reason)
 
-    async def fail_protocol(self, session_id: str, *, code: str, message: str,
-                            retryable: bool) -> None:
+    async def fail_protocol(
+        self, session_id: str, *, code: str, message: str, retryable: bool
+    ) -> None:
         await self._submit(_Kind.FAIL, session_id, (code, message, retryable))
 
     async def ping(self, session_id: str) -> None:
@@ -347,12 +377,10 @@ class Scheduler:
             self._session_owners.pop(session_id, None)
             self._resume_buffers.pop(session_id, None)
 
-    def claim(self, session_id: str,
-              owner: tuple[str, str | None] | None = None) -> bool:
+    def claim(self, session_id: str, owner: tuple[str, str | None] | None = None) -> bool:
         """Atomically grant one live transport ownership of a session mailbox."""
         with self._event_lock:
-            if (session_id not in self._event_queues
-                    or session_id in self._claimed_transports):
+            if session_id not in self._event_queues or session_id in self._claimed_transports:
                 return False
             if owner is not None and self._session_owners.get(session_id) != owner:
                 self.metrics.inc("session_ownership_rejections")
@@ -360,8 +388,9 @@ class Scheduler:
             self._claimed_transports.add(session_id)
             return True
 
-    async def begin_resume(self, session_id: str, last_seq: int,
-                           owner: tuple[str, str | None] | None = None) -> int:
+    async def begin_resume(
+        self, session_id: str, last_seq: int, owner: tuple[str, str | None] | None = None
+    ) -> int:
         """Attach a reattaching transport and queue the events it missed.
 
         Authentication is NOT handled here — the caller must have run the same
@@ -379,33 +408,49 @@ class Scheduler:
         or beyond the newest emitted event.
         """
         if not self.config.resume_enabled:
-            raise ResumeUnavailable(
-                "disabled", "session resume is disabled on this worker")
+            raise ResumeUnavailable("disabled", "session resume is disabled on this worker")
         with self._event_lock:
             buffer_ = self._resume_buffers.get(session_id)
             events = self._event_queues.get(session_id)
             if buffer_ is None or events is None:
-                raise ResumeUnavailable("unknown_session", (
-                    f"session {session_id} cannot be resumed: unknown, "
-                    "completed or cancelled; start a new session"))
+                raise ResumeUnavailable(
+                    "unknown_session",
+                    (
+                        f"session {session_id} cannot be resumed: unknown, "
+                        "completed or cancelled; start a new session"
+                    ),
+                )
             if owner is not None and self._session_owners.get(session_id) != owner:
                 self.metrics.inc("session_ownership_rejections")
-                raise ResumeUnavailable("unknown_session", (
-                    f"session {session_id} cannot be resumed: unknown, "
-                    "completed or cancelled; start a new session"))
+                raise ResumeUnavailable(
+                    "unknown_session",
+                    (
+                        f"session {session_id} cannot be resumed: unknown, "
+                        "completed or cancelled; start a new session"
+                    ),
+                )
             if session_id in self._claimed_transports:
-                raise ResumeUnavailable("already_connected",
-                                        "session is already attached to a live connection")
+                raise ResumeUnavailable(
+                    "already_connected", "session is already attached to a live connection"
+                )
             if not buffer_:
-                raise ResumeUnavailable("gap", (
-                    f"cannot resume session {session_id} from seq {last_seq}: "
-                    "no events are retained; start a new session"))
+                raise ResumeUnavailable(
+                    "gap",
+                    (
+                        f"cannot resume session {session_id} from seq {last_seq}: "
+                        "no events are retained; start a new session"
+                    ),
+                )
             oldest, newest = buffer_[0]["seq"], buffer_[-1]["seq"]
             if last_seq + 1 < oldest or last_seq > newest:
-                raise ResumeUnavailable("gap", (
-                    f"cannot resume session {session_id} from seq {last_seq}: "
-                    f"only events from seq {oldest} (retained through {newest}) "
-                    "are available; start a new session"))
+                raise ResumeUnavailable(
+                    "gap",
+                    (
+                        f"cannot resume session {session_id} from seq {last_seq}: "
+                        f"only events from seq {oldest} (retained through {newest}) "
+                        "are available; start a new session"
+                    ),
+                )
             replay = [event for event in buffer_ if event["seq"] > last_seq]
             self._claimed_transports.add(session_id)
             events.prepend(replay)
@@ -487,8 +532,15 @@ class Scheduler:
         future: concurrent.futures.Future = concurrent.futures.Future()
         command = _Command(kind, session_id, value, future)
         try:
-            if kind in {_Kind.CANCEL, _Kind.CANCEL_ALL, _Kind.FAIL, _Kind.DRAIN,
-                        _Kind.STATS, _Kind.DETACH, _Kind.RESUME_ATTACH}:
+            if kind in {
+                _Kind.CANCEL,
+                _Kind.CANCEL_ALL,
+                _Kind.FAIL,
+                _Kind.DRAIN,
+                _Kind.STATS,
+                _Kind.DETACH,
+                _Kind.RESUME_ATTACH,
+            }:
                 self._control.put_nowait(command)
             else:
                 self._commands.put_nowait(command)
@@ -530,11 +582,13 @@ class Scheduler:
                     if not command.future.set_running_or_notify_cancel():
                         continue
                     self.metrics.observe_latency(
-                        "command_queue_delay_seconds",
-                        time.monotonic() - command.enqueued_monotonic)
+                        "command_queue_delay_seconds", time.monotonic() - command.enqueued_monotonic
+                    )
                     try:
                         if command.kind is _Kind.CREATE:
-                            command.future.set_result(self._create(sessions, engine, *command.value))
+                            command.future.set_result(
+                                self._create(sessions, engine, *command.value)
+                            )
                         elif command.kind is _Kind.ENROLL:
                             self._enroll(sessions, engine, command.session_id, command.value)
                             command.future.set_result(None)
@@ -544,30 +598,36 @@ class Scheduler:
                         elif command.kind is _Kind.AUDIO:
                             session = self._session(sessions, command.session_id)
                             max_total = int(self.config.max_audio_seconds * self.config.sample_rate)
-                            session.reserve_audio(len(command.value), max_total=max_total,
-                                                  max_queued=self.config.max_queued_audio_samples)
+                            session.reserve_audio(
+                                len(command.value),
+                                max_total=max_total,
+                                max_queued=self.config.max_queued_audio_samples,
+                            )
                             audio.setdefault(session.session_id, []).append(command.value)
                             pending.setdefault(session.session_id, []).append(command.future)
                         elif command.kind is _Kind.FINISH:
                             session = self._session(sessions, command.session_id)
                             if session.state is not SessionState.STREAMING:
-                                raise InvalidRequest(f"cannot finish a {session.state.value} session")
+                                raise InvalidRequest(
+                                    f"cannot finish a {session.state.value} session"
+                                )
                             session.transition(SessionState.FLUSHING)
                             session.flush_started_monotonic = time.monotonic()
                             final.add(session.session_id)
                             pending.setdefault(session.session_id, []).append(command.future)
                         elif command.kind is _Kind.CANCEL:
-                            self._discard_pending(
-                                command.session_id, audio, final, pending)
+                            self._discard_pending(command.session_id, audio, final, pending)
                             self._cancel(sessions, engine, command.session_id, command.value)
                             command.future.set_result(None)
                         elif command.kind is _Kind.FAIL:
-                            self._discard_pending(
-                                command.session_id, audio, final, pending)
+                            self._discard_pending(command.session_id, audio, final, pending)
                             session = self._session(sessions, command.session_id)
                             code, message, retryable = command.value
-                            self._emit(session, "error", {
-                                "code": code, "message": message, "retryable": retryable})
+                            self._emit(
+                                session,
+                                "error",
+                                {"code": code, "message": message, "retryable": retryable},
+                            )
                             self._cancel(sessions, engine, command.session_id, "protocol error")
                             command.future.set_result(None)
                         elif command.kind is _Kind.PING:
@@ -592,8 +652,10 @@ class Scheduler:
                             # A reattach that won the claim between the old
                             # transport's discard and this command's processing
                             # must not be marked detached (ATTACH/DETACH race).
-                            if (not self._claim_holds(command.session_id)
-                                    and not session.state.terminal):
+                            if (
+                                not self._claim_holds(command.session_id)
+                                and not session.state.terminal
+                            ):
                                 session.mark_detached(time.monotonic())
                             command.future.set_result(None)
                         elif command.kind is _Kind.RESUME_ATTACH:
@@ -601,8 +663,7 @@ class Scheduler:
                             session.clear_detached()
                             session.touch()
                             self.metrics.inc("resume_attaches")
-                            self._emit(session, "resumed", {
-                                "replayed_events": int(command.value)})
+                            self._emit(session, "resumed", {"replayed_events": int(command.value)})
                             command.future.set_result(None)
                         elif command.kind is _Kind.CANCEL_ALL:
                             self._reject_queued_commands()
@@ -624,8 +685,9 @@ class Scheduler:
         except Exception as exc:
             self._failed_reason = type(exc).__name__
             self.metrics.inc("worker_failures")
-            self._logger.exception("worker.failed", extra={
-                "fields": {"exception_type": type(exc).__name__}})
+            self._logger.exception(
+                "worker.failed", extra={"fields": {"exception_type": type(exc).__name__}}
+            )
             if engine is not None:
                 for session in list(sessions.values()):
                     try:
@@ -634,12 +696,23 @@ class Scheduler:
                         pass
                     if not session.state.terminal:
                         session.transition(SessionState.FAILED)
-                        self._emit(session, "error", {
-                            "code": "internal", "message": "inference worker failed",
-                            "retryable": False})
-                        self._emit(session, "completed", {
-                            "audio_seconds": session.audio_samples / self.config.sample_rate,
-                            "reason": "failed"})
+                        self._emit(
+                            session,
+                            "error",
+                            {
+                                "code": "internal",
+                                "message": "inference worker failed",
+                                "retryable": False,
+                            },
+                        )
+                        self._emit(
+                            session,
+                            "completed",
+                            {
+                                "audio_seconds": session.audio_samples / self.config.sample_rate,
+                                "reason": "failed",
+                            },
+                        )
                 sessions.clear()
             for command_queue in (self._control, self._commands):
                 while True:
@@ -657,10 +730,14 @@ class Scheduler:
             if self._host_slots is not None:
                 self._host_slots.close()
 
-    def _stop_sessions(self, sessions: OrderedDict[str, Session],
-                       engine: InferenceEngine,
-                       audio: OrderedDict[str, list[np.ndarray]], final: set[str],
-                       pending: dict[str, list[concurrent.futures.Future]]) -> None:
+    def _stop_sessions(
+        self,
+        sessions: OrderedDict[str, Session],
+        engine: InferenceEngine,
+        audio: OrderedDict[str, list[np.ndarray]],
+        final: set[str],
+        pending: dict[str, list[concurrent.futures.Future]],
+    ) -> None:
         for sid in list(sessions):
             self._discard_pending(sid, audio, final, pending)
             if not sessions[sid].state.terminal:
@@ -697,12 +774,17 @@ class Scheduler:
                 break
         return commands
 
-    def _create(self, sessions: OrderedDict[str, Session], engine: InferenceEngine,
-                request: SessionCreate, key_id: str | None = None,
-                principal_kind: str = "anonymous",
-                project_id: str | None = None,
-                quota_audio_seconds: float | None = None,
-                quota_consumed_at_admission: float = 0.0) -> SessionAccepted:
+    def _create(
+        self,
+        sessions: OrderedDict[str, Session],
+        engine: InferenceEngine,
+        request: SessionCreate,
+        key_id: str | None = None,
+        principal_kind: str = "anonymous",
+        project_id: str | None = None,
+        quota_audio_seconds: float | None = None,
+        quota_consumed_at_admission: float = 0.0,
+    ) -> SessionAccepted:
         if self._draining:
             raise NotReady("worker is draining")
         # Do not accept and silently ignore an advertised protocol field (#83).
@@ -719,10 +801,12 @@ class Scheduler:
         # principal -- an anonymous caller or the static fleet credential -- and
         # is deliberately never capped: the fleet's own health checks and drain
         # calls present that credential.
-        if (key_id is not None
-                and self.config.max_sessions_per_key is not None
-                and sum(1 for session in active if session.key_id == key_id)
-                >= self.config.max_sessions_per_key):
+        if (
+            key_id is not None
+            and self.config.max_sessions_per_key is not None
+            and sum(1 for session in active if session.key_id == key_id)
+            >= self.config.max_sessions_per_key
+        ):
             self.metrics.inc("session_rejections")
             self.metrics.inc("per_key_session_rejections")
             raise Overloaded("per-key session limit reached")
@@ -732,20 +816,28 @@ class Scheduler:
         # `auto` must count as 4: it already reserves four ASR rows below, and
         # exempting it would leave a hole through this cap. This applies to TS
         # too because the diarizer processes every talker in the mix.
-        declared = 4 if request.expected_num_speakers == "auto" else int(
-            request.expected_num_speakers)
+        declared = (
+            4 if request.expected_num_speakers == "auto" else int(request.expected_num_speakers)
+        )
         if declared > self.config.max_speakers_per_session:
             self.metrics.inc("session_rejections")
             self.metrics.inc("speaker_width_rejections")
             raise Overloaded("declared speaker count exceeds this worker's measured capability")
-        enrolled_mix = request.mode is Mode.TS or any(
-            session.mode is Mode.TS for session in active)
+        enrolled_mix = request.mode is Mode.TS or any(session.mode is Mode.TS for session in active)
         if enrolled_mix and len(active) + 1 > self.config.max_sessions_with_enrollment:
             self.metrics.inc("session_rejections")
             raise Overloaded("mixed enrolled-session limit reached")
-        reserved_rows = 1 if request.mode is Mode.TS else (
-            4 if request.expected_num_speakers == "auto" else int(request.expected_num_speakers))
-        if sum(session.active_rows for session in active) + reserved_rows > self.config.max_asr_rows:
+        reserved_rows = (
+            1
+            if request.mode is Mode.TS
+            else (
+                4 if request.expected_num_speakers == "auto" else int(request.expected_num_speakers)
+            )
+        )
+        if (
+            sum(session.active_rows for session in active) + reserved_rows
+            > self.config.max_asr_rows
+        ):
             self.metrics.inc("session_rejections")
             raise Overloaded("ASR-row admission limit reached")
         enrolled_rows = sum(session.active_rows for session in active if session.mode is Mode.TS)
@@ -760,13 +852,21 @@ class Scheduler:
             raise Overloaded("host session budget reached")
         sid = uuid.uuid4().hex
         rid = request.client_request_id or uuid.uuid4().hex
-        session = Session(sid, rid, request.mode, request.expected_num_speakers,
-                          active_rows=reserved_rows, key_id=key_id,
-                          principal_kind=principal_kind, project_id=project_id,
-                          quota_audio_seconds=quota_audio_seconds,
-                          quota_consumed_at_admission=quota_consumed_at_admission)
-        session.transition(SessionState.ENROLLING if request.mode is Mode.TS
-                           else SessionState.READY)
+        session = Session(
+            sid,
+            rid,
+            request.mode,
+            request.expected_num_speakers,
+            active_rows=reserved_rows,
+            key_id=key_id,
+            principal_kind=principal_kind,
+            project_id=project_id,
+            quota_audio_seconds=quota_audio_seconds,
+            quota_consumed_at_admission=quota_consumed_at_admission,
+        )
+        session.transition(
+            SessionState.ENROLLING if request.mode is Mode.TS else SessionState.READY
+        )
         try:
             engine.open(session)
         except Exception:
@@ -778,7 +878,7 @@ class Scheduler:
             except Exception:
                 pass
             raise
-        if (self._content_recorder is not None and request.store_content is True):
+        if self._content_recorder is not None and request.store_content is True:
             requested = request.retention_seconds
             if requested is None:
                 retention = self.config.content_default_retention_seconds
@@ -787,19 +887,31 @@ class Scheduler:
             else:
                 retention = min(requested, self.config.content_max_retention_seconds)
                 if retention != requested:
-                    self._logger.warning("content.retention_clamped", extra={"fields": {
-                        "requested": requested, "resolved": retention}})
+                    self._logger.warning(
+                        "content.retention_clamped",
+                        extra={"fields": {"requested": requested, "resolved": retention}},
+                    )
             if retention > 0:
                 session.store_content = True
                 session.content_retention_seconds = retention
                 self._content_recorder.open(session, sample_rate=self.config.sample_rate)
         sessions[sid] = session
         self.metrics.inc("sessions_created")
-        self._logger.info("session.created", extra={"fields": {
-            "session_id": sid, "request_id": rid, "mode": request.mode.value,
-            "expected_num_speakers": request.expected_num_speakers}})
+        self._logger.info(
+            "session.created",
+            extra={
+                "fields": {
+                    "session_id": sid,
+                    "request_id": rid,
+                    "mode": request.mode.value,
+                    "expected_num_speakers": request.expected_num_speakers,
+                }
+            },
+        )
         return SessionAccepted(
-            session_id=sid, request_id=rid, state=session.state.value,
+            session_id=sid,
+            request_id=rid,
+            state=session.state.value,
             websocket_url=f"/v1/sessions/{sid}/stream",
             enrollment_required=request.mode is Mode.TS,
         )
@@ -818,11 +930,18 @@ class Scheduler:
         self._host_slots.release_to(live)
         self.metrics.set("host_slots_held", float(self._host_slots.held))
 
-    def _enroll(self, sessions: OrderedDict[str, Session], engine: InferenceEngine,
-                session_id: str | None, audio: np.ndarray) -> None:
+    def _enroll(
+        self,
+        sessions: OrderedDict[str, Session],
+        engine: InferenceEngine,
+        session_id: str | None,
+        audio: np.ndarray,
+    ) -> None:
         session = self._session(sessions, session_id)
         if session.state is not SessionState.ENROLLING:
-            raise InvalidRequest(f"enrollment is not accepted while session is {session.state.value}")
+            raise InvalidRequest(
+                f"enrollment is not accepted while session is {session.state.value}"
+            )
         limit = int(self.config.max_enrollment_seconds * self.config.sample_rate)
         if len(audio) > limit:
             raise InvalidRequest("enrollment-duration limit exceeded")
@@ -832,21 +951,32 @@ class Scheduler:
         try:
             engine.enroll(session, audio)
         except Exception as exc:
-            self._logger.exception("enrollment.failed", extra={"fields": {
-                "session_id": session.session_id, "request_id": session.request_id,
-                "exception_type": type(exc).__name__}})
+            self._logger.exception(
+                "enrollment.failed",
+                extra={
+                    "fields": {
+                        "session_id": session.session_id,
+                        "request_id": session.request_id,
+                        "exception_type": type(exc).__name__,
+                    }
+                },
+            )
             engine.cancel(session.session_id)
             session.transition(SessionState.FAILED)
-            self._emit(session, "error", {"code": "internal",
-                                            "message": "enrollment failed",
-                                            "retryable": False})
+            self._emit(
+                session,
+                "error",
+                {"code": "internal", "message": "enrollment failed", "retryable": False},
+            )
             self._emit(session, "completed", {"audio_seconds": 0.0, "reason": "failed"})
             sessions.pop(session.session_id, None)
             raise RuntimeError("enrollment inference failed") from exc
         self.metrics.observe_latency("enrollment_setup_seconds", time.perf_counter() - started)
         session.enrolled = True
         session.transition(SessionState.READY)
-        self.metrics.observe_latency("enrollment_audio_seconds", len(audio) / self.config.sample_rate)
+        self.metrics.observe_latency(
+            "enrollment_audio_seconds", len(audio) / self.config.sample_rate
+        )
         self._emit(session, "state", {"state": session.state.value})
 
     def _start_session(self, sessions: OrderedDict[str, Session], session_id: str | None) -> None:
@@ -859,9 +989,14 @@ class Scheduler:
         session.stream_started_monotonic = time.monotonic()
         self._emit(session, "state", {"state": session.state.value})
 
-    def _process_audio(self, sessions: OrderedDict[str, Session], engine: InferenceEngine,
-                       audio: OrderedDict[str, list[np.ndarray]], final: set[str],
-                       pending: dict[str, list[concurrent.futures.Future]]) -> None:
+    def _process_audio(
+        self,
+        sessions: OrderedDict[str, Session],
+        engine: InferenceEngine,
+        audio: OrderedDict[str, list[np.ndarray]],
+        final: set[str],
+        pending: dict[str, list[concurrent.futures.Future]],
+    ) -> None:
         work: list[AudioWork] = []
         for sid in OrderedDict.fromkeys((*audio.keys(), *final)):
             chunks = audio.get(sid, [])
@@ -886,12 +1021,14 @@ class Scheduler:
                     # processed audio only moves forward once a batch is
                     # consumed. A hard kill then loses at most one interval,
                     # and it is lost in the customer's favour.
-                    if (self._usage_journal is not None
-                            and session.processed_audio_samples
-                            - session.usage_last_checkpoint_samples
-                            >= self.config.usage_checkpoint_seconds * self.config.sample_rate):
-                        self._usage_journal.emit(session, sample_rate=self.config.sample_rate,
-                                                 terminal=False)
+                    if (
+                        self._usage_journal is not None
+                        and session.processed_audio_samples - session.usage_last_checkpoint_samples
+                        >= self.config.usage_checkpoint_seconds * self.config.sample_rate
+                    ):
+                        self._usage_journal.emit(
+                            session, sample_rate=self.config.sample_rate, terminal=False
+                        )
             # Bounded catch-up can progress a session that supplied no new
             # audio in this transport cohort. Deliver those events as well.
             for session_id, engine_events in produced.items():
@@ -913,8 +1050,12 @@ class Scheduler:
             # model owner whose fatal batch error is still unwinding.
             self._ready.clear()
             self.metrics.set("worker_ready", 0)
-            self._logger.exception("inference.batch_failed", extra={"fields": {
-                "exception_type": type(exc).__name__, "batch_sessions": len(work)}})
+            self._logger.exception(
+                "inference.batch_failed",
+                extra={
+                    "fields": {"exception_type": type(exc).__name__, "batch_sessions": len(work)}
+                },
+            )
             for item in work:
                 try:
                     engine.cancel(item.session_id)
@@ -929,13 +1070,19 @@ class Scheduler:
                 session.queued_audio_samples = 0
                 if not session.state.terminal:
                     session.transition(SessionState.FAILED)
-                    self._emit(session, "error", {"code": "internal",
-                                                   "message": "inference failed",
-                                                   "retryable": False})
-                    self._emit(session, "completed", {
-                        "audio_seconds": session.audio_samples / self.config.sample_rate,
-                        "reason": "failed",
-                    })
+                    self._emit(
+                        session,
+                        "error",
+                        {"code": "internal", "message": "inference failed", "retryable": False},
+                    )
+                    self._emit(
+                        session,
+                        "completed",
+                        {
+                            "audio_seconds": session.audio_samples / self.config.sample_rate,
+                            "reason": "failed",
+                        },
+                    )
                 sessions.pop(item.session_id, None)
                 for future in pending.get(item.session_id, []):
                     if not future.done():
@@ -955,29 +1102,36 @@ class Scheduler:
             origin = session.stream_started_monotonic or session.created_monotonic
             audio_end = float(event.payload.get("audio_end_s", 0.0))
             self.metrics.observe_latency(
-                "partial_latency_seconds", max(0.0, now - origin - audio_end))
+                "partial_latency_seconds", max(0.0, now - origin - audio_end)
+            )
         if event.kind == "completed" and not session.state.terminal:
             if session.state is SessionState.STREAMING:
                 session.transition(SessionState.FLUSHING)
             session.transition(SessionState.COMPLETED)
             if session.flush_started_monotonic is not None:
                 self.metrics.observe_latency(
-                    "finalization_latency_seconds", now - session.flush_started_monotonic)
+                    "finalization_latency_seconds", now - session.flush_started_monotonic
+                )
             self.metrics.observe_latency(
-                "session_lifetime_seconds", now - session.created_monotonic)
+                "session_lifetime_seconds", now - session.created_monotonic
+            )
         elif event.kind == "final":
             self.metrics.inc("final_transcripts")
         elif event.kind == "partial":
             self.metrics.inc("partial_transcripts")
-        self._emit(session, event.kind, {
-            key: value for key, value in event.payload.items()
-            if not key.startswith("_")
-        })
+        self._emit(
+            session,
+            event.kind,
+            {key: value for key, value in event.payload.items() if not key.startswith("_")},
+        )
 
     @staticmethod
-    def _discard_pending(session_id: str | None,
-                         audio: OrderedDict[str, list[np.ndarray]], final: set[str],
-                         pending: dict[str, list[concurrent.futures.Future]]) -> None:
+    def _discard_pending(
+        session_id: str | None,
+        audio: OrderedDict[str, list[np.ndarray]],
+        final: set[str],
+        pending: dict[str, list[concurrent.futures.Future]],
+    ) -> None:
         """Invalidate work collected before a same-cohort terminal command."""
         sid = str(session_id)
         audio.pop(sid, None)
@@ -986,8 +1140,13 @@ class Scheduler:
             if not future.done():
                 future.set_result(None)
 
-    def _cancel(self, sessions: OrderedDict[str, Session], engine: InferenceEngine,
-                session_id: str | None, reason: str) -> None:
+    def _cancel(
+        self,
+        sessions: OrderedDict[str, Session],
+        engine: InferenceEngine,
+        session_id: str | None,
+        reason: str,
+    ) -> None:
         session = self._session(sessions, session_id)
         if session.state.terminal:
             return
@@ -999,13 +1158,24 @@ class Scheduler:
         for name, value in engine.metrics().items():
             self.metrics.set(name, value)
         self.metrics.inc("sessions_cancelled")
-        self._logger.info("session.cancelled", extra={"fields": {
-            "session_id": session.session_id, "request_id": session.request_id,
-            "reason": _reason_category(reason)}})
-        self._emit(session, "completed", {
-            "audio_seconds": session.audio_samples / self.config.sample_rate,
-            "reason": "timeout" if reason == "idle timeout" else "cancelled",
-        })
+        self._logger.info(
+            "session.cancelled",
+            extra={
+                "fields": {
+                    "session_id": session.session_id,
+                    "request_id": session.request_id,
+                    "reason": _reason_category(reason),
+                }
+            },
+        )
+        self._emit(
+            session,
+            "completed",
+            {
+                "audio_seconds": session.audio_samples / self.config.sample_rate,
+                "reason": "timeout" if reason == "idle timeout" else "cancelled",
+            },
+        )
         sessions.pop(session.session_id, None)
         # A cancelled session can never be resumed; drop its ring immediately
         # so replay state cannot outlive the admission slot it consumed.
@@ -1019,9 +1189,11 @@ class Scheduler:
                 continue
             if session.slow_consumer:
                 reason = "slow consumer"
-            elif (session.detached_monotonic is not None
-                    and session.detached_beyond_grace(now, self.config.resume_grace_seconds)
-                    and not self._claim_holds(session.session_id)):
+            elif (
+                session.detached_monotonic is not None
+                and session.detached_beyond_grace(now, self.config.resume_grace_seconds)
+                and not self._claim_holds(session.session_id)
+            ):
                 # SR-098: nobody reattached within the grace window; cancel
                 # exactly as a disconnect would have without resume.
                 reason = "resume grace expired"
@@ -1030,68 +1202,96 @@ class Scheduler:
             else:
                 continue
             self._cancel(sessions, engine, session.session_id, reason)
-            self.metrics.inc({
-                "slow consumer": "slow_consumer_cancellations",
-                "resume grace expired": "resume_grace_expirations",
-                "idle timeout": "sessions_timed_out",
-            }[reason])
+            self.metrics.inc(
+                {
+                    "slow consumer": "slow_consumer_cancellations",
+                    "resume grace expired": "resume_grace_expirations",
+                    "idle timeout": "sessions_timed_out",
+                }[reason]
+            )
         # A client may create a session and never connect. Preserve its terminal
         # event briefly for diagnostics, then bound transport-only tombstones.
         cutoff = now - max(60.0, self.config.idle_timeout_seconds)
         with self._event_lock:
-            stale = [sid for sid, ended in self._terminal_mailboxes.items()
-                     if ended < cutoff and sid not in self._claimed_transports]
+            stale = [
+                sid
+                for sid, ended in self._terminal_mailboxes.items()
+                if ended < cutoff and sid not in self._claimed_transports
+            ]
             for sid in stale:
                 self._terminal_mailboxes.pop(sid, None)
                 self._event_queues.pop(sid, None)
                 self._session_owners.pop(sid, None)
                 self._resume_buffers.pop(sid, None)
 
-    def _enforce_quota_grace(self, sessions: OrderedDict[str, Session],
-                             engine: InferenceEngine) -> None:
+    def _enforce_quota_grace(
+        self, sessions: OrderedDict[str, Session], engine: InferenceEngine
+    ) -> None:
         for session in list(sessions.values()):
-            if (session.state.terminal or session.key_id is None
-                    or session.quota_audio_seconds is None):
+            if (
+                session.state.terminal
+                or session.key_id is None
+                or session.quota_audio_seconds is None
+            ):
                 continue
             quota = session.quota_audio_seconds
-            total = (session.quota_consumed_at_admission
-                     + session.processed_audio_samples / self.config.sample_rate)
+            total = (
+                session.quota_consumed_at_admission
+                + session.processed_audio_samples / self.config.sample_rate
+            )
             grace = quota * self.config.quota_grace_multiplier
             if total >= quota and not session.quota_warned:
                 session.quota_warned = True
                 self.metrics.inc("quota_warnings")
-                self._emit(session, "quota_warning", {
-                    "quota_audio_seconds": quota,
-                    "consumed_audio_seconds": total,
-                    "grace_audio_seconds": grace,
-                })
+                self._emit(
+                    session,
+                    "quota_warning",
+                    {
+                        "quota_audio_seconds": quota,
+                        "consumed_audio_seconds": total,
+                        "grace_audio_seconds": grace,
+                    },
+                )
             if total >= grace:
                 self._cancel(sessions, engine, session.session_id, "quota exhausted")
                 self.metrics.inc("quota_cancellations")
 
     def _emit(self, session: Session, kind: str, payload: dict) -> None:
-        if (kind == "final" and session.store_content
-                and self._content_recorder is not None):
+        if kind == "final" and session.store_content and self._content_recorder is not None:
             self._content_recorder.transcript(session, payload)
-        if (kind == "completed" and session.store_content
-                and self._content_recorder is not None):
-            self._content_recorder.close(session, sample_rate=self.config.sample_rate,
-                                         reason=payload.get("reason"))
+        if kind == "completed" and session.store_content and self._content_recorder is not None:
+            self._content_recorder.close(
+                session, sample_rate=self.config.sample_rate, reason=payload.get("reason")
+            )
         if kind == "completed" and self._usage_journal is not None:
-            self._usage_journal.emit(session, sample_rate=self.config.sample_rate,
-                                     terminal=True, reason=payload.get("reason"))
+            self._usage_journal.emit(
+                session,
+                sample_rate=self.config.sample_rate,
+                terminal=True,
+                reason=payload.get("reason"),
+            )
         if kind == "completed" and session.key_id is not None and self._on_usage is not None:
             seconds = session.processed_audio_samples / self.config.sample_rate
             self._loop.call_soon_threadsafe(self._schedule_usage, session.key_id, seconds)
         type_map = {
-            "state": "session.state", "partial": "transcript.partial",
-            "final": "transcript.final", "speaker": "speaker.update",
-            "completed": "session.completed", "error": "error", "pong": "pong",
-            "drain_notice": "drain.notice", "resumed": "session.resumed",
+            "state": "session.state",
+            "partial": "transcript.partial",
+            "final": "transcript.final",
+            "speaker": "speaker.update",
+            "completed": "session.completed",
+            "error": "error",
+            "pong": "pong",
+            "drain_notice": "drain.notice",
+            "resumed": "session.resumed",
             "quota_warning": "quota.warning",
         }
-        event = {"type": type_map[kind], "session_id": session.session_id,
-                 "request_id": session.request_id, "seq": session.next_event_seq(), **payload}
+        event = {
+            "type": type_map[kind],
+            "session_id": session.session_id,
+            "request_id": session.request_id,
+            "seq": session.next_event_seq(),
+            **payload,
+        }
         if self.config.resume_enabled:
             # The ring records every emitted event with its seq, whether or not
             # the mailbox later coalesces or drops it — a client that missed a
@@ -1135,8 +1335,9 @@ class Scheduler:
             # Accounting is useful after a session ends, but must never hold
             # the model-owner thread hostage or turn a completed session into
             # a failed one.
-            self._logger.exception("scheduler.usage_write_failed",
-                                   extra={"fields": {"key_id": key_id}})
+            self._logger.exception(
+                "scheduler.usage_write_failed", extra={"fields": {"key_id": key_id}}
+            )
 
     def _stats(self, sessions: OrderedDict[str, Session]) -> dict:
         active = [session for session in sessions.values() if not session.state.terminal]
@@ -1146,8 +1347,10 @@ class Scheduler:
             "active_sessions": len(active),
             "reserved_asr_rows": sum(session.active_rows for session in active),
             "queued_audio_samples": sum(session.queued_audio_samples for session in active),
-            "states": {state.value: sum(s.state is state for s in sessions.values())
-                       for state in SessionState},
+            "states": {
+                state.value: sum(s.state is state for s in sessions.values())
+                for state in SessionState
+            },
         }
 
     def _reject_queued_commands(self) -> None:
@@ -1160,8 +1363,7 @@ class Scheduler:
                 if queued.future.set_running_or_notify_cancel():
                     queued.future.set_exception(NotReady("inference worker is stopping"))
 
-    def _update_metrics(self, sessions: OrderedDict[str, Session],
-                        engine: InferenceEngine) -> None:
+    def _update_metrics(self, sessions: OrderedDict[str, Session], engine: InferenceEngine) -> None:
         stats = self._stats(sessions)
         self.metrics.set("active_sessions", stats["active_sessions"])
         self.metrics.set("reserved_asr_rows", stats["reserved_asr_rows"])
@@ -1185,8 +1387,7 @@ class Scheduler:
 
 def _partials_adjoin(older: dict, newer: dict) -> bool:
     """Whether `newer` continues exactly where `older` stopped."""
-    return (newer["stable_prefix_words"]
-            == older["stable_prefix_words"] + len(older["appended"]))
+    return newer["stable_prefix_words"] == older["stable_prefix_words"] + len(older["appended"])
 
 
 def _absorb_partial(newer: dict, older: dict) -> None:

@@ -19,7 +19,6 @@ from pydantic import (
     Field,
     StrictBool,
     computed_field,
-    field_validator,
 )
 
 
@@ -37,8 +36,14 @@ class Mode(str, Enum):
 
 ExpectedSpeakerCount = Literal["auto", 1, 2, 3, 4]
 LifecycleState = Literal[
-    "created", "enrolling", "ready", "streaming", "flushing",
-    "completed", "cancelled", "failed",
+    "created",
+    "enrolling",
+    "ready",
+    "streaming",
+    "flushing",
+    "completed",
+    "cancelled",
+    "failed",
 ]
 
 
@@ -54,7 +59,8 @@ class SessionCreate(StrictModel):
     audio_format: AudioFormat = Field(default_factory=AudioFormat)
     expected_num_speakers: ExpectedSpeakerCount = "auto"
     client_request_id: str | None = Field(
-        default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
+        default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$"
+    )
     # Content retention is explicitly opt-in.  Absent (including malformed
     # input rejected by the strict model) must never enable recording.
     store_content: StrictBool | None = None
@@ -86,8 +92,7 @@ class HandshakeError(StrictModel):
     # message, so an entitlement refusal can only be reported here. It is
     # already a published code in the cross-repo contract's
     # `public_error_codes`; the omission was this model's, not the API's.
-    code: Literal["validation", "overload", "not_ready", "internal",
-                  "forbidden"]
+    code: Literal["validation", "overload", "not_ready", "internal", "forbidden"]
     message: str
     retryable: bool = False
 
@@ -170,8 +175,7 @@ class SpeakerUpdate(EventBase):
     type: Literal["speaker.update"] = "speaker.update"
     slot: int | None = Field(default=None, ge=0, le=3)
     speaker: str
-    status: Literal["candidate", "admitted", "suppressed", "target_locked",
-                    "target_not_found"]
+    status: Literal["candidate", "admitted", "suppressed", "target_locked", "target_not_found"]
     confidence: float | None = Field(default=None, ge=-1, le=1)
 
 
@@ -186,8 +190,7 @@ class ErrorEvent(EventBase):
     # `conflict` (added SR-098) reports a resume refusal for a session another
     # live transport already holds. Additive; older clients treat it as any
     # other terminal error.
-    code: Literal["validation", "overload", "not_ready", "not_found",
-                  "conflict", "internal"]
+    code: Literal["validation", "overload", "not_ready", "not_found", "conflict", "internal"]
     message: str
     retryable: bool = False
 

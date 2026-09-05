@@ -81,11 +81,15 @@ class _FailedAuthBucket:
 class _FailedAuthThrottle:
     """Bound failed credential attempts per configured throttle source."""
 
-    def __init__(self, *, refill_per_second: float = _FAILED_AUTH_REFILL_PER_SECOND,
-                 burst: int = _FAILED_AUTH_BURST,
-                 source_cap: int = _FAILED_AUTH_SOURCE_CAP,
-                 idle_seconds: float = _FAILED_AUTH_SOURCE_IDLE_SECONDS,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        *,
+        refill_per_second: float = _FAILED_AUTH_REFILL_PER_SECOND,
+        burst: int = _FAILED_AUTH_BURST,
+        source_cap: int = _FAILED_AUTH_SOURCE_CAP,
+        idle_seconds: float = _FAILED_AUTH_SOURCE_IDLE_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self.refill_per_second = refill_per_second
         self.burst = burst
         self.source_cap = source_cap
@@ -104,8 +108,10 @@ class _FailedAuthThrottle:
         if bucket is None:
             bucket = _FailedAuthBucket(float(self.burst), now)
         else:
-            bucket.tokens = min(float(self.burst), bucket.tokens +
-                                (now - bucket.touched_at) * self.refill_per_second)
+            bucket.tokens = min(
+                float(self.burst),
+                bucket.tokens + (now - bucket.touched_at) * self.refill_per_second,
+            )
             bucket.touched_at = now
         allowed = bucket.tokens >= 1.0
         if allowed:
@@ -123,8 +129,9 @@ class _FailedAuthThrottle:
         bucket = self._sources.pop(key, None)
         if bucket is None:
             return False
-        bucket.tokens = min(float(self.burst), bucket.tokens +
-                            (now - bucket.touched_at) * self.refill_per_second)
+        bucket.tokens = min(
+            float(self.burst), bucket.tokens + (now - bucket.touched_at) * self.refill_per_second
+        )
         bucket.touched_at = now
         self._sources[key] = bucket
         return bucket.tokens < 1.0
@@ -147,20 +154,22 @@ class Principal:
     project_id: str | None = None
 
 
-def create_app(engine_factory: Callable[[], InferenceEngine],
-               config: ServiceConfig | None = None,
-               key_store: KeyStore | None = None) -> FastAPI:
+def create_app(
+    engine_factory: Callable[[], InferenceEngine],
+    config: ServiceConfig | None = None,
+    key_store: KeyStore | None = None,
+) -> FastAPI:
     cfg = config or ServiceConfig()
     auth_configured = bool(cfg.accepted_auth_headers) or key_store is not None
-    scheduler = Scheduler(engine_factory, cfg,
-                          on_usage=key_store.add_consumption if key_store is not None else None)
+    scheduler = Scheduler(
+        engine_factory, cfg, on_usage=key_store.add_consumption if key_store is not None else None
+    )
     if key_store is not None:
         key_store.set_metrics(scheduler.metrics)
     # Externally observable security posture. 0 means `_authorize()` is a no-op
     # and every route below is open. It is a constant for the life of the
     # process; scraping it is how a fleet notices one worker running open.
-    scheduler.metrics.set("auth_configured",
-                          1.0 if auth_configured else 0.0)
+    scheduler.metrics.set("auth_configured", 1.0 if auth_configured else 0.0)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -177,30 +186,53 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     # construction in FastAPI, and they publish the whole route surface
     # including /v1/admin/drain. This worker faces the NIC directly, so they
     # are off: /docs, /redoc, /openapi.json and /docs/oauth2-redirect all 404.
-    app = FastAPI(title="dicon-serve", version=__version__, lifespan=lifespan,
-                  docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        title="dicon-serve",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     app.state.scheduler = scheduler
     auth_throttle = _FailedAuthThrottle()
     app.state.auth_throttle = auth_throttle
 
     @app.exception_handler(ServiceError)
     async def service_error(_request: Request, exc: ServiceError) -> JSONResponse:
-        status = (503 if isinstance(exc, (Overloaded, NotReady)) else
-                  402 if isinstance(exc, QuotaExhausted) else
-                  403 if isinstance(exc, Forbidden) else
-                  401 if isinstance(exc, Unauthorized) else 400)
-        return JSONResponse(status_code=status, content={
-            "error": {"code": exc.code, "message": str(exc), "retryable": exc.retryable}
-        })
+        status = (
+            503
+            if isinstance(exc, (Overloaded, NotReady))
+            else 402
+            if isinstance(exc, QuotaExhausted)
+            else 403
+            if isinstance(exc, Forbidden)
+            else 401
+            if isinstance(exc, Unauthorized)
+            else 400
+        )
+        return JSONResponse(
+            status_code=status,
+            content={"error": {"code": exc.code, "message": str(exc), "retryable": exc.retryable}},
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
-        details = [{key: item[key] for key in ("type", "loc", "msg") if key in item}
-                   for item in exc.errors()]
-        return JSONResponse(status_code=422, content={
-            "error": {"code": "validation", "message": "request validation failed",
-                      "retryable": False, "details": details}
-        })
+        details = [
+            {key: item[key] for key in ("type", "loc", "msg") if key in item}
+            for item in exc.errors()
+        ]
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": {
+                    "code": "validation",
+                    "message": "request validation failed",
+                    "retryable": False,
+                    "details": details,
+                }
+            },
+        )
 
     @app.get("/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
@@ -214,14 +246,18 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         return ReadyResponse(ready=False, reason=(scheduler.failed_reason or "draining_or_loading"))
 
     @app.get("/v1/metadata", response_model=MetadataResponse)
-    async def metadata(request: Request,
-                       authorization: str | None = Header(default=None)) -> MetadataResponse:
-        principal = await _authorize(cfg, authorization, key_store, auth_throttle,
-                                     _client_source(request, cfg))
+    async def metadata(
+        request: Request, authorization: str | None = Header(default=None)
+    ) -> MetadataResponse:
+        principal = await _authorize(
+            cfg, authorization, key_store, auth_throttle, _client_source(request, cfg)
+        )
         _enforce_scope(principal, "admin")
         return MetadataResponse(
-            service="dicon-serve", service_version=__version__,
-            protocol_version=cfg.protocol_version, ready=scheduler.ready,
+            service="dicon-serve",
+            service_version=__version__,
+            protocol_version=cfg.protocol_version,
+            ready=scheduler.ready,
             draining=scheduler.draining,
             auth_configured=auth_configured,
             model=scheduler.metadata,
@@ -240,16 +276,17 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         )
 
     @app.get("/metrics")
-    async def metrics(request: Request,
-                      authorization: str | None = Header(default=None)) -> Response:
-        principal = await _authorize(cfg, authorization, key_store, auth_throttle,
-                                     _client_source(request, cfg))
+    async def metrics(
+        request: Request, authorization: str | None = Header(default=None)
+    ) -> Response:
+        principal = await _authorize(
+            cfg, authorization, key_store, auth_throttle, _client_source(request, cfg)
+        )
         _enforce_scope(principal, "admin")
         return Response(scheduler.metrics.render(), media_type="text/plain; version=0.0.4")
 
     @app.post("/v1/admin/drain")
-    async def drain(request: Request,
-                    authorization: str | None = Header(default=None)) -> dict:
+    async def drain(request: Request, authorization: str | None = Header(default=None)) -> dict:
         """Stop admission, then wait a bounded time for active streams."""
         # A configured credential is required from every origin, loopback
         # included: with a reverse proxy on the same host the peer address of
@@ -258,8 +295,9 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         # unless DICON_FORWARDED_ALLOW_IPS names who may set them.
         peer = request.client.host if request.client is not None else ""
         if auth_configured:
-            principal = await _authorize(cfg, authorization, key_store, auth_throttle,
-                                         _client_source(request, cfg))
+            principal = await _authorize(
+                cfg, authorization, key_store, auth_throttle, _client_source(request, cfg)
+            )
             _enforce_scope(principal, "admin")
         elif peer not in {"127.0.0.1", "::1"}:
             raise Unauthorized("remote drain is disabled")
@@ -267,7 +305,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         deadline = asyncio.get_running_loop().time() + cfg.drain_timeout_seconds
         stats = await scheduler.stats()
         while stats["active_sessions"] and asyncio.get_running_loop().time() < deadline:
-            await asyncio.sleep(.05)
+            await asyncio.sleep(0.05)
             stats = await scheduler.stats()
         if stats["active_sessions"]:
             await scheduler.cancel_all("shutdown")
@@ -275,24 +313,32 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         return {"draining": True, "active_sessions": stats["active_sessions"]}
 
     @app.post("/v1/sessions")
-    async def create_session(connection: Request, request: SessionCreate,
-                             authorization: str | None = Header(default=None)):
-        principal = await _authorize(cfg, authorization, key_store, auth_throttle,
-                                     _client_source(connection, cfg))
+    async def create_session(
+        connection: Request,
+        request: SessionCreate,
+        authorization: str | None = Header(default=None),
+    ):
+        principal = await _authorize(
+            cfg, authorization, key_store, auth_throttle, _client_source(connection, cfg)
+        )
         _enforce_quota(principal)
         _enforce_scope(principal, "asr")
         _enforce_entitlements(principal, request, scheduler)
         if not scheduler.ready:
             raise NotReady("worker is not ready")
-        return await scheduler.create(request, key_id=principal.key_id,
-                                      principal_kind=principal.kind,
-                                      project_id=principal.project_id,
-                                      quota_audio_seconds=principal.quota_audio_seconds,
-                                      quota_consumed_at_admission=principal.consumed_audio_seconds)
+        return await scheduler.create(
+            request,
+            key_id=principal.key_id,
+            principal_kind=principal.kind,
+            project_id=principal.project_id,
+            quota_audio_seconds=principal.quota_audio_seconds,
+            quota_consumed_at_admission=principal.consumed_audio_seconds,
+        )
 
     @app.websocket("/v1/sessions/{session_id}/stream")
-    async def stream(websocket: WebSocket, session_id: str,
-                     last_seq: int | None = Query(default=None, ge=0)) -> None:
+    async def stream(
+        websocket: WebSocket, session_id: str, last_seq: int | None = Query(default=None, ge=0)
+    ) -> None:
         # Deliberately NOT quota-checked, unlike the three creation paths. This
         # endpoint attaches to a session that was already admitted under quota;
         # refusing here would kill an ESTABLISHED session mid-stream, which is
@@ -303,8 +349,12 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         # end it. Quota is admission-time by design; see `_enforce_quota`.
         try:
             principal = await _authorize(
-                cfg, _websocket_credential(websocket), key_store, auth_throttle,
-                _client_source(websocket, cfg))
+                cfg,
+                _websocket_credential(websocket),
+                key_store,
+                auth_throttle,
+                _client_source(websocket, cfg),
+            )
         except ServiceError as exc:
             await _deny_websocket(websocket, exc)
             return
@@ -315,14 +365,12 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
             # SR-098 same-instance resume. Authorization above ran exactly as
             # it does for a fresh connection: the session id in the URL is a
             # public identifier, never a bearer token.
-            await _stream_resumed(websocket, scheduler, session_id, last_seq, cfg,
-                                  owner=owner)
+            await _stream_resumed(websocket, scheduler, session_id, last_seq, cfg, owner=owner)
             return
         if not scheduler.claim(session_id, owner):
             # Ownership denial must look exactly like an unknown session or an
             # attacker could use attach attempts to enumerate live session ids.
-            await websocket.close(
-                code=4409, reason="unknown or already connected session")
+            await websocket.close(code=4409, reason="unknown or already connected session")
             return
         await _serve_claimed_websocket(websocket, scheduler, session_id, cfg)
 
@@ -330,8 +378,13 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     async def create_and_stream(websocket: WebSocket) -> None:
         """Create and stream on one connection; horizontal affinity is unnecessary."""
         try:
-            principal = await _authorize(cfg, _websocket_credential(websocket), key_store,
-                                         auth_throttle, _client_source(websocket, cfg))
+            principal = await _authorize(
+                cfg,
+                _websocket_credential(websocket),
+                key_store,
+                auth_throttle,
+                _client_source(websocket, cfg),
+            )
             _enforce_quota(principal)
             _enforce_scope(principal, "asr")
         except ServiceError as exc:
@@ -340,38 +393,43 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         await websocket.accept(subprotocol="dicon.v1")
         session_id = None
         try:
-            raw = await asyncio.wait_for(
-                websocket.receive_text(), timeout=cfg.idle_timeout_seconds)
+            raw = await asyncio.wait_for(websocket.receive_text(), timeout=cfg.idle_timeout_seconds)
             requested = _WS_CREATE.validate_json(raw)
-            create = SessionCreate.model_validate(
-                requested.model_dump(exclude={"type"}))
+            create = SessionCreate.model_validate(requested.model_dump(exclude={"type"}))
             _enforce_entitlements(principal, create, scheduler)
-            accepted = await scheduler.create(create, key_id=principal.key_id,
-                principal_kind=principal.kind, project_id=principal.project_id,
+            accepted = await scheduler.create(
+                create,
+                key_id=principal.key_id,
+                principal_kind=principal.kind,
+                project_id=principal.project_id,
                 quota_audio_seconds=principal.quota_audio_seconds,
-                quota_consumed_at_admission=principal.consumed_audio_seconds)
+                quota_consumed_at_admission=principal.consumed_audio_seconds,
+            )
             session_id = accepted.session_id
             if not scheduler.claim(session_id):
                 raise RuntimeError("new session transport claim failed")
-            await websocket.send_json(WebSocketSessionAccepted(
-                **accepted.model_dump()).model_dump(mode="json"))
+            await websocket.send_json(
+                WebSocketSessionAccepted(**accepted.model_dump()).model_dump(mode="json")
+            )
             await _serve_claimed_websocket(
-                websocket, scheduler, session_id, cfg, already_accepted=True)
-        except (ServiceError, ValidationError, json.JSONDecodeError,
-                asyncio.TimeoutError) as exc:
+                websocket, scheduler, session_id, cfg, already_accepted=True
+            )
+        except (ServiceError, ValidationError, json.JSONDecodeError, asyncio.TimeoutError) as exc:
             code = exc.code if isinstance(exc, ServiceError) else "validation"
             retryable = exc.retryable if isinstance(exc, ServiceError) else False
             try:
-                await websocket.send_json(HandshakeError(
-                    code=code, message="session creation failed",
-                    retryable=retryable).model_dump(mode="json"))
+                await websocket.send_json(
+                    HandshakeError(
+                        code=code, message="session creation failed", retryable=retryable
+                    ).model_dump(mode="json")
+                )
                 await websocket.close(code=1013 if retryable else 4400)
             except RuntimeError:
                 pass
         except Exception as exc:
             logging.getLogger("dicon_serve.transport").exception(
-                "websocket.create_failed", extra={"fields": {
-                    "exception_type": type(exc).__name__}})
+                "websocket.create_failed", extra={"fields": {"exception_type": type(exc).__name__}}
+            )
             if session_id is not None:
                 await _cancel_quietly(scheduler, session_id, "websocket disconnect")
             try:
@@ -390,8 +448,9 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         authorization: str | None = Header(default=None),
     ) -> dict:
         """Compatibility endpoint; it feeds the same live scheduler in chunks."""
-        principal = await _authorize(cfg, authorization, key_store, auth_throttle,
-                                     _client_source(request, cfg))
+        principal = await _authorize(
+            cfg, authorization, key_store, auth_throttle, _client_source(request, cfg)
+        )
         _enforce_quota(principal)
         _enforce_scope(principal, "asr")
         try:
@@ -407,11 +466,14 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
             raise InvalidRequest("audio-duration limit exceeded")
         if mode is Mode.TS:
             raise InvalidRequest("whole-file TS-ASR is not supported; use /v1/stream")
-        accepted = await scheduler.create(create, key_id=principal.key_id,
-                                          principal_kind=principal.kind,
-                                          project_id=principal.project_id,
-                                          quota_audio_seconds=principal.quota_audio_seconds,
-                                          quota_consumed_at_admission=principal.consumed_audio_seconds)
+        accepted = await scheduler.create(
+            create,
+            key_id=principal.key_id,
+            principal_kind=principal.kind,
+            project_id=principal.project_id,
+            quota_audio_seconds=principal.quota_audio_seconds,
+            quota_consumed_at_admission=principal.consumed_audio_seconds,
+        )
         completed = False
         try:
             await scheduler.start_stream(accepted.session_id)
@@ -419,7 +481,8 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
             pcm = np.clip(audio * 32768.0, -32768, 32767).astype("<i2")
             for offset in range(0, len(pcm), chunk):
                 await scheduler.push_pcm(
-                    accepted.session_id, pcm[offset:offset + chunk].tobytes())
+                    accepted.session_id, pcm[offset : offset + chunk].tobytes()
+                )
             await scheduler.finish(accepted.session_id)
             events = []
             while True:
@@ -428,10 +491,11 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
                 if event["type"] == "session.completed":
                     completed = True
                     break
-            return {"session_id": accepted.session_id,
-                    "transcripts": [event for event in events
-                                    if event["type"] == "transcript.final"],
-                    "events": events}
+            return {
+                "session_id": accepted.session_id,
+                "transcripts": [event for event in events if event["type"] == "transcript.final"],
+                "events": events,
+            }
         finally:
             if not completed:
                 await _cancel_quietly(scheduler, accepted.session_id, "request aborted")
@@ -440,9 +504,14 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
     return app
 
 
-async def _serve_claimed_websocket(websocket: WebSocket, scheduler: Scheduler,
-                                   session_id: str, cfg: ServiceConfig, *,
-                                   already_accepted: bool = False) -> None:
+async def _serve_claimed_websocket(
+    websocket: WebSocket,
+    scheduler: Scheduler,
+    session_id: str,
+    cfg: ServiceConfig,
+    *,
+    already_accepted: bool = False,
+) -> None:
     """Own one live transport until the session completes or the client leaves.
 
     SR-098 Part 1: terminal sessions close here with a real close frame: 1001
@@ -462,11 +531,9 @@ async def _serve_claimed_websocket(websocket: WebSocket, scheduler: Scheduler,
     try:
         if not already_accepted:
             await websocket.accept(subprotocol="dicon.v1")
-        receiver = asyncio.create_task(
-            _receive_messages(websocket, scheduler, session_id, cfg))
+        receiver = asyncio.create_task(_receive_messages(websocket, scheduler, session_id, cfg))
         sender = asyncio.create_task(_send_events(websocket, scheduler, session_id))
-        done, _ = await asyncio.wait(
-            (receiver, sender), return_when=asyncio.FIRST_COMPLETED)
+        done, _ = await asyncio.wait((receiver, sender), return_when=asyncio.FIRST_COMPLETED)
         if sender in done:
             terminal = sender.result()
             # uvicorn's websockets_sansio_impl.py run_asgi unconditionally
@@ -503,9 +570,9 @@ async def _serve_claimed_websocket(websocket: WebSocket, scheduler: Scheduler,
                     if task is not None and not task.done():
                         task.cancel()
                 await asyncio.gather(
-                    *(task for task in (receiver, sender)
-                      if task is not None),
-                    return_exceptions=True)
+                    *(task for task in (receiver, sender) if task is not None),
+                    return_exceptions=True,
+                )
                 await scheduler.detach_transport(session_id)
             else:
                 await _cancel_quietly(scheduler, session_id, "websocket disconnect")
@@ -514,14 +581,23 @@ async def _serve_claimed_websocket(websocket: WebSocket, scheduler: Scheduler,
         retryable = exc.retryable if isinstance(exc, ServiceError) else False
         try:
             await scheduler.fail_protocol(
-                session_id, code=code, message=str(exc), retryable=retryable)
+                session_id, code=code, message=str(exc), retryable=retryable
+            )
             if sender is not None:
                 await asyncio.wait_for(sender, timeout=2.0)
         except (ServiceError, asyncio.TimeoutError, WebSocketDisconnect, RuntimeError):
             try:
-                await websocket.send_json({"type": "error", "session_id": session_id,
-                                           "request_id": session_id, "seq": 0, "code": code,
-                                           "message": str(exc), "retryable": retryable})
+                await websocket.send_json(
+                    {
+                        "type": "error",
+                        "session_id": session_id,
+                        "request_id": session_id,
+                        "seq": 0,
+                        "code": code,
+                        "message": str(exc),
+                        "retryable": retryable,
+                    }
+                )
             except RuntimeError:
                 pass
         try:
@@ -530,8 +606,9 @@ async def _serve_claimed_websocket(websocket: WebSocket, scheduler: Scheduler,
             pass
     except Exception as exc:
         logging.getLogger("dicon_serve.transport").exception(
-            "websocket.failed", extra={"fields": {
-                "session_id": session_id, "exception_type": type(exc).__name__}})
+            "websocket.failed",
+            extra={"fields": {"session_id": session_id, "exception_type": type(exc).__name__}},
+        )
         if not terminal:
             await _cancel_quietly(scheduler, session_id, "websocket disconnect")
         try:
@@ -543,8 +620,8 @@ async def _serve_claimed_websocket(websocket: WebSocket, scheduler: Scheduler,
             if task is not None and not task.done():
                 task.cancel()
         await asyncio.gather(
-            *(task for task in (receiver, sender) if task is not None),
-            return_exceptions=True)
+            *(task for task in (receiver, sender) if task is not None), return_exceptions=True
+        )
         if lost_transport:
             # The mailbox, ring buffer and admission slot survive for the
             # grace window; the model owner cancels the session if nobody
@@ -562,10 +639,15 @@ _RESUME_CLOSE_CODES = {
 }
 
 
-async def _stream_resumed(websocket: WebSocket, scheduler: Scheduler,
-                          session_id: str, last_seq: int,
-                          cfg: ServiceConfig, *,
-                          owner: tuple[str, str | None]) -> None:
+async def _stream_resumed(
+    websocket: WebSocket,
+    scheduler: Scheduler,
+    session_id: str,
+    last_seq: int,
+    cfg: ServiceConfig,
+    *,
+    owner: tuple[str, str | None],
+) -> None:
     """SR-098 reattach handshake: replay what the client missed, then serve.
 
     Every refusal accepts the socket first, says why with a normal error
@@ -580,10 +662,17 @@ async def _stream_resumed(websocket: WebSocket, scheduler: Scheduler,
         close_code, event_code = _RESUME_CLOSE_CODES[exc.reason]
         try:
             await websocket.accept(subprotocol="dicon.v1")
-            await websocket.send_json({
-                "type": "error", "session_id": session_id,
-                "request_id": session_id, "seq": 0, "code": event_code,
-                "message": exc.message, "retryable": False})
+            await websocket.send_json(
+                {
+                    "type": "error",
+                    "session_id": session_id,
+                    "request_id": session_id,
+                    "seq": 0,
+                    "code": event_code,
+                    "message": exc.message,
+                    "retryable": False,
+                }
+            )
             # Close reasons are bounded (123 bytes); the error event above
             # already carries the full message.
             await websocket.close(code=close_code, reason=exc.message[:120])
@@ -591,8 +680,7 @@ async def _stream_resumed(websocket: WebSocket, scheduler: Scheduler,
             pass
         return
     await websocket.accept(subprotocol="dicon.v1")
-    await _serve_claimed_websocket(
-        websocket, scheduler, session_id, cfg, already_accepted=True)
+    await _serve_claimed_websocket(websocket, scheduler, session_id, cfg, already_accepted=True)
 
 
 async def _read_limited_body(request: Request, limit: int) -> bytes:
@@ -612,8 +700,9 @@ async def _read_limited_body(request: Request, limit: int) -> bytes:
     return bytes(body)
 
 
-async def _receive_messages(websocket: WebSocket, scheduler: Scheduler,
-                            session_id: str, config: ServiceConfig) -> None:
+async def _receive_messages(
+    websocket: WebSocket, scheduler: Scheduler, session_id: str, config: ServiceConfig
+) -> None:
     """Read client frames serially; a receive is never cancelled to send an event."""
     while True:
         message = await websocket.receive()
@@ -626,8 +715,7 @@ async def _receive_messages(websocket: WebSocket, scheduler: Scheduler,
             await _handle_client_message(scheduler, session_id, message["text"], config)
 
 
-async def _send_events(websocket: WebSocket, scheduler: Scheduler,
-                       session_id: str) -> bool:
+async def _send_events(websocket: WebSocket, scheduler: Scheduler, session_id: str) -> bool:
     while True:
         payload = await scheduler.next_event(session_id)
         await websocket.send_json(payload)
@@ -635,15 +723,17 @@ async def _send_events(websocket: WebSocket, scheduler: Scheduler,
             return True
 
 
-async def _handle_client_message(scheduler: Scheduler, session_id: str, raw: str,
-                                 config: ServiceConfig) -> None:
+async def _handle_client_message(
+    scheduler: Scheduler, session_id: str, raw: str, config: ServiceConfig
+) -> None:
     message = _CLIENT_MESSAGE.validate_json(raw)
     if isinstance(message, EnrollmentSubmit):
         await scheduler.enroll(
             session_id,
             decode_audio_b64(
                 message.audio_b64,
-                max_bytes=int(config.max_enrollment_seconds * config.sample_rate * 2)),
+                max_bytes=int(config.max_enrollment_seconds * config.sample_rate * 2),
+            ),
         )
     elif isinstance(message, StreamStart):
         await scheduler.start_stream(session_id)
@@ -677,11 +767,10 @@ async def _deny_websocket(websocket: WebSocket, exc: ServiceError) -> None:
     carried verbatim by both uvicorn WebSocket implementations, so the status
     and body below are what the client actually reads.
     """
-    status = (403 if isinstance(exc, Forbidden) else
-              402 if isinstance(exc, QuotaExhausted) else 401)
-    body = json.dumps({
-        "error": {"code": exc.code, "message": str(exc), "retryable": exc.retryable}
-    }).encode("utf-8")
+    status = 403 if isinstance(exc, Forbidden) else 402 if isinstance(exc, QuotaExhausted) else 401
+    body = json.dumps(
+        {"error": {"code": exc.code, "message": str(exc), "retryable": exc.retryable}}
+    ).encode("utf-8")
     response = Response(content=body, status_code=status, media_type="application/json")
     # Send NO headers of our own. uvicorn's sansio WebSocket path builds this
     # denial with `self.conn.reject(status, body)`, which already sets
@@ -702,7 +791,7 @@ async def _deny_websocket(websocket: WebSocket, exc: ServiceError) -> None:
     response.raw_headers = []
     try:
         await websocket.send_denial_response(response)
-    except RuntimeError:                   # server without the extension
+    except RuntimeError:  # server without the extension
         await websocket.close(code=4401, reason="unauthorized")
 
 
@@ -715,7 +804,7 @@ def _websocket_credential(websocket: WebSocket) -> str | None:
     for protocol in protocols.split(","):
         protocol = protocol.strip()
         if protocol.lower().startswith("bearer."):
-            return "Bearer " + protocol[len("bearer."):]
+            return "Bearer " + protocol[len("bearer.") :]
     return None
 
 
@@ -726,8 +815,11 @@ def _client_source(connection: Request | WebSocket, config: ServiceConfig) -> st
     loopback exemption intentionally reads the raw ASGI peer directly.
     """
     peer = connection.client.host if connection.client is not None else None
-    if (peer is None or config.throttle_client_header is None
-            or not config.throttle_trusted_networks):
+    if (
+        peer is None
+        or config.throttle_client_header is None
+        or not config.throttle_trusted_networks
+    ):
         return peer
     try:
         peer_address = ipaddress.ip_address(peer)
@@ -745,10 +837,13 @@ def _client_source(connection: Request | WebSocket, config: ServiceConfig) -> st
         return peer
 
 
-async def _authorize(config: ServiceConfig, authorization: str | None,
-                     key_store: KeyStore | None = None,
-                     failed_throttle: _FailedAuthThrottle | None = None,
-                     source: str | None = None) -> Principal:
+async def _authorize(
+    config: ServiceConfig,
+    authorization: str | None,
+    key_store: KeyStore | None = None,
+    failed_throttle: _FailedAuthThrottle | None = None,
+    source: str | None = None,
+) -> Principal:
     """Compare the whole header value in constant time, against every credential.
 
     Starlette decodes request headers as latin-1, so a single byte >= 0x80
@@ -767,12 +862,10 @@ async def _authorize(config: ServiceConfig, authorization: str | None,
     which key) matched within either class.
     """
     expected = config.accepted_auth_headers
-    presented = b"" if authorization is None else authorization.encode(
-        "utf-8", "surrogateescape")
+    presented = b"" if authorization is None else authorization.encode("utf-8", "surrogateescape")
     matched = False
     for candidate in expected:
-        matched |= secrets.compare_digest(
-            presented, candidate.encode("utf-8", "surrogateescape"))
+        matched |= secrets.compare_digest(presented, candidate.encode("utf-8", "surrogateescape"))
     if matched:
         return Principal("static", None)
     # This check follows the complete constant-time static comparison, so a
@@ -782,18 +875,28 @@ async def _authorize(config: ServiceConfig, authorization: str | None,
     if key_store is not None and failed_throttle is not None and failed_throttle.exhausted(source):
         # Deliberately record a client network address on failed authorization
         # only; successful requests are never logged this way.
-        logging.getLogger("dicon_serve.auth").warning("auth.failed", extra={"fields": {
-            "throttle_source": source or "<unknown-client>",
-            "throttle_exhausted": True,
-        }})
+        logging.getLogger("dicon_serve.auth").warning(
+            "auth.failed",
+            extra={
+                "fields": {
+                    "throttle_source": source or "<unknown-client>",
+                    "throttle_exhausted": True,
+                }
+            },
+        )
         raise Unauthorized("authorization failed")
     if key_store is not None:
         try:
             record = await key_store.verify(authorization)
             if record:
-                return Principal("key", record.key_id, record.quota_audio_seconds,
-                                 record.consumed_audio_seconds, record.scopes,
-                                 record.project_id)
+                return Principal(
+                    "key",
+                    record.key_id,
+                    record.quota_audio_seconds,
+                    record.consumed_audio_seconds,
+                    record.scopes,
+                    record.project_id,
+                )
         except Exception:
             # Static fleet credentials were compared above and remain available
             # during key-store outages; all key-store failures fail closed.
@@ -804,11 +907,16 @@ async def _authorize(config: ServiceConfig, authorization: str | None,
         return Principal("anonymous", None)
     if failed_throttle is not None:
         budget_remaining = failed_throttle.record_failure(source)
-        logging.getLogger("dicon_serve.auth").warning("auth.failed", extra={"fields": {
-            "throttle_source": source or "<unknown-client>",
-            "throttle_exhausted": False,
-            "budget_remaining": budget_remaining,
-        }})
+        logging.getLogger("dicon_serve.auth").warning(
+            "auth.failed",
+            extra={
+                "fields": {
+                    "throttle_source": source or "<unknown-client>",
+                    "throttle_exhausted": False,
+                    "budget_remaining": budget_remaining,
+                }
+            },
+        )
     raise Unauthorized("authorization failed")
 
 
@@ -825,8 +933,11 @@ def _enforce_quota(principal: Principal) -> None:
     """
     # Fleet and unauthenticated operational principals never represent a
     # customer balance, even when a key store is configured beside them.
-    if (principal.kind == "key" and principal.quota_audio_seconds is not None
-            and principal.consumed_audio_seconds >= principal.quota_audio_seconds):
+    if (
+        principal.kind == "key"
+        and principal.quota_audio_seconds is not None
+        and principal.consumed_audio_seconds >= principal.quota_audio_seconds
+    ):
         raise QuotaExhausted("audio quota exhausted")
 
 
@@ -840,8 +951,9 @@ def _enforce_scope(principal: Principal, required: str) -> None:
         raise Forbidden("token lacks required scope")
 
 
-def _enforce_entitlements(principal: Principal, request: SessionCreate,
-                          scheduler: Scheduler) -> None:
+def _enforce_entitlements(
+    principal: Principal, request: SessionCreate, scheduler: Scheduler
+) -> None:
     """Refuse scoped keys beyond their grants; empty scopes remain unrestricted.
 
     Empty scopes mean records issued before entitlement support retain their
@@ -859,15 +971,15 @@ def _enforce_entitlements(principal: Principal, request: SessionCreate,
     # leave the key unrestricted on speaker count -- an issuance typo such as
     # `speakers_10` would widen the grant instead of narrowing it, which is the
     # wrong direction for a security control.
-    speaker_scopes = [scope for scope in principal.scopes
-                      if scope.startswith("speakers_")]
+    speaker_scopes = [scope for scope in principal.scopes if scope.startswith("speakers_")]
     valid = {"speakers_1": 1, "speakers_2": 2, "speakers_3": 3, "speakers_4": 4}
     if any(scope not in valid for scope in speaker_scopes):
         scheduler.metrics.inc("entitlement_rejections")
         raise Forbidden("token carries a malformed speaker entitlement")
     speaker_limits = [valid[scope] for scope in speaker_scopes]
-    declared_speakers = 4 if request.expected_num_speakers == "auto" else int(
-        request.expected_num_speakers)
+    declared_speakers = (
+        4 if request.expected_num_speakers == "auto" else int(request.expected_num_speakers)
+    )
     if speaker_limits and declared_speakers > min(speaker_limits):
         scheduler.metrics.inc("entitlement_rejections")
         raise Forbidden("token is not entitled to this speaker count")

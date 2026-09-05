@@ -11,12 +11,22 @@ These are the honest edges of what has been measured, ordered roughly by value.
 Eight role assignments on SpeechRelay scopes name deleted principals. Removal
 is blocked on tooling and tracked in #76; this is **not fixed**.
 
-### Ingress throttle keys are not configured (#75, 2026-08-31)
+### Ingress throttle keys are live-verified (#75, CLOSED, 2026-09-05)
 
-Behind ingress every client presents the same ASGI peer, so the 120-failure
-bucket becomes one global bucket shared by everyone. Only key-store principals
-— real playground users — are denied by it: the static fleet credential is
-compared first, and `/health` and `/ready` do not authorize.
+Two deliberately wrong credentials from two distinct public source addresses
+were read from the worker's own logs with `az vmss run-command invoke`:
+
+| source | its real public IP | `throttle_source` the worker charged |
+|---|---|---|
+| the login node | `155.69.170.60` | `155.69.170.60` |
+| the ingress VM's egress | `20.192.10.200` | `20.192.10.200` |
+
+Each client received its own bucket key, not the ingress peer; a broken
+forwarded-header path would have charged both to a `10.42.2.0/24` peer. An
+unauthenticated request with no credential was also bucketed rather than
+collapsing to `<unknown-client>`. **Not measured:** nobody drove a source to
+`throttle_exhausted: true` on the live fleet; the 120-token burst and 1/s refill
+remain unit-tested only.
 
 ### Four-worker Azure template health is only instance-level (#38, 2026-08-30)
 
@@ -1698,7 +1708,7 @@ against real Azure Blob Storage.
 The items below supersede the older statements in this file that the deployed
 cloud-init, nginx fan-out, and worker health response had not been observed.
 
-### Every WebSocket session closes 1006, including successful ones (#79)
+### Live WebSocket completion closes 1000 (#79, CLOSED)
 
 Cause found and fixed in the worker: uvicorn's sansio
 `websockets_sansio_impl.py` `run_asgi` unconditionally calls `transport.close()`
@@ -1706,24 +1716,39 @@ when an ASGI WebSocket handler returns. Returning without an explicit close fram
 therefore made the peer see 1006, including after `session.completed`. No tunnel,
 nginx, or cloudflared hop was involved.
 
-The worker now explicitly closes normal completion with 1000, intentional drain
-with 1001 and reason `server draining`, and established-stream protocol failures
-with 4400 (or 1013 when retryable), after delivering the error event. Unit tests
-and a local uvicorn probe prove those worker paths; nothing has yet been observed
-on the live fleet. SIGKILL, host loss, and network partitions remain abrupt 1006
-on the wire because no close frame can be delivered.
+Deployment `sr-79-75-verify` on 2026-09-05 ran image
+`speechrelayacr.azurecr.io/dicon-serve@sha256:991d18ccad881a39b68e28109c2d0c0b4f4ff72e29df4afdebff88211a932079`
+(ACR Tasks run `cu8`); `docker inspect` on the instance confirmed both worker
+containers ran that exact digest. `/ready` returned
+`{"ready":true,"reason":null,"ApplicationHealthState":"Healthy"}` and
+unauthenticated `/v1/metadata` returned 401. The fleet scaled back to 0 at
+03:38:28Z after ~10 minutes, about **$0.11**.
 
-### The throttle's resolved key is observable, but not live-verified (#75)
+`scripts/soak_concurrent.py` ran through Cloudflare edge → cloudflared → nginx
+→ worker for 90 s, one session: `close=1000 samples=110 p50=1.651 p90=2.057
+gaps={} errors=0 completed=True`, `sender_drift_s=0.00140`, flatness FLAT,
+slope −0.00077, exit 0. The harness exits non-zero solely on a non-1000 close
+code, so exit 0 is the assertion. This is the first time the service has ever
+emitted 1000. Read narrowly: one client host, one Cloudflare edge,
+`instanceCount=1`, 90 s, audio looped twice — a close-code proof only, with no
+capacity, RTF, or accuracy claim. SIGKILL, host loss, and network partitions
+remain abrupt 1006 on the wire because no close frame can be delivered.
 
-Every INPUT to `_client_source()` (`dicon_serve/service/app.py:709`) is
-verified on the running fleet: nginx forwards the header, both variables are
-set on both workers, and the worker peer is inside the trusted `10.42.2.0/24`.
-The worker now emits `auth.failed` on failed authorization with the resolved
-`throttle_source`, so the bucket key is readable on a running worker. Failed
-authorizations now record a client network address in worker logs, relevant to
-#46/#47. Nothing has been observed on the live fleet from this change yet,
-however: a failed authorization from client A not consuming client B's budget
-remains unproven on a real deployment.
+### The throttle's resolved key is live-verified (#75, CLOSED)
+
+The two-source live verification is recorded above: each worker charged the
+client's real public address, not the ingress peer, and the no-credential case
+also retained a client bucket. This closes #75's per-source discrimination
+scope. **Not measured:** live exhaustion; the 120-token burst and 1/s refill
+remain unit-tested only.
+
+### Throttle bucket scope is per worker process (#80, P2)
+
+The two requests landed on different worker processes (`nginx` `least_conn`).
+`_FailedAuthThrottle` is per-process in-memory state, so with `workersPerVm=2`
+one client's budget is split across two independent 120-token buckets. This is
+not a regression and does not reopen #75; the 2x figure is arithmetic from
+`workersPerVm=2`, not observed exhaustion.
 
 ### The 6-concurrent-session figure is still unmeasured
 

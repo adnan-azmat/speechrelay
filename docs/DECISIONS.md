@@ -2480,3 +2480,92 @@ budget both derived, is:
 
 The 6+0 case is the residual #82 harm and has never been observed on a real
 fleet.
+
+## Playground entitlements are scope names, not KeyRecord fields (#87, 2026-09-06)
+
+A playground credential carried the general `asr` scope and nothing else, so
+`_enforce_scope(principal, "asr")` was the only authorization on the three
+session-creation paths. Such a key could create a TS session or a four-speaker
+session directly over the WebSocket. The playground UI hard-coding `mt_asr` is a
+client-side restriction, not a security control.
+
+Entitlements are now carried as scope names inside the existing
+`KeyRecord.scopes` tuple: `mode_mt` / `mode_ts`, `speakers_1`..`speakers_4`, and
+`store_content`, beside `asr`.
+
+**Adding typed fields (`allowed_modes`, `max_expected_speakers`) to `KeyRecord`
+was rejected.** It would force a keystore schema change, a Table-storage
+serialization change, and a control-plane issuance change *before* the worker
+could deploy — and #87 requires worker support to deploy first, so that ordering
+is backwards. Scope strings need none of it: `keystore.py` already validates
+scopes against `[a-z0-9_]+`, which admits `mode_mt` and `speakers_2`, and
+already serializes them as a comma-joined string.
+
+Three rules that are load-bearing and must not be relaxed:
+
+* **Empty `scopes` stays UNRESTRICTED.** Pre-scope records, static fleet
+  credentials and anonymous principals all present empty scopes, and the
+  documented backward-compatibility contract is what keeps the fleet's own
+  health and drain calls working.
+* **`auto` counts as four speakers**, mirroring `Scheduler._create`, which
+  already reserves four ASR rows for it. Exempting `auto` would leave a hole
+  straight through the speaker cap.
+* **A malformed `speakers_*` scope fails CLOSED.** Ignoring an unrecognized
+  value would let an issuance typo such as `speakers_10` silently leave the key
+  unrestricted — widening a grant instead of narrowing it, which is the wrong
+  direction for a security control.
+
+## A session id is not a bearer token, and a refusal must not say so (#87, 2026-09-06)
+
+The attach endpoint authorized the caller and then claimed the session mailbox
+without ever comparing that caller to the principal that created it, so any
+valid key could attach to any other principal's session and receive its
+transcript. The resume path had the same hole. Falsified against the unfixed
+code: key B attaching to key A's session returned `(1000, 'session completed')`
+— it streamed another principal's session to completion.
+
+Ownership is the pair `(principal_kind, key_id)`, recorded under the **same**
+`_event_lock` critical section that installs the session mailbox and checked
+inside that same lock by `claim()` and `begin_resume()`. Reading the owner
+outside the lock and claiming inside would be a time-of-check/time-of-use race.
+Owner entries live and die exactly with `_event_queues` at both removal sites: a
+leaked entry is a memory leak, a prematurely removed one locks a legitimate
+client out of its own session.
+
+**A refusal is byte-for-byte indistinguishable from an unknown session** — 4409
+with the identical reason on the claim path, the identical `unknown_session`
+`ResumeUnavailable` on the resume path — and the owner check runs **before** the
+already-connected check so a non-owner cannot learn that a session is live.
+Without that, the endpoint is an oracle for enumerating live session ids. Do not
+"improve" these messages by making them more helpful.
+
+**Session ids stay in operator logs, unhashed.** Once ownership is enforced a
+session id is a correlation identifier, not a credential — which is what the
+endpoint's own comment already claimed and what the code did not yet make true.
+Hashing it would cost operators the ability to match a client-reported session
+id to its log line, for no security gain. The ownership check is the control.
+
+## The ASR-row cap is derived, never a second measured table (#39, 2026-09-06)
+
+`cloud-init.yaml` applied the 16-core number, `DICON_MAX_ASR_ROWS=16`, to
+whatever `workerCores` said. At an 8-thread worker with a 2-speaker cap the
+reachable row total is 3 sessions x 2 speakers = 6, so the cap could never bind.
+A limit that cannot bind is not an admission control; it is a number that looks
+like one, and it hides a misconfiguration instead of catching it.
+
+`resolve_max_asr_rows` derives the ceiling as `max_sessions * max_speakers` —
+**arithmetic over caps that are already measured, not a new measured point.**
+`Scheduler._create` reserves `expected_num_speakers` rows per MT session and
+four for `auto`, both bounded by `max_speakers_per_session`, and exactly one for
+a TS session, so no admissible mix can reserve more.
+
+Behaviour is unchanged wherever nothing is measured: an unmeasured width still
+resolves to 4 sessions and 4 speakers, so the derived default is 4 x 4 = 16,
+identical to the legacy default. It tightens only at a measured point. An
+explicitly configured cap is still honoured; one above the reachable ceiling now
+warns `admission.rows_unreachable` rather than passing silently.
+
+`DICON_MAX_SORTFORMER_SESSIONS=4` on the same cloud-init line is untouched — it
+is the measured four-speaker-slot invariant, not a width-dependent number — and
+a positive deploy check now asserts it is still present, so removing the row cap
+can never quietly remove the invariant beside it.

@@ -25,6 +25,33 @@ concurrency:
 # and deploy-assets needs no torch, so it must not wait behind a ~9 minute
 # install.
 jobs:
+  governance:
+    name: Governance checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Install focused check tools
+        run: python -m pip install "pytest==9.1.1" "ruff==0.14.14"
+      - name: Validate repository manifest
+        run: |
+          python -c "from pathlib import Path; import sys; sys.path.insert(0, 'scripts'); from repo_manifest import load_manifest; _, errors = load_manifest(Path('.')); print(errors); raise SystemExit(bool(errors))"
+      - name: Changed-file text hygiene
+        run: |
+          set -euo pipefail
+          base='${{ github.event.pull_request.base.sha || github.event.before }}'
+          if [ -z "$base" ] || [ "$base" = '0000000000000000000000000000000000000000' ]; then
+            base=$(git rev-list --max-parents=0 HEAD)
+          fi
+          python scripts/check_text_hygiene.py --base "$base" --head '${{ github.sha }}'
+      - name: Focused governance tests
+        run: python -m pytest tests/test_session_doctor.py tests/test_check_text_hygiene.py -q
+
   fast-tier:
     name: Fast test tier
     runs-on: ubuntu-latest

@@ -1,0 +1,54 @@
+name: SpeechRelay work item
+description: File work in the central SpeechRelay issue queue.
+title: "[core] "
+labels: ["status:ready"]
+body:
+  - type: markdown
+    attributes:
+      value: "All six SpeechRelay repositories use central SpeechRelay issues."
+  - type: input
+    id: target_repo
+    attributes:
+      label: Target repository
+      placeholder: core
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: Required. Normalized by the orchestrator.
+      options: [P0, P1, P2, P3]
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+    validations:
+      required: true
+  - type: textarea
+    id: falsification
+    attributes:
+      label: Falsification / negative proof
+    validations:
+      required: true
+  - type: textarea
+    id: owned_paths
+    attributes:
+      label: Owned paths
+    validations:
+      required: true
+  - type: textarea
+    id: needs_owner
+    attributes:
+      label: Needs-owner exact action
+      description: "Write `none` when no owner action is needed; otherwise state the exact action, the permission/role it requires, the spend ceiling if any, the secure credential channel, and the evidence that unblocks."
+    validations:
+      required: true

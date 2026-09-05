@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repository", "toolchain", "checks", "central_issue_url", "environment"],
+  "properties": {
+    "repository": {"type": "object", "additionalProperties": false, "required": ["role", "default_branch"], "properties": {"role": {"const": "core"}, "default_branch": {"const": "main"}}},
+    "toolchain": {"type": "object", "additionalProperties": false, "required": ["python", "required_tools"], "properties": {"python": {"type": "string", "pattern": "^>=3\\.10,<3\\.12$"}, "required_tools": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$"}, "uniqueItems": true}}},
+    "checks": {"type": "object", "minProperties": 1, "patternProperties": {"^[a-z][a-z0-9_-]*$": {"type": "array", "minItems": 1, "items": {"type": "string"}}}, "additionalProperties": false},
+    "central_issue_url": {"const": "https://github.com/adnan-azmat/speechrelay/issues"},
+    "environment": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}, "uniqueItems": true}
+  }
+}

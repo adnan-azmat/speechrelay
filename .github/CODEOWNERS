@@ -1,0 +1,7 @@
+# Governance and CI changes require core ownership review.
+/AGENTS.md @adnan-azmat
+/CLAUDE.md @adnan-azmat
+/.speechrelay/ @adnan-azmat
+/scripts/session_doctor.py @adnan-azmat
+/scripts/check_text_hygiene.py @adnan-azmat
+/.github/ @adnan-azmat

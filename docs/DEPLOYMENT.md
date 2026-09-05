@@ -639,17 +639,41 @@ historical row table.
 > **What that does NOT license.** The gate hard-codes an all-target STNO mask
 > and rejects multi-speaker cuts (`scripts/diagnose_asr_batch.py:74-75`, `:168`),
 > so it **bypasses the diarizer**: it certifies the int8 **ASR** path on AMD for
-> **single-speaker** audio. **MT accuracy, TS accuracy, overlapped speech and
-> Sortformer slot assignment on AMD remain ungated** — do not present an MT or TS
-> transcript from this artifact as accuracy-validated. It passed with **0.018 pp
-> of margin**, not comfortably, on **120** discordant sessions; and it ran at 16
-> threads while production serves at 2, where cpWER is unmeasured.
+> **single-speaker** audio. It passed with **0.018 pp of margin**, not comfortably,
+> on **120** discordant sessions; and it ran at 16 threads while production serves
+> at 2, where cpWER is unmeasured. The full paired gates now say what that narrow
+> result does not: **MT failed** `failed_noninferiority` on 2026-08-24, over
+> LibriSpeechMix `test-clean-2mix`, 2,620 cuts / 523.2 min, at **+0.173 pp, 95% CI
+> [−0.019, +0.378] pp** against the **+0.10 pp** rule; **TS failed**
+> `failed_noninferiority` on 2026-09-05, over Libri2Mix-max test, 3,000 cuts
+> (2,400 present / 600 absent), at **+0.274 pp, 95% CI [−0.080, +0.637] pp**
+> against the **+0.10 pp** rule. Full records and caveats `ACCURACY.md` §§8, 9b,
+> 9d.
 >
 > **The operational rule that replaces "do not sell output from an unvalidated
 > CPU":** single-speaker ASR output from this artifact on AMD may be sold and
 > its accuracy quoted, at the numbers above and with the diarizer-bypass caveat
-> stated. **MT and TS output may not be advertised as accuracy-validated on AMD
-> until SR-091 (issue #59) closes.**
+> stated. **MT and TS output from this artifact on AMD hosts may not be advertised,
+> quoted or sold as accuracy-validated.** SR-091 (#59) has been measured; any
+> future change to this rule requires a new measurement that passes, not the
+> closing of a ticket.
+>
+> **What the failed gates do and do NOT mean.** They are cpWER regressions of
+> +0.173 pp (MT) and +0.274 pp (TS) against Intel baselines on the same bytes;
+> they do **not** say the output is unusable, and make no capacity, RTF or latency
+> claim. The fp32 streaming diarizer is bit-identical across silicon: on MT, DER
+> is bit-identical on all 2,620 sessions — zero differ — while Intel re-run job
+> 3167 matched torch build, lhotse, meeteval and a rebuilt int8 artifact, with 0
+> of 2,620 sessions differing from the original Intel run. On TS every locking
+> metric is bit-identical: correct locks 1902 (79.25%), false rejections 261
+> (10.875%), wrong-speaker locks 237 (9.875%), target-absent false accepts 2
+> (0.333%); only target cpWER moves, 25.1137% (Intel) against 25.3876% (AMD).
+> The failure is confined to the quantized int8 ASR. Single-speaker passed with
+> 0.018 pp of margin; MT is +0.173 pp; TS is +0.274 pp. **The harder the path,
+> the worse int8-on-AMD looks.** The AMD TS arm cost approximately **$2.9** for
+> ~4.6 h of `F16als_v6`, inside the ~$10 ceiling the owner approved, and its
+> resource group was deleted the same day. Every target serving host is AMD EPYC,
+> so this applies to production, not a hypothetical platform.
 >
 > "Canonical" below still means *this is the artifact the fleet pulls*, decided
 > on rebuild-verifiability grounds. The Intel build (`60b2ea76…`) is the one that

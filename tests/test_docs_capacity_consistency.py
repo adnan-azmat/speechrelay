@@ -235,7 +235,7 @@ def test_measured_capacity_map_matches_docs() -> None:
         (2, 2): 1,   # §16, 120 s only -- see the divergence note in config.py
         (4, 2): 1,   # §19, AMD 900 s, 4x4 four 2-speaker sessions, FLAT
         (4, 4): 1,   # §18, AMD 900 s, 4x4 four 4-speaker sessions, FLAT
-        (8, 2): 2,   # §24, 2026-09-05, 2x8 four 2-speaker sessions FLAT, production path
+        (8, 2): 3,   # §25, 2026-09-05, 2x8 production path, the 3+1 split's 3-session worker was FLAT
         (8, 4): 1,   # §18, AMD 900 s, 2x8 two 4-speaker sessions, FLAT
     }
     assert MEASURED_MAX_SESSIONS == expected, (

@@ -33,12 +33,15 @@ MEASURED_MAX_SESSIONS: dict[tuple[int, int], int] = {
     (2, 2): 1,  # §16 at 120 s
     (4, 2): 1,  # §19, 4x4 with four 2-speaker sessions, FLAT, 61.0% host CPU
     (4, 4): 1,  # §18, 4x4 with four 4-speaker sessions, FLAT, 81.5% host CPU
-    # §23's six-session arm used an easier 0.243-overlap clip on a bare host
-    # with no tunnel; §24 measured the harder condition the playground serves.
-    # Both are real; the deployed number follows the harder one. (8, 2): 2 is
-    # a proxy for the HOST ceiling of four divided by workersPerVm=2, correct
-    # at this layout; #58 is the real host-level budget shared by co-tenants.
-    (8, 2): 2,  # §24, 2x8 with four 2-speaker sessions, FLAT, production path
+    # (8, 2): 3 is measured by §25's production-path 600 s repeat: nginx split
+    # four sessions 3+1 and the three-session worker was FLAT (p50 2.278 /
+    # 2.267 / 2.267 s beside 1.718 s; combined slope -2.084e-04). §23's
+    # separate six-session arm used an easier 0.243-overlap clip on a bare host
+    # with no tunnel; it agrees on three per worker but is not this entry's basis.
+    # This is per-worker; MEASURED_HOST_MAX_SESSIONS and #58's slot budget bound
+    # the HOST total. It was briefly 2 as a proxy for four / two workers; a
+    # (cores, speaker cap) key cannot express co-tenancy and under-admits uneven nginx splits.
+    (8, 2): 3,
     (8, 4): 1,  # §18, 2x8 with two 4-speaker sessions, FLAT, 48.5% host CPU
 }
 

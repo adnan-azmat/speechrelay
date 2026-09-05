@@ -28,7 +28,7 @@ def test_explicit_max_sessions_wins_for_unmeasured_pair_without_warning():
 
 
 def test_eight_core_capacity_depends_on_resolved_speaker_cap():
-    assert resolve_max_sessions(8, None, 2) == (2, None)
+    assert resolve_max_sessions(8, None, 2) == (3, None)
     assert resolve_max_sessions(8, None, 4) == (1, None)
 
 
@@ -52,4 +52,4 @@ def test_server_resolves_speakers_before_sessions(monkeypatch):
     server.build_app_from_env()
 
     assert captured["config"].max_speakers_per_session == 2
-    assert captured["config"].max_sessions == 2
+    assert captured["config"].max_sessions == 3

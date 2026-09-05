@@ -705,6 +705,11 @@ class Scheduler:
                 quota_consumed_at_admission: float = 0.0) -> SessionAccepted:
         if self._draining:
             raise NotReady("worker is draining")
+        # Do not accept and silently ignore an advertised protocol field (#83).
+        # Recording is deliberately disabled until its policy prerequisites land.
+        if request.store_content is True and self._content_recorder is None:
+            self.metrics.inc("content_unavailable_rejections")
+            raise InvalidRequest("content retention is not enabled on this worker")
         active = [session for session in sessions.values() if not session.state.terminal]
         if len(active) >= self.config.max_sessions:
             self.metrics.inc("session_rejections")

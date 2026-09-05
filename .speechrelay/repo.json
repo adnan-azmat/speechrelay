@@ -1,0 +1,13 @@
+{
+  "repository": {"role": "core", "default_branch": "main"},
+  "toolchain": {
+    "python": ">=3.10,<3.12",
+    "required_tools": ["git", "python", "ruff", "gh"]
+  },
+  "checks": {
+    "text_hygiene": ["python", "scripts/check_text_hygiene.py", "--base", "HEAD~1"],
+    "governance_tests": ["python", "-m", "pytest", "tests/test_session_doctor.py", "tests/test_check_text_hygiene.py", "-q"]
+  },
+  "central_issue_url": "https://github.com/adnan-azmat/speechrelay/issues",
+  "environment": ["DICON_AUTH_HEADER", "DICON_AUTH_HEADER_FILE", "DICON_AUTH_DISABLED", "DICON_HOST", "DICON_NEMO_PATH", "HF_TOKEN"]
+}

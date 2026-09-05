@@ -6,10 +6,15 @@ These are the honest edges of what has been measured, ordered roughly by value.
 
 ## Known limits
 
-### Dangling SpeechRelay role assignments are not fixed (#76, 2026-08-31)
+### Dangling SpeechRelay role assignments ([#76](https://github.com/adnan-azmat/speechrelay/issues/76), CLOSED — SUPERSEDED)
+
+**SUPERSEDED: #76 is closed and verified, so the "not fixed" status below no
+longer holds. The original text is preserved as history; the issue record is
+authoritative.**
 
 Eight role assignments on SpeechRelay scopes name deleted principals. Removal
-is blocked on tooling and tracked in #76; this is **not fixed**.
+was blocked on tooling and tracked in #76; at the time of writing this was
+**not fixed**.
 
 ### Ingress throttle keys are live-verified (#75, CLOSED, 2026-09-05)
 
@@ -655,8 +660,11 @@ command, on the grounds that the opened port stated the intended topology.
 **That rationale is now moot.** SR-020 made `127.0.0.1` the *default* bind and
 made a non-loopback bind without a credential refuse to start, so
 `cloud-init.yaml` no longer needs a corrective flag — it inherits the safe
-behaviour by omission. The template has still **never been deployed**
-(the now-deleted dev VM ran pinned systemd workers, not cloud-init).
+behaviour by omission. The template had still **never been deployed** at the
+time of writing (the now-deleted dev VM ran pinned systemd workers, not
+cloud-init). *(SUPERSEDED 2026-09-05: deployments through this template have
+since run on real hosts — see `AZURE_VALIDATION.md` §§24–26. Preserved as
+history.)*
 
 What replaced it is a *functional* defect in the same unused template, in the
 safe direction: `main.bicep:129,136-143` probes and routes port 8000 at each
@@ -1224,7 +1232,10 @@ leaving the defaults alone no longer holds: the template now defaults to
 and the layout `MEASURED_MAX_SESSIONS[(8, 2)] = 3` was measured on
 (`AZURE_VALIDATION.md` §23). `check_deploy_assets.py` now fails if the
 template ever declares a `(cores, speaker cap)` pair with no measured point.
-The defaults have still **never been deployed**. The original entry follows.
+The defaults had still **never been deployed** at the time of writing.
+*(SUPERSEDED 2026-09-05: the `Standard_F16als_v6 x1`, `workerCores=8`,
+`workersPerVm=2` defaults have since been deployed end to end — see
+`AZURE_VALIDATION.md` §§24–26. Preserved as history.)* The original entry follows.
 
 **The default `vmSku`/`instanceCount` pair also cannot deploy into the
 current quota, and is unrelated to the RG-split defect above.**
@@ -1664,27 +1675,27 @@ does load both models and serve a WebSocket session. **Still open**: no arm set
 worker is still unexercised. Scope: 32.79 s clip, one client, Intel artifact on
 an Intel cluster — no capacity, RTF or accuracy number comes from it.
 
-### 12. Worker automatic repairs remain off pending a passing health probe
+### 12. Worker automatic repairs remain off pending a passing health probe (SUPERSEDED 2026-09-04 — see the amendments section below)
 
 Worker automatic repairs are OFF by default. Turn them on only after a published
 image whose `/ready` returns `ApplicationHealthState` has been verified on a
 booted instance. Nothing in this lane has run on an Azure host: it is template
 and offline-render work only.
 
-### 13. The nginx ingress fan-out is unproven
+### 13. The nginx ingress fan-out is unproven (SUPERSEDED 2026-09-04/05 — it has since carried live traffic; see the amendments section below and `AZURE_VALIDATION.md` §§24–26)
 
 The ingress nginx fan-out has never carried real traffic. The fleet is scaled to
 0, and nothing in this path was deployed to a host. nginx is deliberately the
 only unpinned binary on the ingress tier, from the distro archive — an explicit
 exception to this repository's hash-pinning.
 
-### 14. No worker image carries the health response
+### 14. No worker image carries the health response (SUPERSEDED 2026-09-04 — a carrying image was published and verified on a booted instance; see the amendments section below)
 
 `/ready` now returns `ApplicationHealthState`, but no container image carrying
 that response has been built or published. The worker health probe therefore
 still cannot pass, and worker automatic repairs remain off.
 
-### 15. Deployed cloud-init remains unverifiable (#75)
+### 15. Deployed cloud-init remains unverifiable (#75) (SUPERSEDED 2026-09-05 — #75 is CLOSED; see `The throttle's resolved key is live-verified (#75, CLOSED)` in the amendments section below)
 
 `az vmss show` returns the deployed VMSS model's `customData` as `null`, so the
 cloud-init content it actually carries — including the throttle variables — is

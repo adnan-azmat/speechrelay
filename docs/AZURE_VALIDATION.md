@@ -1470,6 +1470,12 @@ are **CHOSEN POLICY VALUES, NOT MEASUREMENTS.**
 
 ## 23. AMD, 2-speaker layouts at 900 s — `2x8` carries SIX, flat — 2026-08-30
 
+**Operating-ceiling note (2026-09-05):** this arm stands as a bare-host
+measurement with its tables intact; the published operating ceiling is
+**four** per §§24–26 (production ingress, harder clip, #58 host budget
+enforcing it). Read §23 for what the silicon cleared, §§24–26 for what to
+publish.
+
 `sr-mt-01` (`F16als_v6`, EPYC 9V74, 16 cores, SMT off), started and deallocated
 the same session — **34.6 min, ~$0.36**. Clip **byte-identical** to the Intel
 run (`cfaaec21…`, 900 s, 2 speakers, peak simultaneity 2, overlap 0.243), so
@@ -1589,7 +1595,10 @@ one `F16als_v6` running 2 workers x 8 threads. It supports the claim that **2
 concurrent MT sessions hold realtime for 300 s on this host**. It does not
 support the 6-concurrent-session figure (2 workers x `max_sessions` 3), which
 remains unmeasured. No RTF or accuracy claim comes from these runs. Every
-session closed **1006** despite completing successfully; this is issue #79.
+session closed **1006** despite completing successfully; this is issue #79
+(closed 2026-09-05 — intentional completion now closes 1000, proven live; see
+§26 and the `OPEN_ITEMS.md` 2026-09-04 amendments. Preserved as the pre-fix
+record).
 
 ## 24. The concurrent-session ceiling through the production path — FOUR, not six — 2026-09-05
 

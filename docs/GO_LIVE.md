@@ -20,7 +20,7 @@ not, this file says so.
 | Database | **managed Postgres** (Neon or Supabase) |
 | Transcription workers | **Azure only** — one `Standard_F16als_v6`, `centralindia` |
 | Fleet mode | **on demand.** The owner starts and deallocates the VM by hand. No scheduler, no autoscaler, and deliberately no Azure credential in the control plane |
-| Capacity when up | **four** concurrent 2-speaker sessions (`AZURE_VALIDATION.md` §§24-25, 2026-09-05), enforced by a per-host budget shared by the two co-tenant workers and proven on the fleet on 2026-09-05; five is marginal and six is below realtime and can refuse sessions (#82) through this path |
+| Capacity when up | **four** concurrent 2-speaker sessions (`AZURE_VALIDATION.md` §§24–26, 2026-09-05), enforced by a per-host budget shared by the two co-tenant workers and proven on the fleet on 2026-09-05; five is marginal and six is below realtime and can refuse sessions (#82) through this path |
 | Budget | ~$500/month **ceiling**. At 2 h/day the VM is ~$50/month; always-on would be ~$457 |
 
 `az vm deallocate` stops billing. **`az vm stop` does not.**
@@ -110,12 +110,15 @@ that credential arrives in the same change.
 ### 2.3 Deploying the fleet
 
 `main.bicep`'s defaults are now the go-live shape: `Standard_F16als_v6 x1`,
-`workerCores=8`, `workersPerVm=2`, `maxSpeakersPerSession=2` — six sessions per
+`workerCores=8`, `workersPerVm=2`, `maxSpeakersPerSession=2` — four sessions per
 VM. The first-run RBAC deadlock is fixed (`cff138f`) and was re-proved on
 `sr-deploy-proof2`.
 
-**These defaults have never been deployed.** The pair actually proven end to end
-is `Standard_F4als_v6 x1` with `workerCores=4`.
+**SUPERSEDED 2026-09-05:** the sentence below is preserved as history — these
+defaults have since been deployed end to end (`AZURE_VALIDATION.md` §§24–26:
+one `Standard_F16als_v6`, two 8-thread workers, production ingress, host
+budget enforcing four). The pair actually proven end to end at the time of
+writing was `Standard_F4als_v6 x1` with `workerCores=4`.
 
 `sr-mt-01` and its OS disk were deleted, freeing its 16 vCPU; the `~/sr073`
 benchmarking rig is archived on the engineering host. A VMSS can now be created
@@ -147,7 +150,11 @@ has transcribed real two-speaker audio end to end, correctly, at ~1.6 s content
 latency. With the fleet scaled to 0, the host returns 530 (Cloudflare origin
 unreachable), as expected.
 
-The running fleet still has the old configuration. An nginx fan-out now targets
+**SUPERSEDED 2026-09-04/05:** the paragraph below is preserved as history —
+the fan-out, probes, repair gating and provisioning fix have all since run on
+a real host (see `OPEN_ITEMS.md` 2026-09-04 amendments and
+`AZURE_VALIDATION.md` §§24–26). The running fleet still has the old
+configuration. An nginx fan-out now targets
 both worker ports, 8000 and 8001, but it has never carried real traffic and is
 undeployed. The health probes, `automaticRepairsPolicy` gating, the #77
 provisioning fix and that fan-out are committed and gated offline, but none has
@@ -248,7 +255,11 @@ database on 2026-09-01.
 ## 4. DNS
 
 `app`, `play`, `www`, `docs` and the apex all resolve and serve.
-`api.speechrelay.online` resolves through the Cloudflare tunnel. HSTS is still
+`api.speechrelay.online` resolves through the Cloudflare tunnel. **SUPERSEDED
+2026-09-04:** the sentence below is preserved as history — HSTS was already
+live on the Vercel hosts and now serves on `api.speechrelay.online` too
+(`strict-transport-security: max-age=31536000; includeSubDomains`), and SSL/TLS
+is `full (strict)`. HSTS is still
 not enabled (#69): neither Cloudflare token can write zone settings. SSL/TLS is
 `full`; the plan says `full (strict)`.
 
@@ -256,7 +267,10 @@ not enabled (#69): neither Cloudflare token can write zone settings. SSL/TLS is
 
 ## 5. What is true, and what is not
 
-* **Six concurrent 2-speaker sessions per VM** is measured (§23: 2.58 s lag p99,
+* **SUPERSEDED 2026-09-05:** the six-session figure below is preserved as
+  history with its benchmark references intact — the current operating ceiling
+  is **four** (`AZURE_VALIDATION.md` §§24–26; enforced by the #58 host budget).
+  Six concurrent 2-speaker sessions per VM is measured (§23: 2.58 s lag p99,
   0.06 s drift, FLAT, 94.7% host CPU, $0.104/session-hour). The seventh gets a
   retryable `overload` 503 and running sessions are undisturbed — proved in §22.
   94.7% CPU is almost no headroom, and it is **one run**, 2-speaker traffic only.

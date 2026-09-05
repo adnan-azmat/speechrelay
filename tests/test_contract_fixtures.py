@@ -1,0 +1,151 @@
+import hashlib
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from dicon_serve.service.keystore import KeyRecord
+from dicon_serve.service.protocol import (
+    Completed,
+    ErrorEvent,
+    PartialTranscript,
+    QuotaWarning,
+    StateEvent,
+)
+
+
+ROOT = Path(__file__).parents[1] / "contracts" / "v1"
+
+
+def canonical(value):
+    return (
+        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        + "\n"
+    ).encode()
+
+
+def validate(schema, value, root=None):
+    """Small deterministic validator for the Draft 2020-12 features we publish."""
+    root = root or schema
+    if "$ref" in schema:
+        target = root
+        for part in schema["$ref"].removeprefix("#/").split("/"):
+            target = target[part]
+        return validate(target, value, root)
+    if "const" in schema:
+        assert value == schema["const"]
+    if "enum" in schema:
+        assert value in schema["enum"]
+    if "anyOf" in schema:
+        assert any(_valid(option, value, root) for option in schema["anyOf"])
+    if "type" in schema:
+        expected = schema["type"]
+        types = {
+            "object": dict,
+            "array": list,
+            "string": str,
+            "boolean": bool,
+            "null": type(None),
+            "integer": int,
+            "number": (int, float),
+        }
+        assert isinstance(value, types[expected]) and not (
+            expected in {"integer", "number"} and isinstance(value, bool)
+        )
+    if "pattern" in schema:
+        assert re.fullmatch(schema["pattern"], value)
+    if "minimum" in schema:
+        assert value >= schema["minimum"]
+    if "exclusiveMinimum" in schema:
+        assert value > schema["exclusiveMinimum"]
+    if isinstance(value, dict):
+        assert set(schema.get("required", ())) <= set(value)
+        properties = schema.get("properties", {})
+        if schema.get("additionalProperties") is False:
+            assert set(value) <= set(properties)
+        for key, child in properties.items():
+            if key in value:
+                validate(child, value[key], root)
+    if isinstance(value, list) and "items" in schema:
+        assert len(value) >= schema.get("minItems", 0)
+        for item in value:
+            validate(schema["items"], item, root)
+    for condition in schema.get("allOf", ()):
+        if _valid(condition.get("if", {}), value, root):
+            validate(condition.get("then", {}), value, root)
+
+
+def _valid(schema, value, root):
+    try:
+        validate(schema, value, root)
+    except AssertionError:
+        return False
+    return True
+
+
+def test_fixture_is_canonical_and_versioned_to_this_supplier_revision():
+    fixture = ROOT / "speechrelay-contracts.json"
+    value = json.loads(fixture.read_text())
+    assert fixture.read_bytes() == canonical(value)
+    assert value["supplier_revision"] == "d9a9a9648e07cf37c105f88cda8a2e4fb0c21623"
+    metadata_path = ROOT / "metadata.json"
+    metadata = json.loads(metadata_path.read_text())
+    assert metadata["supplier_git_revision"] == value["supplier_revision"]
+    assert (
+        metadata["fixture_sha256"] == hashlib.sha256(fixture.read_bytes()).hexdigest()
+    )
+
+
+def test_examples_validate_against_runtime_models_and_contract_enums():
+    bundle = json.loads((ROOT / "speechrelay-contracts.json").read_text())
+    schema = json.loads((ROOT / "speechrelay-contracts.schema.json").read_text())
+    validate(schema, bundle)
+    examples = bundle["examples"]
+    record = examples["token_record"]
+    assert set(record) == {
+        field.name for field in KeyRecord.__dataclass_fields__.values()
+    } | {"salt", "digest"}
+    models = {
+        "session.state": StateEvent,
+        "transcript.partial": PartialTranscript,
+        "session.completed": Completed,
+        "error": ErrorEvent,
+        "quota.warning": QuotaWarning,
+    }
+    for event in examples["session_events"]:
+        models[event["type"]].model_validate(event)
+    assert {"conflict", "overload", "not_ready"} <= set(
+        ErrorEvent.model_fields["code"].annotation.__args__
+    )
+    assert QuotaWarning.model_fields["type"].default == "quota.warning"
+
+
+def test_contract_schema_rejects_required_field_and_incompatible_enum_regressions():
+    # These two guards are intentionally direct and finite: the fixture's JSON
+    # Schema encodes the same constraints without making this fast test depend
+    # on an unpinned JSON Schema implementation.
+    bundle = json.loads((ROOT / "speechrelay-contracts.json").read_text())
+    schema = json.loads((ROOT / "speechrelay-contracts.schema.json").read_text())
+    example = bundle["examples"]
+    broken = dict(example["token_record"])
+    broken.pop("digest")
+    bundle["examples"] = dict(example, token_record=broken)
+    with pytest.raises(AssertionError):
+        validate(schema, bundle)
+    bundle = json.loads((ROOT / "speechrelay-contracts.json").read_text())
+    bad = dict(
+        next(event for event in example["session_events"] if event["type"] == "error")
+    )
+    bad["code"] = "incompatible"
+    bundle["examples"] = dict(example, session_events=[bad])
+    with pytest.raises(AssertionError):
+        validate(schema, bundle)
+    with pytest.raises(Exception):
+        ErrorEvent.model_validate(bad)
+    bundle = json.loads((ROOT / "speechrelay-contracts.json").read_text())
+    invalid_policy = dict(example["playground_entitlement_policy"])
+    invalid_policy["allowed_modes"] = ["asr"]
+    bundle["examples"] = dict(example, playground_entitlement_policy=invalid_policy)
+    with pytest.raises(AssertionError):
+        validate(schema, bundle)

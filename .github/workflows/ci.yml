@@ -1,8 +1,8 @@
 name: CI
 
 # Branches are named explicitly rather than a bare `on: push` because the repo
-# is private and Actions minutes are metered; `main` is listed defensively for
-# an eventual rename and does not exist today. No paths-ignore for docs:
+# is private and Actions minutes are metered. `main` is now the default branch;
+# `perf/engine-efficiency` is retained as a recovery reference. No paths-ignore for docs:
 # SR-081 requires the fast tier to pass on every commit, and a skipped
 # required check reports as pending, not passed.
 on:
@@ -45,8 +45,13 @@ jobs:
         run: |
           set -euo pipefail
           base='${{ github.event.pull_request.base.sha || github.event.before }}'
-          if [ -z "$base" ] || [ "$base" = '0000000000000000000000000000000000000000' ]; then
-            base=$(git rev-list --max-parents=0 HEAD)
+          if [ -z "$base" ] || [ "$base" = '0000000000000000000000000000000000000000' ] || ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
+            default_ref='origin/${{ github.event.repository.default_branch }}'
+            if git rev-parse --verify --quiet "$default_ref^{commit}" >/dev/null; then
+              base=$(git merge-base HEAD "$default_ref")
+            else
+              base=$(git rev-list --max-parents=0 HEAD)
+            fi
           fi
           python scripts/check_text_hygiene.py --base "$base" --head '${{ github.sha }}'
       - name: Focused governance tests

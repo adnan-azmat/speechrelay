@@ -143,14 +143,22 @@ Intel build over the full 2,620-cut corpus — worst arm +0.0207 pp, 95% CI
 (`ACCURACY.md` §8). **That gate bypasses the diarizer**:
 `scripts/diagnose_asr_batch.py:74-75` hard-codes an all-target STNO mask and
 `:168` rejects multi-speaker cuts, so what is certified is **single-speaker
-cpWER through the int8 ASR encoder + RNNT** on AMD. **MT accuracy, TS accuracy,
-overlapped speech and Sortformer slot assignment on AMD have never been scored**
-— which is precisely where the `AZURE_VALIDATION.md` §5 Intel/AMD transcript
-divergence sat. Closing SR-070 does not validate them. It also passed with only
-**0.018 pp of margin** on **120** discordant sessions (not 2,620 — the rest
-contribute exact zeros), at **16 threads while production serves 2**, where
-cpWER is unmeasured. Answering it needs a multi-speaker reference corpus and a
-harness that actually runs the diarizer; filed as **SR-091** (#59).
+cpWER through the int8 ASR encoder + RNNT** on AMD. **MT and TS accuracy have
+now run on the identical protocol against Intel baselines: MT at +0.173 pp
+(2026-08-24) and TS at +0.274 pp (2026-09-05), both failing the +0.10 pp
+non-inferiority rule, so MT and TS accuracy on AMD remain ungated — now by
+measurement rather than by absence of measurement.** Overlapped speech and
+Sortformer slot assignment on AMD ARE now scored, and they agree exactly: DER
+is bit-identical on all 2620 MT sessions including its `miss`, `false_alarm`
+and `confusion` components (§9b), and every TS locking metric is bit-identical
+across the two silicons (§9d). The `AZURE_VALIDATION.md` §5 Intel/AMD
+transcript divergence therefore does not come from the fp32 diarizer; it comes
+from the quantized int8 ASR, which is the only stage that moves between hosts.
+Closing SR-070 does not validate them. It also passed with only **0.018 pp of
+margin** on **120** discordant sessions (not 2,620 — the rest contribute exact
+zeros), at **16 threads while production serves 2**, where cpWER is
+unmeasured. Answering it needs a multi-speaker reference corpus and a harness
+that actually runs the diarizer; filed as **SR-091** (#59).
 
 **English only.** A multilingual backbone (`nemotron-3.5-asr-streaming-0.6b`)
 and a matching model line exist in the research repo. `load_dicon_model` rejects
@@ -790,6 +798,7 @@ against the **+0.10 pp** rule, on the full 2620-cut LibriSpeechMix
 differing in text). **No MT accuracy claim may be published for AMD hosts, and
 every target host is AMD.** #59 stays open at `P0`. Full account:
 `docs/ACCURACY.md` §9b; decision: `docs/DECISIONS.md`.
+The TS arm has the matching failure; see `docs/ACCURACY.md` §9d.
 
 Three things to keep straight about it:
 
@@ -1668,11 +1677,13 @@ cloud-init content it actually carries — including the throttle variables — 
 unknown. A rolling upgrade does not rerun cloud-init. Confirm with
 `az vmss run-command invoke` against a live instance.
 
-### 16. TS accuracy lacks the AMD arm and paired verdict (#59)
+### 16. TS accuracy AMD arm has run and FAILED (#59)
 
-Job 6176 was a three-cut plumbing check, not an accuracy result. Job 6177, the full 3000-cut Intel baseline, **FAILED** after 37 of 3000 trials on the short-enrollment defect: `choose_enrollment()` returned a single LibriSpeech utterance, routinely shorter than the required 12 s, so the harness raised and aborted the run. The 12 s assertion is correct and stays. The fix concatenates further independent utterances from the same speaker until the full 12 s is reached, never padding with silence.
+The AMD arm ran on 2026-09-04/05 on `sr-ts-amd-01` (`Standard_F16als_v6`, AMD EPYC 9V74, 16 physical cores) in `centralindia`, resource group `sr-ts-amd`; it was created and deleted the same day, and `centralindia` reads 0/20 Total Regional vCPUs again. Paired against Intel Slurm job `6205` with `scripts/pair_accuracy_runs.py`, the verdict is **`failed_noninferiority`**: Δ **+0.274 pp**, 95% CI **[−0.080, +0.637] pp** against the predeclared **+0.10 pp** margin — CI upper bound **6.4x the margin**; `p_batched_worse` 0.9354 over 10,000 paired bootstrap samples. The target cpWER micro is Intel 25.1137% vs AMD 25.3876%; cp errors 11,372 vs 11,496 over an identical cp length of 45,282. Divergence is 663 of 3000 sessions differing in text, **474 discordant**, with 637 words worse against 513 better, net 124.
 
-The Intel full-corpus baseline now exists: job 6205 completed all 3000 requested cuts; the result is recorded in `docs/ACCURACY.md` §9c. What remains is the AMD arm and the paired verdict. The owner declined to run the AMD arm on 2026-09-01: `sr-mt-01`, which held the environment, has been deleted, so it is now a from-scratch build — venv with torch/NeMo/lhotse/meeteval plus the local `dicon` eval tree (the serving image does not carry the eval stack), a 2.4 GB corpus upload, and a ~4 h run, roughly 6-9 h wall clock for ~$4-6 of the approved $10 ceiling. The ~$10 approval still stands for whenever it is done.
+Every locking metric is bit-identical across the two silicons: correct locks 1902, false rejections 261, wrong-speaker locks 237, target-absent false accepts 2, and mean lock time 1.550241850683491 s — the same on both hosts. Only the int8 ASR moves, exactly as §9b found for DER on the MT arm. This settles one useful point: the 9.875% wrong-speaker lock rate of **#78** is a property of the model rather than of the host. The cost was approximately **$2.9**, inside the ~$10 ceiling. Full account: `docs/ACCURACY.md` §9d.
+
+The ticket's question is now answered, and the answer is a failure, not a pass. **TS accuracy on AMD is NOT gated, and no TS accuracy claim may be published for AMD hosts — and every target host is AMD.**
 
 ### 17. Storage remains future behaviour and unrun against the real path
 
@@ -1704,7 +1715,7 @@ on the wire because no close frame can be delivered.
 
 ### The throttle's resolved key is observable, but not live-verified (#75)
 
-Every INPUT to `_client_source()` (`dicon_serve/service/app.py:698`) is
+Every INPUT to `_client_source()` (`dicon_serve/service/app.py:709`) is
 verified on the running fleet: nginx forwards the header, both variables are
 set on both workers, and the worker peer is inside the trusted `10.42.2.0/24`.
 The worker now emits `auth.failed` on failed authorization with the resolved

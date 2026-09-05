@@ -283,6 +283,13 @@ The budget is per HOST and not per worker because on that 600 s repeat nginx
 distributed the four sessions **3+1**, and the worker carrying three was still
 FLAT. Three sessions on one worker is fine; a host total above four is not.
 
+**Proven on the fleet, 2026-09-05.** Six were requested and exactly four were
+served. Each worker created 2 and refused 1 with
+`dicon_host_slot_rejections_total 1.0`, while its own cap was 3 and it held only
+2, so the per-worker cap cannot explain the refusals. The four served sessions
+closed 1000 with 0 gaps and a combined slope of -6.0526e-04 (FLAT); the refused
+two closed 1013 with `overload` / `retryable: true`.
+
 ## 6. Choosing a configuration
 
 ### General / compatibility default

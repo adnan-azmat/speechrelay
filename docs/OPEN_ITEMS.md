@@ -1782,15 +1782,26 @@ Four is **FLAT**, five is marginal, and six is below realtime through the
 production path. [`AZURE_VALIDATION.md` §24](AZURE_VALIDATION.md#24-the-concurrent-session-ceiling-through-the-production-path--four-not-six--2026-09-05)
 has the numbers.
 
-Admission is being brought to four by setting `MEASURED_MAX_SESSIONS[(8, 2)]`
-to 2 (owner decision; `DECISIONS.md`). It takes effect only on the next
-scale-up, because a rolling upgrade does not re-run cloud-init but scaling 0 →
-1 creates fresh instances that do. Six does not merely run slowly — it
-**refuses users**: the repeat refused 2 of 6 while a worker sat with free slots
-(**#82**).
+The former layout-specific proxy, `MEASURED_MAX_SESSIONS[(8, 2)] = 2`, is
+replaced: it could only approximate the host ceiling through a per-worker cap,
+while the real shared host budget now enforces four across co-tenant worker
+processes. For the `2x8` layout, per-worker admission is again 3 and the host
+total remains four. The deployed worker derives that budget from
+`DICON_WORKERS_PER_VM=2`, `DICON_THREADS=8`, and
+`DICON_MAX_SPEAKERS_PER_SESSION=2` against
+`MEASURED_HOST_MAX_SESSIONS[(2, 8, 2)] = 4`; cloud-init sets no literal budget
+by design. `DICON_HOST_SLOT_DIR=/var/lib/dicon/slots` maps to host
+`/run/dicon/slots`, a tmpfs created per worker start. Published capacity is
+unchanged at four.
 
-The host-level budget is still missing: nothing expresses one across co-tenant
-worker processes. This is **#58**.
+**Residual #82 limit: a `6+0` nginx split admits only 3.** The per-worker cap
+fires before the host budget has anything to say. `6+0` has NEVER been observed
+on a real fleet: only `5+1`, `3+3`, `3+1`, and today's `2+2` have been observed,
+so no rate is claimed. This is the remaining part of #82.
+
+**The client cannot identify the admission limit.** `app.py:355` sends the
+generic "session creation failed" for every admission limit. Only the worker's
+`dicon_host_slot_rejections_total` distinguishes them.
 
 ### Cloudflare settings apply only to `api`
 

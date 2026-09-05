@@ -1728,3 +1728,79 @@ is a host total above four.
   was observed once and 3+3 once; no distribution rate is claimed.
 * Fleet up 05:28:46Z-05:43:38Z, about 15 minutes, roughly **$0.17**, returned
   to capacity 0.
+
+## 26. The host budget refuses the fifth session, and four hold FLAT — 2026-09-05
+
+Fleet: one `Standard_F16als_v6` (`instanceCount=1`), `centralindia`, two worker
+containers x 8 threads, one `Standard_B2ts_v2` ingress. Production path:
+Cloudflare edge -> cloudflared -> nginx `least_conn` -> workers. Image
+`speechrelayacr.azurecr.io/dicon-serve@sha256:9a7467745f5b55a1865fa8709ca91a48b9eda70126f8a140f57196836c1961b9`
+(ACR Task run `cu9`, 4m24s, built from commit `50245ec`; gates: amd64,
+constraint pins 196/196, in-image fast tier **640 passed, 24 skipped**).
+Deployment `sr-58-hostbudget`, ARM `Succeeded` in 28.6 s at capacity 0, then
+scaled 0 -> 1.
+
+Audio was 321.055125 s of concatenated Libri2Mix 2-speaker `mix_clean`, the
+first 33 files sorted, sha256
+`017f6cf5ee2fe7fc299fe71dcb7862940ddfcf3cea326859ac204a6c501d9b85`. It was not
+looped. `scripts/soak_concurrent.py --sessions 6 --connect-stagger-seconds 2
+--min-seconds 300 --bucket-seconds 15` drove the arm. The stagger is new and
+deliberate: a simultaneous burst makes nginx `least_conn` split nondeterministically
+(#82), and this arm needed a balanced split so the HOST budget, not a per-worker
+cap, would be the binding constraint.
+
+Config in force, both read live from the deployed workers: `max_sessions` =
+**3** per worker (`/v1/metadata`), `dicon_host_slot_budget` = **4.0** on both
+workers. The budget was DERIVED on the worker from `DICON_WORKERS_PER_VM=2`,
+`DICON_THREADS=8`, `DICON_MAX_SPEAKERS_PER_SESSION=2` against
+`MEASURED_HOST_MAX_SESSIONS[(2, 8, 2)] = 4`. cloud-init sets NO literal budget.
+
+Six were requested; exactly four were served:
+
+| session | close | samples | completed | gaps | errors | p50 (s) | p90 (s) | p99 (s) | max (s) |
+|---|---|---:|---|---|---:|---:|---:|---:|---:|
+| 0 | 1000 | 291 | yes | 0 | 0 | 1.9224 | 2.3266 | 2.5119 | 2.5852 |
+| 1 | 1000 | 288 | yes | 0 | 0 | 1.9228 | 2.3226 | 2.8862 | 4.0279 |
+| 2 | 1000 | 288 | yes | 0 | 0 | 1.9220 | 2.3222 | 2.8859 | 4.0290 |
+| 3 | 1000 | 291 | yes | 0 | 0 | 1.9194 | 2.3198 | 2.5122 | 2.5849 |
+| 4 | **1013** | 0 | no | - | 0 | refused, `code: overload`, `retryable: true` |
+| 5 | **1013** | 0 | no | - | 0 | refused, `code: overload`, `retryable: true` |
+
+Combined slope over 18 steady buckets (warm-up before 30 s excluded):
+**-6.0526e-04 s per audio second — FLAT.** Aggregate over 1158 samples: p50
+1.9220 s, p90 2.3238 s, p99 2.5457 s, max 4.0290 s. First steady bucket p50
+2.0836 s, last 1.6879 s.
+
+Worker-side counters sampled with `az vmss run-command invoke` during the run
+and again after it:
+
+| worker | `sessions_created_total` | `active_sessions` (mid-run) | `host_slots_held` (mid-run) | `host_slot_rejections_total` | `session_rejections_total` | `host_slots_held` (after) |
+|---|---:|---:|---:|---:|---:|---:|
+| `127.0.0.1:8000` | 2 | 2 | 2 | **1** | 1 | **0** |
+| `127.0.0.1:8001` | 2 | 2 | 2 | **1** | 1 | **0** |
+
+nginx split the staggered connects **2+2**. **Each worker's own cap is 3 and
+each held only 2, so the per-worker cap CANNOT have fired.** Both refusals are
+counted in `host_slot_rejections_total`, which only the shared host budget
+increments. The host budget refused, and it refused across process boundaries.
+`/run/dicon/slots` on the host held exactly four files `0 1 2 3`, mode 0640,
+owner uid 1000, and both workers returned `host_slots_held 0.0` after the
+clients left, so reconciliation released every slot.
+
+### What this does not prove
+
+* One run, one client host, one Cloudflare edge, `instanceCount=1`, **no repeat**
+  (#52 still stands).
+* **No accuracy claim.** Nothing was scored; only latency and admission.
+* No RTF or cost-per-session claim.
+* The `2+2` split was what nginx produced with a 2 s stagger; the arm did not
+  characterise the split distribution.
+* The harness printed **FAIL**. That is CORRECT and expected: two sessions
+  closed 1013, and its rule "any close other than 1000 fails" is right. Read the
+  bucket series and the worker counters, not the verdict line.
+* `app.py:355` sends a GENERIC refusal message ("session creation failed") for
+  every admission limit, so the CLIENT cannot tell which limit refused it. Only
+  the worker's counters can. Do not claim otherwise.
+* Fleet up **08:40:36Z to 09:00:51Z, 20 min 15 s, about $0.23**; both scale sets
+  confirmed back at capacity 0 at 09:00:51Z, `centralindia` 0/20 vCPU, endpoint
+  back to 530.

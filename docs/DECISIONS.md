@@ -2384,7 +2384,11 @@ capacity is four; the enforced capacity is six.
 scoped to the process; the fix for a wrong scope is a new mechanism, not a
 smaller number.**
 
-## Enforced capacity must match measured capacity — owner, 2026-09-05
+## Enforced capacity must match measured capacity — owner, 2026-09-05 — SUPERSEDED by Entry B
+
+**SUPERSEDED by Entry B below.** At a cap of 2 the two workers sum to exactly
+four, so the host budget cannot fire; Entry B returns `(8, 2)` to the measured
+3.
 
 The owner's instruction is direct: if four is the correct number, use four.
 
@@ -2402,3 +2406,62 @@ sessions FLAT. The real mechanism is still **#58**.
 
 The deployed change is right for the deployed layout and wrong in general; that
 is an accepted, documented trade.
+
+## One flock per slot is the host budget (#58, 2026-09-05)
+
+**Decision: one advisory flock per slot in a shared host directory is the
+per-host session budget.** A worker claims a slot with `open()` +
+`flock(LOCK_EX | LOCK_NB)`, holds its file descriptor for the session's
+lifetime, and reconciliation releases the slot from one site on the sole
+model-owner thread. Slots are fungible, so this single reconciliation site is
+correct for both claim and release.
+
+The alternatives were rejected for specific failure modes:
+
+* A shared counter file with a lock — **REJECTED**: it leaks a slot whenever a
+  worker dies mid-session.
+* Reaping stale leases by pid liveness — **REJECTED**: the two workers are
+  separate containers with separate PID namespaces, so a pid written by worker
+  0 is meaningless to worker 1.
+* An nginx `limit_conn` cap — **REJECTED**: it lives on the INGRESS VM, so it is
+  a fleet-level cap wearing a host-level name, and it can only emit a bare 503,
+  never the protocol's `overload` / `retryable: true`.
+* Deriving the host budget from `MEASURED_MAX_SESSIONS` — **REJECTED**: that
+  constant is per worker PROCESS and this one is per HOST; keeping them
+  separate is the whole point.
+* Releasing the slot at each `sessions.pop()` site — **REJECTED**: there are
+  five such sites and that is how slots leak. Release is by reconciliation from
+  a single site, which works because slots are fungible and both claim and
+  reconcile run on the sole model-owner thread.
+
+The kernel is the reaper: on the loopback rig, worker 8100 held 3 slots and was
+SIGKILLed with no drain; worker 8101 could claim again 0.31 s later. The kernel
+released the flocks, with no reaper and no pid check. The fleet arm then
+requested six sessions and served exactly four: each worker created 2 and
+refused 1 while holding 2 against its own cap of 3, proving that the shared
+host budget refused across process boundaries. The four served sessions closed
+1000 with 0 gaps and a combined slope of -6.0526e-04 s per audio second — FLAT;
+the refused two closed 1013 with `overload` / `retryable: true`.
+
+## `MEASURED_MAX_SESSIONS[(8, 2)]` returns to 3 (Entry B, 2026-09-05)
+
+**Decision: return `MEASURED_MAX_SESSIONS[(8, 2)]` to 3. This is NOT a
+loosening.** At a cap of 2 the two workers sum to exactly 4, so the host budget
+can never fire and #58's mechanism is INERT. Under uneven nginx splits, a cap
+of 2 also UNDER-admits: a 5+1 split admits 2+1 = 3, a wasted slot. Three is
+itself measured by §25's production-path 3+1 split, where the three-session
+worker was FLAT.
+
+The admission simulation across every nginx split, with per-worker cap and
+budget both derived, is:
+
+| nginx split | admitted | binding limit |
+|---|---:|---|
+| 3+3 | 4 | host budget refused |
+| 4+2 | 4 | host budget |
+| 5+1 | 4 | per-worker cap |
+| 2+2 | 4 | |
+| 6+0 | 3 | per-worker cap |
+
+The 6+0 case is the residual #82 harm and has never been observed on a real
+fleet.

@@ -20,7 +20,7 @@ not, this file says so.
 | Database | **managed Postgres** (Neon or Supabase) |
 | Transcription workers | **Azure only** — one `Standard_F16als_v6`, `centralindia` |
 | Fleet mode | **on demand.** The owner starts and deallocates the VM by hand. No scheduler, no autoscaler, and deliberately no Azure credential in the control plane |
-| Capacity when up | **four** concurrent 2-speaker sessions (`AZURE_VALIDATION.md` §§24-25, 2026-09-05); five is marginal and six is below realtime and can refuse sessions (#82) through this path |
+| Capacity when up | **four** concurrent 2-speaker sessions (`AZURE_VALIDATION.md` §§24-25, 2026-09-05), enforced by a per-host budget shared by the two co-tenant workers and proven on the fleet on 2026-09-05; five is marginal and six is below realtime and can refuse sessions (#82) through this path |
 | Budget | ~$500/month **ceiling**. At 2 h/day the VM is ~$50/month; always-on would be ~$457 |
 
 `az vm deallocate` stops billing. **`az vm stop` does not.**

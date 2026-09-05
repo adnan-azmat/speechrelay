@@ -582,9 +582,12 @@ batched tensor. That is an explicit paired-accuracy gate, not hidden as
 
 The Azure template expresses two 8-core workers per 16-physical-core VM:
 `DICON_THREADS=8`, `DICON_MAX_SPEAKERS_PER_SESSION=2`, one worker on each port
-`8000..8001`, and six concurrent 2-speaker sessions per VM by
-`MEASURED_MAX_SESSIONS[(8, 2)] = 3`. It has not been deployed; this shape
-carries no new capacity, RTF, or accuracy claim.
+`8000..8001`, and `max_sessions=3` per worker. The deployed worker also
+enforces a per-HOST session budget: `DICON_HOST_SLOT_DIR=/var/lib/dicon/slots`
+(host `/run/dicon/slots`, tmpfs, created per worker start) and
+`DICON_WORKERS_PER_VM=2`; the budget is DERIVED as 4. cloud-init sets no
+literal budget by design. The host total is held at four by that budget, so
+published capacity is unchanged at four.
 
 For a small or medium fleet, use two containers per Azure VM Scale Set instance,
 pin each worker to eight measured physical cores, and place Application Gateway
@@ -1025,6 +1028,11 @@ drift and still FAILS.
 `615 passed, 24 skipped`; the nine tests became skips (15 + 9 = 24). It pushed
 `speechrelayacr.azurecr.io/dicon-serve@sha256:978e3eb4cf66b724c8e59fd87908e55f7d3845436b3143674980f9fa37f40772`.
 `docker images` reported **3.23 GB** on the host.
+
+`cu9` built from commit `50245ec` in 4m24s. Its gates were amd64, constraint
+pins `196/196`, and an in-image fast tier of **640 passed, 24 skipped**. It
+published
+`speechrelayacr.azurecr.io/dicon-serve@sha256:9a7467745f5b55a1865fa8709ca91a48b9eda70126f8a140f57196836c1961b9`.
 
 The image was built from `305c63a`. Later commits `2341934`, `3b1e6eb`, and
 `49ad3b9` add only `scripts/soak_concurrent.py`, a benchmarking script. The

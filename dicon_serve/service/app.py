@@ -281,6 +281,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
                                      _client_source(connection, cfg))
         _enforce_quota(principal)
         _enforce_scope(principal, "asr")
+        _enforce_entitlements(principal, request, scheduler)
         if not scheduler.ready:
             raise NotReady("worker is not ready")
         return await scheduler.create(request, key_id=principal.key_id,
@@ -301,19 +302,27 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
         # on one already-created session until its own idle/duration bounds
         # end it. Quota is admission-time by design; see `_enforce_quota`.
         try:
-            await _authorize(cfg, _websocket_credential(websocket), key_store,
-                             auth_throttle, _client_source(websocket, cfg))
+            principal = await _authorize(
+                cfg, _websocket_credential(websocket), key_store, auth_throttle,
+                _client_source(websocket, cfg))
         except ServiceError as exc:
             await _deny_websocket(websocket, exc)
             return
+        # Static and anonymous callers share their None key id, while a
+        # customer key cannot attach to an operationally-created session.
+        owner = (principal.kind, principal.key_id)
         if last_seq is not None:
             # SR-098 same-instance resume. Authorization above ran exactly as
             # it does for a fresh connection: the session id in the URL is a
             # public identifier, never a bearer token.
-            await _stream_resumed(websocket, scheduler, session_id, last_seq, cfg)
+            await _stream_resumed(websocket, scheduler, session_id, last_seq, cfg,
+                                  owner=owner)
             return
-        if not scheduler.claim(session_id):
-            await websocket.close(code=4409, reason="unknown or already connected session")
+        if not scheduler.claim(session_id, owner):
+            # Ownership denial must look exactly like an unknown session or an
+            # attacker could use attach attempts to enumerate live session ids.
+            await websocket.close(
+                code=4409, reason="unknown or already connected session")
             return
         await _serve_claimed_websocket(websocket, scheduler, session_id, cfg)
 
@@ -334,8 +343,10 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
             raw = await asyncio.wait_for(
                 websocket.receive_text(), timeout=cfg.idle_timeout_seconds)
             requested = _WS_CREATE.validate_json(raw)
-            accepted = await scheduler.create(SessionCreate.model_validate(
-                requested.model_dump(exclude={"type"})), key_id=principal.key_id,
+            create = SessionCreate.model_validate(
+                requested.model_dump(exclude={"type"}))
+            _enforce_entitlements(principal, create, scheduler)
+            accepted = await scheduler.create(create, key_id=principal.key_id,
                 principal_kind=principal.kind, project_id=principal.project_id,
                 quota_audio_seconds=principal.quota_audio_seconds,
                 quota_consumed_at_admission=principal.consumed_audio_seconds)
@@ -388,6 +399,7 @@ def create_app(engine_factory: Callable[[], InferenceEngine],
             create = SessionCreate(mode=mode, expected_num_speakers=expected)
         except (ValueError, ValidationError) as exc:
             raise InvalidRequest("expected_num_speakers must be auto or 1..4") from exc
+        _enforce_entitlements(principal, create, scheduler)
         upload_limit = int(cfg.max_audio_seconds * cfg.sample_rate * 4) + 1_000_000
         body = await _read_limited_body(request, upload_limit)
         audio = _read_wav(body, cfg.sample_rate)
@@ -552,7 +564,8 @@ _RESUME_CLOSE_CODES = {
 
 async def _stream_resumed(websocket: WebSocket, scheduler: Scheduler,
                           session_id: str, last_seq: int,
-                          cfg: ServiceConfig) -> None:
+                          cfg: ServiceConfig, *,
+                          owner: tuple[str, str | None]) -> None:
     """SR-098 reattach handshake: replay what the client missed, then serve.
 
     Every refusal accepts the socket first, says why with a normal error
@@ -562,7 +575,7 @@ async def _stream_resumed(websocket: WebSocket, scheduler: Scheduler,
     partial history: the client is told to start a new session.
     """
     try:
-        await scheduler.begin_resume(session_id, last_seq)
+        await scheduler.begin_resume(session_id, last_seq, owner)
     except ResumeUnavailable as exc:
         close_code, event_code = _RESUME_CLOSE_CODES[exc.reason]
         try:
@@ -825,6 +838,42 @@ def _enforce_scope(principal: Principal, required: str) -> None:
     """
     if principal.scopes and required not in principal.scopes:
         raise Forbidden("token lacks required scope")
+
+
+def _enforce_entitlements(principal: Principal, request: SessionCreate,
+                          scheduler: Scheduler) -> None:
+    """Refuse scoped keys beyond their grants; empty scopes remain unrestricted.
+
+    Empty scopes mean records issued before entitlement support retain their
+    established unrestricted behavior, just as they do for route scopes.
+    """
+    if not principal.scopes:
+        return
+    mode_scope = "mode_mt" if request.mode is Mode.MT else "mode_ts"
+    if any(scope.startswith("mode_") for scope in principal.scopes):
+        if mode_scope not in principal.scopes:
+            scheduler.metrics.inc("entitlement_rejections")
+            raise Forbidden("token is not entitled to this mode")
+    # A `speakers_*` scope that is not one of the four valid names is a
+    # malformed grant, and it must fail CLOSED. Ignoring it would silently
+    # leave the key unrestricted on speaker count -- an issuance typo such as
+    # `speakers_10` would widen the grant instead of narrowing it, which is the
+    # wrong direction for a security control.
+    speaker_scopes = [scope for scope in principal.scopes
+                      if scope.startswith("speakers_")]
+    valid = {"speakers_1": 1, "speakers_2": 2, "speakers_3": 3, "speakers_4": 4}
+    if any(scope not in valid for scope in speaker_scopes):
+        scheduler.metrics.inc("entitlement_rejections")
+        raise Forbidden("token carries a malformed speaker entitlement")
+    speaker_limits = [valid[scope] for scope in speaker_scopes]
+    declared_speakers = 4 if request.expected_num_speakers == "auto" else int(
+        request.expected_num_speakers)
+    if speaker_limits and declared_speakers > min(speaker_limits):
+        scheduler.metrics.inc("entitlement_rejections")
+        raise Forbidden("token is not entitled to this speaker count")
+    if request.store_content and "store_content" not in principal.scopes:
+        scheduler.metrics.inc("entitlement_rejections")
+        raise Forbidden("token is not entitled to content retention")
 
 
 def _read_wav(payload: bytes, sample_rate: int) -> np.ndarray:

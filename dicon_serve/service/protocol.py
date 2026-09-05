@@ -81,7 +81,13 @@ class WebSocketSessionAccepted(SessionAccepted):
 class HandshakeError(StrictModel):
     type: Literal["error"] = "error"
     protocol_version: str = PROTOCOL_VERSION
-    code: Literal["validation", "overload", "not_ready", "internal"]
+    # `forbidden` joins the set with entitlement enforcement (#87): on
+    # /v1/stream the mode and speaker count arrive in the first client
+    # message, so an entitlement refusal can only be reported here. It is
+    # already a published code in the cross-repo contract's
+    # `public_error_codes`; the omission was this model's, not the API's.
+    code: Literal["validation", "overload", "not_ready", "internal",
+                  "forbidden"]
     message: str
     retryable: bool = False
 

@@ -232,6 +232,9 @@ class Scheduler:
         self._control: queue.Queue[_Command] = queue.Queue(
             maxsize=self.config.max_pending_sessions * 4 + 8)
         self._event_queues: dict[str, _OutboundMailbox] = {}
+        # Keep owners exactly as long as mailboxes: either mismatch would leak
+        # identity state or make a still-live session impossible to reattach.
+        self._session_owners: dict[str, tuple[str, str | None]] = {}
         self._claimed_transports: set[str] = set()
         self._terminal_mailboxes: dict[str, float] = {}
         # SR-098: per-session bounded ring of recently emitted events, kept
@@ -289,6 +292,7 @@ class Scheduler:
         with self._event_lock:
             self._event_queues[accepted.session_id] = _OutboundMailbox(
                 self._loop, self.config.max_pending_events)
+            self._session_owners[accepted.session_id] = (principal_kind, key_id)
             if self.config.resume_enabled:
                 self._resume_buffers[accepted.session_id] = deque(
                     maxlen=self.config.resume_buffer_events)
@@ -340,28 +344,35 @@ class Scheduler:
             self._claimed_transports.discard(session_id)
             self._terminal_mailboxes.pop(session_id, None)
             self._event_queues.pop(session_id, None)
+            self._session_owners.pop(session_id, None)
             self._resume_buffers.pop(session_id, None)
 
-    def claim(self, session_id: str) -> bool:
+    def claim(self, session_id: str,
+              owner: tuple[str, str | None] | None = None) -> bool:
         """Atomically grant one live transport ownership of a session mailbox."""
         with self._event_lock:
             if (session_id not in self._event_queues
                     or session_id in self._claimed_transports):
                 return False
+            if owner is not None and self._session_owners.get(session_id) != owner:
+                self.metrics.inc("session_ownership_rejections")
+                return False
             self._claimed_transports.add(session_id)
             return True
 
-    async def begin_resume(self, session_id: str, last_seq: int) -> int:
+    async def begin_resume(self, session_id: str, last_seq: int,
+                           owner: tuple[str, str | None] | None = None) -> int:
         """Attach a reattaching transport and queue the events it missed.
 
-        Authorization is NOT handled here — the caller must have run the same
-        check a fresh connection runs; a session id is a public identifier, not
-        a credential. Atomically under the event lock: verifies the session is
-        resumable, snapshots every buffered event with ``seq`` strictly greater
-        than ``last_seq``, claims the transport and prepends that snapshot to
-        the mailbox so the new transport's first reads deliver exactly the
-        missed events, in order, before anything live. Returns the replay
-        count.
+        Authentication is NOT handled here — the caller must have run the same
+        check a fresh connection runs. When supplied, ``owner`` is checked
+        atomically with the mailbox claim; a session id is a public identifier,
+        not a credential. Atomically under the event lock: verifies the session
+        is resumable, snapshots every buffered event with ``seq`` strictly
+        greater than ``last_seq``, claims the transport and prepends that
+        snapshot to the mailbox so the new transport's first reads deliver
+        exactly the missed events, in order, before anything live. Returns the
+        replay count.
 
         Raises :class:`ResumeUnavailable` — never silently replays a partial
         history — when the requested ``seq`` is older than the ring still holds
@@ -374,6 +385,11 @@ class Scheduler:
             buffer_ = self._resume_buffers.get(session_id)
             events = self._event_queues.get(session_id)
             if buffer_ is None or events is None:
+                raise ResumeUnavailable("unknown_session", (
+                    f"session {session_id} cannot be resumed: unknown, "
+                    "completed or cancelled; start a new session"))
+            if owner is not None and self._session_owners.get(session_id) != owner:
+                self.metrics.inc("session_ownership_rejections")
                 raise ResumeUnavailable("unknown_session", (
                     f"session {session_id} cannot be resumed: unknown, "
                     "completed or cancelled; start a new session"))
@@ -1023,6 +1039,7 @@ class Scheduler:
             for sid in stale:
                 self._terminal_mailboxes.pop(sid, None)
                 self._event_queues.pop(sid, None)
+                self._session_owners.pop(sid, None)
                 self._resume_buffers.pop(sid, None)
 
     def _enforce_quota_grace(self, sessions: OrderedDict[str, Session],

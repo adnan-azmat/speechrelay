@@ -4,9 +4,15 @@ Current state for a session starting with no prior context. **Not a diary** — 
 
 ## Verified baseline
 
-Branch `perf/engine-efficiency`, HEAD `496497a`, is pushed. Fast tier: **632 passed, 13 skipped** with `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`; `scripts/check_deploy_assets.py` has **58 checks, exit 0**. In-image fast tier: **621 passed, 24 skipped** (13 baseline skips, 2 CI, and 9 repo-file-dependent), reconciling exactly to 632. No git worktrees remain.
+Branch `perf/engine-efficiency`, HEAD `75b569a`, is pushed. Fast tier: **639 passed, 13 skipped** with `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`; `scripts/check_deploy_assets.py` has **58 checks, exit 0**. In-image fast tier: **621 passed, 24 skipped** (13 baseline skips, 2 CI, and 9 repo-file-dependent), reconciling to the 632-test tree and stale by the seven tests added since. No git worktrees remain.
 
-Both scale sets — `dicon-workers` and `dicon-ingress` — are at capacity **0**. Consequently, `api.speechrelay.online/ready` returns **530**; that is expected while down, not a fault. The four Vercel sites return 200. No throwaway resource groups remain; `centralindia` is **0/20** Total Regional vCPUs and **0/20** Standard Falsv6 Family vCPUs.
+Both scale sets — `dicon-workers` and `dicon-ingress` — were confirmed at capacity **0** on 2026-09-05 at 04:33:34Z. Consequently, `api.speechrelay.online/ready` returns **530**; that is expected while down, not a fault. The four Vercel sites return 200. No throwaway resource groups remain; `centralindia` is **0/20** Total Regional vCPUs and **0/20** Standard Falsv6 Family vCPUs.
+
+## Capacity limit (#58)
+
+The concurrent-session ceiling through the production path is **FOUR**, measured 2026-09-05: four sessions were FLAT (slope **−2.598e-04**; per-session p50 **1.908/1.939/1.924/1.912 s**); five were marginal (slope **+1.401e-03**) with the `least_conn` **3+2** split visible and the 3-session worker about 38% slower; six were below realtime (slope **+1.103e-02**), bucket p50 rose **1.87 s → ~4.6 s**, and p90 was still rising at **7.22 s** when audio ended. Every session in every arm closed 1000 with 0 gaps and 0 errors: this is a latency, not failure, limit. `GO_LIVE.md` §0 now says four, not its previously published six; numbers and full scope limits are in `AZURE_VALIDATION.md` §24.
+
+The harness lies by default: `scripts/soak_concurrent.py` printed `PASS`/`FLAT` for all three arms, including six, because its heuristic `--max-slope` default is 0.02; read the bucket series, not the PASS line. Admission still permits six: `MEASURED_MAX_SESSIONS[(8, 2)] = 3` is per-worker and does not express a host-level budget across co-tenant workers — #58's defect. Do not lower it to 2; a per-worker number cannot stand in for a per-host limit.
 
 ## Health probes and repairs (#12 closed)
 
@@ -24,9 +30,11 @@ With `workersPerVm=2`, workers listen on 8000 and 8001. nginx on the ingress VM 
 
 Issue #77 is closed: azcopy zero-transfer success no longer ends the RBAC retry early; all three artifacts are asserted and the three causes log distinct lines.
 
+#66 is **CLOSED** (2026-09-05, owner decision) as a documented limit: intentional paths close 1000 on completion and 1001 on drain; abrupt loss cannot deliver a close frame from a process that no longer exists. Cross-instance resume is out of scope; same-instance resume ships behind `DICON_SESSION_RESUME`, default OFF. The residual engineering question is #81 (P3), and `GO_LIVE.md`'s blocker list has no open item.
+
 ## Accuracy (#59)
 
-The TS harness (`scripts/evaluate_ts_accuracy.py` and `slurm/ts_accuracy.sbatch`) emits the report consumed unchanged by `scripts/pair_accuracy_runs.py`; full history is in `ACCURACY.md` §9c. The Intel full-corpus baseline's **9.875% wrong-speaker lock rate** on 2400 target-present sessions is tracked as #78.
+The TS harness (`scripts/evaluate_ts_accuracy.py` and `slurm/ts_accuracy.sbatch`) emits the report consumed unchanged by `scripts/pair_accuracy_runs.py`; full history is in `ACCURACY.md` §9c. The Intel full-corpus baseline's **9.875% wrong-speaker lock rate** on 2400 target-present sessions is tracked as #78. Failures concentrate by relative talk time: conditional wrong-lock rates by target activity-share quartile are **3.11% / 18.42% / 18.48% / 4.58%**, about 6x when speakers hold similar conversation shares; gender pairing is null (two-sided Fisher **p = 0.339**). This is descriptive only — no cause — from `scripts/analyze_ts_lock_failures.py` and `ACCURACY.md` §9e, and was not recomputed on AMD.
 
 The AMD TS arm ran on `sr-ts-amd-01` (`Standard_F16als_v6`, AMD EPYC 9V74, `centralindia`) and was deleted the same day. Verdict: **`failed_noninferiority`**, Δ **+0.274 pp**, 95% CI **[−0.080, +0.637] pp** against the **+0.10 pp** margin. Every locking metric was bit-identical across silicons: 1902 correct locks, 261 false rejections, 237 wrong-speaker locks, and 2 absent false accepts. Only int8 ASR moves, as §9b found for DER; #78 is therefore a model property, not a host property.
 

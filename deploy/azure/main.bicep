@@ -143,9 +143,9 @@ param workersPerVm int = 2
 @description('''Maximum speakers a session on this fleet may declare, passed to
 the worker as DICON_MAX_SPEAKERS_PER_SESSION. This is not a comfort setting: it
 is half of the admission key. dicon_serve/service/config.py keys measured
-capacity by (worker cores, speaker cap), and an 8-core worker carries THREE
-2-speaker sessions but only ONE 4-speaker session (AZURE_VALIDATION.md §23 and
-§18). Declaring 2 here is what unlocks six sessions on a 16-core VM; leaving it
+capacity by (worker cores, speaker cap), and an 8-core worker carries TWO
+2-speaker sessions but only ONE 4-speaker session (AZURE_VALIDATION.md §24 and
+§18). Declaring 2 here is what unlocks four sessions on a 16-core VM; leaving it
 at the worker's permissive default of 4 would admit two. Sortformer has exactly
 four speaker slots, so 4 is the ceiling. check_deploy_assets.py asserts that
 (workerCores, maxSpeakersPerSession) is a MEASURED point.''')

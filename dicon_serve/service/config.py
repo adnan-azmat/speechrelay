@@ -33,7 +33,12 @@ MEASURED_MAX_SESSIONS: dict[tuple[int, int], int] = {
     (2, 2): 1,  # §16 at 120 s
     (4, 2): 1,  # §19, 4x4 with four 2-speaker sessions, FLAT, 61.0% host CPU
     (4, 4): 1,  # §18, 4x4 with four 4-speaker sessions, FLAT, 81.5% host CPU
-    (8, 2): 3,  # §23, 2x8 with six 2-speaker sessions, FLAT, 94.7% host CPU
+    # §23's six-session arm used an easier 0.243-overlap clip on a bare host
+    # with no tunnel; §24 measured the harder condition the playground serves.
+    # Both are real; the deployed number follows the harder one. (8, 2): 2 is
+    # a proxy for the HOST ceiling of four divided by workersPerVm=2, correct
+    # at this layout; #58 is the real host-level budget shared by co-tenants.
+    (8, 2): 2,  # §24, 2x8 with four 2-speaker sessions, FLAT, production path
     (8, 4): 1,  # §18, 2x8 with two 4-speaker sessions, FLAT, 48.5% host CPU
 }
 

@@ -776,8 +776,8 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     # `case` table duplicating config.py's MEASURED_MAX_SESSIONS, and this check
     # compared the two so they could not drift. That table cannot survive the
     # real shape of the measurement: capacity is keyed by (cores, speaker cap)
-    # because `2x8` carries three 2-speaker sessions per worker but only one
-    # 4-speaker session (AZURE_VALIDATION.md §23, §18). Deleting the duplicate
+    # because `2x8` carries two 2-speaker sessions per worker but only one
+    # 4-speaker session (AZURE_VALIDATION.md §24, §18). Deleting the duplicate
     # and letting the worker derive it is the stronger fix -- one representation
     # cannot disagree with itself.
     _check("DICON_MAX_SESSIONS=" not in start_dicon,

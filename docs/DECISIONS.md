@@ -2347,7 +2347,11 @@ labels that threshold "a harness heuristic, not a measured system invariant."
 **General rule: a threshold verdict is not a measurement; read the curve, not
 the PASS line.**
 
-## Do NOT lower MEASURED_MAX_SESSIONS to match the host ceiling — 2026-09-05
+## Do NOT lower MEASURED_MAX_SESSIONS to match the host ceiling — 2026-09-05 — SUPERSEDED
+
+**SUPERSEDED 2026-09-05 by owner decision.** The fleet's enforced capacity
+must match the measured host ceiling of four, so `MEASURED_MAX_SESSIONS[(8, 2)]`
+was changed from 3 to 2.
 
 The obvious reaction to "the host holds four but admission permits six" is to
 change `MEASURED_MAX_SESSIONS[(8, 2)]` from 3 to 2 in
@@ -2379,3 +2383,22 @@ capacity is four; the enforced capacity is six.
 **General rule: a limit measured on the host must not be encoded in a constant
 scoped to the process; the fix for a wrong scope is a new mechanism, not a
 smaller number.**
+
+## Enforced capacity must match measured capacity — owner, 2026-09-05
+
+The owner's instruction is direct: if four is the correct number, use four.
+
+The earlier objection was too strong. The `(8, 2): 3` entry was itself derived
+from §23's arm of six sessions across two workers on one host — a **HOST**
+measurement divided by `workersPerVm=2`. Replacing it with a fresher host
+measurement divided the same way is consistent with how the entry was built,
+not a change of scope.
+
+The objection got one important thing right, and it still stands: the table is
+keyed by `(cores, speaker cap)`, not `workersPerVm`, so `(8, 2): 2` is a proxy
+correct only at two workers per host. A single 8-core worker alone on a host
+would be under-admitted by it — today's 600 s run had one worker carrying three
+sessions FLAT. The real mechanism is still **#58**.
+
+The deployed change is right for the deployed layout and wrong in general; that
+is an accepted, documented trade.

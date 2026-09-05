@@ -1670,3 +1670,61 @@ not the PASS line.**
 * **No accuracy, RTF, or cost-per-session claim** comes from these runs.
 * The fleet was up 04:11:34Z-04:33:34Z, **22 minutes, about $0.24**, and both
   scale sets were confirmed back at capacity 0 at 04:33:34Z.
+
+## 25. Six refuses users; four holds for 600 s — the repeat — 2026-09-05
+
+The production path again held **four concurrent 2-speaker sessions, FLAT**,
+this time for **600 s** — double §24's duration. Six were requested, with
+`expected_num_speakers=2`, on the same fleet and path: Cloudflare edge →
+cloudflared → nginx `least_conn` → two workers x 8 threads, one `F16als_v6` in
+`centralindia`, `instanceCount=1`. The 321.055 s clip looped twice.
+
+Only four sessions were served; two were refused. Worker-side metrics sampled
+with `az vmss run-command invoke` were:
+
+| worker | `sessions_created_total` | `active_sessions` | `session_rejections_total` |
+|---|---:|---:|---:|
+| `127.0.0.1:8000` | 3 | 3 | **2** |
+| `127.0.0.1:8001` | 1 | 1 | 0 |
+
+nginx `least_conn` split the six simultaneous connects **5+1**. Worker 8000
+hit its `max_sessions` cap of 3 and refused 2 while worker 8001 had 2 free
+slots. The refused sessions never established: `close=None samples=0
+completed=False`. This is **#82**, distinct from #58.
+
+| session | worker | p50 | p90 | p99 | max | sender drift |
+|---|---|---:|---:|---:|---:|---:|
+| 0 | 8000 | 2.278 | 2.725 | 3.383 | 4.264 | 0.0666 |
+| 1 | 8000 | 2.267 | 2.711 | 3.382 | 4.265 | 0.0660 |
+| 3 | 8000 | 2.267 | 2.711 | 3.381 | 4.265 | 0.0655 |
+| 4 | 8001 | **1.718** | 2.086 | 2.180 | 2.209 | 0.0016 |
+
+All four closed **1000**, `completed=True`, with 0 gaps, 0 errors, and 554-560
+samples each. The combined slope was **-2.084e-04**, **FLAT across the full
+600 s**. Bucket p50 stayed near 2.0-2.3 s throughout, with brief excursions to
+3.20 s at the 105 s bucket and 2.60 s at 420 s, both recovering.
+
+This independently confirms §24's four-session arm (slope **-2.598e-04**):
+**four concurrent sessions hold realtime for 600 s**. The binding constraint
+is the **HOST total**, not the per-worker count. This repeat distributed four
+as **3+1**, and the worker carrying three was still FLAT because the host total
+was four. §24's N=5 showed the same worker carrying three at p50 2.62 s while
+its two-session neighbour ran at 1.88 s. Three per worker is fine; what fails
+is a host total above four.
+
+### Instrument notes and scope
+
+* The harness verdict was `FAIL`, and this time it was right: “non-1000 close
+  code; missing session.completed”, because of the two refusals. In contrast,
+  §24 printed `PASS` on an arm below realtime. **The verdict tracks close
+  codes, not the latency curve. Read both.**
+* No host-CPU figure is claimed. `top -bn1` reported 3.4% idle then 81.5% idle
+  at two samples; its first iteration is a since-boot average and is unsound
+  here.
+* `az vmss run-command invoke` calls serialise. An overlapping invocation
+  returns `Conflict: Run command extension execution is in progress`; one of
+  three scheduled samples was lost this way.
+* Scope is one client host, one edge, `instanceCount=1`, one run. The 5+1 split
+  was observed once and 3+3 once; no distribution rate is claimed.
+* Fleet up 05:28:46Z-05:43:38Z, about 15 minutes, roughly **$0.17**, returned
+  to capacity 0.

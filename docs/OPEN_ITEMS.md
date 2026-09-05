@@ -1782,16 +1782,15 @@ Four is **FLAT**, five is marginal, and six is below realtime through the
 production path. [`AZURE_VALIDATION.md` §24](AZURE_VALIDATION.md#24-the-concurrent-session-ceiling-through-the-production-path--four-not-six--2026-09-05)
 has the numbers.
 
-**Admission still permits six.** `MEASURED_MAX_SESSIONS[(8, 2)] = 3` in
-`dicon_serve/service/config.py` is a **per-worker** constant, and two workers
-therefore admit six on a host that today held four.
-`deploy/azure/cloud-init.yaml` deliberately does not set `DICON_MAX_SESSIONS`,
-to stop the deployed value drifting from the measured table. **The gap is that
-nothing expresses a host-level budget across co-tenant worker processes** —
-§23 already called the width-keyed constants a modelling gap, and this is that
-gap with production numbers on it. This is #58's defect, not a value to tweak:
-lowering the constant to 2 would make a per-worker number stand in for a
-per-host limit and would be wrong for any other layout.
+Admission is being brought to four by setting `MEASURED_MAX_SESSIONS[(8, 2)]`
+to 2 (owner decision; `DECISIONS.md`). It takes effect only on the next
+scale-up, because a rolling upgrade does not re-run cloud-init but scaling 0 →
+1 creates fresh instances that do. Six does not merely run slowly — it
+**refuses users**: the repeat refused 2 of 6 while a worker sat with free slots
+(**#82**).
+
+The host-level budget is still missing: nothing expresses one across co-tenant
+worker processes. This is **#58**.
 
 ### Cloudflare settings apply only to `api`
 

@@ -161,8 +161,8 @@ write_files:
       # issue #58/#39: admission must not exceed what this width was MEASURED
       # to sustain. DICON_MAX_SESSIONS is deliberately NOT set here -- the
       # worker derives it from MEASURED_MAX_SESSIONS, which is keyed by
-      # (cores, speaker cap) because `2x8` carries three 2-speaker sessions per
-      # worker but only one 4-speaker session. A bash table here could not
+      # (cores, speaker cap) because `2x8` carries two 2-speaker sessions per
+      # worker (§24) but only one 4-speaker session. A bash table here could not
       # express that, and duplicating the numbers is how the two drift apart.
       # --read-only is kept. NUMBA_CACHE_DIR and MPLCONFIGDIR are what make it
       #   work, and as of SR-086 the IMAGE supplies both (docker/Dockerfile's

@@ -687,9 +687,10 @@ silence padding was rejected. Before the fix, the first such trial aborted the
 entire run: job `6177` died at trial 37 of 3000, making 6.2% of this corpus
 unreachable.
 
-This is Intel only. `node01` is an Intel cluster node; there is no AMD arm and
-no paired verdict. This is a **BASELINE**, not a gate, and nothing here
-validates TS accuracy on the AMD hosts that actually serve traffic (#59).
+This is Intel only. `node01` is an Intel cluster node; the AMD arm now appears
+in §9d and **FAILED** non-inferiority. This is a **BASELINE**, not a gate, and
+nothing here validates TS accuracy on the AMD hosts that actually serve traffic
+(#59).
 
 `tcpWER` from this harness is not trustworthy. The scorer emits the collar
 warning throughout because references are utterance-level and mean word length
@@ -700,6 +701,101 @@ accuracy claim.
 The decode/audio ratio, 2144.1 / 25244.7 = **0.085**, is an offline
 batch-of-one scoring figure on 16 cores. It is not a serving RTF and supports
 no capacity claim.
+
+## 9d. TS on AMD is NOT gated — the paired run FAILED non-inferiority (SR-091, #59, 2026-09-05)
+
+**Do not publish a TS accuracy claim for AMD hosts.** The paired AMD arm exists,
+but it did not pass the predeclared non-inferiority rule.
+
+Host: `sr-ts-amd-01`, `Standard_F16als_v6`, **AMD EPYC 9V74**, 16 physical
+cores, 1 thread per core, 31 GB RAM, region `centralindia`, resource group
+`sr-ts-amd`, created and deleted the same day (2026-09-04/05).
+
+Harness: `scripts/evaluate_ts_accuracy.py`, run directly rather than through
+the Slurm-only `slurm/ts_accuracy.sbatch`, with the same environment the sbatch
+exports: `OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 OMP_PROC_BIND=close
+OMP_PLACES=cores HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+DICON_THREADS=16`. The one deviation was explicit `HF_HOME` =
+`/home3/adnan/.cache/huggingface`, because the VM's home directory is not
+`/home3/adnan`; it resolves the same cached `.nemo` file.
+
+Everything was matched except the silicon:
+
+| guarded field | Intel baseline (job 6205) | AMD candidate |
+|---|---|---|
+| `cutset_sha256` | `6b213f69bffcc8127243fd6bf44cb642e51c440de0b5e1480690fa6956490c29` | identical |
+| `source_manifest_sha256` | `f7e1ecdec5933e165a79e686339fbdaa2bcaa5bbc8011bb64859c78667704b32` | identical |
+| `requested_cuts` / `completed_cuts` | 3000 / 3000 | 3000 / 3000 |
+| `gate_eligible` | true | true |
+| `enrollment_excluded_cuts` | 0 | 0 |
+| artifact `state_file_sha256` | `32e7ef5975fa877c6be2e946816fd359ed41b9fe17a16c9a693a72141b2bb198` | identical |
+| torch | `2.6.0+cu124` | `2.6.0+cu124` |
+| python | 3.10.20 | 3.10.20 |
+| `torch_threads` / physical cores | 16 / 16 | 16 / 16 |
+| host | `node01` (Intel) | `sr-ts-amd-01` (AMD EPYC 9V74) |
+| `avx512_bf16` | false | **true** |
+
+The cluster's own conda environment was shipped and unpacked at the identical
+absolute path on the AMD host rather than rebuilt, so the interpreter and every
+pinned wheel are the same bytes. This contrasts with §9b, which needed an
+entire extra Intel re-run (job 3167) to rule out torch build, lhotse version,
+artifact rebuild and node after the fact. The repo was pinned to commit
+`cff4dc8` with a clean tree; the report records `git_commit`
+`cff4dc8853258a012d02c741a9a346f909a0ed63` and `git_dirty false`.
+
+| result | Intel (job 6205) | AMD (`sr-ts-amd-01`) |
+|---|---:|---:|
+| target-present / target-absent sessions | 2400 / 600 | 2400 / 600 |
+| correct target locks | 1902 (79.25%) | 1902 (79.25%) |
+| false rejections | 261 (10.875%) | 261 (10.875%) |
+| wrong-speaker locks | 237 (9.875%) | 237 (9.875%) |
+| target-absent false accepts | 2 (0.333%) | 2 (0.333%) |
+| mean audio time to correct lock | 1.550241850683491 s | 1.550241850683491 s |
+| target cpWER micro | 25.1137% | 25.3876% |
+| target cpWER macro | 27.159% | 27.519% |
+| cp errors / cp length | 11,372 / 45,282 | 11,496 / 45,282 |
+
+**Every locking metric is bit-identical across the two silicons**, down to the
+last digit of the mean lock time. As in §9b, where DER was bit-identical on all
+2620 MT sessions, the fp32 streaming Sortformer agrees exactly across hosts;
+only the quantized int8 ASR moves. The 9.875% wrong-speaker lock rate is
+therefore a property of the MODEL, not of the host — a real finding for #78.
+
+**Verdict: `failed_noninferiority`.** Δ = **+0.2738 pp**, 95% CI
+**[−0.080, +0.637] pp** against the predeclared **+0.10 pp** margin; in prose,
+the regression is +0.274 pp and the CI upper bound is 6.4x the margin.
+`p_batched_worse` was 0.9354 from 10,000 paired bootstrap samples, seed
+20260806, base seed 20260805.
+
+663 of 3000 sessions produced different text, 474 discordant, 637 words worse
+against 513 better, net 124. The single worst session,
+`2300-131720-0036_2094-142345-0039`, at −20 errors, is candidate-better. This
+is broad two-directional drift that nets worse, not one pathological case.
+Verdict JSON: `ts_accuracy/2026-09-05-amd-arm/verdict-intel-vs-amd.json`.
+
+Elapsed time was **13,842.4 s (3 h 50 m 42 s)**, against Intel job `6205`'s
+`03:50:14`. Model load was 24.22 s. Peak RSS was **8.27 GB** (Intel: 8.61 GB).
+Decode was 2,109.2 s over 25,244.7 s of audio, ratio **0.084** (Intel 2,144.1 /
+25,244.7 = 0.085). This is offline batch scoring, not a serving RTF, and
+supports no capacity claim.
+
+**For scale:** SR-070's single-speaker gate passed with **0.018 pp** of margin;
+MT on AMD came in at **+0.173 pp** (§9b); TS on AMD comes in at **+0.274 pp**.
+The harder the path, the worse int8-on-AMD looks against int8-on-Intel.
+
+**What this does NOT cover.**
+
+- One AMD host, one run per arm; no confidence interval ACROSS hosts.
+- Offline batch scoring through `Pipeline.transcribe()` — no capacity, RTF or
+  streaming-latency claim.
+- `tcpWER` from this harness remains untrustworthy for the reason §9c already
+  gives: the collar warning fires throughout because references are
+  utterance-level. The AMD figures are 28.022% micro / 31.262% macro and are
+  recorded as untrustworthy, not as an accuracy claim.
+- **Do not publish a TS accuracy claim for AMD hosts.**
+
+Cost: approximately 4.6 h of `F16als_v6` at $0.6260/hr, about **$2.9**, inside
+the ~$10 ceiling the owner approved; resource group deleted the same day.
 
 ## 10. What the model is, in accuracy terms
 

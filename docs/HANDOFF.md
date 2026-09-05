@@ -1,38 +1,44 @@
 # SpeechRelay — current-state handoff
 
-Current state for a session starting with no prior context. **Not a diary** — chronology is in [`JOURNAL.md`](JOURNAL.md), settled reasoning in [`DECISIONS.md`](DECISIONS.md). The ticket queue is **GitHub Issues** (<https://github.com/adnan-azmat/speechrelay/issues>).
+Current state for a session starting with no prior context. **Not a diary** — chronology is in [`JOURNAL.md`](JOURNAL.md), settled reasoning in [`DECISIONS.md`](DECISIONS.md), and full accuracy accounts are in [`ACCURACY.md`](ACCURACY.md). The ticket queue is **GitHub Issues** (<https://github.com/adnan-azmat/speechrelay/issues>).
 
 ## Verified baseline
 
-The orchestrator measured the merged tree: fast tier **620 passed, 13 skipped** with `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`; `scripts/check_deploy_assets.py` has **58 checks, exit 0**; `speechrelay-control` has **107 passed** and `speechrelay-www` **34 passed**. Both external suites skip nothing: the earlier `99/14` and `30/5` notation used the second number for **test files**, not skipped tests.
+Branch `perf/engine-efficiency`, HEAD `496497a`, is pushed. Fast tier: **632 passed, 13 skipped** with `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q`; `scripts/check_deploy_assets.py` has **58 checks, exit 0**. In-image fast tier: **621 passed, 24 skipped** (13 baseline skips, 2 CI, and 9 repo-file-dependent), reconciling exactly to 632. No git worktrees remain.
 
-Both scale sets — `dicon-workers` and `dicon-ingress` — are scaled to **0**. This stops the approximately **$0.65/hr** burn. Consequently, `api.speechrelay.online/ready` returns **530** because the Cloudflare origin is unreachable; that is expected, not a fault. The four Vercel sites return 200.
+Both scale sets — `dicon-workers` and `dicon-ingress` — are at capacity **0**. Consequently, `api.speechrelay.online/ready` returns **530**; that is expected while down, not a fault. The four Vercel sites return 200. No throwaway resource groups remain; `centralindia` is **0/20** Total Regional vCPUs and **0/20** Standard Falsv6 Family vCPUs.
 
-## Health probes and repairs (#12)
+## Health probes and repairs (#12 closed)
 
-Azure `ApplicationHealthLinux` v2 with HTTP probes reads the response body key `ApplicationHealthState`, not the status code. The former worker `{"ready":true}` and cloudflared `{"status":200}` responses lacked it, causing automatic repairs to delete and recreate instances about every 15 minutes; the ingress set churned from 1 to 6 instances before repairs were disabled.
+Azure `ApplicationHealthLinux` v2 reads the response-body key `ApplicationHealthState`, not the status code. `/ready` supplies it: `Healthy` in its 200 response and `Unhealthy` in its 503 response, derived from `ready` so they cannot disagree. `/health` is unchanged and `protocol_version` remains `1.0`. Ingress probes TCP port 2000, cloudflared's metrics listener; that proves the daemon is listening, not that the tunnel is connected to Cloudflare's edge.
 
-`/ready` now has a pydantic computed `ApplicationHealthState`: `Healthy` in its 200 response and `Unhealthy` in its 503 response, derived from `ready` so they cannot disagree. `/health` is unchanged and `protocol_version` remains `1.0`. Ingress now probes TCP port 2000, cloudflared's metrics listener. That proves the daemon is listening; it deliberately does **not** prove the tunnel is connected to Cloudflare's edge.
+An image whose `/ready` carries `ApplicationHealthState` was built, deployed, and verified on 2026-09-04. Worker automatic repairs are now on and were observed through a full 15-minute grace period without an instance replacement. Ingress automatic repairs remain on.
 
-`enableWorkerAutomaticRepairs` defaults **FALSE** and `enableIngressAutomaticRepairs` defaults **TRUE**. Worker repairs stay off until an image whose `/ready` returns `ApplicationHealthState` is published and verified on a booted instance. **No such image has been built or deployed.**
+## Ingress, session closure, and throttle limits
 
-## Ingress and throttle limits
+With `workersPerVm=2`, workers listen on 8000 and 8001. nginx on the ingress VM at `127.0.0.1:8080` fan-outs cloudflared traffic through a generated `least_conn` upstream using `__WORKERS_PER_VM__`; `Cf-Connecting-IP` is forwarded, no `X-Forwarded-*` or `X-Real-IP` is set, and `proxy_read_timeout` is 3600s. nginx carried real traffic on 2026-09-04: both workers concurrently had `dicon_active_sessions=1` at all three samples. It remains the ingress tier's sole unpinned binary, a deliberate distro-archive exception to hash-pinning.
 
-With `workersPerVm=2`, workers listen on 8000 and 8001, but the old tunnel targeted only port 8000, so `dicon-serve-1` served zero sessions. nginx now sits on the ingress VM at `127.0.0.1:8080`; cloudflared targets it; and its generated `least_conn` upstream uses `__WORKERS_PER_VM__`. `Cf-Connecting-IP` is explicitly forwarded; no `X-Forwarded-*` and no `X-Real-IP` is set. `proxy_read_timeout` is 3600s. nginx is the ingress tier's sole unpinned binary (a deliberate distro-archive exception to hash-pinning). **Nothing has run on a host and this nginx path has never carried real traffic.**
+#79 is fixed in the worker but not live-verified. Uvicorn 0.50.2's `WebSocketsSansIOProtocol` unconditionally closes its transport when an ASGI handler returns without `websocket.close`, producing peer close code 1006; no tunnel, nginx, or cloudflared hop was involved. Normal completion now closes **1000** `session completed`; drain remains **1001** `server draining`; established-stream protocol failures send the error then **4400**, or **1013** when retryable, guarded for `(RuntimeError, OSError)` because `ClientDisconnected` subclasses `OSError`.
 
-Issue #75 remains open, corrected: `DICON_THROTTLE_TRUSTED_PEERS` and `DICON_THROTTLE_CLIENT_HEADER` are wired in `cloud-init.yaml`, substituted by `main.bicep`, and gated. The deployed VMSS model remains unverifiable because `az vmss show` returns `customData` as `null`; a rolling upgrade does not rerun cloud-init. Confirmation requires `az vmss run-command invoke` on a live instance.
+Real-uvicorn, real-app `EchoEngine` tests proved the repair: a completed session changed from 1006 to 1000, and the protocol-error path closes 4400. `_read_until_close()` is bounded: reverting the repair makes the two end-to-end tests fail, rather than hang, in 22.08 s and 7.15 s.
+
+#75 remains open, but every INPUT was confirmed with `az vmss run-command invoke` on live instances on 2026-09-04. `_authorize()` now emits warning-level `auth.failed` with the exact `throttle_source` bucket key, `throttle_exhausted`, and `budget_remaining`; a leak canary proves the credential is absent. Still unproven under live traffic: a failed auth from client A does not consume client B's budget.
 
 Issue #77 is closed: azcopy zero-transfer success no longer ends the RBAC retry early; all three artifacts are asserted and the three causes log distinct lines.
 
 ## Accuracy (#59)
 
-The TS harness (`scripts/evaluate_ts_accuracy.py` and `slurm/ts_accuracy.sbatch`) emits the report consumed unchanged by `scripts/pair_accuracy_runs.py`. It initially failed despite four passing tests: job **6175** required nonexistent `manifest["files"]`. It now records the real state-file SHA-256 and bytes, `torch_version`, `quantized_engine`, and `precision` before `Pipeline()`.
+The TS harness (`scripts/evaluate_ts_accuracy.py` and `slurm/ts_accuracy.sbatch`) emits the report consumed unchanged by `scripts/pair_accuracy_runs.py`; full history is in `ACCURACY.md` §9c. The Intel full-corpus baseline's **9.875% wrong-speaker lock rate** on 2400 target-present sessions is tracked as #78.
 
-Job **6176** completed three cuts with `status: passed` and `gate_eligible: false`; it is plumbing only and supplies no accuracy number. Job **6177**, the full 3000-cut Intel baseline, **FAILED** after 37 trials on the short-enrollment defect. The 12 s assertion is correct and stays; the fix concatenates further independent utterances from the same speaker to preserve the full 12 s, never padding with silence.
+The AMD TS arm ran on `sr-ts-amd-01` (`Standard_F16als_v6`, AMD EPYC 9V74, `centralindia`) and was deleted the same day. Verdict: **`failed_noninferiority`**, Δ **+0.274 pp**, 95% CI **[−0.080, +0.637] pp** against the **+0.10 pp** margin. Every locking metric was bit-identical across silicons: 1902 correct locks, 261 false rejections, 237 wrong-speaker locks, and 2 absent false accepts. Only int8 ASR moves, as §9b found for DER; #78 is therefore a model property, not a host property.
 
-The Intel full-corpus baseline is complete in job **6205** and recorded in `ACCURACY.md` §9c. Its headline is a **9.875% wrong-speaker lock rate** on 2400 target-present sessions, tracked as **#78**. There is still no AMD arm or paired verdict; the owner declined to run it this session. The approximately **$10** approval remains for whenever the from-scratch AMD arm is run.
+No MT or TS accuracy claim may be published for AMD hosts; every target host is AMD. See `ACCURACY.md` §9b and §9d.
 
-MT on AMD is measured and **FAILED** non-inferiority: Δ **+0.173 pp** cpWER, 95% CI **[-0.019, +0.378]** against **+0.10 pp**, in `ACCURACY.md` §9b. #59 is TS-only in scope.
+## Published worker image
+
+ACR Tasks run **`cu8`** (2026-09-05; 4 m 51 s) passed all gates: amd64, **196/196** constraint pins matched, and the in-image fast tier green. Published digest: `speechrelayacr.azurecr.io/dicon-serve@sha256:991d18ccad881a39b68e28109c2d0c0b4f4ff72e29df4afdebff88211a932079`; it supersedes `sha256:978e3eb4cf66…` from `cu7`, which the fleet last ran.
+
+**`cu8` has not been deployed.** Its deployment was blocked by the operating harness's permission classifier, not by any technical failure.
 
 ## Control plane and public wording
 
@@ -42,4 +48,4 @@ MT on AMD is measured and **FAILED** non-inferiority: Δ **+0.173 pp** cpWER, 95
 
 Issue #73 remains open: both in-memory rate limiters are explicitly documented as best-effort and per-instance on Vercel. This was comments only; the needed Postgres-backed counter was not implemented.
 
-The published privacy policy, ToS, and DPA now qualify unavailable storage with `STORAGE_NOT_YET_AVAILABLE` and describe it in the future tense. The published durations remain **24 h** playground and **7 d** API; effective date is 2026-09-01. No lawyer has reviewed these documents.
+The published privacy policy, ToS, and DPA qualify unavailable storage with `STORAGE_NOT_YET_AVAILABLE` and describe it in the future tense. The published durations remain **24 h** playground and **7 d** API; effective date is 2026-09-01. No lawyer has reviewed these documents.

@@ -2569,3 +2569,130 @@ warns `admission.rows_unreachable` rather than passing silently.
 is the measured four-speaker-slot invariant, not a width-dependent number — and
 a positive deploy check now asserts it is still present, so removing the row cap
 can never quietly remove the invariant beside it.
+
+## The repository is `ruff format` clean, with two named exclusions (#95, 2026-09-06)
+
+`ce199fb` formatted the eight files that session happened to touch. The other
+ninety-nine were left, and `check_text_hygiene.py` gates whole changed FILES
+rather than changed lines, so the next commit touching any of them went red for
+violations it did not introduce. The repository is now formatted in one commit,
+`bfe6359`, and `line-length = 100` was already declared.
+
+The numbers that made this cheap enough to do at all, measured at `ce199fb`
+with `ruff 0.14.14` (the CI pin): 106 files would be reformatted and `ruff
+check` reported 181 errors; after `ruff format` alone only **18** survived, ten
+of which needed a hand fix.
+
+**Two files are excluded rather than formatted, because being byte-stable is
+the property they exist to have:**
+
+* `dicon_serve/model/encoder.py` carries NeMo 2.8.0rc0's `forward_internal`
+  loop verbatim apart from one conditioning call, deliberately, so the loop
+  stays auditably equal to upstream when NeMo is upgraded. Reformatting it
+  would destroy the only reason it is written that way.
+* `dicon_serve/service/keystore.py` is vendored byte-for-byte into
+  `speechrelay-control/interop/dicon_serve_keystore.py` and pinned by sha256
+  from both sides. **The formatter did rewrite it on the first pass and
+  `tests/test_control_plane_vendor_pin.py` caught it**; it was restored
+  byte-identical.
+
+`force-exclude = true` is required beside `exclude`: the hygiene gate passes
+paths explicitly on the command line, and ruff otherwise ignores `exclude` for
+explicitly-named paths. Without it the exclusion is silently inert.
+
+**How the sweep was proven rather than eyeballed.** `ruff format` left the AST
+byte-identical on 94 of the 95 files it was the only change to; the single
+exception is `dicon_serve/streaming/asr.py`, where one class docstring was
+re-indented, and nothing reads that docstring (no doctests are configured, and
+every `__doc__` use in the tree is module-level argparse help). For the ten
+hand fixes, every rendered string constant in the five affected files was
+compared before and after and is identical, except the one f-string that names
+the renamed `lister`.
+
+**Option 3 from #95 — scoping the gate to changed LINES — is not being built.**
+It was proposed because reformatting five production modules looked too risky.
+Now that the repository conforms, whole-file gating is both correct and
+stronger, and a line-scoped gate would only re-admit the drift this removed.
+
+## This repository is the contract's supplier, not its consumer (#87, 2026-09-06)
+
+#87 recorded that the cross-repo contract half needed "a `supplier_revision`
+that is a **speechrelay-control** git revision this repo cannot produce", and
+that belief is what kept the half blocked. It is wrong. The pinned revision
+`d9a9a9648e07…` resolves in **this** repository and does not resolve in
+`speechrelay-control` at all.
+
+The direction is: this repository publishes `contracts/v1/`, and
+`speechrelay-control` pins a byte-identical copy and verifies it against its
+own local bytes — `tests/contracts.test.ts` needs no checkout of ours and no
+network. `supplier_revision` therefore names a revision of **this** repository,
+and the contract half is workable here.
+
+`playground_entitlement_policy.issued_scopes` is `["asr","mode_mt","speakers_2"]`.
+There is deliberately **no `store_content` entry**: `store_content: false` is
+expressed by the scope's absence, which is exactly how `_enforce_entitlements`
+reads it. `token_record.scopes` stays `"asr"`, because that example describes
+what the control plane writes *today* and #87 requires worker support to deploy
+before issuance changes — the contract declares the target mapping without
+claiming issuance already emits it.
+
+The field is guarded two ways, because asserting the list equals itself would
+be decoration: it is **derived** from the policy's other fields and compared,
+and a `Principal` carrying exactly those scopes is run through the worker's own
+`_enforce_entitlements` with the refusal *message* asserted in each case.
+Removing the `expected_num_speakers=2` pin from the retention case fails with
+`token is not entitled to this speaker count` — the same trap that made the
+earlier store_content test decoration.
+
+## The check receipt is local evidence, and it refuses a dirty tree (#95, 2026-09-06)
+
+`AGENTS.md` asks for a machine-readable check receipt at session end, and until
+now nothing wrote one; `.speechrelay/check-evidence.json` existed only as
+something a session typed by hand. Worse, the reader reported anything that was
+not `"pass"` at the current sha as `"stale"`, so **a check that genuinely failed
+at this exact commit was indistinguishable from one merely out of date.**
+
+`session_doctor.py --write-evidence` is opt-in and implies `--run-checks`; the
+default path still writes nothing. It records only `{status, sha}` — never
+command output, arguments or environment values — writes through a temporary
+file plus `os.replace`, and exits non-zero if any check did not pass.
+
+**It refuses to write over a dirty tree, or with no commit sha.** A receipt
+names a sha and certifies that sha's content; over a dirty tree the checks ran
+against something that is not that commit. This is deliberately strict: a tree
+with untracked files can change a check outcome (a stray `conftest.py` is
+enough), so untracked counts as dirty.
+
+The receipt is **gitignored**. It was untracked and unignored, so its own
+presence made the tree dirty — meaning the first write would have poisoned
+every later one through the guard above. Committing it instead is worse: the
+sha it certifies is necessarily its own parent, so it would always read back as
+stale. It is per-checkout local evidence, and a fresh clone legitimately has
+none.
+
+## An env-config parser is wired, or it declares why not (#81, #83, 2026-09-06)
+
+Two of the three `*_config_from_env` parsers in `config.py` were parsed,
+documented, unit-tested and called by nothing. `DICON_SESSION_RESUME` and
+`DICON_CONTENT_SPOOL` were not switches that were off — they were switches that
+were not connected, and setting either in cloud-init would have done nothing at
+all, silently.
+
+**Neither is wired up, and neither disposition changes.** Session resume stays
+disabled: a detached session holds a worker slot, and slots are the measured
+scarce resource on a 16-core host (#81). Content recording stays unwired while
+#46/#47 are open (#83). What changes is that the unwired state is now declared
+and reviewed instead of accidental.
+
+`tests/test_config_env_reachability.py` finds every parser by parsing
+`config.py` with `ast` — so one that is never imported is still found — then
+computes which are actually **called** on a path reachable from
+`build_app_from_env`, following the call graph among `server.py`'s own
+functions. A name merely imported and never called does not count; that is the
+exact failure mode being caught. Each parser must then be reachable or a key of
+`DELIBERATELY_UNWIRED` with a reason naming the deciding issue.
+
+The guard deliberately does not descend into closures, so a call reachable only
+through one is not counted. That errs toward a loud false alarm, which is the
+correct failure direction for a guard whose purpose is to stop configuration
+from being silently dead.

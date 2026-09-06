@@ -3319,3 +3319,86 @@ there for the first time as well.
 Still not measured, and the ticket's caveat stands: nobody has driven a source
 to `throttle_exhausted: true` on the live fleet. The burst and refill remain
 unit-tested only.
+
+### The rate limit is a Postgres counter on a salted hash in its own table (#73, 2026-09-07)
+
+`speechrelay-control` had two module-level `Map` limiters. On Vercel a route is
+a serverless function with many short-lived copies, so the effective limit was
+per-instance per address and reset on every cold start. It mattered most for
+`POST /api/playground/attempts`, which takes no authentication by design.
+
+**Option 1 (record that it is best-effort and move on) was rejected by the
+owner**; it had already been done on 2026-09-01 and changed no behaviour.
+**Option 3 (Vercel KV or managed rate limiting) was rejected** as an unnecessary
+dependency and bill. **Option 2 was chosen with one amendment:** the salted
+address hash goes in a **separate** `rate_limit_hits` table, so
+`playground_attempts` keeps the "identifies nobody" property that makes it
+trustworthy as a demand count. It stores no address, hash, user agent or email,
+and a test now pins its column set.
+
+Decisions inside it:
+
+- **The salt is a seeded database row, not an environment variable.** There is
+  then no configuration in which the limiter silently stops limiting or starts
+  identifying people, and nothing to forget when a new environment is created.
+- **The bucket name is part of the hashed input**, so the same caller hashes
+  differently in the waitlist and attempts buckets and the table cannot
+  correlate one person across features.
+- **Retention is enforced by the write path**, inside the same transaction as
+  the count: every call deletes rows older than an hour. There is deliberately
+  no scheduled job, because a scheduled job can stop running while rows sit past
+  the window. That is what makes the one-hour retention a property rather than
+  an intention.
+- The two limiters became **one** `src/lib/rate-limit.ts`. `clientAddress` was
+  duplicated identically in both route files and now has one definition.
+
+**The salted hash and its one-hour retention are an input to #47** and must
+appear in the retention document.
+
+**#73 and #80 do not close together.** They share a symptom — a limiter holding
+state in one process — and have different correct answers. See the #80 entry.
+
+### One design system, vendored byte-for-byte, and Status is not linked (#100, 2026-09-07)
+
+Measured 2026-09-06: 21 pages across five apps, **no CSS anywhere except the
+playground**, no shared header or footer, and nothing linking the five sites to
+each other. Four of five were unstyled HTML on live public domains.
+
+**The five apps cannot import from one package**, which #100 required be said
+explicitly with the reason: they are five separate git repositories with five
+separate Vercel projects, there is no private package registry, and publishing
+to the public npm registry is an outward-facing action nobody authorised. So
+`speechrelay-www/src/design/` is the canonical copy and every other app vendors
+it byte-for-byte — the pattern `contracts/v1/` already established here rather
+than a second mechanism.
+
+**What the per-repo manifest proves, and what it does not.** Each repo hashes
+its own `src/design/` files against its own `manifest.json`. That catches a
+local edit. It proves **nothing** about whether the copy still matches the
+supplier — which is exactly the failure #98 was: two repos internally consistent
+against two different contract revisions, with every suite green. Cross-repo
+drift is caught by updating every consumer in the same change with `cp` plus
+`cmp`, and by review. `src/design/README.md` says so in those words.
+
+**The shared header links only surfaces that resolve.** `sites.ts` carries all
+five, and `status` is `live: false`: it has no Vercel project and no DNS record
+(`GO_LIVE.md` §3 lists four projects and says `speechrelay-status` is not part
+of day one). A header link to a hostname that does not resolve is worse than no
+link. The status app still receives the design system and the header so it is
+consistent the day it is deployed; deploying it is one boolean.
+
+**Dark only.** The playground is the one app already styled and declares
+`color-scheme: dark`; a light theme is scope this ticket does not have. **No web
+font is loaded** — a `@font-face` or a Google Fonts link would add a network
+fetch to every page for a styling problem, so the system font stack is the
+decision.
+
+**The content-policy tests changed from "no absolute URL" to "no non-SpeechRelay
+origin".** The rule those tests guard is *no third parties, no external network
+calls*; a link to our own sibling site is neither, and it is followed only when
+a reader clicks. Pinning an exact list of links was considered and rejected: it
+goes stale on every navigation change and invites pasting in the new list rather
+than thinking about it.
+
+`speechrelay-play` and `speechrelay-control` are a second pass and were not
+touched, because lanes on #88 and #73 owned files in both.

@@ -4,7 +4,7 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-07** (fourth session).
+Last updated: **2026-09-07** (fifth session).
 
 ## The maintenance contract — this is the part that keeps working
 
@@ -63,122 +63,112 @@ on disjoint file sets, take several issues per session, and keep lanes busy.
 Your job is deciding, specifying, reviewing, verifying, committing and
 integrating — not typing. Delegate per the routing table in `AGENTS.md`.
 
+**Budget roughly half the session for orchestrator verification.** Lanes cannot
+run a browser, cannot bind a socket, cannot spawn `git`, and cannot reach a
+network. Every browser suite, every falsification mutation, every `pnpm build`
+and every deploy-asset check in the fifth session was run by the orchestrator,
+and three of them changed the answer. Four lanes finished inside an hour;
+verifying and integrating them took longer than writing their specs.
+
 ## First: re-triage, then trust nothing you are told is done
 
-Re-triage has paid for itself in **every** session so far, including the last
-one. Do it yourself — it is judgement, not typing. **Read the acceptance
-criteria and check the code and docs against them, one at a time.** Do not trust
-a `status:` label, and do not trust a ticket's own narrative about what is left.
+Re-triage has paid for itself in **every** session so far, five for five. Do it
+yourself — it is judgement, not typing. **Read the acceptance criteria and check
+the code and docs against them, one at a time.** Do not trust a `status:` label,
+and do not trust a ticket's own narrative about what is left.
 
-2026-09-06 (fourth session) found three things this way, none of them in any
-ticket:
+2026-09-07 (fifth session) found the largest one yet:
 
-* **`speechrelay-play` pinned a contract one supplier revision behind, and no
-  gate anywhere could see it.** Supplier and `speechrelay-control` both pinned
-  `bca5fb7b…` at `7e82f0c`; the playground pinned `30db9648…` at `d9a9a96`, so
-  it was missing `issued_scopes` — the field #87 added. Every repo hashes its
-  **own** fixture against its **own** metadata, so both pairs were internally
-  consistent and all three suites passed while two different contracts were in
-  force. Filed as #98 and fixed.
-* **Three of #71's six checklist items were already finished and tested** — the
-  `www` pricing/waitlist pages, the `docs` copy, and `play`'s
-  `SpeakerLimitNotice`. The ticket's checklist was simply stale. Only the
-  `control` items remain, correctly blocked on #28.
-* **Two of #89's own acceptance criteria were already met** — `fetchFleetStatus`
-  returns `unknown`, never `down`, on a failed probe (`fleet.ts:21-24`), and no
-  refusal copy names a numeric limit. Worth checking before specifying a lane to
-  "fix" them.
+* **#99 says "What exists today: Nothing." For the worker half that is wrong,
+  and the difference is most of the ticket.** `ContentRecorder`
+  (`service/content.py:30`), an Azure Blob shipper using managed identity
+  (`service/content_ship.py:28,107`), a retention reaper that deletes expired
+  blobs and refuses to touch the usage prefix (`service/content_reap.py:183`),
+  a `dicon-serve content ship|reap` CLI (`cli.py:160-235`), systemd units for
+  both in `cloud-init.yaml:395,421`, a private blob container in
+  `main.bicep:19`, blob writer and reader role modules, and **29 passing tests**
+  all already exist. `DICON_CONTENT_SPOOL` is already set on the deployed worker
+  (`cloud-init.yaml:257`). The only thing holding it off is that
+  `content_config_from_env` (`config.py:426`) is called from nowhere, which
+  `tests/test_config_env_reachability.py` declares deliberately. **Turning the
+  worker half on is one line plus updating that declaration.** The real work in
+  #99 is entirely control-plane and UI. Written up in full as a comment on #99.
 
-Also re-check the reverse: something recorded as done whose evidence has drifted.
+Earlier sessions found: a playground pinned a whole contract revision behind
+with every suite green (#98); three of #71's six checklist items already done;
+two of #89's acceptance criteria already met. Also re-check the reverse:
+something recorded as done whose evidence has drifted.
 
 ## Where the queue actually stands
 
-**Everything the previous sessions listed as workable has landed.** #89, #90,
-#97 and #98 all closed or moved to `status:review` on 2026-09-06, across six
-repositories, all pushed and green on CI.
+**#80, #73, #88 and #100 all landed on 2026-09-07** across five repositories,
+all pushed, all green on CI with every job and step confirmed to have run.
+#80 and #73 moved to `status:review`; #88's two missing browser gates now exist
+and have been run; #100 is one of two passes.
 
-**Launch scope is now settled: the free, sign-up-gated playground only.** Paid
-plans and the public API open later, but must be ready before launch. Stripe
-(#28), the Visual Studio subscription (#9) and Vercel Hobby (#91) all stay as
-they are.
+### Worth taking next, in this order
 
-A long owner session on 2026-09-06 cleared most of the queue's owner-blocks and
-opened three new tickets:
+* **#99 — session storage, retention and deletion. Still the launch gate, and
+  now much smaller than it reads.** Read the 2026-09-07 re-triage comment on it
+  before anything else. What remains: transcript storage in the existing
+  Postgres, the fixed Off/7/30/90 retention setting per account and per project,
+  session history and download, the ownership rule on every read path, a
+  deletion request that leaves billing records, and the legal rewrite as the
+  final commit. **One thing to reconcile before specifying it:** the worker
+  clamps retention at seven days (`content_max_retention_seconds = 604800`), so
+  a 30- or 90-day setting cannot be honoured until that is raised deliberately
+  and the published seven-day promise is rewritten with it. Playground issuance
+  also pins `store_content: false` in the contract, which is #87's issuance
+  half.
+* **#100 pass two — `speechrelay-play` and `speechrelay-control`.** They were
+  skipped only because lanes on #88 and #73 owned files in both. `play` already
+  has a 173-line stylesheet, which is where `tokens.css`'s palette came from, so
+  this pass is mostly replacing local values with tokens. Vendor
+  `speechrelay-www/src/design/` with `cp` plus `cmp` — never regenerate it on
+  the consumer side — and add each app's navigation test.
+* **#101 — repo-wide quality gates.** Measured on 2026-09-07 at `cbb8172` so the
+  next session does not have to: widening ruff would flag `I` 46 (all
+  auto-fixable), `UP` 75 (67 auto-fixable), `C4` 6, `RET` 4, `RUF` 64 (37
+  auto-fixable), `B` 49 (39 of them `B905` zip-without-strict), `SIM` 42. Reject
+  `PTH` (~35, pure churn over working `os.path` code), `ARG` (61, mostly methods
+  conforming to an interface) and `PL` (397 `PLR2004` magic values, 134
+  `PLC0415` — the lazy imports in `cli.py` are deliberate). For complexity,
+  `C901` flags 34 functions at 10, 24 at 12, 16 at 15, 5 at 20; the worst are
+  `_run` 40 and `create_app` 39. A threshold that fails everything on day one
+  gets deleted, so run it advisory and say so in the config. **The JS half needs
+  the orchestrator to `pnpm add` the tooling first — a lane has no network.**
+* **#29** — integer-sample accounting (blocked on the sha-pinned key-record
+  contract), fleet-wide rather than per-worker caps, and the unverifiable
+  `FOR UPDATE` property.
+* **#78** — the owner decided the **direction**: prefer a false rejection over a
+  wrong-speaker lock, because a confidently wrong transcript is undetectable by
+  the user. The **operating point is deliberately not decided** — measure the
+  false-rejection / wrong-lock curve on the existing corpus and pick the point
+  from data. Do not choose a threshold by judgement. This needs Slurm, so it
+  goes to a Claude `general-purpose` subagent, not a codex lane.
+* **#71** — three of six items done; the rest is blocked on #28. Note that
+  `control`'s waitlist capture is an unauthenticated write, now behind the real
+  limiter #73 built.
 
-* **#99 — session storage, history, retention and deletion. This is the launch
-  gate.** P0. Read it before anything else.
-* **#100 — one shared design system and real navigation across the five sites.**
-  Measured: 21 pages, and **no CSS anywhere except the playground**.
-* **#101 — repo-wide code quality gates** (dead code, duplication, complexity,
-  wider ruff), advisory first then blocking.
-
-Also unblocked and workable: **#78, #73, #80, #30, #43, #49, #92**. Three sit in
-`status:review` (#88, #89, #90), and **#88 has real work left**.
-
-**The owner explicitly declined to pre-commit the next session's first task**,
-on the grounds that re-triage should decide it fresh. Re-triage has found
-something material in all four sessions — including, in this one, that the legal
-documents were already written *and already public* when the record said they
-were unstarted. Start there.
-
-The remaining engineering, in the order it is worth taking:
-
-* **#88** (`status:review`) — the closest thing to workable. #90's Chromium suite
-  now covers permission denial and immediate-stop cleanup in a real browser, but
-  **slow network / sustained backpressure and reconnect are still not covered in
-  a browser**, and those are on this ticket's own falsification list. #90 built
-  exactly the harness needed: the fake `WebSocket` in `e2e/fixtures.ts` can hold
-  `bufferedAmount` high to drive backpressure, and can be closed and
-  reconstructed to drive reconnect. This is a well-shaped lane.
-* **#89 and #90** (`status:review`) — both landed and both verified; they sit in
-  review rather than closed because their remaining evidence is #88's subject.
-  Read their comments before reopening anything.
-* **#29** — still open. Reservations, durable write-back and this session's work
-  are in; what remains is integer-sample accounting (blocked on the sha-pinned
-  key-record contract, a genuine cross-repo contract change), fleet-wide rather
-  than per-worker caps, and the unverifiable `FOR UPDATE` concurrency property.
-* **#78** — no longer `needs-owner`. The owner decided the **direction**: prefer
-  a false rejection over a wrong-speaker lock, because a confidently wrong
-  transcript is undetectable by the user. The **operating point is deliberately
-  not decided** — measure the false-rejection / wrong-lock curve on the existing
-  corpus and pick the point from data. Do not choose a threshold by judgement.
-* **#73 and #80** — no longer `needs-owner`. Both are to be fixed properly, and
-  they are **not the same fix** despite sharing a symptom. #80: share the
-  throttle bucket across the host's uvicorn processes — no new dependency, no
-  network write on the failed-auth path, no new stored data — and correct the
-  documented burst, which is currently `workersPerVm` times too loose. Never fix
-  it by widening the per-process burst. #73: a **separate** rate-limit table
-  keyed by a **salted** address hash with rows **purged after one hour**;
-  `playground_attempts` stays anonymous exactly as it is, because its
-  "identifies nobody" property is what makes it trustworthy as a demand count.
-  That hash and its retention are an input to #47.
-* **#71** — three of six items done (see above). The rest is blocked on #28.
-  Note before picking it up: `control`'s waitlist capture is an
-  **unauthenticated write**, which is exactly the surface #73 flags. Read those
-  two together.
-
-`speechrelay-control` and the other sibling repos are checked out beside this one
-at `/home3/adnan/repos/SpeechRelay/`, and their toolchains work offline
+`speechrelay-control` and the other sibling repos are checked out beside this
+one at `/home3/adnan/repos/SpeechRelay/`, and their toolchains work offline
 (node 24.3.0, pnpm 10.15.0). A lane needs `node_modules` symlinked into its
 worktree to run tests there.
 
 ## What the owner is handling — do not wait on it
 
 **#46 and #47** are the real launch gate, and the owner is writing them with the
-assistant in a later session — do not start them. **#78 item 2 has now been
-decided** (see the queue section); it is engineering work, not an owner
-question. Everything still labelled `needs-owner` — #9, #30, #43, #46, #47, #48,
-#49, #52, #53, #87, #91, #92, #93 — is owner-action-blocked, not
-engineering-blocked. Do not treat those as workable.
+assistant in a later session — do not start them. Everything still labelled
+`needs-owner` — #9, #30, #43, #46, #47, #48, #49, #52, #53, #87, #91, #92, #93 —
+is owner-action-blocked, not engineering-blocked. Do not treat those as workable.
 
-**#52 and #53** need the Azure fleet, which is now pre-authorized up to the cap
-in *Standing rules* — so they are reachable without a mid-session stop, provided
+**#52 and #53** need the Azure fleet, which is pre-authorized up to the cap in
+*Standing rules* — so they are reachable without a mid-session stop, provided
 you deallocate and report actual hours.
 
 **#87 is `needs-owner` and that is correct.** What is left is gated on worker
 support being **deployed** first, which is the ticket's own ordering requirement.
 Nothing is deployed; the fleet is at capacity 0.
-
 ## Decisions already made — do not re-litigate
 
 * **This repository is the contract's SUPPLIER**, and it has **two** consumers,
@@ -233,6 +223,37 @@ Nothing is deployed; the fleet is at capacity 0.
   2026-09-06; #91, #9).
 * **GitHub branch protection is not enabled** — 403, private repos need a paid
   plan. Accepted; CI runs on every push. Do not spend money to fix it.
+* **The failed-auth throttle bucket is shared per HOST when
+  `DICON_AUTH_THROTTLE_DIR` is set, and per worker PROCESS when it is not.
+  There is no fleet-wide bucket in either case** (#80). Routing it through the
+  control plane was rejected: that puts a network write on the failed-auth path.
+  Widening the per-process burst to 240 was rejected: that makes the
+  documentation agree with the wrong behaviour. Any filesystem error **fails
+  open**, because this bounds `key_store.verify()` and is not an authorization
+  control.
+* **`playground_attempts` stays anonymous** (#73). The salted address hash lives
+  in a separate `rate_limit_hits` table, its **salt is a seeded database row and
+  not an environment variable**, and **retention is enforced by the write path**
+  — every call deletes rows older than an hour in the same transaction, because
+  a scheduled job can stop running while rows sit past the window. That hash and
+  its one-hour retention are an input to #47.
+* **The five front-end apps cannot import one package, and vendor
+  `speechrelay-www/src/design/` byte-for-byte instead** (#100) — five separate
+  repos, five separate Vercel projects, no private registry, and publishing to
+  the public npm registry is an outward-facing action nobody authorised. Each
+  repo's `manifest.json` proves only that its own copy is internally consistent;
+  it cannot prove the copy still matches the supplier, which is exactly what
+  #98 was. Update every consumer in the same change with `cp` plus `cmp`.
+* **The shared header links only surfaces that resolve.** `status` is in
+  `sites.ts` with `live: false` because it has no Vercel project and no DNS
+  record. Deploying it is one boolean.
+* **The site content-policy tests assert the ORIGIN of every absolute URL, not
+  the absence of absolute URLs.** The rule is *no third parties, no external
+  network calls*; a link to our own sibling site is neither. Pinning an exact
+  list of links was rejected — it goes stale on every navigation change.
+* **The playground does not reconnect by itself, and must not start** (#88).
+  After an abnormal close, "Try again" calls `reset()` back to idle and a new
+  capture needs a fresh "Start microphone" gesture. Two clicks, not one.
 * Everything in `docs/DECISIONS.md` and the launch plan in `docs/GO_LIVE.md`.
 
 ## Waiting on the owner — do not do these
@@ -286,34 +307,36 @@ Vercel paid tiers, Neon, ACR and DNS still need an explicit ask.
   tense describing session storage; storage is being built first (#99), and the
   rewrite is that work's **last commit**.
 
-## Baselines to hold, measured 2026-09-06 at the SHAs named
+## Baselines to hold, measured 2026-09-07 at the SHAs named
 
 All six repositories are pushed and **green on CI at these SHAs**, with the jobs
 and steps confirmed to have actually run, not just the conclusion read.
 
-* `dicon_serve` at `026c53e`: fast tier **709 passed, 13 skipped**;
+* `dicon_serve` at `8a941db`: fast tier **720 passed, 13 skipped**;
   `scripts/check_deploy_assets.py` **59 checks, exit 0**;
-  `tests/test_control_plane_vendor_pin.py` + `tests/test_contract_fixtures.py`
-  **11 passed**; `ruff check .` and `ruff format --check .` clean repo-wide;
-  `session_doctor.py` exits **0**; CI green on all three jobs.
-* `speechrelay-control` at `6d8082a`: `pnpm test` **17 files, 139+7 = 146 tests**;
-  format, lint, typecheck, hygiene clean; CI green on both jobs.
+  `ruff check .` and `ruff format --check .` clean, 128 files;
+  `session_doctor.py` exits **0**; CI green on all three jobs, 10/10, 10/10 and
+  11/11 steps. The commit after it is documentation only and changes no code.
+* `speechrelay-control` at `1fa5f37`: `pnpm test` **18 files, 153 tests**;
+  format, lint, typecheck clean; CI green on both jobs, 15/15 and 7/7 steps.
   `pnpm build` needs a placeholder: `DATABASE_URL=postgresql://replace-me pnpm build`,
-  and the same placeholder is needed to produce a green check receipt.
-* `speechrelay-play` at `d53297e`: `pnpm test` **12 files, 122 tests**;
-  `pnpm test:e2e` **10 Playwright tests passing on Chromium**; format, lint,
+  **and the same placeholder is needed to produce a green check receipt** — the
+  doctor reports `build [stale]` without it, which reads like a real failure.
+* `speechrelay-play` at `56513c7`: `pnpm test` **12 files, 122 tests**;
+  `pnpm test:e2e` **13 Playwright tests passing on Chromium**; format, lint,
   typecheck, build, hygiene clean; CI green on `build`, `hygiene` and
   `e2e-chromium`, with `e2e-other-browsers` correctly **skipped** on push.
-* `speechrelay-www` `e90c661` **7 files, 63 tests**; `speechrelay-docs` `03c9b86`
-  **7 files, 68 tests**; `speechrelay-status` `30459ff` **5 files, 46 tests**.
-  All three green on every job.
-* **All five sibling session doctors now exit 0** with `overall: ok`, having been
-  given receipts at these SHAs. They exited **1** in every session before this
-  one.
+* `speechrelay-www` `a331dd7` **9 files, 67 tests**; `speechrelay-docs`
+  `b42aa2e` **9 files, 72 tests**; `speechrelay-status` `2cf9934` **7 files,
+  50 tests**. All three green on every job, and all three `pnpm build` exit 0
+  in a main checkout.
+* **All five sibling session doctors exit 0** with `overall: ok`, having been
+  given receipts at these SHAs.
 
 Re-run these yourself before every commit. A lane's foreground timeout is not a
-pass, and a lane's reported test count is not evidence.
-
+pass, and a lane's reported test count is not evidence — in the fifth session one
+lane reported 72 tests for `www` where the real number was 67, and three lanes
+reported `pnpm build` failing where it exits 0 outside their sandbox.
 ## Traps this repo has already sprung — do not fall in again
 
 **`cmd | tail` reports `tail`'s exit status, not the command's.** This session's
@@ -361,7 +384,66 @@ Playwright's role engine.
 with no final newline; `pnpm add` leaves `pnpm-lock.yaml` failing `prettier`.
 Prefer a glob; check the gate before generating.
 
+**A lane's `pnpm build` failure is usually its sandbox, not your code.** Three
+lanes in the fifth session reported `pnpm build` exit 1 with "Could not parse
+output from TypeScript's --showConfig". All six builds exit 0 when the
+orchestrator runs them. Re-run before believing a build failure, and before
+re-specifying a lane to fix one.
+
+**A lane that is told "touch nothing else" may refuse to run the formatter.**
+The #100 lane wrote correct files, never ran `pnpm format`, and left
+`format:check` red in three repos. Running the repo's own formatter is
+integration, not implementation — but note that formatting `src/design/`
+**invalidates the sha256 manifest**, so format first, then regenerate every
+consumer's manifest, then re-check the copies are byte-identical.
+
+**A test that forbids absolute URLs will fight a shared header.** `www` and
+`docs` both had `expect(html).not.toMatch(/https?:\/\//)` in their content
+policy. The rule being guarded is *no third parties*; assert the origin instead.
+`status` did not fail only because its test renders the page without the layout.
+
+**Read what a button actually does before asserting a journey.** The first
+reconnect gate assumed "Try again" starts a new session. It calls `reset()`,
+which returns the page to idle; the new session needs a second click on
+"Start microphone". The browser found this in five seconds; reading the ticket
+never would have.
+
+**A gate can be shadowed by a stronger neighbour.** Removing the generation
+guard alone does not fail the new reconnect test, because `reset()` disposes the
+socket first and the late message can no longer enter the app. The lane said so
+unprompted, which was worth more than a clean-sounding report. Ask what a new
+gate does *not* prove and write it in the file.
+
+**A file named "new" in a spec may already exist.** The #80 spec called
+`tests/test_auth_throttle.py` a new file; it was a 90-line existing one. The lane
+extended it correctly (101 insertions, 1 deletion), but `git diff --stat` is what
+confirmed that rather than the report. Check before writing "NEW" in a spec.
+
 ## Lane lessons, measured
+
+* 2026-09-07 (fifth session): **five lanes, all `gpt-5.6-terra`, all landed** —
+  #88 browser gates in `speechrelay-play`, #80 shared throttle in `dicon_serve`,
+  #73 rate-limit table in `speechrelay-control`, #100 design system across
+  `www`, `docs` and `status` in one lane with three worktrees, and a second #88
+  lane fed the real Playwright failure log.
+* **One lane can own three repositories** if you declare the extra worktrees:
+  `-c 'sandbox_workspace_write.writable_roots=["/abs/one","/abs/two"]'`. It
+  worked first time and kept the three vendored copies byte-identical.
+* **Two cycles on a browser suite is still normal.** The first #88 lane produced
+  12 of 13 passing tests; the thirteenth failed on a real product behaviour it
+  could not observe. Feeding the actual failure log to a second lane fixed it in
+  one pass. Run the thing, then re-spec.
+* **Lanes cannot spawn `git`** (`spawnSync git EPERM`), so any suite with a
+  fixture that shells out to git reports failures that are not real. Two lanes
+  reported 24 and "several" failures from this. Re-run before reacting.
+* **Every falsification in this session was run by the orchestrator**, and every
+  one of them passed only after `pnpm typecheck` confirmed the mutation
+  compiled. Budget for this: two browser mutations cost roughly ten minutes of
+  build-and-run each.
+* **Plan for cross-lane file collisions before launching.** Five lanes ran over
+  six repositories with no collision because each repository had exactly one
+  lane. That is the constraint that decided the session's scope: `#100` skipped
+  `play` and `control` precisely because `#88` and `#73` were in them.
 
 * 2026-09-06 (fourth session): **five lanes, all `gpt-5.6-terra`, all landed** —
   #89 recovery in `speechrelay-play`, #97 doctor producer in

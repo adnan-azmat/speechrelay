@@ -3234,7 +3234,29 @@ This matters because `privacy@speechrelay.online` is published on three live
 public pages as the route for data requests. That commitment is now confirmed
 to work rather than assumed.
 
-Still true and unchanged: Email Routing handles **receiving** only. Sending from
-the domain — login mail and Stripe receipts — additionally needs DKIM and DMARC
-records, which the zone still does not publish. No token value was printed at
+**Correction, same day: DKIM and DMARC both DO exist.** An earlier sentence here
+said the zone published neither. That was wrong, and it was wrong because the
+check was a guess-list of common DKIM selector names (`google`, `default`,
+`selector1`) rather than a listing of the zone. Listing the zone's records is
+authoritative; guessing selector names is not.
+
+* `cf2024-1._domainkey.speechrelay.online` — `v=DKIM1; h=sha256; k=rsa; p=...`,
+  provisioned by Cloudflare for Email Routing.
+* `_dmarc.speechrelay.online` — `v=DMARC1; p=none; rua=mailto:dmarc@speechrelay.online; fo=1`.
+
+**DMARC stays at `p=none`, deliberately.** `p=none` monitors and reports without
+blocking, so the domain remains spoofable. Raising it to `quarantine` or
+`reject` is the real improvement available, and it was **not** applied because
+it can bounce the owner's own mail: if Gmail's "Send mail as" is set up for
+`contact@` or `privacy@`, those replies are not SPF- or DKIM-aligned for the
+domain, and `p=reject` would refuse them — including replies to privacy
+requests, which is the exact opposite of what the published policy promises.
+
+The owner does not currently know whether send-as is configured. **The existing
+`rua` reports answer this from data**: aggregate DMARC reports already arrive at
+`dmarc@speechrelay.online`, which forwards to the owner's mailbox. After a few
+weeks they show whether anything sends as the domain. Decide the policy from
+those, not from a guess.
+
+Email Routing still handles **receiving** only. No token value was printed at
 any point.

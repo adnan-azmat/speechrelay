@@ -4,7 +4,7 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-07**.
+Last updated: **2026-09-07** (fourth session).
 
 ## The maintenance contract — this is the part that keeps working
 
@@ -235,6 +235,31 @@ Nothing is deployed; the fleet is at capacity 0.
   plan. Accepted; CI runs on every push. Do not spend money to fix it.
 * Everything in `docs/DECISIONS.md` and the launch plan in `docs/GO_LIVE.md`.
 
+## Waiting on the owner — do not do these
+
+* **#46 / #47 legal wording.** The owner writes these with the assistant. Do not
+  start them, and do not rewrite `speechrelay-www/src/lib/legal.ts` text outside
+  #99's final commit.
+* **DMARC policy.** `_dmarc.speechrelay.online` is at `p=none`, so the domain is
+  monitored but still spoofable. Raising it was NOT done because it can bounce
+  the owner's own replies if Gmail "Send mail as" is configured for `contact@`
+  or `privacy@`, and that is unknown. The existing `rua` reports arrive at
+  `dmarc@speechrelay.online` and answer it from data. Do not change the policy
+  without the owner confirming.
+* **Stripe keys (#28), #91 cost reconciliation, #9 subscription.** All staying
+  as they are for now.
+
+## Email, verified 2026-09-07 — do not re-litigate
+
+Cloudflare Email Routing is fully working. `privacy@`, `contact@`, `support@`,
+`security@` and `dmarc@` all forward to the owner's mailbox, all enabled,
+destination verified. DKIM (`cf2024-1._domainkey`) and DMARC both exist.
+
+Two traps this cost: a guess-list of DKIM selector names reported "no DKIM" when
+`cf2024-1` was there all along — **list the zone's records, never guess selector
+names**; and a self-addressed test looks like a delivery failure because Gmail
+deduplicates mail it also has in Sent — **test from a different address**.
+
 ## Standing rules
 
 **Pre-authorized by the owner, 2026-09-06 — do NOT stop to ask for these:**
@@ -266,21 +291,21 @@ Vercel paid tiers, Neon, ACR and DNS still need an explicit ask.
 All six repositories are pushed and **green on CI at these SHAs**, with the jobs
 and steps confirmed to have actually run, not just the conclusion read.
 
-* `dicon_serve` at `9325fdd`: fast tier **704 passed, 13 skipped**;
+* `dicon_serve` at `026c53e`: fast tier **709 passed, 13 skipped**;
   `scripts/check_deploy_assets.py` **59 checks, exit 0**;
   `tests/test_control_plane_vendor_pin.py` + `tests/test_contract_fixtures.py`
   **11 passed**; `ruff check .` and `ruff format --check .` clean repo-wide;
   `session_doctor.py` exits **0**; CI green on all three jobs.
-* `speechrelay-control` at `8447503`: `pnpm test` **17 files, 139+7 = 146 tests**;
+* `speechrelay-control` at `6d8082a`: `pnpm test` **17 files, 139+7 = 146 tests**;
   format, lint, typecheck, hygiene clean; CI green on both jobs.
   `pnpm build` needs a placeholder: `DATABASE_URL=postgresql://replace-me pnpm build`,
   and the same placeholder is needed to produce a green check receipt.
-* `speechrelay-play` at `f5d9a83`: `pnpm test` **12 files, 122 tests**;
+* `speechrelay-play` at `d53297e`: `pnpm test` **12 files, 122 tests**;
   `pnpm test:e2e` **10 Playwright tests passing on Chromium**; format, lint,
   typecheck, build, hygiene clean; CI green on `build`, `hygiene` and
   `e2e-chromium`, with `e2e-other-browsers` correctly **skipped** on push.
-* `speechrelay-www` `cd4fec0` **7 files, 63 tests**; `speechrelay-docs` `494d631`
-  **7 files, 68 tests**; `speechrelay-status` `735e003` **5 files, 46 tests**.
+* `speechrelay-www` `e90c661` **7 files, 63 tests**; `speechrelay-docs` `03c9b86`
+  **7 files, 68 tests**; `speechrelay-status` `30459ff` **5 files, 46 tests**.
   All three green on every job.
 * **All five sibling session doctors now exit 0** with `overall: ok`, having been
   given receipts at these SHAs. They exited **1** in every session before this

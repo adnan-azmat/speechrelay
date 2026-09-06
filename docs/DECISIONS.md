@@ -2839,3 +2839,112 @@ The general lesson, which has now cost this project twice: **a red CI badge can
 mean the gate never ran.** Read which jobs and steps ran, not the conclusion.
 The same one-line formatting defect had left five repositories red, and in each
 of them lint, typecheck, test and build had not executed since.
+
+## A consumer's pinned contract must be compared to the supplier's, not only to itself (#98, 2026-09-06)
+
+`speechrelay-play` pinned `fixture_sha256 30db9648...` at supplier revision
+`d9a9a96`, while `dicon_serve` and `speechrelay-control` both pinned
+`bca5fb7b...` at `7e82f0c`. The playground was a full supplier revision behind
+and was missing `playground_entitlement_policy.issued_scopes`, the field #87
+added.
+
+**No gate anywhere could see it.** Each repository hashes its own fixture
+against its own metadata, so both pairs were internally consistent and all
+three suites passed while two different contracts were in force. Nothing in any
+of the six repositories compares one repo's copy to another's, and by design
+nothing may: the consumer test verifies **local bytes only**, with no checkout
+of the supplier and no network.
+
+The metadata convention is not broken and was checked before this was filed:
+`supplier_git_revision` names the **parent** of the commit that wrote the
+fixture, which it must, because the fixture carries its own `supplier_revision`
+field and so cannot name the commit containing it. Both pairs obeyed that rule;
+the playground's was simply older.
+
+Also checked and NOT a defect: `dicon_serve/service/keystore.py` and
+`speechrelay-control/interop/dicon_serve_keystore.py` differ at byte 1 under
+`cmp`, because the pin is on the vendored body *after* the header comment.
+`tests/test_control_plane_vendor_pin.py` passes and that arrangement works as
+designed.
+
+The rule this sets: **updating the contract means updating every consumer in
+the same change**, by `cp` plus `cmp` from the supplier, never regenerated on
+the consumer side. Two consumers exist today, not one. `.prettierignore` in
+each consumer excludes `contracts/v1/*.json` so a formatter cannot rewrite the
+pin — that exclusion is load-bearing.
+
+`assertHandledEvents` in the playground used `expect.arrayContaining`, which
+reads like a whole-list check and only asserts containment. Made exact, it
+immediately showed `session.state` had never been covered. Falsified three
+ways by the orchestrator: restoring the stale pair fails naming
+`issued_scopes`; dropping `issued_scopes` from the expected object fails with
+`to deeply equal ...(8)`; adding a fabricated event type fails the exact list.
+
+## The check receipt now has a producer in all six repositories (#97, 2026-09-06)
+
+`AGENTS.md` in all five sibling repos declared that check evidence is recorded
+per SHA in `.speechrelay/state/evidence/<sha>.json`, and `collectEvidence` read
+that directory, but **nothing ever wrote one**. Measured 2026-09-06 on clean
+trees with green CI, the doctor exited **1** in all five, with
+`evidence: unknown` — a reason that had nothing to do with the repos' health. A
+signal that is always red carries no information and trains people to ignore
+the doctor.
+
+This was #95's defect, fixed in the core repo at `98e40ed` and never ported.
+Decided: **port the producer**, not drop the claim.
+
+`--write-evidence` is opt-in; without it the script is as read-only as before.
+It keeps the four properties the core producer earned: refuses a dirty tree, a
+missing SHA and an invalid manifest; records only check names and
+`pass`/`fail`/`unknown`, never command text, output, arguments or environment
+values; writes through a temp file plus `renameSync` so an interrupted run
+cannot leave truncated JSON the reader swallows; and the receipt is gitignored
+per-checkout local evidence. Declared checks get their own 900 s timeout — the
+existing 20 s tool timeout would kill `pnpm build`.
+
+**The receipt shape was fixed by the reader that already existed, not invented:**
+`{schema: 1, sha, checks: {name: "pass"}}` with bare string values. A producer
+whose output its own reader rejects is the same bug one layer down, and that is
+exactly what the first falsification demonstrates.
+
+The two repositories keep **different receipt formats on purpose**: the core
+repo writes a single `.speechrelay/check-evidence.json`, the siblings write
+per-SHA files under `.speechrelay/state/evidence/`. Each producer matches its
+own repository's existing reader. Unifying them was rejected as churn with no
+reader to serve.
+
+`scripts/session-doctor.mjs` was byte-identical across all five siblings and
+stays that way; `tests/session-doctor.test.ts` is now identical across the five
+as well, which it was not before. Proven end to end in `speechrelay-control`:
+on a clean tree at `8447503` the plain doctor went from exit 1 /
+`evidence: unknown` to exit **0** / `overall: ok`, all five declared checks
+recorded `pass`, receipt gitignored.
+
+## Preserved results are gated on having results, not on the phase (#89, 2026-09-06)
+
+`session.completed` set the phase to `done`, and the block rendering the
+speaker lanes was gated on a phase list that excluded it, so **the transcript
+stopped being rendered at the exact moment the final one arrived.** Adding
+`done` to that list was rejected: an interrupted session's partial transcript
+is the one a user most wants to keep, so the results region is gated on having
+results and survives `error`, `at capacity`, `sign in` and `fleet down` too.
+
+`grace_audio_seconds` in `quota.warning` is the **absolute** threshold at which
+the worker cancels (`scheduler.py:1247-1261`), not an increment, so the warning
+renders `grace - consumed`. Passing the threshold through would have told a
+user with a 300 s grant and 375 s grace that they had "375 s" left at the exact
+moment their allowance ran out.
+
+Retry is bounded at three token attempts, reset on `session.accepted`, offered
+only when the failure is retryable, and **never automatic** — every token
+request stays behind a user click, because each one mints a grant against a
+strict lifetime allowance.
+
+**Found in review, not by the lane, and not by any test:** all four terminal
+screens passed the bare `reset` function as their `onClick`, so React's event
+object arrived as the `preserveAttemptCount` parameter and an explicit "start
+over" silently kept the spent attempts — two retries instead of three. The
+general rule: **a handler whose first parameter is meaningful must never be
+passed directly to `onClick`.** A regression test now fails when the fix is
+reverted, and the test harness's `Element` type models a handler that receives
+an argument, because React's does.

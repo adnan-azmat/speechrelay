@@ -391,11 +391,9 @@ def resume_config_from_env(env: Mapping[str, str]) -> dict:
     raise ``ValueError`` naming the variable and never a value an operator did
     not type itself.
 
-    Wiring note: ``server.build_app_from_env`` is owned by another lane and was
-    deliberately not edited to call this, so until that one-line hookup lands,
-    resume is enabled programmatically via ``ServiceConfig(resume_enabled=...)``
-    (tests do exactly that). The parser is here and tested so the hookup cannot
-    drift from the documented names.
+    Wiring note: resume remains deliberately unwired under issue #81 because a
+    detached session costs a scarce worker slot. ``tests/test_config_env_reachability.py``
+    declares and guards that disposition.
     """
     if not _env_truthy(env.get(RESUME_ENV)):
         return {}
@@ -423,7 +421,12 @@ CONTENT_SPOOL_ENV = "DICON_CONTENT_SPOOL"
 
 
 def content_config_from_env(env: Mapping[str, str]) -> dict:
-    """Return the optional content-spool override without changing its default."""
+    """Return the optional content-spool override without changing its default.
+
+    Content recording remains deliberately unwired while issues #46/#47 are
+    open, per #83. ``tests/test_config_env_reachability.py`` declares and
+    guards that disposition.
+    """
     path = env.get(CONTENT_SPOOL_ENV)
     return {} if not path else {"content_spool_path": path}
 

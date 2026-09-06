@@ -55,7 +55,7 @@ jobs:
           fi
           python scripts/check_text_hygiene.py --base "$base" --head '${{ github.sha }}'
       - name: Focused governance tests
-        run: python -m pytest tests/test_session_doctor.py tests/test_check_text_hygiene.py -q
+        run: python -m pytest tests/test_session_doctor.py tests/test_check_text_hygiene.py tests/test_session_prompt.py -q
 
   fast-tier:
     name: Fast test tier

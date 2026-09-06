@@ -69,7 +69,20 @@ def test_every_core_repo_sha_it_names_resolves(text: str):
 
     Only lines that name THIS repository are checked: the prompt also quotes
     SHAs from the five sibling repositories, which cannot resolve here.
+
+    A shallow clone does not contain the history to answer this, so the check
+    is SKIPPED there rather than reported either way -- the CI fast tier checks
+    out at the default depth, and asserting there would test the clone depth
+    instead of the prompt. The governance job checks out `fetch-depth: 0` and is
+    where this actually runs.
     """
+    shallow = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "rev-parse", "--is-shallow-repository"],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if shallow != "false":
+        pytest.skip("shallow clone: the history needed to resolve these SHAs is absent")
     unresolved = []
     for line in text.splitlines():
         if "dicon_serve" not in line:

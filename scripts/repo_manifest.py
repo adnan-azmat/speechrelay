@@ -21,6 +21,15 @@ _ALLOWED_COMMANDS = {
         "tests/test_check_text_hygiene.py",
         "-q",
     ),
+    (
+        "python",
+        "-m",
+        "pytest",
+        "tests/test_session_doctor.py",
+        "tests/test_check_text_hygiene.py",
+        "tests/test_session_prompt.py",
+        "-q",
+    ),
 }
 
 

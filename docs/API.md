@@ -48,7 +48,29 @@ credential **per fleet**: SR-092 delivers it (Key Vault → `/etc/dicon/credenti
 optionally carry a TTL and an explicit set of `asr` and/or `admin` scopes; both
 are off unless the issuer asks for them, so a durable API key still never
 expires. An empty scope set means unrestricted, for backward compatibility with
-keys issued before scopes existed. An expired token fails authentication with
+keys issued before scopes existed. Besides the route scopes `asr` and `admin`,
+a token may carry entitlement scopes that narrow what sessions it may create:
+`mode_mt` and `mode_ts`, `speakers_1` through `speakers_4`, and
+`store_content`. The worker enforces them on all three creation transports —
+`POST /v1/sessions`, `WS /v1/stream` and `POST /v1/transcriptions` — after the
+`asr` scope check and before admission; they are not a client-side restriction.
+A token carrying any `mode_*` scope may create sessions only in the modes it
+names. `expected_num_speakers` is capped at the smallest `speakers_N` scope the
+token carries, and `"auto"` counts as four speakers, because the scheduler
+already reserves four ASR rows for it; exempting it would leave a hole straight
+through the cap. A `speakers_*` name outside `speakers_1`..`speakers_4` is a
+malformed grant and fails closed: the request is refused rather than treated as
+unrestricted, so an issuance typo narrows a grant instead of widening it.
+`store_content: true` requires the `store_content` scope; a worker with no
+content spool configured refuses `store_content: true` regardless. An empty
+scope set remains unrestricted, exactly as it already does for route scopes. An
+entitlement refusal is `403` on the HTTP creation paths. On `WS /v1/stream` it
+arrives differently, because the mode and the speaker count are in the first
+client message rather than the handshake: the worker accepts the socket, sends
+one handshake `error` with `code: "forbidden"` and `retryable: false`, and then
+closes with `4400`. `"forbidden"` is published in the cross-repo contract's
+`public_error_codes` and is an allowed value of the handshake error model's
+`code` field. An expired token fails authentication with
 401; a valid token missing a route's required scope receives 403. Per-project
 scoping and revocation-within-seconds under load remain open.
 
@@ -213,6 +235,31 @@ There is exactly one terminal event. By default a disconnected session cannot
 be resumed; create a new session. When the operator enables same-instance
 resume (below), reattach as described there.
 
+## Session ownership
+
+A session identifier is a correlation identifier, not a bearer token.
+`/v1/sessions/{session_id}/stream` verifies that the caller is the principal
+that created the session, on both the initial attach and the resume path.
+Ownership is the pair `(principal kind, key id)`, recorded when the session is
+created and checked under the same lock, so another valid key cannot claim
+someone else's session.
+
+On the attach path a refusal closes `4409` with the reason `unknown or already
+connected session`. That single response covers three distinct situations — the
+session does not exist, it exists but belongs to another principal, and it is
+already attached — and the code and reason are byte-identical in all three.
+This is deliberate: a more helpful message would turn the endpoint into an
+oracle for enumerating live session ids.
+
+On the resume path a non-owner receives the identical `unknown, completed or
+cancelled` refusal that an unknown session receives: close `4404`, error code
+`not_found`. The ownership check runs before the already-connected check, so a
+non-owner cannot learn that a session is live.
+
+Static fleet credentials and anonymous callers share a `None` key id, so a
+customer key can never compare equal to an operational one; the fleet's own
+health and drain calls are unaffected.
+
 ## Same-instance resume (optional, default OFF)
 
 When the worker has resume enabled (`DICON_SESSION_RESUME`; **off by
@@ -244,12 +291,13 @@ discards codes and reasons:
 | close | meaning |
 |---|---|
 | 4400 | resume is disabled on this worker |
-| 4404 | unknown, completed or cancelled session |
+| 4404 | unknown, completed or cancelled session, or not yours |
 | 4409 | session already attached to another live connection |
 | 4410 | events after `last_seq` are not retained; start a new session |
 
 An old client that never presents `last_seq` is unaffected either way: plain
-reconnects keep the existing claim-or-4409 behaviour, without replay.
+reconnects keep the existing claim-or-4409 behaviour, without replay, and that
+attach `4409` also covers a session that is not the caller's.
 
 **Cross-instance resume does not exist.** A reattach reaches only the worker
 holding the session in memory. Instance replacement still drops every stream;

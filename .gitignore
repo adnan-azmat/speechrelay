@@ -24,3 +24,14 @@ results/
 # would always read back as stale, and leaving it untracked made every tree
 # permanently dirty -- which `--write-evidence` refuses to certify.
 .speechrelay/check-evidence.json
+
+# Agent tooling installed per checkout, not service content: skill bundles
+# fetched into `.claude/skills/`, the `.agents/` scratch tree, and the
+# `skills-lock.json` that records what was fetched. Owner decision 2026-09-06:
+# ignore all four. They kept every tree permanently dirty, and
+# `session_doctor.py --write-evidence` refuses to certify a dirty tree, so the
+# check receipt could only be produced from a clean clone.
+.agents/
+.claude/skills/neon
+.claude/skills/neon-postgres
+skills-lock.json

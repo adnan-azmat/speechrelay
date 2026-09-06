@@ -132,6 +132,14 @@ repo**, and note that the schema lane must land and be committed before the
 other two can run their migrations — so either sequence it first or have all
 three share one agreed migration written up front.
 
+**Also this session, decided by the owner on 2026-09-07: bring the fleet up and
+discharge #87.** Its issuance half has been blocked for several sessions on
+"worker support must be deployed first". That support landed in `speechrelay` at
+`936d4d2`; the fleet has just been at capacity 0. Deploy the current image,
+confirm entitlement and ownership behaviour on a real host, then **return
+capacity to zero and report actual hours used**. The session that starts it owns
+stopping it. This is pre-authorized — do not stop to ask.
+
 **Going wide with what is left, without colliding:**
 
 * `speechrelay-play` is free — give it **#100 pass two**.
@@ -163,6 +171,14 @@ settled that the ticket body does not say:
    See `docs/DECISIONS.md` for the full list of places a duration is published —
    **change all of them in one commit or none**, and two of them are live on
    sites that auto-deploy. Nothing there is left for you to guess.
+
+**The storage cost is deliberately not estimated, and that is the owner's call
+(2026-09-07), not an oversight.** Recorded so it does not vanish: the retention
+decision raised retained volume roughly **30x for the playground** and **13x for
+the API**, and the blob bill has never been estimated for even the shorter
+policy. The reasoning is that the free playground is small and unused. **Estimate
+it before the playground is publicised**, not before it is built. Do not spend a
+session on it now.
 
 What remains to build: transcript storage in the existing Postgres; the fixed
 Off/7/30/90 setting per account and per project; session history and download;
@@ -321,9 +337,17 @@ Nothing is deployed; the fleet is at capacity 0.
 
 ## Waiting on the owner — do not do these
 
-* **#46 / #47 legal wording.** The owner writes these with the assistant. Do not
-  start them, and do not rewrite `speechrelay-www/src/lib/legal.ts` text outside
-  #99's final commit.
+* **DMARC is blocked on one fact only the owner has**, and it is worth thirty
+  seconds of theirs. Public DNS on 2026-09-07: SPF is
+  `v=spf1 include:_spf.mx.cloudflare.net ~all` with **no** `_spf.google.com`,
+  DMARC is `p=none; rua=mailto:dmarc@speechrelay.online; fo=1`, and Cloudflare
+  Email Routing is receive-only. So if Gmail "Send mail as" is configured for
+  `contact@` or `privacy@`, that mail already fails SPF **and** DKIM alignment
+  today and `p=none` is hiding it. Settle it by asking the owner to check Gmail
+  Settings, Accounts, "Send mail as", or by reading the `rua` reports.
+  **Do not read the owner's mailbox, and do not change the DNS record without an
+  explicit ask** — DNS writes are not in the standing authorizations. Full
+  reasoning and the safe ramp are in `docs/DECISIONS.md`.
 * **DMARC policy.** `_dmarc.speechrelay.online` is at `p=none`, so the domain is
   monitored but still spoofable. Raising it was NOT done because it can bounce
   the owner's own replies if Gmail "Send mail as" is configured for `contact@`
@@ -364,6 +388,11 @@ Vercel paid tiers, Neon, ACR and DNS still need an explicit ask.
 * **Never invent a measurement.** If it was not measured, say so.
 * Preserve every measured invariant listed in `AGENTS.md`.
 * Do not touch `speechrelay-control/interop/dicon_serve_keystore.py` — sha-pinned.
+* **The assistant drafts the legal rewrite; the owner edits it before it ships**
+  (owner, 2026-09-07). #46/#47 could not be written until retention was decided,
+  and now it is. Draft against the decided durations, hand the owner the exact
+  wording to review, and land it only as #99's **final** commit. This changed who
+  types the first draft, not who has the final say on words published live.
 * **Do not rewrite the legal pages before storage works.** `/privacy`, `/terms`
   and `/dpa` are **live on the public internet** and `www` **auto-deploys on
   push**, so a wording change is a publication. The owner wants them in present

@@ -3449,3 +3449,60 @@ API off — but neither is a ceiling on what the user may pick, and the cap for
 both is the worker's 90 days. The set stays **Off / 7 / 30 / 90 and never a
 free-form number of days**, as #99 requires, so no caller can name a duration
 the reaper was not built to honour.
+
+### Four owner decisions closing out the fifth session (2026-09-07)
+
+**Deploy the fleet next session and discharge #87's ordering requirement.**
+#87's issuance half has been blocked for several sessions on "worker support must
+be deployed first". That support landed in `speechrelay` at `936d4d2`; the fleet
+has simply been at capacity 0 ever since. The next session brings the fleet up on
+the current image, confirms the entitlement and ownership behaviour on a real
+host, then **returns capacity to zero and reports actual hours used**. At
+~$0.68/hr the risk is not one session, it is a fleet left running overnight, and
+the session that starts it owns stopping it.
+
+**The legal rewrite is drafted by the assistant and edited by the owner before it
+ships.** #46/#47 could not be written until retention was decided, and now it is.
+The draft is written against the decided durations; the owner reviews the exact
+wording; and it lands only as #99's **final** commit, after storage actually
+works. This changes who types the first draft, not who has the final say on
+words published on a live public site.
+
+**The storage cost estimate is deliberately deferred.** Recorded here so it does
+not silently vanish: the retention decision raised the retained volume roughly
+**30x for the playground** (24 hours to 30 days) and **13x for the API** (7 days
+to 90 days), and this project has still never estimated the blob storage bill for
+even the shorter policy. The owner's call is that the free playground is small
+and nobody is using it yet. **This is a known unestimated cost on a
+launch-gating feature**, and it should be estimated before the playground is
+publicised, not before it is built.
+
+**DMARC stays at `p=none` for now, and the blocker is named.** Queried from
+public DNS on 2026-09-07:
+
+* SPF is `v=spf1 include:_spf.mx.cloudflare.net ~all` — Cloudflare Email
+  Routing's **forwarding** include, and nothing else. There is **no**
+  `include:_spf.google.com`.
+* DMARC is `v=DMARC1; p=none; rua=mailto:dmarc@speechrelay.online; fo=1`.
+* MX is Cloudflare Email Routing, which is **receive-only and cannot send**.
+
+The consequence: if Gmail "Send mail as" is configured for `contact@` or
+`privacy@`, that mail is **already failing both SPF and DKIM alignment today** —
+SPF because Google's senders are not in the record, DKIM because Gmail signs as
+`gmail.com`. Under `p=none` that failure is reported and not enforced, so nobody
+would have noticed. Raising the policy is what would turn it into filtered mail.
+
+So the question is not whether raising it is risky in the abstract; it is
+strictly **whether any such sending happens at all**. Two ways to settle it, and
+neither is available to an agent: the owner checks Gmail Settings, Accounts,
+"Send mail as" (about thirty seconds), or someone reads the `rua` aggregate
+reports already arriving at `dmarc@speechrelay.online`, which enumerate every
+source sending as the domain. **Do not read the owner's mailbox and do not change
+the DNS record without an explicit ask** — DNS writes are not covered by the
+standing authorizations.
+
+If the answer is "receive only", the safe path is `p=quarantine` first, watch the
+`rua` reports, then `p=reject`. If sending does happen, add the correct SPF
+include and confirm alignment **before** raising anything. A `pct=` ramp
+(`p=quarantine; pct=10`) is the standard way to raise it without betting the
+whole domain on one change.

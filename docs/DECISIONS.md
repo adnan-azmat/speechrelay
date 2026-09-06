@@ -3402,3 +3402,42 @@ than thinking about it.
 
 `speechrelay-play` and `speechrelay-control` are a second pass and were not
 touched, because lanes on #88 and #73 owned files in both.
+
+### Retention cap raised to 90 days, superseding the 24-hour / 7-day durations (#99, owner, 2026-09-07)
+
+The worker clamps content retention at `content_max_retention_seconds = 604800`
+(seven days), which is what made the published seven-day API promise hold
+whatever a caller asked for. #99 specifies a fixed Off / 7 / 30 / 90 set, so the
+clamp and the set were in direct conflict. Three options were put to the owner —
+ship Off/7 only for now, raise the cap to 30, or raise it to 90.
+
+**The owner chose 90.** `content_max_retention_seconds` becomes `7776000`, the
+full Off / 7 / 30 / 90 set is buildable, and every published duration is
+rewritten in the same change as the legal rewrite, which #99 already requires be
+the final commit of that work.
+
+**This explicitly supersedes "Retention: playground 24 hours, API 7 days"
+(owner, 2026-08-30)** above. That entry shortened an earlier 7/30 proposal on
+the reasoning that "a shorter promise is cheaper to keep and safer to make, and
+shortening a published duration after launch is worse than getting it right
+before anyone is relying on it." That reasoning is why this is being settled
+**before** launch rather than after, and it is why nothing is published until
+the feature exists. #99 (owner, 2026-09-06) had already moved past 24h/7d by
+specifying a 30-day default for both; this makes the supersession explicit
+rather than leaving two contradictory entries in the record.
+
+**Every place a duration is published, enumerated 2026-09-07 rather than
+assumed.** Change all of them in one commit or none: the worker clamp and
+default (`service/config.py:252-253`), the docs retention page
+(`speechrelay-docs/src/lib/content/retention.ts:27`, live), the privacy policy
+and the DPA (`speechrelay-www/src/lib/legal.ts:41,191`, both live on a site that
+auto-deploys on push), the two references in this file, and the clamp assertion
+in `tests/test_content_toggle.py:43`. The cross-repo contract carries no
+retention field, so no consumer needs updating; that was checked, not assumed.
+
+**One sub-decision is deliberately still open.** #99 makes the playground
+history ON by default at **30 days**, where the published playground promise is
+**24 hours**. Moving an on-by-default duration from 24 hours to 30 days, for
+anonymous sign-ups, is a larger change to a public commitment than the API one,
+and the owner has not been asked about it separately. **Do not publish a
+playground duration until the owner names it.** The API side is decided at 90.

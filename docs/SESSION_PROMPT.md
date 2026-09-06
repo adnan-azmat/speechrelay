@@ -63,6 +63,11 @@ on disjoint file sets, take several issues per session, and keep lanes busy.
 Your job is deciding, specifying, reviewing, verifying, committing and
 integrating — not typing. Delegate per the routing table in `AGENTS.md`.
 
+**The owner set this session's order on 2026-09-07: #99 first with most of the
+lanes, then go wide with what is left.** See *This session's plan* below, which
+also says how to split lanes inside one repository without colliding — the
+constraint that decided the previous session's scope.
+
 **Budget roughly half the session for orchestrator verification.** Lanes cannot
 run a browser, cannot bind a socket, cannot spawn `git`, and cannot reach a
 network. Every browser suite, every falsification mutation, every `pnpm build`
@@ -103,31 +108,80 @@ something recorded as done whose evidence has drifted.
 
 **#80, #73, #88 and #100 all landed on 2026-09-07** across five repositories,
 all pushed, all green on CI with every job and step confirmed to have run.
-#80 and #73 moved to `status:review`; #88's two missing browser gates now exist
-and have been run; #100 is one of two passes.
+**#88, #89 and #90 are CLOSED** — the browser gates they were waiting on exist
+and run in CI. #80 and #73 are in `status:review`. #100 is one of two passes.
 
-### Worth taking next, in this order
+## This session's plan, decided by the owner on 2026-09-07
 
-* **#99 — session storage, retention and deletion. Still the launch gate, and
-  now much smaller than it reads.** Read the 2026-09-07 re-triage comment on it
-  before anything else. What remains: transcript storage in the existing
-  Postgres, the fixed Off/7/30/90 retention setting per account and per project,
-  session history and download, the ownership rule on every read path, a
-  deletion request that leaves billing records, and the legal rewrite as the
-  final commit. **One thing to reconcile before specifying it:** the worker
-  clamps retention at seven days (`content_max_retention_seconds = 604800`), so
-  a 30- or 90-day setting cannot be honoured until that is raised deliberately
-  and the published seven-day promise is rewritten with it. Playground issuance
-  also pins `store_content: false` in the contract, which is #87's issuance
-  half.
-* **#100 pass two — `speechrelay-play` and `speechrelay-control`.** They were
-  skipped only because lanes on #88 and #73 owned files in both. `play` already
-  has a 173-line stylesheet, which is where `tokens.css`'s palette came from, so
-  this pass is mostly replacing local values with tokens. Vendor
-  `speechrelay-www/src/design/` with `cp` plus `cmp` — never regenerate it on
-  the consumer side — and add each app's navigation test.
+**Start with #99 and give it most of the lanes, then go wide with what is
+left.** Not #99 alone, and not the small tickets first.
+
+**The hard part is that all of #99's remaining work is in one repository.**
+Every other session split lanes by repository, one lane each, and never
+collided. That does not work here: `speechrelay-control` holds the schema, the
+settings, the history API and the dashboard UI. Split #99's lanes **by file
+set inside `speechrelay-control`**, and write the owned paths into every spec:
+
+* schema, migration and the retention setting — `src/db/schema.ts`, `drizzle/`,
+  `src/lib/retention*`
+* the history and download API — `src/app/api/sessions/`, its tests
+* the dashboard UI — `src/app/dashboard/`, its tests
+
+Those three are disjoint and can run at once. **Do not put a fourth lane in that
+repo**, and note that the schema lane must land and be committed before the
+other two can run their migrations — so either sequence it first or have all
+three share one agreed migration written up front.
+
+**Going wide with what is left, without colliding:**
+
+* `speechrelay-play` is free — give it **#100 pass two**.
+* `dicon_serve` is free — give it **#101's ruff half**.
+* `www`, `docs`, `status` are free — give them **#101's JS half**, but
+  **`pnpm add` the tooling yourself first**; a lane has no network and cannot
+  install anything.
+* **`speechrelay-control` gets no design work this session.** #100 pass two
+  covers `play` only. Control's design pass waits until #99 is out of it.
+
+### #99 — session storage, retention and deletion. The launch gate.
+
+Read the two 2026-09-07 comments on it before anything else. Two things are
+settled that the ticket body does not say:
+
+1. **The worker half already exists**, is tested and is provisioned. Recorder,
+   Azure Blob shipper on managed identity, retention reaper, `content ship|reap`
+   CLI, systemd units, blob container, role modules, 29 passing tests.
+   `DICON_CONTENT_SPOOL` is already set on the deployed worker. Turning it on is
+   **one line** — call `content_config_from_env` from `build_app_from_env` — plus
+   updating the `DELIBERATELY_UNWIRED` entry in
+   `tests/test_config_env_reachability.py`. Everything else left in #99 is
+   control-plane and UI.
+2. **The retention cap goes to 90 days** (owner, 2026-09-07):
+   `content_max_retention_seconds` becomes `7776000`. See `docs/DECISIONS.md`
+   for the full list of places a duration is published — **change all of them in
+   one commit or none**, and two of them are live on sites that auto-deploy.
+
+**One sub-decision is still open and must not be guessed:** #99 makes the
+playground history ON by default at **30 days**, where the published playground
+promise is **24 hours**. Ask the owner before publishing any playground
+duration. The API side is decided at 90.
+
+What remains to build: transcript storage in the existing Postgres; the fixed
+Off/7/30/90 setting per account and per project; session history and download;
+the ownership rule on every read path (**an ownership refusal stays
+byte-for-byte indistinguishable from an unknown session**); a deletion request
+that removes content and leaves billing records; and the legal rewrite as the
+**final** commit. Playground issuance still pins `store_content: false` in the
+contract, which is #87's issuance half and is correctly ordered after deploy.
+
+### The rest, in the order it is worth taking
+
+* **#100 pass two — `speechrelay-play` and, later, `speechrelay-control`.**
+  `play` already has a 173-line stylesheet, which is where `tokens.css`'s
+  palette came from, so this is mostly replacing local values with tokens.
+  Vendor `speechrelay-www/src/design/` with `cp` plus `cmp` — never regenerate
+  it on the consumer side — and add each app's navigation test.
 * **#101 — repo-wide quality gates.** Measured on 2026-09-07 at `cbb8172` so the
-  next session does not have to: widening ruff would flag `I` 46 (all
+  next session does not repeat it: widening ruff would flag `I` 46 (all
   auto-fixable), `UP` 75 (67 auto-fixable), `C4` 6, `RET` 4, `RUF` 64 (37
   auto-fixable), `B` 49 (39 of them `B905` zip-without-strict), `SIM` 42. Reject
   `PTH` (~35, pure churn over working `os.path` code), `ARG` (61, mostly methods
@@ -135,8 +189,7 @@ and have been run; #100 is one of two passes.
   `PLC0415` — the lazy imports in `cli.py` are deliberate). For complexity,
   `C901` flags 34 functions at 10, 24 at 12, 16 at 15, 5 at 20; the worst are
   `_run` 40 and `create_app` 39. A threshold that fails everything on day one
-  gets deleted, so run it advisory and say so in the config. **The JS half needs
-  the orchestrator to `pnpm add` the tooling first — a lane has no network.**
+  gets deleted, so run it advisory and say in the config which mode it is in.
 * **#29** — integer-sample accounting (blocked on the sha-pinned key-record
   contract), fleet-wide rather than per-worker caps, and the unverifiable
   `FOR UPDATE` property.
@@ -146,9 +199,9 @@ and have been run; #100 is one of two passes.
   false-rejection / wrong-lock curve on the existing corpus and pick the point
   from data. Do not choose a threshold by judgement. This needs Slurm, so it
   goes to a Claude `general-purpose` subagent, not a codex lane.
-* **#71** — three of six items done; the rest is blocked on #28. Note that
-  `control`'s waitlist capture is an unauthenticated write, now behind the real
-  limiter #73 built.
+* **#71** — three of six items done; the rest is blocked on #28. `control`'s
+  waitlist capture is an unauthenticated write, now behind the real limiter #73
+  built.
 
 `speechrelay-control` and the other sibling repos are checked out beside this
 one at `/home3/adnan/repos/SpeechRelay/`, and their toolchains work offline
@@ -254,6 +307,13 @@ Nothing is deployed; the fleet is at capacity 0.
 * **The playground does not reconnect by itself, and must not start** (#88).
   After an abnormal close, "Try again" calls `reset()` back to idle and a new
   capture needs a fresh "Start microphone" gesture. Two clicks, not one.
+* **The content retention cap is 90 days** (`content_max_retention_seconds`
+  becomes `7776000`), superseding the 2026-08-30 "playground 24 hours, API 7
+  days" entry (#99, owner, 2026-09-07). Every published duration is rewritten in
+  the same commit as the legal rewrite, and `docs/DECISIONS.md` lists all eight
+  places one appears — two of them live on sites that auto-deploy on push.
+  **Change all of them or none.** The cross-repo contract carries no retention
+  field; that was checked, not assumed.
 * Everything in `docs/DECISIONS.md` and the launch plan in `docs/GO_LIVE.md`.
 
 ## Waiting on the owner — do not do these
@@ -267,6 +327,13 @@ Nothing is deployed; the fleet is at capacity 0.
   or `privacy@`, and that is unknown. The existing `rua` reports arrive at
   `dmarc@speechrelay.online` and answer it from data. Do not change the policy
   without the owner confirming.
+* **The playground retention default (#99).** The API cap is decided at 90 days
+  (owner, 2026-09-07). The playground is **not**: #99 says history ON by default
+  at 30 days, and the currently published playground promise is **24 hours**.
+  Moving an on-by-default duration from 24 hours to 30 days, for anonymous
+  sign-ups, is a bigger change to a public commitment than the API one and the
+  owner has not been asked about it separately. Build the setting; **do not
+  publish a playground duration until the owner names it.**
 * **Stripe keys (#28), #91 cost reconciliation, #9 subscription.** All staying
   as they are for now.
 

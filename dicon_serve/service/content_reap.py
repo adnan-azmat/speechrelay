@@ -56,11 +56,15 @@ class AzureBlobLister:
     def _url(self, name: str = "") -> str:
         parts = (self._container, *name.split("/")) if name else (self._container,)
         return "https://{}.blob.core.windows.net/{}".format(
-            self._account, "/".join(urllib.parse.quote(part, safe="") for part in parts))
+            self._account, "/".join(urllib.parse.quote(part, safe="") for part in parts)
+        )
 
     def _request(self, url: str, *, method: str = "GET") -> urllib.request.Request:
-        return urllib.request.Request(url, method=method, headers={
-            "Authorization": f"Bearer {self._token()}", "x-ms-version": "2021-08-06"})
+        return urllib.request.Request(
+            url,
+            method=method,
+            headers={"Authorization": f"Bearer {self._token()}", "x-ms-version": "2021-08-06"},
+        )
 
     def list(self, prefix: str, marker: str | None = None) -> tuple[list[str], str | None]:
         query = {"restype": "container", "comp": "list", "prefix": prefix}
@@ -83,7 +87,9 @@ class AzureBlobLister:
 
     def delete(self, name: str) -> None:
         try:
-            with urllib.request.urlopen(self._request(self._url(name), method="DELETE"), timeout=60) as response:
+            with urllib.request.urlopen(
+                self._request(self._url(name), method="DELETE"), timeout=60
+            ) as response:
                 if not 200 <= response.status < 300:
                     raise OSError(f"Blob delete returned HTTP {response.status}")
         except urllib.error.HTTPError as exc:
@@ -131,19 +137,31 @@ def _as_utc(value: object) -> datetime:
 def expired(manifest: dict, now: datetime) -> bool:
     """Return whether the retention promise recorded in this manifest has elapsed."""
     return now.astimezone(timezone.utc) >= _as_utc(manifest["ended_utc"]) + timedelta(
-        seconds=int(manifest["retention_seconds"]))
+        seconds=int(manifest["retention_seconds"])
+    )
 
 
 def _blob_base(prefix: str, manifest: dict) -> str:
     ended = _as_utc(manifest["ended_utc"])
     project = "_noproject" if manifest.get("project_id") is None else str(manifest["project_id"])
-    segments = (*prefix.strip("/").split("/"), project, ended.date().isoformat(), str(manifest["session_id"]))
+    segments = (
+        *prefix.strip("/").split("/"),
+        project,
+        ended.date().isoformat(),
+        str(manifest["session_id"]),
+    )
     return "/".join(urllib.parse.quote(segment, safe="") for segment in segments)
 
 
 def _prefixes_overlap(left: str, right: str) -> bool:
-    left_parts, right_parts = tuple(part for part in left.strip("/").split("/") if part), tuple(part for part in right.strip("/").split("/") if part)
-    return left_parts[:len(right_parts)] == right_parts or right_parts[:len(left_parts)] == left_parts
+    left_parts, right_parts = (
+        tuple(part for part in left.strip("/").split("/") if part),
+        tuple(part for part in right.strip("/").split("/") if part),
+    )
+    return (
+        left_parts[: len(right_parts)] == right_parts
+        or right_parts[: len(left_parts)] == left_parts
+    )
 
 
 def _assert_usage_isolation(prefix: str) -> None:
@@ -162,9 +180,15 @@ def _manifest_names(lister: BlobLister, prefix: str) -> list[str]:
             return names
 
 
-def reap_once(lister: BlobLister, deleter: BlobDeleter, *, prefix: str,
-              now: datetime, project_id: str | None = None,
-              session_id: str | None = None) -> ReapResult:
+def reap_once(
+    lister: BlobLister,
+    deleter: BlobDeleter,
+    *,
+    prefix: str,
+    now: datetime,
+    project_id: str | None = None,
+    session_id: str | None = None,
+) -> ReapResult:
     """Delete expired content, or selected content regardless of its retention age."""
     _assert_usage_isolation(prefix)
     scanned = deleted_sessions = deleted_blobs = skipped_live = failed = 0
@@ -175,9 +199,12 @@ def reap_once(lister: BlobLister, deleter: BlobDeleter, *, prefix: str,
         scanned += 1
         try:
             manifest = json.loads(lister.get(manifest_name))
-            selected = ((project_id is None or manifest.get("project_id") == project_id)
-                        and (session_id is None or manifest.get("session_id") == session_id))
-            if not selected or (project_id is None and session_id is None and not expired(manifest, now)):
+            selected = (project_id is None or manifest.get("project_id") == project_id) and (
+                session_id is None or manifest.get("session_id") == session_id
+            )
+            if not selected or (
+                project_id is None and session_id is None and not expired(manifest, now)
+            ):
                 skipped_live += 1
                 continue
             base = _blob_base(prefix, manifest)
@@ -206,13 +233,18 @@ def reap_spool(spool_path: str, now: datetime, max_age_seconds: int) -> int:
         return 0
     deleted = 0
     for path in spool.iterdir():
-        if (not path.is_dir() or (path / "manifest.json").exists()
-                or now_timestamp - path.stat().st_mtime < max_age_seconds):
+        if (
+            not path.is_dir()
+            or (path / "manifest.json").exists()
+            or now_timestamp - path.stat().st_mtime < max_age_seconds
+        ):
             continue
         try:
             shutil.rmtree(path)
         except Exception as exc:
-            _LOGGER.error("content.reap_spool_failed name=%s error=%s", path.name, type(exc).__name__)
+            _LOGGER.error(
+                "content.reap_spool_failed name=%s error=%s", path.name, type(exc).__name__
+            )
             continue
         deleted += 1
     return deleted

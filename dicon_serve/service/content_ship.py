@@ -39,8 +39,7 @@ class AzureBlobUploader:
                 raise OSError(f"IMDS returned HTTP {response.status}")
             token = json.load(response)["access_token"]
         blob = "/".join(
-            urllib.parse.quote(part, safe="")
-            for part in (self._container, *name.split("/"))
+            urllib.parse.quote(part, safe="") for part in (self._container, *name.split("/"))
         )
         content_type = {
             "audio.pcm": "application/octet-stream",
@@ -83,9 +82,10 @@ def complete_sessions(spool_path: str) -> list[Path]:
     spool = Path(spool_path)
     if not spool.exists():
         return []
-    return sorted((path for path in spool.iterdir()
-                   if path.is_dir() and (path / "manifest.json").is_file()),
-                  key=lambda path: path.name)
+    return sorted(
+        (path for path in spool.iterdir() if path.is_dir() and (path / "manifest.json").is_file()),
+        key=lambda path: path.name,
+    )
 
 
 def _blob_name(prefix: str, manifest: dict[str, object]) -> str:
@@ -104,8 +104,9 @@ def _read_content(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def ship_once(spool_path: str, uploader: BlobUploader, *, prefix: str,
-              now: datetime, hostname: str, pid: int) -> ContentShipResult:
+def ship_once(
+    spool_path: str, uploader: BlobUploader, *, prefix: str, now: datetime, hostname: str, pid: int
+) -> ContentShipResult:
     """Upload completed session directories oldest-first, deleting only full successes."""
     del now, hostname, pid  # Kept parallel to usage_ship's deterministic public boundary.
     spool = Path(spool_path)
@@ -120,8 +121,9 @@ def ship_once(spool_path: str, uploader: BlobUploader, *, prefix: str,
             return ContentShipResult()
 
         complete = complete_sessions(spool_path)
-        skipped_incomplete = sum(1 for path in spool.iterdir()
-                                 if path.is_dir() and path not in complete)
+        skipped_incomplete = sum(
+            1 for path in spool.iterdir() if path.is_dir() and path not in complete
+        )
         shipped = failed = bytes_uploaded = deleted = 0
         for session in complete:
             try:
@@ -130,34 +132,46 @@ def ship_once(spool_path: str, uploader: BlobUploader, *, prefix: str,
                 manifest_data = manifest_path.read_bytes()
                 manifest = json.loads(manifest_data)
                 base_name = _blob_name(prefix, manifest)
-                files = (("audio.pcm", "audio.pcm"),
-                         ("transcript.jsonl", "transcript.jsonl"),
-                         ("manifest.json", "manifest.json"))
+                files = (
+                    ("audio.pcm", "audio.pcm"),
+                    ("transcript.jsonl", "transcript.jsonl"),
+                    ("manifest.json", "manifest.json"),
+                )
                 session_bytes = 0
                 for local_name, blob_leaf in files:
-                    data = manifest_data if local_name == "manifest.json" else _read_content(session / local_name)
+                    data = (
+                        manifest_data
+                        if local_name == "manifest.json"
+                        else _read_content(session / local_name)
+                    )
                     uploader.put(f"{base_name}/{blob_leaf}", data)
                     session_bytes += len(data)
             except Exception as exc:
                 # Type and directory name only: manifests contain key_ids, and
                 # an exception string is not a safe place to risk one.
-                _LOGGER.error("content.ship_upload_failed name=%s error=%s",
-                              session.name, type(exc).__name__)
+                _LOGGER.error(
+                    "content.ship_upload_failed name=%s error=%s", session.name, type(exc).__name__
+                )
                 failed += 1
                 continue
             try:
                 shutil.rmtree(session)
             except Exception as exc:
-                _LOGGER.error("content.ship_delete_failed name=%s error=%s",
-                              session.name, type(exc).__name__)
+                _LOGGER.error(
+                    "content.ship_delete_failed name=%s error=%s", session.name, type(exc).__name__
+                )
                 failed += 1
                 continue
             shipped += 1
             bytes_uploaded += session_bytes
             deleted += 1
-        return ContentShipResult(shipped=shipped, skipped_incomplete=skipped_incomplete,
-                                 failed=failed, bytes_uploaded=bytes_uploaded,
-                                 deleted=deleted)
+        return ContentShipResult(
+            shipped=shipped,
+            skipped_incomplete=skipped_incomplete,
+            failed=failed,
+            bytes_uploaded=bytes_uploaded,
+            deleted=deleted,
+        )
     finally:
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_UN)

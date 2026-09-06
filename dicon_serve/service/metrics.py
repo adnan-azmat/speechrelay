@@ -54,8 +54,10 @@ class Metrics:
         with self._lock:
             counters = dict(self._counters)
             gauges = dict(self._gauges)
-            histograms = {name: (b, list(c), total, count)
-                          for name, (b, c, total, count) in self._histograms.items()}
+            histograms = {
+                name: (b, list(c), total, count)
+                for name, (b, c, total, count) in self._histograms.items()
+            }
         lines: list[str] = []
         for name, value in sorted(counters.items()):
             metric = _metric_name(name) + "_total"

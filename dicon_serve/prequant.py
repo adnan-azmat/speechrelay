@@ -27,6 +27,7 @@ Loading refuses an implicit engine mismatch, but an explicit supported engine
 override repacks the backend-neutral quantized tensors. Rebuild the artifact
 after any torch upgrade.
 """
+
 from __future__ import annotations
 
 import json
@@ -90,7 +91,8 @@ def _init_empty_weights():
             # being built; giving that module meta weights corrupts it silently.
             if param is not None and threading.get_ident() == loader_thread:
                 module._parameters[name] = nn.Parameter(
-                    param.to(device="meta"), requires_grad=param.requires_grad)
+                    param.to(device="meta"), requires_grad=param.requires_grad
+                )
 
         nn.Module.register_parameter = register_parameter
         try:
@@ -150,8 +152,9 @@ def _load_packed_linears(model: nn.Module, state) -> None:
 
     for name, _, _, module in linears:
         prefix = name + "."
-        local = OrderedDict((key[len(prefix):], value)
-                            for key, value in state.items() if key.startswith(prefix))
+        local = OrderedDict(
+            (key[len(prefix) :], value) for key, value in state.items() if key.startswith(prefix)
+        )
         local._metadata = {
             "": metadata.get(name, {}),
             "_packed_params": metadata.get(name + "._packed_params", {}),
@@ -240,7 +243,8 @@ def build_prequant_artifact(nemo_path: str, artifact_dir: str) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     if any(out.iterdir()):
         raise FileExistsError(
-            f"artifact destination must be empty so stale files cannot be signed: {out}")
+            f"artifact destination must be empty so stale files cannot be signed: {out}"
+        )
 
     from dicon_serve.model.loading import load_dicon_model, resolve_checkpoint
 
@@ -297,10 +301,13 @@ def build_prequant_artifact(nemo_path: str, artifact_dir: str) -> dict:
     return manifest
 
 
-def load_prequant_artifact(artifact_dir: str, map_location: str = "cpu",
-                           quantized_engine: str | None = None,
-                           fuse_fddt_layers: bool = True,
-                           require_hashes: bool = False):
+def load_prequant_artifact(
+    artifact_dir: str,
+    map_location: str = "cpu",
+    quantized_engine: str | None = None,
+    fuse_fddt_layers: bool = True,
+    require_hashes: bool = False,
+):
     """Load an artifact without ever allocating the trained fp32 Linear weights.
 
     `quantized_engine` is an explicit process-wide Torch backend override. The
@@ -316,21 +323,23 @@ def load_prequant_artifact(artifact_dir: str, map_location: str = "cpu",
     root = Path(artifact_dir).resolve()
     manifest = json.loads((root / MANIFEST_NAME).read_text())
     if manifest.get("format_version") != FORMAT_VERSION:
-        raise ValueError(f"unsupported artifact format {manifest.get('format_version')}; "
-                         f"expected {FORMAT_VERSION}")
+        raise ValueError(
+            f"unsupported artifact format {manifest.get('format_version')}; "
+            f"expected {FORMAT_VERSION}"
+        )
     if manifest.get("torch_version") != torch.__version__:
         raise RuntimeError(
             "quantized packed parameters are torch-version-specific: artifact has "
             f"{manifest.get('torch_version')}, runtime has {torch.__version__}. "
-            "Rebuild with scripts/build_prequant_artifact.py.")
+            "Rebuild with scripts/build_prequant_artifact.py."
+        )
 
     state_path = _artifact_file(root, str(manifest["state_file"]))
     if state_path.stat().st_size != int(manifest.get("state_bytes", -1)):
         raise RuntimeError("quantized state size does not match its manifest")
     files = manifest.get("files")
     if require_hashes and not files:
-        raise RuntimeError(
-            "production loading requires a hash-complete artifact manifest")
+        raise RuntimeError("production loading requires a hash-complete artifact manifest")
     if require_hashes:
         on_disk = {
             str(path.relative_to(root))
@@ -343,7 +352,8 @@ def load_prequant_artifact(artifact_dir: str, map_location: str = "cpu",
             stale = sorted(recorded - on_disk)
             raise RuntimeError(
                 "artifact manifest does not cover the complete file set: "
-                f"unrecorded={missing}, absent={stale}")
+                f"unrecorded={missing}, absent={stale}"
+            )
     for relative, expected in (files or {}).items():
         path = _artifact_file(root, relative)
         if path.stat().st_size != int(expected["bytes"]):
@@ -355,15 +365,17 @@ def load_prequant_artifact(artifact_dir: str, map_location: str = "cpu",
     if quantized_engine is not None:
         supported = tuple(torch.backends.quantized.supported_engines)
         if quantized_engine not in supported or quantized_engine == "none":
-            raise ValueError(f"unsupported quantized engine {quantized_engine!r}; "
-                             f"available: {supported}")
+            raise ValueError(
+                f"unsupported quantized engine {quantized_engine!r}; available: {supported}"
+            )
         torch.backends.quantized.engine = quantized_engine
     elif artifact_engine not in (None, torch.backends.quantized.engine):
         raise RuntimeError(
             "quantized engine differs from the artifact build; pass "
             "quantized_engine explicitly to repack its backend-neutral weights: "
             f"artifact has {artifact_engine}, runtime has "
-            f"{torch.backends.quantized.engine}")
+            f"{torch.backends.quantized.engine}"
+        )
 
     cfg = OmegaConf.load(root / CONFIG_NAME)
     with open_dict(cfg):
@@ -375,8 +387,7 @@ def load_prequant_artifact(artifact_dir: str, map_location: str = "cpu",
     with _init_empty_weights():
         model = DiCoNRNNTBPEModel(cfg=cfg)
     n_replaced = _replace_meta_linears(model, tuple(manifest["exclude"]))
-    state = torch.load(state_path, map_location="cpu",
-                       weights_only=True, mmap=True)
+    state = torch.load(state_path, map_location="cpu", weights_only=True, mmap=True)
     _load_packed_linears(model, state)
     del state
 

@@ -64,9 +64,7 @@ def configure_cpu_affinity(environ: dict | None = None) -> CoreSelection | None:
         )
         return None
     if mode != "auto":
-        raise CpuSelectionError(
-            f"DICON_CPU_PIN must be 'auto' or 'off', got {mode!r}."
-        )
+        raise CpuSelectionError(f"DICON_CPU_PIN must be 'auto' or 'off', got {mode!r}.")
 
     raw_width = env.get("DICON_THREADS")
     width: int | None
@@ -132,7 +130,9 @@ def _log(event: str, *, level: str = "info", **fields) -> None:
         "event": event,
     }
     payload.update(fields)
-    print(json.dumps(payload, separators=(",", ":"), ensure_ascii=True), file=sys.stdout, flush=True)
+    print(
+        json.dumps(payload, separators=(",", ":"), ensure_ascii=True), file=sys.stdout, flush=True
+    )
 
 
 if __name__ == "__main__":

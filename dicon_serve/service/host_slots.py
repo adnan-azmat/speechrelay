@@ -35,8 +35,7 @@ class HostSlotPool:
 
     def claim(self) -> bool:
         for index in range(self._budget):
-            fd = os.open(os.path.join(self._slot_dir, str(index)),
-                         os.O_RDWR | os.O_CREAT, 0o660)
+            fd = os.open(os.path.join(self._slot_dir, str(index)), os.O_RDWR | os.O_CREAT, 0o660)
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError as exc:

@@ -58,9 +58,7 @@ def _work_items(pipeline: Pipeline, audio: np.ndarray):
     while index < total:
         first = index == 0
         if first:
-            value = torch.cat(
-                [mel.new_zeros(1, mel.shape[1], pre), mel[:, :, :chunk]], dim=-1
-            )[0]
+            value = torch.cat([mel.new_zeros(1, mel.shape[1], pre), mel[:, :, :chunk]], dim=-1)[0]
             valid = pre + min(total, chunk)
         else:
             start = index - pre
@@ -73,9 +71,7 @@ def _work_items(pipeline: Pipeline, audio: np.ndarray):
         ) // pipeline.aligner.subsampling_factor + 4
         stno = torch.zeros(4, width)
         stno[1] = 1.0
-        audio_time = (
-            min((index + chunk) * pipeline.aligner.hop_samples, len(audio)) / 16_000
-        )
+        audio_time = min((index + chunk) * pipeline.aligner.hop_samples, len(audio)) / 16_000
         items.append((value.contiguous(), valid, stno, audio_time, final))
         index += shift
     return items
@@ -88,11 +84,7 @@ def _work_items(pipeline: Pipeline, audio: np.ndarray):
 
 def _run_wav_rows(model, items, *, stagger: int | None):
     scheduler = AsrBatchScheduler(model, att_context_size=(70, 13), max_batch_rows=4)
-    refs = (
-        [RowRef("a", 1, 0)]
-        if stagger is None
-        else [RowRef("a", 1, 0), RowRef("b", 1, 0)]
-    )
+    refs = [RowRef("a", 1, 0)] if stagger is None else [RowRef("a", 1, 0), RowRef("b", 1, 0)]
     for row in refs:
         scheduler.add_row(row)
     words = {row.session_id: [] for row in refs}
@@ -116,9 +108,7 @@ def _wav_report(args: argparse.Namespace, pipeline: Pipeline) -> dict[str, Any]:
     if rate != 16_000 or audio.ndim != 1:
         raise ValueError("wav must be 16 kHz mono")
     items = _work_items(pipeline, audio)
-    independent, independent_scheduler = _run_wav_rows(
-        pipeline.model, items, stagger=None
-    )
+    independent, independent_scheduler = _run_wav_rows(pipeline.model, items, stagger=None)
     staggered, staggered_scheduler = _run_wav_rows(pipeline.model, items, stagger=3)
     report = {
         "mode": "wav",
@@ -190,18 +180,14 @@ def _run_cohort(
 ) -> tuple[dict[str, list], dict[str, Any]]:
     if len(records) != len(offsets):
         raise ValueError("one start offset is required per session")
-    scheduler = AsrBatchScheduler(
-        model, att_context_size=(70, 13), max_batch_rows=max_batch_rows
-    )
+    scheduler = AsrBatchScheduler(model, att_context_size=(70, 13), max_batch_rows=max_batch_rows)
     rows = {record["cut"].id: RowRef(str(record["cut"].id), 1, 0) for record in records}
     emitted = {session_id: [] for session_id in rows}
     finals = Counter()
     submitted = Counter()
     admitted: set[str] = set()
     started = time.perf_counter()
-    ticks = max(
-        offset + len(record["items"]) for record, offset in zip(records, offsets)
-    )
+    ticks = max(offset + len(record["items"]) for record, offset in zip(records, offsets))
     for tick in range(ticks):
         for record, offset in zip(records, offsets):
             session_id = str(record["cut"].id)
@@ -212,9 +198,7 @@ def _run_cohort(
             if not 0 <= index < len(record["items"]):
                 continue
             mel, length, stno, audio_time, final = record["items"][index]
-            scheduler.submit(
-                AsrWork(rows[session_id], mel, length, stno, audio_time, final)
-            )
+            scheduler.submit(AsrWork(rows[session_id], mel, length, stno, audio_time, final))
             submitted[session_id] += 1
 
         # max_batch_rows=1 and =16 see identical logical work. Draining the
@@ -270,12 +254,8 @@ def _run_cohort(
         "decoder_steps": len(decoder_times),
         "batch_histogram": dict(Counter(size for size, _ in step_times)),
         "batch_rows_sum": sum(size for size, _ in step_times),
-        "worst_encoder_step_s": max(
-            (seconds for _, seconds in step_times), default=0.0
-        ),
-        "worst_decoder_step_s": max(
-            (seconds for _, seconds in decoder_times), default=0.0
-        ),
+        "worst_encoder_step_s": max((seconds for _, seconds in step_times), default=0.0),
+        "worst_decoder_step_s": max((seconds for _, seconds in decoder_times), default=0.0),
     }
     return emitted, runtime
 
@@ -324,8 +304,7 @@ def _runtime_summary(
             runtime["batch_rows_sum"] / (steps * max_batch_rows) if steps else 0.0
         ),
         "wall_rtf": runtime["wall_s"] / max(audio_s, 1e-9),
-        "compute_rtf": (runtime["encoder_s"] + runtime["decoder_s"])
-        / max(audio_s, 1e-9),
+        "compute_rtf": (runtime["encoder_s"] + runtime["decoder_s"]) / max(audio_s, 1e-9),
         "max_batch_rows_observed": max(runtime["batch_histogram"], default=0),
     }
 
@@ -353,9 +332,7 @@ def _score_words(cut, words: list, tools, norm) -> tuple[dict, str, str]:
     ) = tools
     speaker = str(cut.supervisions[0].speaker)
     references = reference_segments(cut, str(cut.id), norm)
-    hypotheses = normalize_hyp(
-        words_to_segments(words, str(cut.id), speaker, 1.0), norm
-    )
+    hypotheses = normalize_hyp(words_to_segments(words, str(cut.id), speaker, 1.0), norm)
     score = score_session(references, hypotheses)
     reference_text = " ".join(segment["words"] for segment in references)
     hypothesis_text = " ".join(segment["words"] for segment in hypotheses)
@@ -369,9 +346,7 @@ def _paired_bootstrap(
     samples: int,
     seed: int,
 ) -> dict[str, Any]:
-    if [row["session_id"] for row in baseline] != [
-        row["session_id"] for row in batched
-    ]:
+    if [row["session_id"] for row in baseline] != [row["session_id"] for row in batched]:
         raise AssertionError("paired score rows are not aligned")
     if [row["cp_length"] for row in baseline] != [row["cp_length"] for row in batched]:
         raise AssertionError("paired score rows have different reference lengths")
@@ -558,8 +533,7 @@ def _corpus_report(
     divergences = {name: {"text": 0, "word_events": 0} for name in SCHEDULES}
     session_rows: list[dict[str, Any]] = []
     cohorts = [
-        cuts[start : start + args.batch_rows]
-        for start in range(0, len(cuts), args.batch_rows)
+        cuts[start : start + args.batch_rows] for start in range(0, len(cuts), args.batch_rows)
     ]
 
     for cohort_index, cohort in enumerate(cohorts):
@@ -593,9 +567,7 @@ def _corpus_report(
             cut = record["cut"]
             session_id = str(cut.id)
             base_words = independent_words[session_id]
-            base_score, reference, base_text = _score_words(
-                cut, base_words, tools, norm
-            )
+            base_score, reference, base_text = _score_words(cut, base_words, tools, norm)
             scores["independent"].append(base_score)
             row = {
                 "session_id": session_id,
@@ -733,9 +705,7 @@ def main() -> None:
         if args.cutset:
             report = _corpus_report(args, pipeline, output, report)
             if report["status"] != "passed":
-                raise AssertionError(
-                    "cross-session ASR batching failed non-inferiority"
-                )
+                raise AssertionError("cross-session ASR batching failed non-inferiority")
         else:
             report.update(_wav_report(args, pipeline))
             if report["status"] != "passed":

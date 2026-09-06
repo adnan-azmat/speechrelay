@@ -12,6 +12,7 @@ attributable.
 won.** The comment above each one says what the alternative cost. Do not change
 them casually — several look free and are not (see `docs/DECISIONS.md`).
 """
+
 from __future__ import annotations
 
 import time
@@ -149,14 +150,15 @@ class Pipeline:
         if cfg.quantize_asr:
             t0 = time.perf_counter()
             self.quant_report = quantize_dynamic_int8(
-                self.model, per_channel=True, keep_fp32_layers=cfg.quant_keep_fp32)
+                self.model, per_channel=True, keep_fp32_layers=cfg.quant_keep_fp32
+            )
             self.quantize_asr_s = time.perf_counter() - t0
 
         self.fddt_fusion = None
         t0 = time.perf_counter()
         if cfg.fuse_fddt_layers:
             if cfg.prequant_artifact:
-                self.fddt_fusion = self.model._prequant_report["fusion"]   # fused on load
+                self.fddt_fusion = self.model._prequant_report["fusion"]  # fused on load
             else:
                 self.fddt_fusion = {**verify_fusion(self.model), **fuse_fddt(self.model)}
         self.fuse_fddt_s = time.perf_counter() - t0
@@ -169,7 +171,8 @@ class Pipeline:
         self.aligner = StnoAligner.from_model(self.model)
         self.diarizer = self._load_diarizer()
         self.streamer = BatchedDiCoNStreamer(
-            self.model, att_context_size=cfg.att_context, device=cfg.device)
+            self.model, att_context_size=cfg.att_context, device=cfg.device
+        )
 
         # Loading and quantizing leave several GB of dead heap that glibc will
         # not return on its own. Measured: 2.74 GB after the ASR restore alone.
@@ -188,10 +191,13 @@ class Pipeline:
             # SaveRestoreConnector machinery is only needed by the legacy arm.
             from dicon_serve.prequant import load_prequant_artifact
 
-            model = load_prequant_artifact(cfg.prequant_artifact, cfg.device,
-                                           quantized_engine=cfg.prequant_engine,
-                                           fuse_fddt_layers=cfg.fuse_fddt_layers,
-                                           require_hashes=cfg.require_artifact_hashes)
+            model = load_prequant_artifact(
+                cfg.prequant_artifact,
+                cfg.device,
+                quantized_engine=cfg.prequant_engine,
+                fuse_fddt_layers=cfg.fuse_fddt_layers,
+                require_hashes=cfg.require_artifact_hashes,
+            )
         else:
             from dicon_serve.model.loading import load_dicon_model
 
@@ -203,7 +209,9 @@ class Pipeline:
         cfg = self.cfg
         t0 = time.perf_counter()
         diarizer = SortformerStreamingStno(
-            self.aligner, device=cfg.device, nemo_path=cfg.sortformer_nemo,
+            self.aligner,
+            device=cfg.device,
+            nemo_path=cfg.sortformer_nemo,
             threshold=cfg.diar_threshold,
             mask_mode=cfg.diar_mask_mode,
             soft_gamma=cfg.diar_soft_gamma,
@@ -214,13 +222,15 @@ class Pipeline:
             spkcache_len=cfg.diar_spkcache_len,
             # NeMo requires chunk_len <= update_period <= fifo_len + chunk_len.
             spkcache_update_period=max(
-                cfg.diar_chunk_len, min(144, cfg.diar_fifo_len + cfg.diar_chunk_len)),
+                cfg.diar_chunk_len, min(144, cfg.diar_fifo_len + cfg.diar_chunk_len)
+            ),
         )
         self.load_diar_s = time.perf_counter() - t0
         self.diar_quant_report = None
         if cfg.quantize_diar:
             self.diar_quant_report = quantize_dynamic_int8(
-                diarizer.model, exclude=(), per_channel=True)
+                diarizer.model, exclude=(), per_channel=True
+            )
         return diarizer
 
     # ------------------------------------------------------------------ stages
@@ -235,29 +245,37 @@ class Pipeline:
         probs = self.diarizer.slot_probs_for_audio(audio, sample_rate=sample_rate)
         activity = self.diarizer.slot_activity(probs)
         min_frames = self.cfg.min_active_s * SORTFORMER_FRAME_HZ
-        active = [k for k in range(activity.shape[1])
-                  if activity[:, k].sum() >= min_frames]
+        active = [k for k in range(activity.shape[1]) if activity[:, k].sum() >= min_frames]
         return probs, activity, active[: self.cfg.max_speakers]
 
-    def build_stno(self, activity: np.ndarray, slots: Sequence[int],
-                   n_samples: int, *, slot_probs: Optional[np.ndarray] = None) -> np.ndarray:
+    def build_stno(
+        self,
+        activity: np.ndarray,
+        slots: Sequence[int],
+        n_samples: int,
+        *,
+        slot_probs: Optional[np.ndarray] = None,
+    ) -> np.ndarray:
         """(N, 4, T_enc) STNO stack, one mask per gated slot."""
         if slot_probs is None:
             # Keep direct callers of the historical hard-mask API compatible.
             from dicon_serve.streaming.diarizer import stno_from_slot_activity
 
-            masks = [stno_from_slot_activity(activity, k, n_samples, self.aligner,
-                                             frame_hz=SORTFORMER_FRAME_HZ)
-                     for k in slots]
+            masks = [
+                stno_from_slot_activity(
+                    activity, k, n_samples, self.aligner, frame_hz=SORTFORMER_FRAME_HZ
+                )
+                for k in slots
+            ]
         else:
-            masks = [self.diarizer.stno_for_slot(slot_probs, k, n_samples)
-                     for k in slots]
+            masks = [self.diarizer.stno_for_slot(slot_probs, k, n_samples) for k in slots]
         return np.stack(masks, axis=0).astype(np.float32)
 
     # -------------------------------------------------------------- entry point
 
-    def transcribe(self, audio: np.ndarray, enrollments: Optional[Sequence] = None,
-                   sample_rate: int = 16000) -> dict:
+    def transcribe(
+        self, audio: np.ndarray, enrollments: Optional[Sequence] = None, sample_rate: int = 16000
+    ) -> dict:
         """Feed a whole file through the same bounded incremental core as the API.
 
         At most one enrollment is accepted. With enrollment this is TS-ASR and
@@ -279,8 +297,7 @@ class Pipeline:
             raise ValueError("the live core requires batched ASR rows")
         return self._transcribe_live(audio, enrollment[0] if enrollment else None)
 
-    def _transcribe_live(self, audio: np.ndarray,
-                         enrollment: np.ndarray | None) -> dict:
+    def _transcribe_live(self, audio: np.ndarray, enrollment: np.ndarray | None) -> dict:
         # Imports are lazy to keep the base package import light and avoid a
         # module cycle: the live engine owns a loaded Pipeline.
         from dicon_serve.service.engine import AudioWork
@@ -296,8 +313,7 @@ class Pipeline:
                 pipeline=self.cfg,
                 max_sortformer_sessions=1,
                 max_asr_rows=self.cfg.max_speakers,
-                slot_min_evidence_frames=max(
-                    1, round(self.cfg.min_active_s * SORTFORMER_FRAME_HZ)),
+                slot_min_evidence_frames=max(1, round(self.cfg.min_active_s * SORTFORMER_FRAME_HZ)),
             ),
             pipeline=self,
         )
@@ -314,11 +330,12 @@ class Pipeline:
                 if len(value) > 12 * self.aligner.sample_rate:
                     raise ValueError("enrollment exceeds the 12 second limit")
                 engine.enroll(session, value)
-            chunk = int(.32 * self.aligner.sample_rate)
+            chunk = int(0.32 * self.aligner.sample_rate)
             for offset in range(0, len(audio), chunk):
                 end = min(offset + chunk, len(audio))
-                produced = engine.process([AudioWork(
-                    session.session_id, audio[offset:end], final=end == len(audio))])
+                produced = engine.process(
+                    [AudioWork(session.session_id, audio[offset:end], final=end == len(audio))]
+                )
                 events.extend(produced[session.session_id])
         finally:
             engine.close()
@@ -332,19 +349,27 @@ class Pipeline:
         for event in (item for item in events if item.kind == "final"):
             words = event.payload.get("_words", [])
             latencies = [word.latency for word in words]
-            slot = (target_slot if event.payload["speaker"] == "target"
-                    else int(event.payload["speaker"].rsplit("_", 1)[1]))
-            speakers.append({
-                "slot": int(slot),
-                "text": event.payload["text"],
-                "n_words": len(words),
-                "speech_s": round(float(speech_frames.get(slot, 0)) / SORTFORMER_FRAME_HZ, 2),
-                "latency_mean_s": round(float(np.mean(latencies)), 3) if latencies else None,
-                "latency_p90_s": round(float(np.percentile(latencies, 90)), 3)
-                if latencies else None,
-                "words": [{"w": word.word, "start": round(word.start, 2),
-                           "end": round(word.end, 2)} for word in words],
-            })
+            slot = (
+                target_slot
+                if event.payload["speaker"] == "target"
+                else int(event.payload["speaker"].rsplit("_", 1)[1])
+            )
+            speakers.append(
+                {
+                    "slot": int(slot),
+                    "text": event.payload["text"],
+                    "n_words": len(words),
+                    "speech_s": round(float(speech_frames.get(slot, 0)) / SORTFORMER_FRAME_HZ, 2),
+                    "latency_mean_s": round(float(np.mean(latencies)), 3) if latencies else None,
+                    "latency_p90_s": round(float(np.percentile(latencies, 90)), 3)
+                    if latencies
+                    else None,
+                    "words": [
+                        {"w": word.word, "start": round(word.start, 2), "end": round(word.end, 2)}
+                        for word in words
+                    ],
+                }
+            )
         diarize_s = engine.diarizer.wall_s
         asr_s = engine.asr.encoder_wall_s + engine.asr.decoder_wall_s
         elapsed = time.perf_counter() - started
@@ -382,8 +407,10 @@ class Pipeline:
         Getting max() instead of sum() would mean letting the mask lag — an
         architectural change with unknown accuracy cost, not a config flag.
         """
-        return (self.diarizer.algorithmic_latency_s
-                + (self.cfg.att_context[1] + 1) * self.aligner.frame_seconds)
+        return (
+            self.diarizer.algorithmic_latency_s
+            + (self.cfg.att_context[1] + 1) * self.aligner.frame_seconds
+        )
 
     def _timing(self, timing: dict, duration: float) -> dict:
         total = sum(v for k, v in timing.items() if k.endswith("_s"))
@@ -426,6 +453,9 @@ class Pipeline:
             "fddt_fusion": self.fddt_fusion,
             "quant_asr": self.quant_report,
             "quant_diar": self.diar_quant_report,
-            "cpu": {k: v for k, v in self.features.items()
-                    if k in ("avx512_vnni", "avx512_bf16", "amx_int8", "n_cpus")},
+            "cpu": {
+                k: v
+                for k, v in self.features.items()
+                if k in ("avx512_vnni", "avx512_bf16", "amx_int8", "n_cpus")
+            },
         }

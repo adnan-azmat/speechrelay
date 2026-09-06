@@ -45,7 +45,7 @@ def _extract_section17(text: str) -> str:
     if match is None:
         return ""
     start = match.start()
-    next_header = re.search(r"^## \d+\.\s", text[match.end():], flags=re.MULTILINE)
+    next_header = re.search(r"^## \d+\.\s", text[match.end() :], flags=re.MULTILINE)
     if next_header is None:
         return text[start:]
     return text[start : match.end() + next_header.start()]
@@ -179,8 +179,18 @@ def test_sortformer_four_speaker_slots_never_contradicted() -> None:
             if not path.is_file():
                 continue
             # Only inspect text-like files; ignore binary blobs.
-            if path.suffix not in {".md", ".py", ".rst", ".txt", ".yaml", ".yml",
-                                   ".toml", ".cfg", ".ini", ".json"}:
+            if path.suffix not in {
+                ".md",
+                ".py",
+                ".rst",
+                ".txt",
+                ".yaml",
+                ".yml",
+                ".toml",
+                ".cfg",
+                ".ini",
+                ".json",
+            }:
                 # Still check files without suffix that are clearly docs/code,
                 # but skip compiled artifacts.
                 if path.suffix in {".nemo", ".pt", ".bin", ".pyc"}:
@@ -232,11 +242,14 @@ def test_measured_capacity_map_matches_docs() -> None:
     # worker but only ONE 4-speaker session (AZURE_VALIDATION.md §23 and §18).
     # A width-only key cannot express that, and silently over-admits.
     expected = {
-        (2, 2): 1,   # §16, 120 s only -- see the divergence note in config.py
-        (4, 2): 1,   # §19, AMD 900 s, 4x4 four 2-speaker sessions, FLAT
-        (4, 4): 1,   # §18, AMD 900 s, 4x4 four 4-speaker sessions, FLAT
-        (8, 2): 3,   # §25, 2026-09-05, 2x8 production path, the 3+1 split's 3-session worker was FLAT
-        (8, 4): 1,   # §18, AMD 900 s, 2x8 two 4-speaker sessions, FLAT
+        (2, 2): 1,  # §16, 120 s only -- see the divergence note in config.py
+        (4, 2): 1,  # §19, AMD 900 s, 4x4 four 2-speaker sessions, FLAT
+        (4, 4): 1,  # §18, AMD 900 s, 4x4 four 4-speaker sessions, FLAT
+        (
+            8,
+            2,
+        ): 3,  # §25, 2026-09-05, 2x8 production path, the 3+1 split's 3-session worker was FLAT
+        (8, 4): 1,  # §18, AMD 900 s, 2x8 two 4-speaker sessions, FLAT
     }
     assert MEASURED_MAX_SESSIONS == expected, (
         "dicon_serve/service/config.py is wrong: MEASURED_MAX_SESSIONS must "
@@ -254,4 +267,3 @@ def test_measured_capacity_map_matches_docs() -> None:
             "MEASURED_MAX_SESSIONS but DEPLOYMENT.md does not mention that "
             "width — the map and the docs must agree"
         )
-

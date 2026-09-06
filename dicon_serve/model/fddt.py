@@ -30,8 +30,7 @@ from torch import nn
 class DiagonalAffine(nn.Module):
     """Elementwise affine: out = input * weight + bias, both in R^{d_model}."""
 
-    def __init__(self, d_model: int, init_eye_val: float = 0.0,
-                 fddt_init: str = "suppressive"):
+    def __init__(self, d_model: int, init_eye_val: float = 0.0, fddt_init: str = "suppressive"):
         super().__init__()
         self.weight = nn.Parameter(torch.full((d_model,), float(init_eye_val)))
         self.bias = nn.Parameter(torch.zeros(d_model))
@@ -59,8 +58,7 @@ class FDDT(nn.Module):
     #: STNO channel order, and the attribute holding each channel's branch.
     BRANCHES = ("silence_linear", "target_linear", "non_target_linear", "overlap_linear")
 
-    def __init__(self, d_model: int, non_target_rate: float = 1.0,
-                 fddt_init: str = "suppressive"):
+    def __init__(self, d_model: int, non_target_rate: float = 1.0, fddt_init: str = "suppressive"):
         super().__init__()
         # Silence and non-target start suppressed (scale = non_target_rate);
         # target and overlap start as exact identities.
@@ -72,10 +70,12 @@ class FDDT(nn.Module):
     def forward(self, hidden_states, stno_mask):
         m = stno_mask.to(device=hidden_states.device, dtype=hidden_states.dtype)[..., None]
         h = hidden_states
-        return (self.silence_linear(h) * m[:, 0]
-                + self.target_linear(h) * m[:, 1]
-                + self.non_target_linear(h) * m[:, 2]
-                + self.overlap_linear(h) * m[:, 3])
+        return (
+            self.silence_linear(h) * m[:, 0]
+            + self.target_linear(h) * m[:, 1]
+            + self.non_target_linear(h) * m[:, 2]
+            + self.overlap_linear(h) * m[:, 3]
+        )
 
 
 def require_supported(fddt_cfg: dict) -> None:
@@ -90,8 +90,11 @@ def require_supported(fddt_cfg: dict) -> None:
         raise ValueError("fddt.is_diagonal=false (full-matrix FDDT) is not supported")
     if fddt_cfg.get("bias_only", False):
         raise ValueError("fddt.bias_only is not supported")
-    disabled = [name for name in ("silence", "target", "non_target", "overlap")
-                if fddt_cfg.get(f"use_{name}", True) is False]
+    disabled = [
+        name
+        for name in ("silence", "target", "non_target", "overlap")
+        if fddt_cfg.get(f"use_{name}", True) is False
+    ]
     if disabled:
         raise ValueError(f"disabled FDDT branches are not supported: {disabled}")
     rank = int((fddt_cfg.get("low_rank") or {}).get("rank", 0) or 0)

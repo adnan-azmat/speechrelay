@@ -80,7 +80,9 @@ def load_dicon_model(nemo_path: str | None = None, map_location: str = "cpu"):
     )
     model.eval()
     n_params = sum(p.numel() for p in model.parameters())
-    logging.info(f"SE-DiCoN loaded from {nemo_path}: {n_params / 1e6:.1f}M params, "
-                 f"fddt={model.fddt_cfg['mode']}, "
-                 f"enrollment={'on' if model.enroll_blocks is not None else 'off'}")
+    logging.info(
+        f"SE-DiCoN loaded from {nemo_path}: {n_params / 1e6:.1f}M params, "
+        f"fddt={model.fddt_cfg['mode']}, "
+        f"enrollment={'on' if model.enroll_blocks is not None else 'off'}"
+    )
     return model

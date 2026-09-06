@@ -22,11 +22,17 @@ from dicon.txt_norm import get_text_norm  # noqa: E402
 from dicon_serve.pipeline import Pipeline, PipelineConfig  # noqa: E402
 from dicon_serve.streaming.diarizer_batch import BatchedSortformerStreamingStno  # noqa: E402
 from evaluate_target_profile import (  # noqa: E402
-    choose_enrollment, greedy_map, hyp_segments, load_wav, parse_textgrid,
-    ref_segments, tier_activity,
+    choose_enrollment,
+    greedy_map,
+    hyp_segments,
+    load_wav,
+    parse_textgrid,
+    ref_segments,
+    tier_activity,
 )
 from generate_speaker_matching_manifest import (  # noqa: E402
-    _absent_enrollment, _speakers,
+    _absent_enrollment,
+    _speakers,
 )
 
 
@@ -47,13 +53,20 @@ def main() -> None:
     if not os.environ.get("SLURM_JOB_ID"):
         parser.error("real-model evaluation must run under Slurm")
 
-    source = [json.loads(line) for line in args.source_manifest.open()][:args.max_items]
+    source = [json.loads(line) for line in args.source_manifest.open()][: args.max_items]
     enroll_index = json.loads(args.enroll_index.read_text())
-    pipeline = Pipeline(PipelineConfig(
-        prequant_artifact=str(args.artifact), sortformer_nemo=str(args.sortformer),
-        threads=16, diar_mask_mode="soft", blank_bias=.5))
+    pipeline = Pipeline(
+        PipelineConfig(
+            prequant_artifact=str(args.artifact),
+            sortformer_nemo=str(args.sortformer),
+            threads=16,
+            diar_mask_mode="soft",
+            blank_bias=0.5,
+        )
+    )
     diarizer = BatchedSortformerStreamingStno.from_loaded(
-        pipeline.diarizer.model, pipeline.aligner, "cpu")
+        pipeline.diarizer.model, pipeline.aligner, "cpu"
+    )
     norm = get_text_norm("whisper_nsf")
     production_scores, oracle_scores, rows = [], [], []
     started = time.perf_counter()
@@ -63,13 +76,11 @@ def main() -> None:
         audio = load_wav(args.eval_root / item["mix_clean"])
         tiers = parse_textgrid(args.eval_root / item["textgrid"])
         speakers = _speakers(session, tiers)
-        activities = np.stack([
-            tier_activity(tiers[speaker], len(audio)) for speaker in speakers])
+        activities = np.stack([tier_activity(tiers[speaker], len(audio)) for speaker in speakers])
         present = index % args.absent_every != 0
         if present:
             speaker_index = index % len(speakers)
-            enrollment_path = choose_enrollment(
-                enroll_index, speakers[speaker_index], session)
+            enrollment_path = choose_enrollment(enroll_index, speakers[speaker_index], session)
             if enrollment_path is None:
                 continue
         else:
@@ -80,14 +91,15 @@ def main() -> None:
         gap = np.zeros(round(args.prefill_gap_seconds * 16_000), dtype=np.float32)
         prefix = np.concatenate((enrollment[:prefill_samples], gap))
         _, prefix_probs = diarizer.streaming_state_and_probabilities_for_audio(
-            prefix, chunk_len=args.prefill_chunk_len)
+            prefix, chunk_len=args.prefill_chunk_len
+        )
         primed_slot = int(np.argmax(prefix_probs.sum(axis=0)))
         probabilities, _ = diarizer.slot_probabilities_after_prefill(
-            prefix, audio, prefill_chunk_len=args.prefill_chunk_len)
-        mapping = greedy_map(activities, probabilities >= .5,
-                             pipeline.aligner, len(audio))
+            prefix, audio, prefill_chunk_len=args.prefill_chunk_len
+        )
+        mapping = greedy_map(activities, probabilities >= 0.5, pipeline.aligner, len(audio))
         reference_slot = None if speaker_index is None else mapping.get(speaker_index)
-        active = (probabilities[:, primed_slot] >= .5).astype(np.int32)
+        active = (probabilities[:, primed_slot] >= 0.5).astype(np.int32)
         active_cumulative = np.cumsum(active)
         lock_indices = np.flatnonzero(active_cumulative >= 13)
         admitted = bool(len(lock_indices))
@@ -105,8 +117,9 @@ def main() -> None:
                 oracle_result = production_result
             else:
                 pipeline.streamer.set_enrollments([enrollment])
-                stno = pipeline.diarizer.stno_for_slot(
-                    probabilities, reference_slot, len(audio))[None]
+                stno = pipeline.diarizer.stno_for_slot(probabilities, reference_slot, len(audio))[
+                    None
+                ]
                 before = time.perf_counter()
                 oracle_result = pipeline.streamer.stream_utterance(audio, stno)[0]
                 decode_s += time.perf_counter() - before
@@ -128,13 +141,19 @@ def main() -> None:
             duration = len(audio) / 16_000
             production = score_session(
                 references,
-                [] if production_result is None else hyp_segments(
-                    [production_result], [speakers[speaker_index]], session, duration, norm),
+                []
+                if production_result is None
+                else hyp_segments(
+                    [production_result], [speakers[speaker_index]], session, duration, norm
+                ),
             )
             oracle = score_session(
                 references,
-                [] if oracle_result is None else hyp_segments(
-                    [oracle_result], [speakers[speaker_index]], session, duration, norm),
+                []
+                if oracle_result is None
+                else hyp_segments(
+                    [oracle_result], [speakers[speaker_index]], session, duration, norm
+                ),
             )
             production_scores.append(production)
             oracle_scores.append(oracle)
@@ -151,31 +170,42 @@ def main() -> None:
     payload = {
         "complete": True,
         "slurm_job_id": os.environ["SLURM_JOB_ID"],
-        "hardware": {"hostname": os.uname().nodename, "physical_cores": 16,
-                     "peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024},
+        "hardware": {
+            "hostname": os.uname().nodename,
+            "physical_cores": 16,
+            "peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024,
+        },
         "precision": "fp32 Sortformer + per-channel dynamic-int8 ASR/enrollment",
-        "profile": {"prefill_enrollment_s": args.prefill_seconds,
-                    "prefill_gap_s": args.prefill_gap_seconds,
-                    "prefill_chunk_len": args.prefill_chunk_len,
-                    "minimum_target_evidence_frames": 13,
-                    "mask_mode": "soft", "blank_bias": .5,
-                    "asr_context": [70, 13], "decoding": "RNNT greedy"},
+        "profile": {
+            "prefill_enrollment_s": args.prefill_seconds,
+            "prefill_gap_s": args.prefill_gap_seconds,
+            "prefill_chunk_len": args.prefill_chunk_len,
+            "minimum_target_evidence_frames": 13,
+            "mask_mode": "soft",
+            "blank_bias": 0.5,
+            "asr_context": [70, 13],
+            "decoding": "RNNT greedy",
+        },
         "elapsed_s": time.perf_counter() - started,
         "decode_s": decode_s,
         "sessions": rows,
         "summary": {
-            "sessions": len(rows), "present": len(present_rows), "absent": len(absent_rows),
+            "sessions": len(rows),
+            "present": len(present_rows),
+            "absent": len(absent_rows),
             "identification_accuracy": sum(row["correct_slot"] for row in present_rows)
-                                       / max(len(present_rows), 1),
+            / max(len(present_rows), 1),
             "false_rejection_rate": sum(not row["admitted"] for row in present_rows)
-                                    / max(len(present_rows), 1),
+            / max(len(present_rows), 1),
             "misidentification_rate": sum(
-                row["admitted"] and not row["correct_slot"] for row in present_rows)
-                / max(len(present_rows), 1),
+                row["admitted"] and not row["correct_slot"] for row in present_rows
+            )
+            / max(len(present_rows), 1),
             "false_acceptance_rate": sum(row["admitted"] for row in absent_rows)
-                                     / max(len(absent_rows), 1),
-            "mean_correct_lock_s": (float(np.mean(correct_lock_times))
-                                     if correct_lock_times else None),
+            / max(len(absent_rows), 1),
+            "mean_correct_lock_s": (
+                float(np.mean(correct_lock_times)) if correct_lock_times else None
+            ),
             "production_target": aggregate(production_scores),
             "oracle_slot_target": aggregate(oracle_scores),
         },

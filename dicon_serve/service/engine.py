@@ -63,24 +63,39 @@ class EchoEngine:
         for item in work:
             self.sessions[item.session_id] += len(item.audio)
             seconds = self.sessions[item.session_id] / 16_000
-            events = [EngineEvent("partial", {
-                "speaker": "target" if item.session_id.endswith("t") else "speaker_0",
-                "text": f"audio {seconds:.2f}s",
-                "revision": self.sessions[item.session_id],
-                "stable_prefix_words": 1,
-                "audio_end_s": seconds,
-                "_internal_probe": "must not cross the API boundary",
-            })]
-            if item.final:
-                events.extend((
-                    EngineEvent("final", {
+            events = [
+                EngineEvent(
+                    "partial",
+                    {
                         "speaker": "target" if item.session_id.endswith("t") else "speaker_0",
-                        "text": f"audio {seconds:.2f}s", "start_s": 0.0, "end_s": seconds,
-                        "_internal_probe": object(),
-                    }),
-                    EngineEvent("completed", {"audio_seconds": seconds,
-                                               "reason": "end_of_stream"}),
-                ))
+                        "text": f"audio {seconds:.2f}s",
+                        "revision": self.sessions[item.session_id],
+                        "stable_prefix_words": 1,
+                        "audio_end_s": seconds,
+                        "_internal_probe": "must not cross the API boundary",
+                    },
+                )
+            ]
+            if item.final:
+                events.extend(
+                    (
+                        EngineEvent(
+                            "final",
+                            {
+                                "speaker": "target"
+                                if item.session_id.endswith("t")
+                                else "speaker_0",
+                                "text": f"audio {seconds:.2f}s",
+                                "start_s": 0.0,
+                                "end_s": seconds,
+                                "_internal_probe": object(),
+                            },
+                        ),
+                        EngineEvent(
+                            "completed", {"audio_seconds": seconds, "reason": "end_of_stream"}
+                        ),
+                    )
+                )
             result[item.session_id] = events
         return result
 

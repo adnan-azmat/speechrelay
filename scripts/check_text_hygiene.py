@@ -48,16 +48,12 @@ def changed_files(root: Path, base: str, head: str) -> list[str]:
     )
     if result.returncode:
         raise ValueError(f"cannot determine changed files for {base}...{head}")
-    return [
-        p.decode("utf-8", "surrogateescape") for p in result.stdout.split(b"\0") if p
-    ]
+    return [p.decode("utf-8", "surrogateescape") for p in result.stdout.split(b"\0") if p]
 
 
 def excluded(path: str, contents: bytes) -> bool:
     return (
-        path.startswith(EXCLUDED_PREFIXES)
-        or path.endswith(EXCLUDED_SUFFIXES)
-        or b"\0" in contents
+        path.startswith(EXCLUDED_PREFIXES) or path.endswith(EXCLUDED_SUFFIXES) or b"\0" in contents
     )
 
 
@@ -94,9 +90,7 @@ def inspect(root: Path, paths: list[str]) -> list[str]:
                 check=False,
             )
             if result.returncode:
-                errors.append(
-                    result.stdout.strip() or f"{' '.join(command[:3])} failed"
-                )
+                errors.append(result.stdout.strip() or f"{' '.join(command[:3])} failed")
     return errors
 
 
@@ -104,17 +98,11 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", default="HEAD")
-    parser.add_argument(
-        "--paths", nargs="*", help="test-only explicit paths; bypasses git diff"
-    )
+    parser.add_argument("--paths", nargs="*", help="test-only explicit paths; bypasses git diff")
     args = parser.parse_args()
     root = Path.cwd()
     try:
-        paths = (
-            args.paths
-            if args.paths is not None
-            else changed_files(root, args.base, args.head)
-        )
+        paths = args.paths if args.paths is not None else changed_files(root, args.base, args.head)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

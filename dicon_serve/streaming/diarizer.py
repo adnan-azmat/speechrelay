@@ -36,8 +36,9 @@ SORTFORMER_FRAME_HZ = 12.5
 DEFAULT_SORTFORMER_REPO = "nvidia/diar_streaming_sortformer_4spk-v2.1"
 
 
-def resolve_sortformer_nemo(repo: str = DEFAULT_SORTFORMER_REPO,
-                            hf_home: Optional[str] = None) -> Path:
+def resolve_sortformer_nemo(
+    repo: str = DEFAULT_SORTFORMER_REPO, hf_home: Optional[str] = None
+) -> Path:
     """Locate the cached diarizer `.nemo` in the HuggingFace hub cache."""
     import os
 
@@ -56,20 +57,25 @@ def resolve_sortformer_nemo(repo: str = DEFAULT_SORTFORMER_REPO,
 # activity -> STNO
 # --------------------------------------------------------------------------- #
 
+
 def derive_stno_from_activity(target: np.ndarray, other: np.ndarray) -> np.ndarray:
     """(T,) target and other activity -> (4, T) [silence, target, non_target, overlap]."""
     target = target.astype(np.float32)
     other = other.astype(np.float32)
-    return np.stack([
-        (1.0 - target) * (1.0 - other),      # silence
-        target * (1.0 - other),              # target only
-        (1.0 - target) * other,              # someone else only
-        target * other,                      # overlap
-    ], axis=0).astype(np.float32)
+    return np.stack(
+        [
+            (1.0 - target) * (1.0 - other),  # silence
+            target * (1.0 - other),  # target only
+            (1.0 - target) * other,  # someone else only
+            target * other,  # overlap
+        ],
+        axis=0,
+    ).astype(np.float32)
 
 
-def resample_stno_to_encoder(stno: np.ndarray, n_samples: int, aligner: StnoAligner,
-                             frame_hz: float = SORTFORMER_FRAME_HZ) -> np.ndarray:
+def resample_stno_to_encoder(
+    stno: np.ndarray, n_samples: int, aligner: StnoAligner, frame_hz: float = SORTFORMER_FRAME_HZ
+) -> np.ndarray:
     """(4, T@frame_hz) -> (4, T_enc), exact length via the aligner's pooling.
 
     Upsampling to per-sample resolution and then mean-pooling keeps the simplex
@@ -78,7 +84,7 @@ def resample_stno_to_encoder(stno: np.ndarray, n_samples: int, aligner: StnoAlig
     """
     samples_per_diar_frame = int(round(aligner.sample_rate / frame_hz))
     per_sample = np.repeat(stno, samples_per_diar_frame, axis=1)
-    if per_sample.shape[1] < n_samples:      # diarizer ran short: pad with silence
+    if per_sample.shape[1] < n_samples:  # diarizer ran short: pad with silence
         pad = np.zeros((4, n_samples - per_sample.shape[1]), dtype=np.float32)
         pad[0] = 1.0
         per_sample = np.concatenate([per_sample, pad], axis=1)
@@ -89,23 +95,32 @@ def resample_stno_to_encoder(stno: np.ndarray, n_samples: int, aligner: StnoAlig
     return pooled
 
 
-def stno_from_slot_activity(activity: np.ndarray, slot_idx: int, n_samples: int,
-                            aligner: StnoAligner,
-                            frame_hz: float = SORTFORMER_FRAME_HZ) -> np.ndarray:
+def stno_from_slot_activity(
+    activity: np.ndarray,
+    slot_idx: int,
+    n_samples: int,
+    aligner: StnoAligner,
+    frame_hz: float = SORTFORMER_FRAME_HZ,
+) -> np.ndarray:
     """(T, n_slots) binary slot activity -> (4, T_enc) STNO for one target slot."""
     target = activity[:, slot_idx]
     others = np.delete(activity, slot_idx, axis=1)
     other = others.max(axis=1) if others.shape[1] else np.zeros_like(target)
     return resample_stno_to_encoder(
-        derive_stno_from_activity(target, other), n_samples, aligner, frame_hz)
+        derive_stno_from_activity(target, other), n_samples, aligner, frame_hz
+    )
 
 
-def slot_conditioning_from_probs(slot_probs: np.ndarray, *, mask_mode: str = "hard",
-                                 threshold: float = 0.5,
-                                 soft_gamma: float = 1.0,
-                                 min_on_s: float = 0.0,
-                                 fill_gap_s: float = 0.0,
-                                 frame_hz: float = SORTFORMER_FRAME_HZ) -> np.ndarray:
+def slot_conditioning_from_probs(
+    slot_probs: np.ndarray,
+    *,
+    mask_mode: str = "hard",
+    threshold: float = 0.5,
+    soft_gamma: float = 1.0,
+    min_on_s: float = 0.0,
+    fill_gap_s: float = 0.0,
+    frame_hz: float = SORTFORMER_FRAME_HZ,
+) -> np.ndarray:
     """Convert Sortformer posteriors into per-slot conditioning values.
 
     ``hard`` preserves the historical thresholded path. ``soft`` retains the
@@ -120,9 +135,11 @@ def slot_conditioning_from_probs(slot_probs: np.ndarray, *, mask_mode: str = "ha
         smoothed = raw.copy()
         for k in range(smoothed.shape[1]):
             smoothed[:, k] = fill_short_negative_gaps(
-                smoothed[:, k], int(round(fill_gap_s * frame_hz)))
+                smoothed[:, k], int(round(fill_gap_s * frame_hz))
+            )
             smoothed[:, k] = remove_short_positive_runs(
-                smoothed[:, k], int(round(min_on_s * frame_hz)))
+                smoothed[:, k], int(round(min_on_s * frame_hz))
+            )
     if mask_mode == "hard":
         return smoothed
     if mask_mode not in ("soft", "sharp"):
@@ -132,7 +149,7 @@ def slot_conditioning_from_probs(slot_probs: np.ndarray, *, mask_mode: str = "ha
         gamma = float(soft_gamma)
         if not np.isfinite(gamma) or gamma <= 0:
             raise ValueError(f"soft_gamma must be finite and positive, got {soft_gamma!r}")
-        powered = probs ** gamma
+        powered = probs**gamma
         probs = powered / (powered + (1.0 - probs) ** gamma + 1e-8)
     if smoothed is not raw:
         # Preserve posterior confidence except exactly where smoothing changed
@@ -159,7 +176,7 @@ def remove_short_positive_runs(mask: np.ndarray, min_frames: int) -> np.ndarray:
     ends = np.flatnonzero(np.diff(np.r_[flags, 0]) == -1)
     for start, end in zip(starts, ends):
         if end - start + 1 < min_frames:
-            out[start:end + 1] = False
+            out[start : end + 1] = False
     return out.astype(np.float32)
 
 
@@ -173,13 +190,14 @@ def fill_short_negative_gaps(mask: np.ndarray, max_gap_frames: int) -> np.ndarra
     ends = np.flatnonzero(np.diff(np.r_[flags, 0]) == -1)
     for start, end in zip(starts, ends):
         if 0 < start and end < len(out) - 1 and end - start + 1 <= max_gap_frames:
-            out[start:end + 1] = True
+            out[start : end + 1] = True
     return out.astype(np.float32)
 
 
 # --------------------------------------------------------------------------- #
 # the diarizer
 # --------------------------------------------------------------------------- #
+
 
 class SortformerStreamingStno:
     """Online slot-based diarization, one session at a time.
@@ -204,14 +222,23 @@ class SortformerStreamingStno:
       - `push_audio(chunk)` / `flush()` — incremental, for a live microphone.
     """
 
-    def __init__(self, aligner: StnoAligner, device: str = "cpu",
-                 nemo_path: Optional[Path] = None,
-                 chunk_len: int = 12, chunk_left_context: int = 1,
-                 chunk_right_context: int = 4,
-                 fifo_len: int = 188, spkcache_len: int = 188,
-                 spkcache_update_period: int = 144,
-                 threshold: float = 0.5, min_on_s: float = 0.0, fill_gap_s: float = 0.0,
-                 mask_mode: str = "hard", soft_gamma: float = 1.0):
+    def __init__(
+        self,
+        aligner: StnoAligner,
+        device: str = "cpu",
+        nemo_path: Optional[Path] = None,
+        chunk_len: int = 12,
+        chunk_left_context: int = 1,
+        chunk_right_context: int = 4,
+        fifo_len: int = 188,
+        spkcache_len: int = 188,
+        spkcache_update_period: int = 144,
+        threshold: float = 0.5,
+        min_on_s: float = 0.0,
+        fill_gap_s: float = 0.0,
+        mask_mode: str = "hard",
+        soft_gamma: float = 1.0,
+    ):
         from nemo.collections.asr.models import SortformerEncLabelModel
 
         path = Path(nemo_path) if nemo_path else resolve_sortformer_nemo()
@@ -261,8 +288,9 @@ class SortformerStreamingStno:
     # ------------------------------------------ whole-utterance causal run
 
     @torch.inference_mode()
-    def slot_probs_for_audio(self, audio: np.ndarray,
-                             sample_rate: Optional[int] = None) -> np.ndarray:
+    def slot_probs_for_audio(
+        self, audio: np.ndarray, sample_rate: Optional[int] = None
+    ) -> np.ndarray:
         """Causally diarize a whole utterance -> (T_diar, n_slots) probabilities."""
         sr = sample_rate or self.aligner.sample_rate
         expected_sr = int(self.model.preprocessor._cfg.sample_rate)
@@ -283,18 +311,24 @@ class SortformerStreamingStno:
 
     def _stream_over_features(self, feats: torch.Tensor, feat_lens: torch.Tensor) -> torch.Tensor:
         m = self.model.sortformer_modules
-        state = m.init_streaming_state(batch_size=feats.shape[0],
-                                       async_streaming=self.model.async_streaming,
-                                       device=self.device)
+        state = m.init_streaming_state(
+            batch_size=feats.shape[0],
+            async_streaming=self.model.async_streaming,
+            device=self.device,
+        )
         total = torch.zeros((feats.shape[0], 0, self.n_slots), device=self.device)
         offset = torch.zeros((feats.shape[0],), dtype=torch.long, device=self.device)
-        loader = m.streaming_feat_loader(feat_seq=feats, feat_seq_length=feat_lens,
-                                         feat_seq_offset=offset)
+        loader = m.streaming_feat_loader(
+            feat_seq=feats, feat_seq_length=feat_lens, feat_seq_offset=offset
+        )
         for _, chunk_feat, chunk_lens, left_offset, right_offset in loader:
             state, total = self.model.forward_streaming_step(
-                processed_signal=chunk_feat, processed_signal_length=chunk_lens,
-                streaming_state=state, total_preds=total,
-                left_offset=left_offset, right_offset=right_offset,
+                processed_signal=chunk_feat,
+                processed_signal_length=chunk_lens,
+                streaming_state=state,
+                total_preds=total,
+                left_offset=left_offset,
+                right_offset=right_offset,
             )
         return total
 
@@ -308,10 +342,10 @@ class SortformerStreamingStno:
         # Mel-frame indices are ABSOLUTE (counted from the start of the session).
         # `_mel_offset` is how many mel frames have been dropped off the front of
         # `_audio_buf`, so a buffer position is `absolute - _mel_offset`.
-        self._stt_feat = 0      # absolute mel frame where the next chunk starts
+        self._stt_feat = 0  # absolute mel frame where the next chunk starts
         self._mel_offset = 0
-        self._audio_seen = 0    # absolute samples ever pushed
-        self._emitted = 0       # diar frames already returned to the caller
+        self._audio_seen = 0  # absolute samples ever pushed
+        self._emitted = 0  # diar frames already returned to the caller
 
     @torch.inference_mode()
     def push_audio(self, chunk: np.ndarray) -> np.ndarray:
@@ -355,11 +389,12 @@ class SortformerStreamingStno:
         sig = torch.from_numpy(self._audio_buf).unsqueeze(0).to(self.device)
         sig_len = torch.tensor([sig.shape[1]], device=self.device)
         feats, feat_lens = self.model.process_signal(audio_signal=sig, audio_signal_length=sig_len)
-        feat_len = self._mel_offset + int(feat_lens[0])      # absolute
+        feat_len = self._mel_offset + int(feat_lens[0])  # absolute
 
         if self._state is None:
             self._state = m.init_streaming_state(
-                batch_size=1, async_streaming=self.model.async_streaming, device=self.device)
+                batch_size=1, async_streaming=self.model.async_streaming, device=self.device
+            )
             self._total = torch.zeros((1, 0, self.n_slots), device=self.device)
 
         while True:
@@ -376,13 +411,17 @@ class SortformerStreamingStno:
             if lo < 0:
                 raise RuntimeError(
                     f"live diarizer buffer trimmed too aggressively: need mel frame "
-                    f"{stt - left_offset} but the buffer starts at {self._mel_offset}")
+                    f"{stt - left_offset} but the buffer starts at {self._mel_offset}"
+                )
             window = feats[:, :, lo:hi]
             window_len = torch.tensor([window.shape[2]], device=self.device)
             self._state, self._total = self.model.forward_streaming_step(
-                processed_signal=window.transpose(1, 2), processed_signal_length=window_len,
-                streaming_state=self._state, total_preds=self._total,
-                left_offset=left_offset, right_offset=right_offset,
+                processed_signal=window.transpose(1, 2),
+                processed_signal_length=window_len,
+                streaming_state=self._state,
+                total_preds=self._total,
+                left_offset=left_offset,
+                right_offset=right_offset,
             )
             self._stt_feat = end
         self.wall_s += time.perf_counter() - t0
@@ -401,7 +440,7 @@ class SortformerStreamingStno:
         n_valid = self._total.shape[1]
         if final:
             n_valid = min(n_valid, math.ceil(feat_len / sub))
-        new = self._total[0, self._emitted:n_valid].cpu().numpy().astype(np.float32)
+        new = self._total[0, self._emitted : n_valid].cpu().numpy().astype(np.float32)
         self._emitted = n_valid
         self.audio_s = self._audio_seen / self.aligner.sample_rate
         return new
@@ -427,8 +466,11 @@ class SortformerStreamingStno:
     def stno_for_slot(self, slot_probs: np.ndarray, slot_idx: int, n_samples: int) -> np.ndarray:
         """Per-target STNO (4, T_enc) for one Sortformer slot."""
         conditioning = slot_conditioning_from_probs(
-            slot_probs, mask_mode=self.mask_mode, threshold=self.threshold,
-            soft_gamma=self.soft_gamma, min_on_s=self.min_on_s,
-            fill_gap_s=self.fill_gap_s)
-        return stno_from_slot_activity(
-            conditioning, slot_idx, n_samples, self.aligner)
+            slot_probs,
+            mask_mode=self.mask_mode,
+            threshold=self.threshold,
+            soft_gamma=self.soft_gamma,
+            min_on_s=self.min_on_s,
+            fill_gap_s=self.fill_gap_s,
+        )
+        return stno_from_slot_activity(conditioning, slot_idx, n_samples, self.aligner)

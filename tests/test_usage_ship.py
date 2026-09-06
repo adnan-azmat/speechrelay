@@ -27,8 +27,9 @@ class FakeUploader:
 
 
 def _ship(journal: Path, uploader: FakeUploader) -> ShipResult:
-    return ship_once(str(journal), uploader, prefix="usage/v1", now=NOW,
-                     hostname="test-host", pid=42)
+    return ship_once(
+        str(journal), uploader, prefix="usage/v1", now=NOW, hostname="test-host", pid=42
+    )
 
 
 def _append_like_usage_journal(path: Path, data: bytes) -> None:
@@ -50,7 +51,9 @@ def test_rotation_claims_records_without_losing_next_worker_write(tmp_path: Path
     _append_like_usage_journal(journal, new)
 
     assert result.rotated == 1
-    assert uploader.calls == [("usage/v1/2026-08-28/usage.jsonl.20260828T235958.000000Z-test-host-42.pending", old)]
+    assert uploader.calls == [
+        ("usage/v1/2026-08-28/usage.jsonl.20260828T235958.000000Z-test-host-42.pending", old)
+    ]
     assert journal.read_bytes() == new
     assert old not in journal.read_bytes()
 
@@ -74,7 +77,9 @@ def test_backlog_is_uploaded_oldest_first_and_deleted(tmp_path: Path) -> None:
     assert not second.exists()
 
 
-def test_failed_upload_keeps_pending_and_cli_reports_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_failed_upload_keeps_pending_and_cli_reports_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     journal = tmp_path / "usage.jsonl"
     pending = tmp_path / "usage.jsonl.20260828T000000.000000Z-host-1.pending"
     pending.write_bytes(b"record\n")
@@ -87,8 +92,9 @@ def test_failed_upload_keeps_pending_and_cli_reports_failure(tmp_path: Path, mon
     assert stat.S_IMODE(pending.stat().st_mode) == 0o600
     monkeypatch.setenv("DICON_USAGE_JOURNAL", str(journal))
     monkeypatch.setenv("DICON_USAGE_BLOB_ACCOUNT", "account")
-    monkeypatch.setattr("dicon_serve.service.usage_ship.ship_once",
-                        lambda *args, **kwargs: ShipResult(failed=1))
+    monkeypatch.setattr(
+        "dicon_serve.service.usage_ship.ship_once", lambda *args, **kwargs: ShipResult(failed=1)
+    )
     assert _usage_command(["ship"]) == 1
 
 
@@ -129,8 +135,9 @@ def test_empty_or_missing_journal_is_a_clean_noop(tmp_path: Path, content: bytes
     assert _ship(journal, FakeUploader()) == ShipResult()
 
 
-def test_dry_run_does_not_change_files_or_upload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                   capsys: pytest.CaptureFixture[str]) -> None:
+def test_dry_run_does_not_change_files_or_upload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     journal = tmp_path / "usage.jsonl"
     pending = tmp_path / "usage.jsonl.20260828T000000.000000Z-host-1.pending"
     journal.write_bytes(b"current\n")
@@ -146,8 +153,9 @@ def test_dry_run_does_not_change_files_or_upload(tmp_path: Path, monkeypatch: py
     assert "8" in output
 
 
-def test_key_id_never_reaches_output_or_logs(tmp_path: Path, capsys: pytest.CaptureFixture[str],
-                                              caplog: pytest.LogCaptureFixture) -> None:
+def test_key_id_never_reaches_output_or_logs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
     journal = tmp_path / "usage.jsonl"
     key_id = "distinctive-key-id-must-not-leak"
     journal.write_bytes(f'{{"key_id":"{key_id}"}}\n'.encode())

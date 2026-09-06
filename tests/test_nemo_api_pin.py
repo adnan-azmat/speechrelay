@@ -47,12 +47,15 @@ def test_nemo_api_pins():
     mismatches = {k: (PINNED[k], v) for k, v in actual.items() if PINNED[k] != v}
     assert not mismatches, (
         "NeMo internals changed; re-verify dicon_serve/model/encoder.py against "
-        f"the new source: {mismatches}")
+        f"the new source: {mismatches}"
+    )
 
 
 def test_nemo_version():
     import nemo
 
     if nemo.__version__ != PINNED_NEMO_VERSION:
-        pytest.fail(f"NeMo is {nemo.__version__}, pinned to {PINNED_NEMO_VERSION}. "
-                    "Re-verify the encoder copy and rebuild any prequant artifact.")
+        pytest.fail(
+            f"NeMo is {nemo.__version__}, pinned to {PINNED_NEMO_VERSION}. "
+            "Re-verify the encoder copy and rebuild any prequant artifact."
+        )

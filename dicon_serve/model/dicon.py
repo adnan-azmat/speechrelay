@@ -101,7 +101,7 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
         self._enroll_memories: Optional[dict] = None
         self._enrollment_mask: Optional[torch.Tensor] = None
         self._enrollment_active: Optional[torch.Tensor] = None
-        self._enroll_disabled = False       # set while encoding enrollment itself
+        self._enroll_disabled = False  # set while encoding enrollment itself
         self._enroll_capture: Optional[dict] = None
         self._stop_enroll_capture_early = False
         self._enroll_layer_set = frozenset()
@@ -112,28 +112,33 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
 
         d_model = int(cfg.encoder.d_model)
         n_layers = len(self.encoder.layers)
-        n_apply = n_layers if fddt["apply_to_n_layers"] in (-1, None) else int(fddt["apply_to_n_layers"])
+        n_apply = (
+            n_layers if fddt["apply_to_n_layers"] in (-1, None) else int(fddt["apply_to_n_layers"])
+        )
         if not 1 <= n_apply <= n_layers:
             raise ValueError(
                 f"fddt.apply_to_n_layers={n_apply} is outside the encoder range 1..{n_layers}"
             )
 
         self.fddts = torch.nn.ModuleList(
-            FDDT(d_model, non_target_rate=1.0, fddt_init=fddt["fddt_init"])
-            for _ in range(n_apply)
+            FDDT(d_model, non_target_rate=1.0, fddt_init=fddt["fddt_init"]) for _ in range(n_apply)
         )
         # DiCoW's pre-layer suppressive FDDT, applied to the layer-0 input before
         # the per-layer stack. This one starts suppressive (non_target_rate).
         self.initial_fddt = (
-            FDDT(d_model, non_target_rate=float(fddt["non_target_rate"]),
-                 fddt_init=fddt["fddt_init"])
-            if fddt["use_initial"] else None
+            FDDT(
+                d_model, non_target_rate=float(fddt["non_target_rate"]), fddt_init=fddt["fddt_init"]
+            )
+            if fddt["use_initial"]
+            else None
         )
 
         install_explicit_conditioning(self.encoder, self)
         self._init_enrollment(cfg, d_model, n_apply)
-        logging.info(f"DiCoN conditioning attached: fddt layers 0..{n_apply - 1}, "
-                     f"enrollment layers {self.enroll_layers or 'none'}")
+        logging.info(
+            f"DiCoN conditioning attached: fddt layers 0..{n_apply - 1}, "
+            f"enrollment layers {self.enroll_layers or 'none'}"
+        )
 
     def load_state_dict(self, state_dict, strict: bool = True, assign: bool = False):
         """Permit only the checkpoint's known training-only dominance head.
@@ -146,9 +151,7 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
         if strict:
             return super().load_state_dict(state_dict, strict=True, assign=assign)
         incompatible = super().load_state_dict(state_dict, strict=False, assign=assign)
-        bad_unexpected = (
-            set(incompatible.unexpected_keys) - self._SERVING_LOAD_ALLOWED_UNEXPECTED
-        )
+        bad_unexpected = set(incompatible.unexpected_keys) - self._SERVING_LOAD_ALLOWED_UNEXPECTED
         if incompatible.missing_keys or bad_unexpected:
             raise RuntimeError(
                 "incompatible SE-DiCoN serving checkpoint: "
@@ -168,8 +171,10 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
         else:  # back-compat: an explicit layer list (retired pilot convention)
             self.enroll_layers = [int(x) for x in enroll.get("layers", range(8))]
         if max(self.enroll_layers) >= n_apply:
-            raise ValueError(f"enrollment layers {self.enroll_layers} exceed the "
-                             f"conditioned range 0..{n_apply - 1}")
+            raise ValueError(
+                f"enrollment layers {self.enroll_layers} exceed the "
+                f"conditioned range 0..{n_apply - 1}"
+            )
         self.enroll_cfg = enroll
         self._enroll_layer_set = frozenset(self.enroll_layers)
         self._enroll_block_pos = {layer: i for i, layer in enumerate(self.enroll_layers)}
@@ -222,8 +227,10 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
     def _stno_for(self, x: torch.Tensor, stno: Optional[torch.Tensor] = None) -> torch.Tensor:
         stno = self._stno if stno is None else stno
         if stno is None:
-            raise RuntimeError("DiCoN: encoder forward ran without an STNO mask. "
-                               "Call set_stno() or set_stno_buffer() first.")
+            raise RuntimeError(
+                "DiCoN: encoder forward ran without an STNO mask. "
+                "Call set_stno() or set_stno_buffer() first."
+            )
         if stno.shape[0] != x.shape[0]:
             raise RuntimeError(f"DiCoN: stno batch {stno.shape[0]} != input batch {x.shape[0]}")
         t = x.shape[1]
@@ -238,15 +245,18 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
         overhang = t - stno.shape[-1]
         if 0 < overhang <= 2:
             pad = stno.new_zeros(stno.shape[0], 4, overhang)
-            pad[:, 0] = 1.0                      # silence
+            pad[:, 0] = 1.0  # silence
             return torch.cat([stno, pad], dim=-1)
         raise RuntimeError(f"DiCoN: stno length {stno.shape[-1]} != encoder frames {t}")
 
     # ------------------------------------------------------- enrollment channel
 
-    def set_enrollment_memories(self, memories: Optional[dict],
-                                key_padding_mask: Optional[torch.Tensor] = None,
-                                active_mask: Optional[torch.Tensor] = None):
+    def set_enrollment_memories(
+        self,
+        memories: Optional[dict],
+        key_padding_mask: Optional[torch.Tensor] = None,
+        active_mask: Optional[torch.Tensor] = None,
+    ):
         self._enroll_memories = memories
         self._enrollment_mask = key_padding_mask
         self._enrollment_active = active_mask
@@ -255,9 +265,13 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
         self.set_enrollment_memories(None, None, None)
 
     @torch.inference_mode()
-    def compute_enrollment_memories(self, enroll_audio: torch.Tensor,
-                                    enroll_lens: torch.Tensor, *,
-                                    stop_after_capture: bool = True):
+    def compute_enrollment_memories(
+        self,
+        enroll_audio: torch.Tensor,
+        enroll_lens: torch.Tensor,
+        *,
+        stop_after_capture: bool = True,
+    ):
         """Encode enrollment audio once and capture each enrollment layer's input.
 
         The returned per-layer tensors are **projected attention keys/values**
@@ -290,8 +304,9 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
         # Rows with no enrollment still need a non-zero length or the encoder
         # chokes; they are masked out afterwards.
         dummy_len = min(enroll_audio.shape[1], int(self.cfg.sample_rate))
-        encode_lens = torch.where(active, enroll_lens.to(device),
-                                  torch.full_like(enroll_lens.to(device), dummy_len))
+        encode_lens = torch.where(
+            active, enroll_lens.to(device), torch.full_like(enroll_lens.to(device), dummy_len)
+        )
 
         saved = (self._stno, self._stno_buffer, self._stno_offset)
         was_disabled = self._enroll_disabled
@@ -302,11 +317,12 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
             self._stop_enroll_capture_early = bool(stop_after_capture)
             t_enc = self.aligner.enc_len(int(enroll_audio.shape[1]))
             stno = enroll_audio.new_zeros(enroll_audio.shape[0], 4, t_enc)
-            stno[:, 1] = 1.0                     # all-target: FDDT is identity
+            stno[:, 1] = 1.0  # all-target: FDDT is identity
             self.set_stno(stno)
 
             processed, processed_len = self.preprocessor(
-                input_signal=enroll_audio, length=encode_lens)
+                input_signal=enroll_audio, length=encode_lens
+            )
             try:
                 _, encoded_len = self.encoder(audio_signal=processed, length=processed_len)
             except _EnrollmentCaptureComplete:
@@ -316,7 +332,9 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
                 # layers merely to obtain them.
                 encoded_len = torch.tensor(
                     [self.aligner.enc_len(int(value)) for value in encode_lens],
-                    dtype=torch.long, device=device)
+                    dtype=torch.long,
+                    device=device,
+                )
 
             memories = self._enroll_capture
             missing = self._enroll_layer_set - set(memories)
@@ -333,13 +351,14 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
                 for v in memories.values():
                     v[inactive] = 0.0
                 mask[inactive, :] = True
-                mask[inactive, 0] = False        # keep one key unmasked: MHA NaN-guards
+                mask[inactive, 0] = False  # keep one key unmasked: MHA NaN-guards
             # Project each layer's memory into attention keys/values now. They
             # are constant for the session, so every streaming step would
             # otherwise repeat this over the full enrollment length.
-            memories = {layer: self.enroll_blocks[self._enroll_block_pos[layer]]
-                        .project_memory(value)
-                        for layer, value in memories.items()}
+            memories = {
+                layer: self.enroll_blocks[self._enroll_block_pos[layer]].project_memory(value)
+                for layer, value in memories.items()
+            }
             state = (memories, mask, active[:, None, None])
             self.set_enrollment_memories(*state)
             return state
@@ -351,14 +370,20 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
 
     # ------------------------------------------------- the conditioning callback
 
-    def _condition_layer_input(self, x, layer_idx: int, stno=None,
-                               enrollment_memories=None, enrollment_mask=None,
-                               enrollment_active=None):
+    def _condition_layer_input(
+        self,
+        x,
+        layer_idx: int,
+        stno=None,
+        enrollment_memories=None,
+        enrollment_mask=None,
+        enrollment_active=None,
+    ):
         """Called by the encoder immediately before each Conformer layer."""
         if layer_idx == 0 and stno is None and self._stno_buffer is not None:
             t = x.shape[1]
-            sl = self._stno_buffer[..., self._stno_offset:self._stno_offset + t]
-            if sl.shape[-1] < t:                 # ran off the end: pad with silence
+            sl = self._stno_buffer[..., self._stno_offset : self._stno_offset + t]
+            if sl.shape[-1] < t:  # ran off the end: pad with silence
                 pad = sl.new_zeros(sl.shape[0], 4, t - sl.shape[-1])
                 pad[:, 0] = 1.0
                 sl = torch.cat([sl, pad], dim=-1)
@@ -376,8 +401,7 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
                 # We ARE the enrollment pass: record this layer's input as the
                 # memory later queries will attend to.
                 self._enroll_capture[layer_idx] = x
-                if (self._stop_enroll_capture_early
-                        and layer_idx == max(self._enroll_layer_set)):
+                if self._stop_enroll_capture_early and layer_idx == max(self._enroll_layer_set):
                     raise _EnrollmentCaptureComplete
             elif not self._enroll_disabled and (
                 enrollment_memories is not None or self._enroll_memories is not None
@@ -393,7 +417,8 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
                 mask = enrollment_mask if explicit else self._enrollment_mask
                 active = enrollment_active if explicit else self._enrollment_active
                 x = self.enroll_blocks[pos](
-                    x, mem.to(device=x.device, dtype=x.dtype),
+                    x,
+                    mem.to(device=x.device, dtype=x.dtype),
                     key_padding_mask=mask.to(x.device) if mask is not None else None,
                     active_mask=active.to(x.device) if active is not None else None,
                 )

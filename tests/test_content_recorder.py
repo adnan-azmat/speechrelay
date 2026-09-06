@@ -12,8 +12,9 @@ from dicon_serve.service.session import Session
 
 
 def _session() -> Session:
-    return Session("session", "request", Mode.MT, "auto", store_content=True,
-                   content_retention_seconds=60)
+    return Session(
+        "session", "request", Mode.MT, "auto", store_content=True, content_retention_seconds=60
+    )
 
 
 def test_none_spool_is_inert(tmp_path):

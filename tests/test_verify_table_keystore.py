@@ -18,8 +18,7 @@ import pytest
 from dicon_serve.service.keystore import _ALPHABET
 
 _SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "verify_table_keystore.py"
-_SCRIPT_SPEC = importlib.util.spec_from_file_location(
-    "verify_table_keystore", _SCRIPT_PATH)
+_SCRIPT_SPEC = importlib.util.spec_from_file_location("verify_table_keystore", _SCRIPT_PATH)
 assert _SCRIPT_SPEC is not None and _SCRIPT_SPEC.loader is not None
 harness = importlib.util.module_from_spec(_SCRIPT_SPEC)
 sys.modules[_SCRIPT_SPEC.name] = harness
@@ -43,8 +42,7 @@ def test_importing_the_harness_requires_no_azure_sdk():
     # `import azure` itself fails, so the harness manifestly does not need the
     # SDK at import time; additionally assert nothing registered it.
     assert _SCRIPT_PATH.exists()
-    assert not any(name == "azure" or name.startswith("azure.")
-                   for name in sys.modules)
+    assert not any(name == "azure" or name.startswith("azure.") for name in sys.modules)
 
 
 def test_no_endpoint_exits_2_with_a_one_line_explanation(capsys):
@@ -56,8 +54,9 @@ def test_no_endpoint_exits_2_with_a_one_line_explanation(capsys):
 
 
 def test_refuses_the_production_table_name(capsys):
-    rc = harness.main(["--endpoint", "https://acct.table.core.windows.net",
-                       "--table-name", "apikeys"], env={})
+    rc = harness.main(
+        ["--endpoint", "https://acct.table.core.windows.net", "--table-name", "apikeys"], env={}
+    )
     out = capsys.readouterr().out
     assert rc == 2
     assert "apikeys" in out
@@ -67,18 +66,20 @@ def test_default_table_name_is_apikeysverify_plus_a_suffix():
     prefix = "apikeysverify"
     name = harness.default_table_name()
     assert name.startswith(prefix)
-    suffix = name[len(prefix):]
+    suffix = name[len(prefix) :]
     assert len(suffix) == 8
     assert all(char in _ALPHABET for char in suffix)
     assert harness.default_table_name() != name
 
 
-@pytest.mark.parametrize("argv, env", [
-    ([], {"DICON_VERIFY_TABLE_ENDPOINT": "https://acct.table.core.windows.net"}),
-    (["--endpoint", "https://acct.table.core.windows.net"], {}),
-])
-def test_with_an_endpoint_the_run_reaches_the_sdk_gate_and_exits_3(
-        monkeypatch, capsys, argv, env):
+@pytest.mark.parametrize(
+    "argv, env",
+    [
+        ([], {"DICON_VERIFY_TABLE_ENDPOINT": "https://acct.table.core.windows.net"}),
+        (["--endpoint", "https://acct.table.core.windows.net"], {}),
+    ],
+)
+def test_with_an_endpoint_the_run_reaches_the_sdk_gate_and_exits_3(monkeypatch, capsys, argv, env):
     # Both the flag and the env fallback must resolve the endpoint (exit 2 is
     # behind us), and a missing SDK must then be a clear exit 3, not a traceback.
     _block_azure_imports(monkeypatch)
@@ -89,16 +90,26 @@ def test_with_an_endpoint_the_run_reaches_the_sdk_gate_and_exits_3(
 
 
 def test_redact_strips_credential_shaped_material_and_leaves_the_rest_readable():
-    url = ("https://acct.table.core.windows.net/apikeysverifyabcd2345"
-           "?sv=2024-08-04&se=2026-08-30T00%3A00Z&sr=t&sp=r"
-           "&sig=AbC123xYzSecret%2Fmore")
+    url = (
+        "https://acct.table.core.windows.net/apikeysverifyabcd2345"
+        "?sv=2024-08-04&se=2026-08-30T00%3A00Z&sr=t&sp=r"
+        "&sig=AbC123xYzSecret%2Fmore"
+    )
     token = "srk_" + "a" * 16 + "_" + "b" * 32
     guid = "01234567-89ab-cdef-0123-456789abcdef"
-    text = (f"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret-part {url} "
-            f"AccountKey=base64secret== tenant {guid} key {token}")
+    text = (
+        f"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret-part {url} "
+        f"AccountKey=base64secret== tenant {guid} key {token}"
+    )
     out = harness._redact(text)
-    for sensitive in ("AbC123xYzSecret", "eyJhbGciOiJIUzI1NiJ9.secret-part",
-                      "base64secret", guid, "b" * 32, "2024-08-04"):
+    for sensitive in (
+        "AbC123xYzSecret",
+        "eyJhbGciOiJIUzI1NiJ9.secret-part",
+        "base64secret",
+        guid,
+        "b" * 32,
+        "2024-08-04",
+    ):
         assert sensitive not in out
     assert "https://acct.table.core.windows.net/apikeysverifyabcd2345" in out
     assert "Authorization:" in out
@@ -123,8 +134,9 @@ def test_parse_args_defaults_and_flags():
     assert args.table_name is None
     assert args.keep is False
     assert args.prove_race is False
-    args = harness.parse_args(["--endpoint", "https://e", "--table-name", "t",
-                               "--keep", "--prove-race"])
+    args = harness.parse_args(
+        ["--endpoint", "https://e", "--table-name", "t", "--keep", "--prove-race"]
+    )
     assert args.endpoint == "https://e"
     assert args.table_name == "t"
     assert args.keep is True

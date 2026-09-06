@@ -68,16 +68,23 @@ def paired_bootstrap(a, b, metric, seed=20260803, n_boot=10000):
         bl = sum(b[i][f"{metric}_length"] for i in idx)
         deltas[j] = be / max(bl, 1) - ae / max(al, 1)
     aa, bb = aggregate(a), aggregate(b)
-    return {"delta_pp": 100 * (bb[f"{metric}_wer_micro"] - aa[f"{metric}_wer_micro"]),
-            "ci95_pp": [100 * float(x) for x in np.percentile(deltas, [2.5, 97.5])],
-            "p_profile_better": float(np.mean(deltas < 0))}
+    return {
+        "delta_pp": 100 * (bb[f"{metric}_wer_micro"] - aa[f"{metric}_wer_micro"]),
+        "ci95_pp": [100 * float(x) for x in np.percentile(deltas, [2.5, 97.5])],
+        "p_profile_better": float(np.mean(deltas < 0)),
+    }
 
 
 def save(path, baseline, profile, meta):
-    payload = {**meta, "baseline": aggregate(baseline), "profile": aggregate(profile),
-               "paired_tcp": paired_bootstrap(baseline, profile, "tcp"),
-               "paired_cp": paired_bootstrap(baseline, profile, "cp"),
-               "sessions_baseline": baseline, "sessions_profile": profile}
+    payload = {
+        **meta,
+        "baseline": aggregate(baseline),
+        "profile": aggregate(profile),
+        "paired_tcp": paired_bootstrap(baseline, profile, "tcp"),
+        "paired_cp": paired_bootstrap(baseline, profile, "cp"),
+        "sessions_baseline": baseline,
+        "sessions_profile": profile,
+    }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2))
 
@@ -91,16 +98,21 @@ def main():
     parser.add_argument("--nemo-path", default="/home3/adnan/exp/DiCoN/se_dicon/se_dicon.nemo")
     parser.add_argument("--datasets", nargs="+", default=["ami_sdm_test", "nsf_eval_small_gt"])
     parser.add_argument("--max-cuts", type=int)
-    parser.add_argument("--profile-mask-mode", choices=("hard", "soft", "sharp"),
-                        default="sharp")
+    parser.add_argument("--profile-mask-mode", choices=("hard", "soft", "sharp"), default="sharp")
     parser.add_argument("--profile-gamma", type=float, default=0.7)
     parser.add_argument("--profile-blank-bias", type=float, default=0.0)
     args = parser.parse_args()
     ROOT = Path(args.eval_root)
 
-    pipe = Pipeline(PipelineConfig(
-        nemo_path=args.nemo_path,
-        threads=16, quantize_asr=True, diar_mask_mode="hard", blank_bias=0.0))
+    pipe = Pipeline(
+        PipelineConfig(
+            nemo_path=args.nemo_path,
+            threads=16,
+            quantize_asr=True,
+            diar_mask_mode="hard",
+            blank_bias=0.0,
+        )
+    )
     norm = get_text_norm("whisper_nsf")
     baseline, profile = [], []
     wall = {"baseline_decode_s": 0.0, "profile_decode_s": 0.0, "audio_s": 0.0}
@@ -110,15 +122,16 @@ def main():
         for cut in cuts:
             requested.append((dataset, cut))
     if args.max_cuts:
-        requested = requested[:args.max_cuts]
+        requested = requested[: args.max_cuts]
 
     for i, (dataset, cut) in enumerate(requested):
         audio = cut.load_audio()
         if audio.ndim > 1:
             audio = audio[0]
         audio = audio.astype(np.float32)
-        probs = np.load(ROOT / "masks" / "sortformer_fp32" / dataset / PRESET /
-                        f"{cut.id}.npy").astype(np.float32)
+        probs = np.load(
+            ROOT / "masks" / "sortformer_fp32" / dataset / PRESET / f"{cut.id}.npy"
+        ).astype(np.float32)
         hard_activity = (probs >= 0.5).astype(np.float32)
         speakers = sorted(set(s.speaker for s in cut.supervisions))
         oracle = diar_activity(cut, speakers, len(probs))
@@ -126,14 +139,21 @@ def main():
         matched = [(j, speaker, mapping[j]) for j, speaker in enumerate(speakers) if j in mapping]
         selected = [speaker for _, speaker, _ in matched]
 
-        hard_masks = np.stack([
-            stno_from_slot_activity(hard_activity, slot, len(audio), pipe.aligner)
-            for _, _, slot in matched])
+        hard_masks = np.stack(
+            [
+                stno_from_slot_activity(hard_activity, slot, len(audio), pipe.aligner)
+                for _, _, slot in matched
+            ]
+        )
         profile_activity = slot_conditioning_from_probs(
-            probs, mask_mode=args.profile_mask_mode, soft_gamma=args.profile_gamma)
-        profile_masks = np.stack([
-            stno_from_slot_activity(profile_activity, slot, len(audio), pipe.aligner)
-            for _, _, slot in matched])
+            probs, mask_mode=args.profile_mask_mode, soft_gamma=args.profile_gamma
+        )
+        profile_masks = np.stack(
+            [
+                stno_from_slot_activity(profile_activity, slot, len(audio), pipe.aligner)
+                for _, _, slot in matched
+            ]
+        )
         pipe.streamer.set_enrollments([])
 
         remove_blank_bias(pipe.model)
@@ -152,19 +172,27 @@ def main():
         a["dataset"], b["dataset"] = dataset, dataset
         baseline.append(a)
         profile.append(b)
-        meta = {"protocol": "current_cpu_12x4_int8_meetings",
-                "n_requested": len(requested), "n_completed": len(baseline),
-                "baseline_config": {"mask_mode": "hard", "blank_bias": 0.0},
-                "profile_config": {"mask_mode": args.profile_mask_mode,
-                                   "gamma": (args.profile_gamma
-                                             if args.profile_mask_mode == "sharp" else None),
-                                   "blank_bias": args.profile_blank_bias},
-                "precision": "saved fp32 12:4 Sortformer posteriors + per-channel int8 ASR",
-                "datasets": args.datasets, "wall": wall}
+        meta = {
+            "protocol": "current_cpu_12x4_int8_meetings",
+            "n_requested": len(requested),
+            "n_completed": len(baseline),
+            "baseline_config": {"mask_mode": "hard", "blank_bias": 0.0},
+            "profile_config": {
+                "mask_mode": args.profile_mask_mode,
+                "gamma": (args.profile_gamma if args.profile_mask_mode == "sharp" else None),
+                "blank_bias": args.profile_blank_bias,
+            },
+            "precision": "saved fp32 12:4 Sortformer posteriors + per-channel int8 ASR",
+            "datasets": args.datasets,
+            "wall": wall,
+        }
         save(Path(args.output), baseline, profile, meta)
-        print(f"[{i + 1}/{len(requested)}] {dataset}/{cut.id} "
-              f"hard_tcp={aggregate(baseline)['tcp_wer_micro']:.4f} "
-              f"profile_tcp={aggregate(profile)['tcp_wer_micro']:.4f}", flush=True)
+        print(
+            f"[{i + 1}/{len(requested)}] {dataset}/{cut.id} "
+            f"hard_tcp={aggregate(baseline)['tcp_wer_micro']:.4f} "
+            f"profile_tcp={aggregate(profile)['tcp_wer_micro']:.4f}",
+            flush=True,
+        )
 
 
 if __name__ == "__main__":

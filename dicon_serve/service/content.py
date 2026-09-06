@@ -30,8 +30,9 @@ _SHUTDOWN = object()
 class ContentRecorder:
     """Write complete opted-in sessions to the local uploader spool contract."""
 
-    def __init__(self, spool_path: str | None, metrics: Metrics, *,
-                 queue_size: int = _QUEUE_SIZE) -> None:
+    def __init__(
+        self, spool_path: str | None, metrics: Metrics, *, queue_size: int = _QUEUE_SIZE
+    ) -> None:
         self._spool_path = spool_path
         self._metrics = metrics
         self._logger = logging.getLogger("dicon_serve.content")
@@ -40,8 +41,9 @@ class ContentRecorder:
         self._opened: dict[str, dict] = {}
         if spool_path is not None:
             self._queue = queue.Queue(maxsize=queue_size)
-            self._thread = threading.Thread(target=self._drain, name="content-recorder",
-                                            daemon=True)
+            self._thread = threading.Thread(
+                target=self._drain, name="content-recorder", daemon=True
+            )
             self._thread.start()
 
     def open(self, session: Session, *, sample_rate: int) -> None:
@@ -149,14 +151,19 @@ class ContentRecorder:
                 transcript_lines = sum(1 for _ in handle)
         manifest = {
             "schema": 1,
-            "session_id": snapshot["session_id"], "request_id": snapshot["request_id"],
-            "project_id": snapshot["project_id"], "key_id": snapshot["key_id"],
-            "principal_kind": snapshot["principal_kind"], "mode": snapshot["mode"],
+            "session_id": snapshot["session_id"],
+            "request_id": snapshot["request_id"],
+            "project_id": snapshot["project_id"],
+            "key_id": snapshot["key_id"],
+            "principal_kind": snapshot["principal_kind"],
+            "mode": snapshot["mode"],
             "sample_rate": snapshot["sample_rate"],
             "retention_seconds": snapshot["retention_seconds"],
-            "audio_bytes": audio_bytes, "transcript_lines": transcript_lines,
+            "audio_bytes": audio_bytes,
+            "transcript_lines": transcript_lines,
             "audio_seconds": snapshot["processed_audio_samples"] / snapshot["sample_rate"],
-            "started_utc": snapshot["started_utc"], "ended_utc": _utc_now(),
+            "started_utc": snapshot["started_utc"],
+            "ended_utc": _utc_now(),
             "reason": snapshot["reason"],
         }
         temporary = path / ".manifest.json.tmp"

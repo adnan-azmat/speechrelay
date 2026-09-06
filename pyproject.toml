@@ -45,6 +45,23 @@ target-version = "py310"
 # The codebase is written to ~100 columns, not ruff's 88 default. Declaring it
 # here is what lets the changed-file text-hygiene gate (#95) actually pass.
 line-length = 100
+# `dicon_serve/model/encoder.py` carries NeMo 2.8.0rc0's `forward_internal`
+# loop VERBATIM apart from one conditioning call, so that it stays auditably
+# equal to upstream when NeMo is upgraded (see that module's docstring and
+# `tests/test_nemo_api_pin.py`). Reformatting it would destroy the only
+# property it exists to have. `force-exclude` makes the exclusion hold when
+# the hygiene gate passes the path explicitly on the command line, which is
+# how `scripts/check_text_hygiene.py` invokes ruff.
+exclude = [
+    "dicon_serve/model/encoder.py",
+    # `dicon_serve/service/keystore.py` is vendored BYTE-FOR-BYTE into
+    # `speechrelay-control/interop/dicon_serve_keystore.py` and pinned by
+    # sha256 from both sides (`tests/test_control_plane_vendor_pin.py` here,
+    # the re-vendor script there). Being byte-identical to that copy is the
+    # entire point of the file, so a formatter must never touch it.
+    "dicon_serve/service/keystore.py",
+]
+force-exclude = true
 
 [tool.ruff.lint]
 select = ["E", "F"]

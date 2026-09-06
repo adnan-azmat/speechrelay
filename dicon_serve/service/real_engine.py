@@ -135,12 +135,17 @@ class RealStreamingEngine:
         self.config = config
         self.pipeline = pipeline or Pipeline(config.pipeline)
         batched = BatchedSortformerStreamingStno.from_loaded(
-            self.pipeline.diarizer.model, self.pipeline.aligner, config.pipeline.device)
+            self.pipeline.diarizer.model, self.pipeline.aligner, config.pipeline.device
+        )
         self.diarizer = SortformerBatchScheduler(
-            batched, max_batch_sessions=config.max_sortformer_sessions)
+            batched, max_batch_sessions=config.max_sortformer_sessions
+        )
         self.asr = AsrBatchScheduler(
-            self.pipeline.model, att_context_size=config.pipeline.att_context,
-            device=config.pipeline.device, max_batch_rows=config.max_asr_batch_rows)
+            self.pipeline.model,
+            att_context_size=config.pipeline.att_context,
+            device=config.pipeline.device,
+            max_batch_rows=config.max_asr_batch_rows,
+        )
         self.sessions: dict[str, _LiveState] = {}
         self._generation = 0
         self._process_wall_s = 0.0
@@ -179,12 +184,14 @@ class RealStreamingEngine:
         # runtime RTF starts at the first real sample.
         samples = 2 * 16_000
         phase = np.arange(samples, dtype=np.float32) / 16_000
-        probe = (.01 * np.sin(2 * np.pi * 220 * phase)).astype(np.float32)
+        probe = (0.01 * np.sin(2 * np.pi * 220 * phase)).astype(np.float32)
         self.diarizer.diarizer.slot_probs_for_audios([probe])
         self.diarizer.add_session("__warmup_prefill__")
         self.diarizer.prime_session_audio(
-            "__warmup_prefill__", np.concatenate((probe, np.zeros(16_000, np.float32))),
-            chunk_len=self.config.target_prefill_chunk_frames)
+            "__warmup_prefill__",
+            np.concatenate((probe, np.zeros(16_000, np.float32))),
+            chunk_len=self.config.target_prefill_chunk_frames,
+        )
         self.diarizer.remove_session("__warmup_prefill__")
 
         self.pipeline.streamer.set_enrollments([probe])
@@ -212,10 +219,13 @@ class RealStreamingEngine:
     def open(self, session: Session) -> None:
         self._generation += 1
         state = _LiveState(
-            session.session_id, self._generation, session.mode,
+            session.session_id,
+            self._generation,
+            session.mode,
             SpeakerCountSelector(
                 session.expected_num_speakers,
-                min_evidence_frames=self.config.slot_min_evidence_frames),
+                min_evidence_frames=self.config.slot_min_evidence_frames,
+            ),
         )
         self.sessions[session.session_id] = state
         session.backend_state = state.generation
@@ -235,8 +245,7 @@ class RealStreamingEngine:
                 self._enroll_phase_s["asr_memory"] = 0.0
                 self._enroll_phase_s["sortformer_prefill"] = 0.0
                 state.enrollment_state = cached.asr_state
-                self.diarizer.restore_session_state(
-                    state.session_id, cached.sortformer_state)
+                self.diarizer.restore_session_state(state.session_id, cached.sortformer_state)
                 state.target_slot = cached.target_slot
                 state.enrollment_audio = None
                 return
@@ -248,14 +257,14 @@ class RealStreamingEngine:
             self.pipeline.model.clear_enrollment_memory()
         samples = int(self.config.target_prefill_seconds * 16_000)
         enrollment = state.enrollment_audio[:samples]
-        prefill_chunk_len = (self.config.target_prefill_chunk_frames
-                             if len(enrollment) >= samples else None)
-        gap = np.zeros(int(self.config.target_prefill_gap_seconds * 16_000),
-                       dtype=np.float32)
+        prefill_chunk_len = (
+            self.config.target_prefill_chunk_frames if len(enrollment) >= samples else None
+        )
+        gap = np.zeros(int(self.config.target_prefill_gap_seconds * 16_000), dtype=np.float32)
         with self._enroll_phase("sortformer_prefill"):
             state.target_slot = self.diarizer.prime_session_audio(
-                state.session_id, np.concatenate((enrollment, gap)),
-                chunk_len=prefill_chunk_len)
+                state.session_id, np.concatenate((enrollment, gap)), chunk_len=prefill_chunk_len
+            )
         if cache_key is not None:
             snapshot = self.diarizer.snapshot_session_state(state.session_id)
             self._enrollment_cache[cache_key] = _CachedEnrollment(
@@ -295,7 +304,8 @@ class RealStreamingEngine:
             state = self._state(item.session_id)
             state.audio.append(item.audio)
             self._max_audio_buffer_samples = max(
-                self._max_audio_buffer_samples, state.audio.end - state.audio.start)
+                self._max_audio_buffer_samples, state.audio.end - state.audio.start
+            )
             state.diar_final |= item.final
 
         # A bounded number of catch-up rounds prevents a burst/file session
@@ -313,7 +323,8 @@ class RealStreamingEngine:
                 exhausted = False
                 break
         incomplete = [
-            session_id for session_id in final_sessions
+            session_id
+            for session_id in final_sessions
             if not self._state(session_id).diar_done or self._state(session_id).rows
         ]
         cause = "exceeded the safety limit" if exhausted else "stalled without progress"
@@ -324,17 +335,25 @@ class RealStreamingEngine:
             # shared safety limit is different: valid backlog and row fairness
             # can exhaust it, so neither condition proves the owner is corrupt.
             state = self._state(session_id)
-            events[session_id].extend((
-                EngineEvent("error", {
-                    "code": "internal",
-                    "message": f"final flush {cause}",
-                    "retryable": False,
-                }),
-                EngineEvent("completed", {
-                    "audio_seconds": state.audio.end / 16_000,
-                    "reason": "failed",
-                }),
-            ))
+            events[session_id].extend(
+                (
+                    EngineEvent(
+                        "error",
+                        {
+                            "code": "internal",
+                            "message": f"final flush {cause}",
+                            "retryable": False,
+                        },
+                    ),
+                    EngineEvent(
+                        "completed",
+                        {
+                            "audio_seconds": state.audio.end / 16_000,
+                            "reason": "failed",
+                        },
+                    ),
+                )
+            )
             self.diarizer.remove_session(session_id)
             self.asr.remove_session(session_id, state.generation)
             state.enrollment_audio = None
@@ -379,20 +398,20 @@ class RealStreamingEngine:
             "engine_non_model_rtf": max(0.0, self._process_wall_s - model_wall) / audio,
             "sortformer_worst_step_seconds": self.diarizer.worst_step_s,
             "asr_worst_step_seconds": (
-                self.asr.encoder_worst_step_s + self.asr.decoder_worst_step_s),
-            "engine_peak_audio_buffer_seconds": (
-                self._max_audio_buffer_samples / 16_000),
-            "engine_peak_probability_buffer_frames": float(
-                self._max_probability_buffer_frames),
+                self.asr.encoder_worst_step_s + self.asr.decoder_worst_step_s
+            ),
+            "engine_peak_audio_buffer_seconds": (self._max_audio_buffer_samples / 16_000),
+            "engine_peak_probability_buffer_frames": float(self._max_probability_buffer_frames),
             "enrollment_asr_memory_seconds": self._enroll_phase_s["asr_memory"],
-            "enrollment_sortformer_prefill_seconds": (
-                self._enroll_phase_s["sortformer_prefill"]),
+            "enrollment_sortformer_prefill_seconds": (self._enroll_phase_s["sortformer_prefill"]),
             "enrollment_asr_memory_worst_seconds": self._enroll_worst_s["asr_memory"],
             "enrollment_sortformer_prefill_worst_seconds": (
-                self._enroll_worst_s["sortformer_prefill"]),
+                self._enroll_worst_s["sortformer_prefill"]
+            ),
             "enrollment_cache_entries": float(len(self._enrollment_cache)),
-            "enrollment_cache_bytes": float(sum(
-                entry.bytes for entry in self._enrollment_cache.values())),
+            "enrollment_cache_bytes": float(
+                sum(entry.bytes for entry in self._enrollment_cache.values())
+            ),
             "enrollment_cache_hits": float(self._enrollment_cache_hits),
             "enrollment_cache_misses": float(self._enrollment_cache_misses),
         }
@@ -416,14 +435,18 @@ class RealStreamingEngine:
     # --------------------------------------------------------------- diarizer
 
     def _diarizer_round(
-        self, events: dict[str, list[EngineEvent]],
+        self,
+        events: dict[str, list[EngineEvent]],
         feature_cache: dict[str, tuple[torch.Tensor, int]] | None = None,
     ) -> bool:
         for state in self.sessions.values():
             if state.diar_final and state.audio.end == 0:
                 state.diar_done = True
-        candidates = [state for state in self.sessions.values()
-                      if not state.diar_done and state.diar_pending_end is None]
+        candidates = [
+            state
+            for state in self.sessions.values()
+            if not state.diar_done and state.diar_pending_end is None
+        ]
         if not candidates and not self.diarizer.ready_sessions:
             return False
         features = self._diar_features(candidates, feature_cache) if candidates else []
@@ -452,8 +475,13 @@ class RealStreamingEngine:
             window = feat[:, lo:hi].transpose(0, 1).contiguous()
             output_frames = math.ceil((end - start) / sub)
             self.diarizer.submit_owned_features(
-                state.session_id, window, window.shape[0], output_frames,
-                left_offset=left, right_offset=right)
+                state.session_id,
+                window,
+                window.shape[0],
+                output_frames,
+                left_offset=left,
+                right_offset=right,
+            )
             state.diar_pending_end = end
         emitted = self.diarizer.tick()
         for session_id, probabilities in emitted.items():
@@ -465,38 +493,53 @@ class RealStreamingEngine:
             begin, _ = state.probabilities.append(probabilities)
             self._max_probability_buffer_frames = max(
                 self._max_probability_buffer_frames,
-                state.probabilities.end - state.probabilities.start)
+                state.probabilities.end - state.probabilities.start,
+            )
             self._on_probabilities(state, begin, probabilities, events[session_id])
         return bool(emitted)
 
     def _diar_features(
-        self, states: list[_LiveState],
+        self,
+        states: list[_LiveState],
         cache: dict[str, tuple[torch.Tensor, int]] | None = None,
     ) -> list[tuple[torch.Tensor, int]]:
-        missing = states if cache is None else [
-            state for state in states if state.session_id not in cache]
+        missing = (
+            states
+            if cache is None
+            else [state for state in states if state.session_id not in cache]
+        )
         if not missing:
             return [cache[state.session_id] for state in states]
-        arrays = [state.audio.slice(state.diar_mel_offset * self.pipeline.aligner.hop_samples,
-                                    state.audio.end) for state in missing]
-        lengths = torch.tensor([len(audio) for audio in arrays], dtype=torch.long,
-                               device=self.pipeline.cfg.device)
+        arrays = [
+            state.audio.slice(
+                state.diar_mel_offset * self.pipeline.aligner.hop_samples, state.audio.end
+            )
+            for state in missing
+        ]
+        lengths = torch.tensor(
+            [len(audio) for audio in arrays], dtype=torch.long, device=self.pipeline.cfg.device
+        )
         width = int(lengths.max())
-        signal = torch.zeros(len(arrays), width, dtype=torch.float32,
-                             device=self.pipeline.cfg.device)
+        signal = torch.zeros(
+            len(arrays), width, dtype=torch.float32, device=self.pipeline.cfg.device
+        )
         for index, audio in enumerate(arrays):
-            signal[index, :len(audio)] = torch.from_numpy(audio).to(self.pipeline.cfg.device)
+            signal[index, : len(audio)] = torch.from_numpy(audio).to(self.pipeline.cfg.device)
         feats, feat_lens = self.diarizer.model.process_signal(
-            audio_signal=signal, audio_signal_length=lengths)
-        prepared = [(feats[index, :, :int(feat_lens[index])], int(feat_lens[index]))
-                    for index in range(len(missing))]
+            audio_signal=signal, audio_signal_length=lengths
+        )
+        prepared = [
+            (feats[index, :, : int(feat_lens[index])], int(feat_lens[index]))
+            for index in range(len(missing))
+        ]
         if cache is None:
             return prepared
         cache.update((state.session_id, value) for state, value in zip(missing, prepared))
         return [cache[state.session_id] for state in states]
 
-    def _on_probabilities(self, state: _LiveState, begin: int, probabilities: np.ndarray,
-                          events: list[EngineEvent]) -> None:
+    def _on_probabilities(
+        self, state: _LiveState, begin: int, probabilities: np.ndarray, events: list[EngineEvent]
+    ) -> None:
         selected = set(state.selector.update(probabilities))
         if state.mode is Mode.MT:
             self._sync_mt_rows(state, selected, events)
@@ -505,8 +548,9 @@ class RealStreamingEngine:
 
     # ------------------------------------------------------------- row policy
 
-    def _sync_mt_rows(self, state: _LiveState, selected: set[int],
-                      events: list[EngineEvent]) -> None:
+    def _sync_mt_rows(
+        self, state: _LiveState, selected: set[int], events: list[EngineEvent]
+    ) -> None:
         for slot in set(state.rows) - selected:
             transcript = state.rows[slot]
             # Selection may replace a quiet early slot. Finalize its published
@@ -514,27 +558,44 @@ class RealStreamingEngine:
             # fixed-count budget without revising committed words.
             if transcript.words:
                 committed = " ".join(word.word for word in transcript.words)
-                events.append(EngineEvent("final", {
-                    "speaker": f"speaker_{slot}", "text": committed,
-                    "start_s": 0.0, "end_s": state.audio.end / 16_000,
-                    "target_confidence": None,
-                    "_words": list(transcript.words),
-                }))
+                events.append(
+                    EngineEvent(
+                        "final",
+                        {
+                            "speaker": f"speaker_{slot}",
+                            "text": committed,
+                            "start_s": 0.0,
+                            "end_s": state.audio.end / 16_000,
+                            "target_confidence": None,
+                            "_words": list(transcript.words),
+                        },
+                    )
+                )
             self.asr.remove_row(transcript.row)
             del state.rows[slot]
-            events.append(EngineEvent("speaker", {
-                "slot": slot, "speaker": f"speaker_{slot}", "status": "suppressed"}))
+            events.append(
+                EngineEvent(
+                    "speaker", {"slot": slot, "speaker": f"speaker_{slot}", "status": "suppressed"}
+                )
+            )
         limit = 4 if state.selector.expected == "auto" else int(state.selector.expected)
         for slot in sorted(selected):
             if slot not in state.rows and len(state.rows) < limit:
-                start = max(state.probabilities.start,
-                            state.probabilities.end - self.config.slot_preroll_frames)
+                start = max(
+                    state.probabilities.start,
+                    state.probabilities.end - self.config.slot_preroll_frames,
+                )
                 self._add_row(state, slot, start, enrollment=None)
-                events.append(EngineEvent("speaker", {
-                    "slot": slot, "speaker": f"speaker_{slot}", "status": "admitted"}))
+                events.append(
+                    EngineEvent(
+                        "speaker",
+                        {"slot": slot, "speaker": f"speaker_{slot}", "status": "admitted"},
+                    )
+                )
 
-    def _update_prefilled_target(self, state: _LiveState, probabilities: np.ndarray,
-                                 events: list[EngineEvent]) -> None:
+    def _update_prefilled_target(
+        self, state: _LiveState, probabilities: np.ndarray, events: list[EngineEvent]
+    ) -> None:
         if state.target_slot is None or state.target_confirmed:
             return
         minimum = int(self.config.target_min_evidence_seconds * SORTFORMER_FRAME_HZ)
@@ -542,29 +603,42 @@ class RealStreamingEngine:
         # ordinary short pauses but cannot accumulate sparse leakage forever in
         # a long target-absent stream.
         if not _update_activity_window(
-                state.target_activity, probabilities[:, state.target_slot] >= .5, minimum):
+            state.target_activity, probabilities[:, state.target_slot] >= 0.5, minimum
+        ):
             return
         state.target_confirmed = True
         replay = int(self.config.target_replay_seconds * SORTFORMER_FRAME_HZ)
         start = max(state.probabilities.start, state.probabilities.end - replay)
         self._add_row(state, state.target_slot, start, enrollment=state.enrollment_state)
         state.enrollment_state = None  # the ASR row now owns these tensors
-        events.append(EngineEvent("speaker", {
-            "slot": state.target_slot, "speaker": "target", "status": "target_locked",
-            "confidence": None}))
+        events.append(
+            EngineEvent(
+                "speaker",
+                {
+                    "slot": state.target_slot,
+                    "speaker": "target",
+                    "status": "target_locked",
+                    "confidence": None,
+                },
+            )
+        )
 
-    def _add_row(self, state: _LiveState, slot: int, start_frame: int,
-                 enrollment: tuple | None) -> None:
+    def _add_row(
+        self, state: _LiveState, slot: int, start_frame: int, enrollment: tuple | None
+    ) -> None:
         row = RowRef(state.session_id, state.generation, slot)
         self.asr.add_row(row, enrollment=enrollment)
         state.rows[slot] = _Transcript(
-            row=row, mel_index=start_frame * self.diarizer.diarizer.subsampling,
-            frame_cursor=start_frame)
+            row=row,
+            mel_index=start_frame * self.diarizer.diarizer.subsampling,
+            frame_cursor=start_frame,
+        )
 
     # -------------------------------------------------------------------- ASR
 
     def _asr_round(
-        self, events: dict[str, list[EngineEvent]],
+        self,
+        events: dict[str, list[EngineEvent]],
         feature_cache: dict[tuple[str, int, int], tuple[torch.Tensor, int]] | None = None,
     ) -> bool:
         ownership = {
@@ -580,14 +654,19 @@ class RealStreamingEngine:
             prepared = self._prepare_asr_work(state, transcript, feature_cache)
             if prepared is not None:
                 self.asr.submit_owned(prepared)
-            elif (state.diar_final and state.diar_done
-                  and self._tail_below_one_encoder_frame(state, transcript)):
+            elif (
+                state.diar_final
+                and state.diar_done
+                and self._tail_below_one_encoder_frame(state, transcript)
+            ):
                 forced.append((transcript, state.audio.end / 16_000))
         # A decoder failure must leave even no-audio finalizations untouched.
         # They are committed only after the queued batched decode succeeds.
         emitted = self.asr.tick()
-        emitted.extend(self.asr.finalize_without_audio(transcript.row, audio_time)
-                        for transcript, audio_time in forced)
+        emitted.extend(
+            self.asr.finalize_without_audio(transcript.row, audio_time)
+            for transcript, audio_time in forced
+        )
         for emission in emitted:
             item = ownership.get(emission.row)
             if item is None:
@@ -602,25 +681,39 @@ class RealStreamingEngine:
             speaker = "target" if state.mode is Mode.TS else f"speaker_{emission.row.slot}"
             if emission.final:
                 transcript.words.extend(emission.words)
-                events[state.session_id].append(EngineEvent("final", {
-                    "speaker": speaker,
-                    "text": " ".join(word.word for word in transcript.words),
-                    "start_s": 0.0, "end_s": state.audio.end / 16_000,
-                    "target_confidence": None,
-                    "_words": list(transcript.words),
-                }))
+                events[state.session_id].append(
+                    EngineEvent(
+                        "final",
+                        {
+                            "speaker": speaker,
+                            "text": " ".join(word.word for word in transcript.words),
+                            "start_s": 0.0,
+                            "end_s": state.audio.end / 16_000,
+                            "target_confidence": None,
+                            "_words": list(transcript.words),
+                        },
+                    )
+                )
                 state.rows.pop(emission.row.slot, None)
                 continue
             delta = transcript.commit(emission.words, open_word)
             if delta is not None:
-                events[state.session_id].append(EngineEvent("partial", {
-                    "speaker": speaker, **delta,
-                    "audio_end_s": transcript.frame_cursor / SORTFORMER_FRAME_HZ,
-                }))
+                events[state.session_id].append(
+                    EngineEvent(
+                        "partial",
+                        {
+                            "speaker": speaker,
+                            **delta,
+                            "audio_end_s": transcript.frame_cursor / SORTFORMER_FRAME_HZ,
+                        },
+                    )
+                )
         return bool(emitted)
 
     def _tail_below_one_encoder_frame(
-        self, state: "_LiveState", transcript: "_Transcript",
+        self,
+        state: "_LiveState",
+        transcript: "_Transcript",
     ) -> bool:
         """True when the audio left for this row cannot yield ONE encoder frame.
 
@@ -654,15 +747,20 @@ class RealStreamingEngine:
         return remaining < self.pipeline.aligner.subsampling_factor * hop
 
     def _prepare_asr_work(
-        self, state: _LiveState, transcript: _Transcript,
+        self,
+        state: _LiveState,
+        transcript: _Transcript,
         feature_cache: dict[tuple[str, int, int], tuple[torch.Tensor, int]] | None = None,
     ) -> AsrWork | None:
         cfg = self.asr.model.encoder.streaming_cfg
         hop = self.pipeline.aligner.hop_samples
         chunk_size = _cfg_value(cfg.chunk_size)
         pre_cache = _cfg_value(cfg.pre_encode_cache_size)
-        start_mel = (transcript.mel_index if not transcript.started
-                     else max(0, transcript.mel_index - pre_cache))
+        start_mel = (
+            transcript.mel_index
+            if not transcript.started
+            else max(0, transcript.mel_index - pre_cache)
+        )
         end_mel = transcript.mel_index + chunk_size
         need_samples = end_mel * hop + self.pipeline.aligner.n_fft
         final = state.diar_done and state.diar_final
@@ -680,7 +778,8 @@ class RealStreamingEngine:
             signal = torch.from_numpy(segment).to(self.pipeline.cfg.device).unsqueeze(0)
             length = torch.tensor([len(segment)], device=self.pipeline.cfg.device)
             batched_mel, mel_len = self.pipeline.model.preprocessor(
-                input_signal=signal, length=length)
+                input_signal=signal, length=length
+            )
             valid = int(mel_len[0])
             mel = batched_mel[0, :, :valid]
             if feature_cache is not None:
@@ -711,8 +810,13 @@ class RealStreamingEngine:
             stno = np.concatenate([stno, padding], axis=1)
         is_last = final and end_mel * hop >= state.audio.end
         return AsrWork(
-            transcript.row, mel, valid, torch.from_numpy(stno),
-            min(end_mel * hop, state.audio.end) / 16_000, is_last)
+            transcript.row,
+            mel,
+            valid,
+            torch.from_numpy(stno),
+            min(end_mel * hop, state.audio.end) / 16_000,
+            is_last,
+        )
 
     # -------------------------------------------------------------- lifecycle
 
@@ -722,19 +826,31 @@ class RealStreamingEngine:
         if any(event.kind == "completed" for event in events):
             return
         if state.mode is Mode.TS and not state.target_confirmed:
-            events.append(EngineEvent("speaker", {
-                "slot": None, "speaker": "target", "status": "target_not_found",
-                "confidence": None,
-            }))
-        events.append(EngineEvent("completed", {
-            "audio_seconds": state.audio.end / 16_000,
-            "reason": "end_of_stream",
-            "_speech_frames": {
-                slot: evidence.speech_frames
-                for slot, evidence in enumerate(state.selector.slots)
-            },
-            "_target_slot": state.target_slot,
-        }))
+            events.append(
+                EngineEvent(
+                    "speaker",
+                    {
+                        "slot": None,
+                        "speaker": "target",
+                        "status": "target_not_found",
+                        "confidence": None,
+                    },
+                )
+            )
+        events.append(
+            EngineEvent(
+                "completed",
+                {
+                    "audio_seconds": state.audio.end / 16_000,
+                    "reason": "end_of_stream",
+                    "_speech_frames": {
+                        slot: evidence.speech_frames
+                        for slot, evidence in enumerate(state.selector.slots)
+                    },
+                    "_target_slot": state.target_slot,
+                },
+            )
+        )
         self.diarizer.remove_session(state.session_id)
         state.enrollment_audio = None
         state.enrollment_state = None
@@ -743,22 +859,37 @@ class RealStreamingEngine:
         aligner = self.pipeline.aligner
         modules = self.diarizer.model.sortformer_modules
         diar_keep_mel = max(
-            0, state.diar_next_mel - modules.chunk_left_context
-            * self.diarizer.diarizer.subsampling - 2 * aligner.n_fft // aligner.hop_samples - 4)
+            0,
+            state.diar_next_mel
+            - modules.chunk_left_context * self.diarizer.diarizer.subsampling
+            - 2 * aligner.n_fft // aligner.hop_samples
+            - 4,
+        )
         state.diar_mel_offset = max(state.diar_mel_offset, diar_keep_mel)
-        lookback_s = (max(self.config.target_replay_seconds, 3.0)
-                      if state.mode is Mode.TS else 3.0)
+        lookback_s = max(self.config.target_replay_seconds, 3.0) if state.mode is Mode.TS else 3.0
         lookback = int(lookback_s * 16_000)
-        row_need = min((max(0, row.mel_index - _cfg_value(
-            self.asr.model.encoder.streaming_cfg.pre_encode_cache_size)) * aligner.hop_samples
-                        for row in state.rows.values()), default=state.audio.end)
-        discard = min(state.diar_mel_offset * aligner.hop_samples, row_need,
-                      max(0, state.audio.end - lookback))
+        row_need = min(
+            (
+                max(
+                    0,
+                    row.mel_index
+                    - _cfg_value(self.asr.model.encoder.streaming_cfg.pre_encode_cache_size),
+                )
+                * aligner.hop_samples
+                for row in state.rows.values()
+            ),
+            default=state.audio.end,
+        )
+        discard = min(
+            state.diar_mel_offset * aligner.hop_samples,
+            row_need,
+            max(0, state.audio.end - lookback),
+        )
         state.audio.discard_before(discard)
-        frame_need = min((row.frame_cursor for row in state.rows.values()),
-                         default=state.probabilities.end)
-        state.probabilities.discard_before(min(frame_need,
-                                               max(0, state.probabilities.end - 150)))
+        frame_need = min(
+            (row.frame_cursor for row in state.rows.values()), default=state.probabilities.end
+        )
+        state.probabilities.discard_before(min(frame_need, max(0, state.probabilities.end - 150)))
 
     def _state(self, session_id: str) -> _LiveState:
         try:
@@ -771,8 +902,7 @@ def _public_metadata(value):
     """Remove filesystem locations from otherwise useful model metadata."""
     private = {"artifact", "prequant_artifact", "source_nemo"}
     if isinstance(value, dict):
-        return {key: _public_metadata(item) for key, item in value.items()
-                if key not in private}
+        return {key: _public_metadata(item) for key, item in value.items() if key not in private}
     if isinstance(value, list):
         return [_public_metadata(item) for item in value]
     return value
@@ -791,8 +921,7 @@ def _state_nbytes(value) -> int:
     return 0
 
 
-def _update_activity_window(activity: deque[bool], values: np.ndarray,
-                            required: int) -> bool:
+def _update_activity_window(activity: deque[bool], values: np.ndarray, required: int) -> bool:
     """Return whether enough activity exists in a bounded 2x-evidence window."""
     window = max(required, 2 * required)
     activity.extend(bool(value) for value in values)

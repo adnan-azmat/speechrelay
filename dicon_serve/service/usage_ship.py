@@ -45,8 +45,7 @@ class AzureBlobUploader:
                 raise OSError(f"IMDS returned HTTP {response.status}")
             token = json.load(response)["access_token"]
         blob = "/".join(
-            urllib.parse.quote(part, safe="")
-            for part in (self._container, *name.split("/"))
+            urllib.parse.quote(part, safe="") for part in (self._container, *name.split("/"))
         )
         upload_request = urllib.request.Request(
             f"https://{self._account}.blob.core.windows.net/{blob}",
@@ -100,8 +99,15 @@ def pending_files(journal_path: str) -> list[Path]:
     return sorted(journal.parent.glob("*.pending"), key=lambda path: path.name)
 
 
-def ship_once(journal_path: str, uploader: BlobUploader, *, prefix: str,
-              now: datetime, hostname: str, pid: int) -> ShipResult:
+def ship_once(
+    journal_path: str,
+    uploader: BlobUploader,
+    *,
+    prefix: str,
+    now: datetime,
+    hostname: str,
+    pid: int,
+) -> ShipResult:
     """Claim a journal atomically, then upload every pending batch oldest-first."""
     journal = Path(journal_path)
     lock_path = journal.with_name(f"{journal.name}.shiplock")
@@ -130,15 +136,17 @@ def ship_once(journal_path: str, uploader: BlobUploader, *, prefix: str,
                 # an exception string is not a safe place to risk one; a bare
                 # counter with no reason would make a failing timer
                 # undiagnosable from journalctl.
-                _LOGGER.error("usage.ship_upload_failed name=%s error=%s",
-                              pending.name, type(exc).__name__)
+                _LOGGER.error(
+                    "usage.ship_upload_failed name=%s error=%s", pending.name, type(exc).__name__
+                )
                 failed += 1
                 continue
             pending.unlink()
             uploaded += 1
             bytes_uploaded += len(data)
-        return ShipResult(rotated=rotated, uploaded=uploaded, failed=failed,
-                          bytes_uploaded=bytes_uploaded)
+        return ShipResult(
+            rotated=rotated, uploaded=uploaded, failed=failed, bytes_uploaded=bytes_uploaded
+        )
     finally:
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_UN)

@@ -28,9 +28,7 @@ _GITHUB_PROBE = [
 ]
 
 
-def run_suppressed(
-    command: list[str], root: Path
-) -> subprocess.CompletedProcess | None:
+def run_suppressed(command: list[str], root: Path) -> subprocess.CompletedProcess | None:
     """Run a bounded command without retaining output or raising execution errors."""
     try:
         return subprocess.run(
@@ -69,9 +67,7 @@ def probe_github(root: Path) -> str:
     return "verified" if result is not None and result.returncode == 0 else "unknown"
 
 
-def report(
-    root: Path, run_checks: bool = False, probe_github_queue: bool = False
-) -> dict:
+def report(root: Path, run_checks: bool = False, probe_github_queue: bool = False) -> dict:
     manifest, manifest_errors = load_manifest(root)
     ok, sha = git(root, "rev-parse", "HEAD")
     sha = sha if ok else None
@@ -81,12 +77,9 @@ def report(
     _, worktrees = git(root, "worktree", "list", "--porcelain")
     tool_names = (manifest or {}).get("toolchain", {}).get("required_tools", [])
     tools = {name: shutil.which(name) is not None for name in tool_names}
-    environment = {
-        name: name in os.environ for name in (manifest or {}).get("environment", [])
-    }
+    environment = {name: name in os.environ for name in (manifest or {}).get("environment", [])}
     evidence = {
-        name: {"status": "unknown", "sha": None}
-        for name in (manifest or {}).get("checks", {})
+        name: {"status": "unknown", "sha": None} for name in (manifest or {}).get("checks", {})
     }
     evidence_file = root / ".speechrelay" / "check-evidence.json"
     try:
@@ -104,11 +97,7 @@ def report(
             result = run_suppressed(command, root)
             evidence[name] = {
                 "status": (
-                    "unknown"
-                    if result is None
-                    else "pass"
-                    if result.returncode == 0
-                    else "fail"
+                    "unknown" if result is None else "pass" if result.returncode == 0 else "fail"
                 ),
                 "sha": sha,
             }
@@ -134,9 +123,7 @@ def report(
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", action="store_true", help="emit deterministic JSON")
-    parser.add_argument(
-        "--run-checks", action="store_true", help="explicitly run declared checks"
-    )
+    parser.add_argument("--run-checks", action="store_true", help="explicitly run declared checks")
     parser.add_argument(
         "--probe-github",
         action="store_true",

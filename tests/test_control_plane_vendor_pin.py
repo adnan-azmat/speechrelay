@@ -23,7 +23,12 @@ from pathlib import Path
 
 from dicon_serve.service import keystore
 from dicon_serve.service.keystore import (
-    _ALPHABET, _KEY_ID_LENGTH, _PARTITION, _SECRET_LENGTH, _stamp, _unstamp,
+    _ALPHABET,
+    _KEY_ID_LENGTH,
+    _PARTITION,
+    _SECRET_LENGTH,
+    _stamp,
+    _unstamp,
 )
 
 # sha256 of dicon_serve/service/keystore.py as vendored into
@@ -40,7 +45,8 @@ def test_vendored_keystore_source_is_unchanged():
         "dicon_serve/service/keystore.py changed. speechrelay-control vendors "
         "this file verbatim and runs it against records it writes, so re-vendor "
         "it there (scripts/revendor-keystore.sh) and update PINNED_KEYSTORE_SHA256 "
-        f"here to {actual} in the same change.")
+        f"here to {actual} in the same change."
+    )
 
 
 def test_token_shape_is_what_the_control_plane_generates():
@@ -61,35 +67,65 @@ def test_stamp_format_is_parseable_by_the_python_the_image_ships():
     assert stamped == "2026-08-25T06:26:52.225826+00:00"
     assert "Z" not in stamped
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}\+00:00", stamped)
-    assert _unstamp(stamped) == datetime(
-        2026, 8, 25, 6, 26, 52, 225826, tzinfo=timezone.utc)
+    assert _unstamp(stamped) == datetime(2026, 8, 25, 6, 26, 52, 225826, tzinfo=timezone.utc)
 
 
 def test_record_fields_are_the_twelve_the_control_plane_writes():
     stored = keystore._StoredKey(
         keystore.KeyRecord("a" * 16, "label", datetime.now(timezone.utc), None, None),
-        b"\x00" * 16, b"\x11" * 32)
+        b"\x00" * 16,
+        b"\x11" * 32,
+    )
     assert set(keystore._encode(stored)) == {
-        "key_id", "label", "created_at", "revoked_at", "last_used_at",
-        "quota_audio_seconds", "consumed_audio_seconds", "expires_at", "scopes",
-        "project_id", "salt", "digest"}
+        "key_id",
+        "label",
+        "created_at",
+        "revoked_at",
+        "last_used_at",
+        "quota_audio_seconds",
+        "consumed_audio_seconds",
+        "expires_at",
+        "scopes",
+        "project_id",
+        "salt",
+        "digest",
+    }
     assert set(keystore._entity(stored)) == {
-        "PartitionKey", "RowKey", "key_id", "label", "created_at", "revoked_at",
-        "last_used_at", "quota_audio_seconds", "consumed_audio_seconds", "expires_at",
-        "scopes", "project_id", "salt", "digest"}
+        "PartitionKey",
+        "RowKey",
+        "key_id",
+        "label",
+        "created_at",
+        "revoked_at",
+        "last_used_at",
+        "quota_audio_seconds",
+        "consumed_audio_seconds",
+        "expires_at",
+        "scopes",
+        "project_id",
+        "salt",
+        "digest",
+    }
 
 
 def test_digest_hashes_raw_salt_bytes_not_their_hex():
     """The control plane must hex-decode the salt before hashing it."""
     salt, secret = bytes.fromhex("00112233445566778899aabbccddeeff"), "a" * 32
     expected = hashlib.sha256(salt + secret.encode("ascii")).hexdigest()
-    assert expected != hashlib.sha256(
-        salt.hex().encode("ascii") + secret.encode("ascii")).hexdigest()
-    stored = keystore._decode({
-        "key_id": "b" * 16, "label": "l",
-        "created_at": _stamp(datetime.now(timezone.utc)),
-        "revoked_at": None, "last_used_at": None,
-        "salt": salt.hex(), "digest": expected})
+    assert (
+        expected != hashlib.sha256(salt.hex().encode("ascii") + secret.encode("ascii")).hexdigest()
+    )
+    stored = keystore._decode(
+        {
+            "key_id": "b" * 16,
+            "label": "l",
+            "created_at": _stamp(datetime.now(timezone.utc)),
+            "revoked_at": None,
+            "last_used_at": None,
+            "salt": salt.hex(),
+            "digest": expected,
+        }
+    )
     assert stored.digest == bytes.fromhex(expected)
     assert stored.salt == salt
 
@@ -104,11 +140,18 @@ def test_unknown_fields_survive_decode_but_not_a_file_store_rewrite():
     them, and production uses Azure Table.  Pinned here so nobody assumes the
     file backend is a faithful stand-in for production.
     """
-    stored = keystore._decode({
-        "key_id": "c" * 16, "label": "l",
-        "created_at": _stamp(datetime.now(timezone.utc)),
-        "revoked_at": None, "last_used_at": None,
-        "salt": "00" * 16, "digest": "11" * 32,
-        "plan_code": "starter", "org_id": "an-org"})
+    stored = keystore._decode(
+        {
+            "key_id": "c" * 16,
+            "label": "l",
+            "created_at": _stamp(datetime.now(timezone.utc)),
+            "revoked_at": None,
+            "last_used_at": None,
+            "salt": "00" * 16,
+            "digest": "11" * 32,
+            "plan_code": "starter",
+            "org_id": "an-org",
+        }
+    )
     assert stored.record.key_id == "c" * 16
     assert "plan_code" not in keystore._encode(stored)

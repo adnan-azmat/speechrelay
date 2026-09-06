@@ -23,13 +23,12 @@ def main() -> None:
     if len(identities) != len(set(identities)):
         raise SystemExit("shards contain duplicate sessions")
     keys = tuple(sessions[0]["arms"])
-    summary = {
-        key: summarize([session["arms"][key] for session in sessions]) for key in keys
-    }
+    summary = {key: summarize([session["arms"][key] for session in sessions]) for key in keys}
     baseline = [session["arms"]["auto"] for session in sessions]
     for key in keys:
         summary[key]["cp_wer_delta_vs_auto"] = paired_delta(
-            baseline, [session["arms"][key] for session in sessions], "cp")
+            baseline, [session["arms"][key] for session in sessions], "cp"
+        )
     result = {
         "complete": True,
         "hardware": [payload["hardware"] for payload in payloads],
@@ -55,8 +54,7 @@ def summarize(rows: list[dict]) -> dict:
         "cp_wer_micro": sum(row["cp_errors"] for row in rows) / max(cp_length, 1),
         "cp_wer_macro": statistics.fmean(row["cp_wer"] for row in rows),
         "der": sum(row["der"]["errors"] for row in rows) / max(diar_reference, 1),
-        "mean_rows_avoided_vs_four": statistics.fmean(
-            row["rows_avoided_vs_four"] for row in rows),
+        "mean_rows_avoided_vs_four": statistics.fmean(row["rows_avoided_vs_four"] for row in rows),
         "mean_stabilized_s": statistics.fmean(row["stabilized_s"] for row in rows),
         "decode_s": sum(row["decode_s"] for row in rows),
         "real_speaker_deletions": sum(row["real_speaker_deletions"] for row in rows),
@@ -72,11 +70,11 @@ def paired_delta(baseline: list[dict], candidate: list[dict], prefix: str) -> di
         base_length = sum(baseline[index][f"{prefix}_length"] for index in indices)
         candidate_errors = sum(candidate[index][f"{prefix}_errors"] for index in indices)
         candidate_length = sum(candidate[index][f"{prefix}_length"] for index in indices)
-        return 100 * (candidate_errors / max(candidate_length, 1)
-                      - base_errors / max(base_length, 1))
+        return 100 * (
+            candidate_errors / max(candidate_length, 1) - base_errors / max(base_length, 1)
+        )
 
-    samples = sorted(difference([rng.randrange(n) for _ in range(n)])
-                     for _ in range(10_000))
+    samples = sorted(difference([rng.randrange(n) for _ in range(n)]) for _ in range(10_000))
     return {
         "delta_pp": difference(range(n)),
         "paired_bootstrap_ci95_pp": [samples[249], samples[9749]],

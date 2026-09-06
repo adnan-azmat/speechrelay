@@ -130,8 +130,12 @@ def _batch_files(root: Path) -> list[tuple[Path, str]]:
 
 
 def _is_finite_seconds(value: object) -> bool:
-    return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value) and value >= 0)
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value >= 0
+    )
 
 
 def _validate(raw: object) -> tuple[str, dict | None, str]:
@@ -187,26 +191,40 @@ def _validate(raw: object) -> tuple[str, dict | None, str]:
     if not _is_finite_seconds(raw["cumulative_audio_seconds"]):
         return "bad", None, "cumulative_audio_seconds must be a finite, non-negative number"
     if not _is_finite_seconds(raw["cumulative_submitted_audio_seconds"]):
-        return "bad", None, "cumulative_submitted_audio_seconds must be a finite, non-negative number"
-    return "ok", {
-        "schema_version": version,
-        "record_id": record_id,
-        "session_id": session_id,
-        "key_id": key_id,
-        "project_id": project_id,
-        "principal_kind": principal_kind,
-        "mode": mode,
-        "cumulative_audio_seconds": raw["cumulative_audio_seconds"],
-        "cumulative_submitted_audio_seconds": raw["cumulative_submitted_audio_seconds"],
-        "seq": seq,
-        "emitted_at": emitted_at,
-        "terminal": terminal,
-        "reason": reason,
-    }, ""
+        return (
+            "bad",
+            None,
+            "cumulative_submitted_audio_seconds must be a finite, non-negative number",
+        )
+    return (
+        "ok",
+        {
+            "schema_version": version,
+            "record_id": record_id,
+            "session_id": session_id,
+            "key_id": key_id,
+            "project_id": project_id,
+            "principal_kind": principal_kind,
+            "mode": mode,
+            "cumulative_audio_seconds": raw["cumulative_audio_seconds"],
+            "cumulative_submitted_audio_seconds": raw["cumulative_submitted_audio_seconds"],
+            "seq": seq,
+            "emitted_at": emitted_at,
+            "terminal": terminal,
+            "reason": reason,
+        },
+        "",
+    )
 
 
-def _collect(root: Path, coll: _Collection, *, tolerate_bad_lines: bool,
-             since: date | None, until: date | None) -> None:
+def _collect(
+    root: Path,
+    coll: _Collection,
+    *,
+    tolerate_bad_lines: bool,
+    since: date | None,
+    until: date | None,
+) -> None:
     for path, file_date in _batch_files(root):
         day = date.fromisoformat(file_date)
         if since is not None and day < since:
@@ -265,16 +283,16 @@ def _merge(sessions: dict[str, dict], record: dict, dates: set[str]) -> None:
         # CUMULATIVE, never deltas: max per session. Summing would
         # double-count on at-least-once redelivery.
         agg["audio"] = max(agg["audio"], record["cumulative_audio_seconds"])
-        agg["submitted"] = max(agg["submitted"],
-                               record["cumulative_submitted_audio_seconds"])
+        agg["submitted"] = max(agg["submitted"], record["cumulative_submitted_audio_seconds"])
     # Attribution rides the record with the highest seq; ties break on the
     # later emitted_at, then the lexically larger record_id, so the pick is
     # independent of file and line order.
     order = (record["seq"], record["emitted_at"], record["record_id"])
     if agg["attr_order"] is None or order > agg["attr_order"]:
         agg["attr_order"] = order
-        agg["attr"] = {key: record[key]
-                       for key in ("key_id", "project_id", "mode", "principal_kind")}
+        agg["attr"] = {
+            key: record[key] for key in ("key_id", "project_id", "mode", "principal_kind")
+        }
     if record["terminal"]:
         agg["terminal"] = True
         if agg["reason_order"] is None or order > agg["reason_order"]:
@@ -295,11 +313,12 @@ def _report(coll: _Collection) -> dict:
         variants = coll.variants[rid]
         if len(variants) > 1:
             # Never silently pick one: name the record and every differing value.
-            conflicts.append({
-                "record_id": rid,
-                "values": sorted(variants,
-                                 key=lambda rec: json.dumps(rec, sort_keys=True)),
-            })
+            conflicts.append(
+                {
+                    "record_id": rid,
+                    "values": sorted(variants, key=lambda rec: json.dumps(rec, sort_keys=True)),
+                }
+            )
             continue
         _merge(sessions, variants[0], coll.dates[rid])
 
@@ -311,38 +330,47 @@ def _report(coll: _Collection) -> dict:
     for session_id in sorted(sessions):
         agg = sessions[session_id]
         attr = agg["attr"]
-        detail.append({
-            "session_id": session_id,
-            "key_id": attr["key_id"],
-            "project_id": attr["project_id"],
-            "principal_kind": attr["principal_kind"],
-            "mode": attr["mode"],
-            "cumulative_audio_seconds": agg["audio"],
-            "cumulative_submitted_audio_seconds": agg["submitted"],
-            "terminal": agg["terminal"],
-            "reason": agg["reason"],
-            "record_count": agg["record_count"],
-            "dates": sorted(agg["dates"]),
-        })
-        bucket = rollup.setdefault((attr["key_id"], attr["project_id"], attr["mode"]),
-                                   {"sessions": 0, "audio_seconds": 0})
+        detail.append(
+            {
+                "session_id": session_id,
+                "key_id": attr["key_id"],
+                "project_id": attr["project_id"],
+                "principal_kind": attr["principal_kind"],
+                "mode": attr["mode"],
+                "cumulative_audio_seconds": agg["audio"],
+                "cumulative_submitted_audio_seconds": agg["submitted"],
+                "terminal": agg["terminal"],
+                "reason": agg["reason"],
+                "record_count": agg["record_count"],
+                "dates": sorted(agg["dates"]),
+            }
+        )
+        bucket = rollup.setdefault(
+            (attr["key_id"], attr["project_id"], attr["mode"]), {"sessions": 0, "audio_seconds": 0}
+        )
         bucket["sessions"] += 1
         # The billed figure: audio PROCESSED, never the submitted figure.
         bucket["audio_seconds"] += agg["audio"]
         grand_audio += agg["audio"]
 
     rollup_list = [
-        {"key_id": key_id, "project_id": project_id, "mode": mode,
-         "sessions": bucket["sessions"], "audio_seconds": bucket["audio_seconds"]}
+        {
+            "key_id": key_id,
+            "project_id": project_id,
+            "mode": mode,
+            "sessions": bucket["sessions"],
+            "audio_seconds": bucket["audio_seconds"],
+        }
         for (key_id, project_id, mode), bucket in sorted(
             rollup.items(),
-            key=lambda item: (_none_first(item[0][0]), _none_first(item[0][1]),
-                              item[0][2]))
+            key=lambda item: (_none_first(item[0][0]), _none_first(item[0][1]), item[0][2]),
+        )
     ]
     # Every occurrence after a record_id's first identical sighting is an
     # at-least-once redelivery.
     duplicate_records = sum(coll.occurrences.values()) - sum(
-        len(variants) for variants in coll.variants.values())
+        len(variants) for variants in coll.variants.values()
+    )
     return {
         "bad_lines": coll.bad_lines,
         "conflicts": conflicts,
@@ -368,19 +396,37 @@ def _date_arg(value: str) -> date:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="usage_aggregate.py",
-        description="Deterministic, idempotent aggregation over shipped usage batches.")
-    parser.add_argument("input_dir",
-                        help="directory laid out like the blob prefix: "
-                             "<input-dir>/usage/v1/<YYYY-MM-DD>/<batch file>")
-    parser.add_argument("--output", type=Path, default=None,
-                        help="write the JSON report to this path instead of stdout")
-    parser.add_argument("--tolerate-bad-lines", action="store_true",
-                        help="count malformed lines in bad_lines instead of aborting; "
-                             "the run still exits non-zero when any are found")
-    parser.add_argument("--since", type=_date_arg, default=None,
-                        help="only batches under this path date or later (inclusive)")
-    parser.add_argument("--until", type=_date_arg, default=None,
-                        help="only batches under this path date or earlier (inclusive)")
+        description="Deterministic, idempotent aggregation over shipped usage batches.",
+    )
+    parser.add_argument(
+        "input_dir",
+        help="directory laid out like the blob prefix: "
+        "<input-dir>/usage/v1/<YYYY-MM-DD>/<batch file>",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="write the JSON report to this path instead of stdout",
+    )
+    parser.add_argument(
+        "--tolerate-bad-lines",
+        action="store_true",
+        help="count malformed lines in bad_lines instead of aborting; "
+        "the run still exits non-zero when any are found",
+    )
+    parser.add_argument(
+        "--since",
+        type=_date_arg,
+        default=None,
+        help="only batches under this path date or later (inclusive)",
+    )
+    parser.add_argument(
+        "--until",
+        type=_date_arg,
+        default=None,
+        help="only batches under this path date or earlier (inclusive)",
+    )
     return parser
 
 
@@ -395,11 +441,17 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     coll = _Collection()
     try:
-        _collect(root, coll, tolerate_bad_lines=args.tolerate_bad_lines,
-                 since=args.since, until=args.until)
+        _collect(
+            root,
+            coll,
+            tolerate_bad_lines=args.tolerate_bad_lines,
+            since=args.since,
+            until=args.until,
+        )
     except BadLine as bad:
-        print(f"usage_aggregate: bad line at {bad.path}:{bad.lineno}: {bad.reason}",
-              file=sys.stderr)
+        print(
+            f"usage_aggregate: bad line at {bad.path}:{bad.lineno}: {bad.reason}", file=sys.stderr
+        )
         return 1
     report = _report(coll)
     text = json.dumps(report, indent=2, sort_keys=True) + "\n"
@@ -409,14 +461,17 @@ def main(argv: list[str] | None = None) -> int:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(text, encoding="utf-8")
     if report["bad_lines"]:
-        print(f"usage_aggregate: {report['bad_lines']} bad line(s) tolerated",
-              file=sys.stderr)
+        print(f"usage_aggregate: {report['bad_lines']} bad line(s) tolerated", file=sys.stderr)
     if report["unsupported_schema_records"]:
-        print(f"usage_aggregate: {report['unsupported_schema_records']} record(s) "
-              f"refused: unsupported schema_version", file=sys.stderr)
+        print(
+            f"usage_aggregate: {report['unsupported_schema_records']} record(s) "
+            f"refused: unsupported schema_version",
+            file=sys.stderr,
+        )
     if report["conflicts"]:
-        print(f"usage_aggregate: {len(report['conflicts'])} conflicting record_id(s)",
-              file=sys.stderr)
+        print(
+            f"usage_aggregate: {len(report['conflicts'])} conflicting record_id(s)", file=sys.stderr
+        )
     if report["conflicts"] or report["unsupported_schema_records"] or report["bad_lines"]:
         return 1
     return 0

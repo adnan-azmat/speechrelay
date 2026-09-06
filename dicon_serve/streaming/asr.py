@@ -82,7 +82,7 @@ def _as_list(x):
 
 def _timestamps(hyp):
     ts = hyp.timestamp
-    if isinstance(ts, dict):            # some decoders store {'timestep': [...]}
+    if isinstance(ts, dict):  # some decoders store {'timestep': [...]}
         ts = ts.get("timestep", [])
     return _as_list(ts)
 
@@ -95,13 +95,12 @@ def _cfg_value(value):
 class BatchedDiCoNStreamer:
     """One cache-aware streaming session covering N target speakers.
 
-        st = BatchedDiCoNStreamer(model, att_context_size=[70, 13])
-        st.set_enrollments([alice_wav, None, carol_wav])   # None == no enrollment
-        results = st.stream_utterance(audio, stno_stack)   # stno: (N, 4, T_enc)
+    st = BatchedDiCoNStreamer(model, att_context_size=[70, 13])
+    st.set_enrollments([alice_wav, None, carol_wav])   # None == no enrollment
+    results = st.stream_utterance(audio, stno_stack)   # stno: (N, 4, T_enc)
     """
 
-    def __init__(self, model, att_context_size: Optional[List[int]] = None,
-                 device: str = "cpu"):
+    def __init__(self, model, att_context_size: Optional[List[int]] = None, device: str = "cpu"):
         self.model = model.to(device).eval()
         self.device = device
         _configure_streaming(model, att_context_size)
@@ -115,8 +114,9 @@ class BatchedDiCoNStreamer:
 
     def reset(self, batch_size: int):
         self.batch = batch_size
-        (self.cache_ch, self.cache_t, self.cache_ch_len) = \
+        (self.cache_ch, self.cache_t, self.cache_ch_len) = (
             self.model.encoder.get_initial_cache_state(batch_size=batch_size)
+        )
         self.prev_hyps = None
         self.emitted_frames = 0
         self.consumed_seconds = 0.0
@@ -148,7 +148,7 @@ class BatchedDiCoNStreamer:
             return
 
         lens = [0 if e is None else len(e) for e in enrollments]
-        width = max(max(lens), self.aligner.sample_rate)   # >= 1 s so the encoder is happy
+        width = max(max(lens), self.aligner.sample_rate)  # >= 1 s so the encoder is happy
         batch = torch.zeros(len(enrollments), width, dtype=torch.float32, device=self.device)
         for i, e in enumerate(enrollments):
             if e is not None and len(e):
@@ -169,7 +169,7 @@ class BatchedDiCoNStreamer:
     @torch.inference_mode()
     def _step(self, mel_chunk, mel_chunk_len, is_last: bool, audio_time_consumed: float):
         t0 = time.perf_counter()
-        encoded, encoded_len, self.cache_ch, self.cache_t, self.cache_ch_len = \
+        encoded, encoded_len, self.cache_ch, self.cache_t, self.cache_ch_len = (
             self.model.encoder.cache_aware_stream_step(
                 processed_signal=mel_chunk,
                 processed_signal_length=mel_chunk_len,
@@ -178,12 +178,19 @@ class BatchedDiCoNStreamer:
                 cache_last_channel_len=self.cache_ch_len,
                 keep_all_outputs=is_last,
             )
+        )
         t1 = time.perf_counter()
 
-        n_tok_prev = ([0] * self.batch if self.prev_hyps is None
-                      else [len(_as_list(h.y_sequence)) for h in self.prev_hyps])
-        n_ts_prev = ([0] * self.batch if self.prev_hyps is None
-                     else [len(_timestamps(h)) for h in self.prev_hyps])
+        n_tok_prev = (
+            [0] * self.batch
+            if self.prev_hyps is None
+            else [len(_as_list(h.y_sequence)) for h in self.prev_hyps]
+        )
+        n_ts_prev = (
+            [0] * self.batch
+            if self.prev_hyps is None
+            else [len(_timestamps(h)) for h in self.prev_hyps]
+        )
 
         # Greedy decoding both accepts and REQUIRES the partial hypotheses:
         # passing None restarts each hypothesis, which discards decoder state
@@ -203,12 +210,12 @@ class BatchedDiCoNStreamer:
         self.step_times.append((t1 - t0, t2 - t1))
 
         for b, hyp in enumerate(best_hyps):
-            new_tokens = _as_list(hyp.y_sequence)[n_tok_prev[b]:]
-            new_ts = _timestamps(hyp)[n_ts_prev[b]:]
+            new_tokens = _as_list(hyp.y_sequence)[n_tok_prev[b] :]
+            new_ts = _timestamps(hyp)[n_ts_prev[b] :]
             pieces = self.model.tokenizer.ids_to_tokens([int(t) for t in new_tokens])
             for piece, ts in zip(pieces, new_ts):
                 g = int(ts)
-                if g < self.emitted_frames:   # chunk-local index -> globalize
+                if g < self.emitted_frames:  # chunk-local index -> globalize
                     g += self.emitted_frames
                 self.assemblers[b].add(piece, g, audio_time_consumed)
 
@@ -250,8 +257,7 @@ class BatchedDiCoNStreamer:
         total_mel = int(mel_len[0])
         mel = mel.expand(n_spk, -1, -1)
 
-        self.model.set_stno_buffer(
-            torch.as_tensor(stno, dtype=torch.float32, device=self.device))
+        self.model.set_stno_buffer(torch.as_tensor(stno, dtype=torch.float32, device=self.device))
         self._install_enrollment()
 
         cfg = self.streaming_cfg
@@ -271,13 +277,14 @@ class BatchedDiCoNStreamer:
                 valid = pre_cache + min(total_mel, chunk_size)
             else:
                 start = idx - pre_cache
-                chunk = mel[:, :, start: idx + chunk_size]
+                chunk = mel[:, :, start : idx + chunk_size]
                 valid = min(total_mel, idx + chunk_size) - start
             chunk = chunk.contiguous()
             chunk_len = torch.full((n_spk,), valid, dtype=torch.long, device=self.device)
             is_last = idx + shift_size >= total_mel
-            audio_time = min((idx + chunk_size) * self.mel_hop_seconds,
-                             len(audio) / self.aligner.sample_rate)
+            audio_time = min(
+                (idx + chunk_size) * self.mel_hop_seconds, len(audio) / self.aligner.sample_rate
+            )
             self._step(chunk, chunk_len, is_last, audio_time)
             idx += shift_size
             first = False
@@ -365,7 +372,9 @@ class LiveDiCoNStreamer(BatchedDiCoNStreamer):
         self._audio_buf = np.concatenate([self._audio_buf, audio_chunk])
         self._audio_seen += len(audio_chunk)
         chunk = torch.as_tensor(stno_chunk, dtype=torch.float32, device=self.device).unsqueeze(0)
-        self._stno_buf = chunk if self._stno_buf is None else torch.cat([self._stno_buf, chunk], dim=-1)
+        self._stno_buf = (
+            chunk if self._stno_buf is None else torch.cat([self._stno_buf, chunk], dim=-1)
+        )
         return self._drain(final=False)
 
     def finish(self) -> StreamResult:
@@ -373,8 +382,8 @@ class LiveDiCoNStreamer(BatchedDiCoNStreamer):
 
     @torch.inference_mode()
     def _drain(self, final: bool) -> StreamResult:
-        self.model.clear_stno()             # never inherit another stream's mask
-        if self._stno_buf is not None:      # install this stream's mask state
+        self.model.clear_stno()  # never inherit another stream's mask
+        if self._stno_buf is not None:  # install this stream's mask state
             self.model.set_stno_buffer(self._stno_buf, self._stno_off)
         self._install_enrollment()
         cfg = self.streaming_cfg
@@ -394,12 +403,13 @@ class LiveDiCoNStreamer(BatchedDiCoNStreamer):
             if self._live_mel_idx * hop >= have and final:
                 break
 
-            lo = start_mel * hop - self._audio_offset      # -> offsets into the tail
+            lo = start_mel * hop - self._audio_offset  # -> offsets into the tail
             hi = min(end_mel * hop, have) - self._audio_offset
             if lo < 0:
                 raise RuntimeError(
                     f"live buffer trimmed too aggressively: need sample "
-                    f"{start_mel * hop} but buffer starts at {self._audio_offset}")
+                    f"{start_mel * hop} but buffer starts at {self._audio_offset}"
+                )
             seg = self._audio_buf[lo:hi]
             if len(seg) == 0:
                 break
@@ -407,7 +417,7 @@ class LiveDiCoNStreamer(BatchedDiCoNStreamer):
             sig_len = torch.tensor([sig.shape[1]], device=self.device)
             mel, mel_len = self.model.preprocessor(input_signal=sig, length=sig_len)
             mel = mel[:, :, : int(mel_len[0])]
-            if first:                       # pad_and_drop_preencoded convention
+            if first:  # pad_and_drop_preencoded convention
                 mel = torch.cat([mel.new_zeros(1, mel.shape[1], pre_cache), mel], dim=-1)
                 mel_len = mel_len + pre_cache
             is_last = final and (end_mel * hop >= have)
@@ -417,7 +427,7 @@ class LiveDiCoNStreamer(BatchedDiCoNStreamer):
             if is_last:
                 break
 
-        if self._stno_buf is not None:      # save back the consumed offset
+        if self._stno_buf is not None:  # save back the consumed offset
             self._stno_off = self.model._stno_offset
 
         # Release audio and mask state no future step can reach. The earliest
@@ -427,13 +437,14 @@ class LiveDiCoNStreamer(BatchedDiCoNStreamer):
         # original full-length allocation alive, defeating the trim.
         keep_from = max(0, (self._live_mel_idx - pre_cache) * hop - self.aligner.n_fft)
         if keep_from > self._audio_offset:
-            self._audio_buf = self._audio_buf[keep_from - self._audio_offset:].copy()
+            self._audio_buf = self._audio_buf[keep_from - self._audio_offset :].copy()
             self._audio_offset = keep_from
         if self._stno_buf is not None and self._stno_off > 0:
-            self._stno_buf = self._stno_buf[..., self._stno_off:].contiguous()
+            self._stno_buf = self._stno_buf[..., self._stno_off :].contiguous()
             self._stno_off = 0
         self.model.clear_stno()
 
-        words = (self.assembler.finish(self.consumed_seconds) if final
-                 else list(self.assembler.words))
+        words = (
+            self.assembler.finish(self.consumed_seconds) if final else list(self.assembler.words)
+        )
         return StreamResult(words=words, partial_tokens=self.assembler.open_pieces)

@@ -26,8 +26,12 @@ class SessionState(str, Enum):
 
 
 _ALLOWED = {
-    SessionState.CREATED: {SessionState.ENROLLING, SessionState.READY,
-                           SessionState.CANCELLED, SessionState.FAILED},
+    SessionState.CREATED: {
+        SessionState.ENROLLING,
+        SessionState.READY,
+        SessionState.CANCELLED,
+        SessionState.FAILED,
+    },
     SessionState.ENROLLING: {SessionState.READY, SessionState.CANCELLED, SessionState.FAILED},
     SessionState.READY: {SessionState.STREAMING, SessionState.CANCELLED, SessionState.FAILED},
     SessionState.STREAMING: {SessionState.FLUSHING, SessionState.CANCELLED, SessionState.FAILED},
@@ -95,8 +99,7 @@ class Session:
 
     def detached_beyond_grace(self, now: float, grace_seconds: float) -> bool:
         """Whether an unreattached, detached session may now be cancelled."""
-        return (self.detached_monotonic is not None
-                and now - self.detached_monotonic > grace_seconds)
+        return self.detached_monotonic is not None and now - self.detached_monotonic > grace_seconds
 
     def next_event_seq(self) -> int:
         seq = self.event_seq

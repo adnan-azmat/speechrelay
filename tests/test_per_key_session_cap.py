@@ -28,7 +28,8 @@ def _config(*, max_sessions_per_key: int | None) -> ServiceConfig:
 
 async def _create(scheduler: Scheduler, key_id: str | None) -> str:
     accepted = await scheduler.create(
-        SessionCreate(mode=Mode.MT, expected_num_speakers=1), key_id=key_id)
+        SessionCreate(mode=Mode.MT, expected_num_speakers=1), key_id=key_id
+    )
     return accepted.session_id
 
 
@@ -44,8 +45,7 @@ def test_same_key_is_refused_with_retryable_overload_at_its_cap():
         try:
             await _create(scheduler, "key-a")
             await _create(scheduler, "key-a")
-            with pytest.raises(
-                    Overloaded, match="per-key session limit reached") as caught:
+            with pytest.raises(Overloaded, match="per-key session limit reached") as caught:
                 await _create(scheduler, "key-a")
             assert caught.value.code == "overload"
             assert caught.value.retryable is True

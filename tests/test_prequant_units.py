@@ -4,6 +4,7 @@ These tests pin the loader's low-level placeholder/state transfer and global
 patch behavior without paying for a 3 GB restore. This repository currently has
 no real-artifact integration test; that remains a deployment verification gap.
 """
+
 from __future__ import annotations
 
 import copy
@@ -57,7 +58,8 @@ def test_placeholder_avoids_a_full_size_pack():
 def test_loading_into_placeholders_is_bit_exact():
     torch.manual_seed(0)
     source = torch.ao.quantization.quantize_dynamic(
-        _Nested().eval(), {nn.Linear}, dtype=torch.qint8, inplace=False)
+        _Nested().eval(), {nn.Linear}, dtype=torch.qint8, inplace=False
+    )
     target = copy.deepcopy(_Nested().eval())
     assert _replace_meta_linears(target, exclude=()) == 1
 
@@ -124,12 +126,16 @@ def test_artifact_build_rejects_a_nonempty_destination(tmp_path: Path):
 def test_production_loader_rejects_a_legacy_manifest_without_hashes(tmp_path: Path):
     state = tmp_path / "model_int8.pt"
     state.write_bytes(b"state")
-    (tmp_path / "manifest.json").write_text(json.dumps({
-        "format_version": 1,
-        "torch_version": torch.__version__,
-        "state_file": state.name,
-        "state_bytes": state.stat().st_size,
-    }))
+    (tmp_path / "manifest.json").write_text(
+        json.dumps(
+            {
+                "format_version": 1,
+                "torch_version": torch.__version__,
+                "state_file": state.name,
+                "state_bytes": state.stat().st_size,
+            }
+        )
+    )
     with pytest.raises(RuntimeError, match="hash-complete"):
         load_prequant_artifact(str(tmp_path), require_hashes=True)
 
@@ -138,15 +144,19 @@ def test_production_loader_rejects_a_partial_hash_manifest(tmp_path: Path):
     state = tmp_path / "model_int8.pt"
     state.write_bytes(b"state")
     (tmp_path / "model_config.yaml").write_text("tokenizer: {}\n")
-    (tmp_path / "manifest.json").write_text(json.dumps({
-        "format_version": 1,
-        "torch_version": torch.__version__,
-        "state_file": state.name,
-        "state_bytes": state.stat().st_size,
-        "files": {
-            state.name: {"bytes": state.stat().st_size, "sha256": _sha256(state)},
-        },
-    }))
+    (tmp_path / "manifest.json").write_text(
+        json.dumps(
+            {
+                "format_version": 1,
+                "torch_version": torch.__version__,
+                "state_file": state.name,
+                "state_bytes": state.stat().st_size,
+                "files": {
+                    state.name: {"bytes": state.stat().st_size, "sha256": _sha256(state)},
+                },
+            }
+        )
+    )
     with pytest.raises(RuntimeError, match="complete file set"):
         load_prequant_artifact(str(tmp_path), require_hashes=True)
 
@@ -155,13 +165,15 @@ def test_export_config_drops_training_only_wiring():
     """The shipped config must carry no dataset or training-augmentation
     wiring: `restore_from` suppresses dataset setup, but the artifact loader
     constructs the model directly and would act on whatever is left here."""
-    cfg = OmegaConf.create({
-        "train_ds": {"manifest_filepath": "/data/train.json"},
-        "validation_ds": {"manifest_filepath": "/data/val.json"},
-        "test_ds": {"manifest_filepath": "/data/test.json"},
-        "dicon_data": {"text_norm": "whisper_nsf", "aug": {"prob": 0.75}},
-        "encoder": {"feat_in": 80},
-    })
+    cfg = OmegaConf.create(
+        {
+            "train_ds": {"manifest_filepath": "/data/train.json"},
+            "validation_ds": {"manifest_filepath": "/data/val.json"},
+            "test_ds": {"manifest_filepath": "/data/test.json"},
+            "dicon_data": {"text_norm": "whisper_nsf", "aug": {"prob": 0.75}},
+            "encoder": {"feat_in": 80},
+        }
+    )
 
     _sanitize_export_config(cfg)
 
@@ -191,13 +203,15 @@ def test_export_config_sanitizes_a_struct_mode_config():
     """The merged config a restored model carries can be struct-mode, where
     popping an absent-from-schema key raises unless it is done under
     `open_dict`. The plain-dict test above never exercises that path."""
-    cfg = OmegaConf.create({
-        "train_ds": {"manifest_filepath": "/data/train.json"},
-        "validation_ds": None,
-        "test_ds": None,
-        "dicon_data": {"text_norm": "whisper_nsf"},
-        "encoder": {"feat_in": 80},
-    })
+    cfg = OmegaConf.create(
+        {
+            "train_ds": {"manifest_filepath": "/data/train.json"},
+            "validation_ds": None,
+            "test_ds": None,
+            "dicon_data": {"text_norm": "whisper_nsf"},
+            "encoder": {"feat_in": 80},
+        }
+    )
     OmegaConf.set_struct(cfg, True)
 
     _sanitize_export_config(cfg)
@@ -219,14 +233,18 @@ def test_builder_emits_a_sanitized_config_and_manifest(tmp_path: Path, monkeypat
     source.write_bytes(b"checkpoint bytes")
     out = tmp_path / "artifact"
 
-    cfg = OmegaConf.create({
-        "train_ds": {"manifest_filepath": "/home3/builder/data/train.json"},
-        "validation_ds": {"manifest_filepath": "/home3/builder/data/val.json"},
-        "test_ds": None,
-        "dicon_data": {"text_norm": "whisper_nsf",
-                       "manifest_dir": "/home3/builder/data/TS_ASR/dicon_manifests"},
-        "encoder": {"feat_in": 80},
-    })
+    cfg = OmegaConf.create(
+        {
+            "train_ds": {"manifest_filepath": "/home3/builder/data/train.json"},
+            "validation_ds": {"manifest_filepath": "/home3/builder/data/val.json"},
+            "test_ds": None,
+            "dicon_data": {
+                "text_norm": "whisper_nsf",
+                "manifest_dir": "/home3/builder/data/TS_ASR/dicon_manifests",
+            },
+            "encoder": {"feat_in": 80},
+        }
+    )
 
     class _FakeModel:
         def __init__(self, config):
@@ -241,11 +259,13 @@ def test_builder_emits_a_sanitized_config_and_manifest(tmp_path: Path, monkeypat
     # Injected rather than imported: the real module pulls in NeMo, which the
     # fast tier does not otherwise pay for (SR-081).
     monkeypatch.setitem(sys.modules, "dicon_serve.model.loading", fake_loading)
-    monkeypatch.setattr(prequant, "quantize_dynamic_int8",
-                        lambda model, per_channel=True: {"modules_quantized": 0})
+    monkeypatch.setattr(
+        prequant, "quantize_dynamic_int8", lambda model, per_channel=True: {"modules_quantized": 0}
+    )
     monkeypatch.setattr(prequant, "fuse_fddt", lambda model: {"blocks_fused": 0})
-    monkeypatch.setattr(prequant, "_extract_tokenizer_assets",
-                        lambda nemo_path, config, artifact_dir: None)
+    monkeypatch.setattr(
+        prequant, "_extract_tokenizer_assets", lambda nemo_path, config, artifact_dir: None
+    )
 
     manifest = build_prequant_artifact(str(source), str(out))
 

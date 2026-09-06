@@ -4,6 +4,7 @@ These cover the pure-numpy layer between the diarizer and the encoder, plus
 config validation. They are the tests that catch an off-by-one in mask
 alignment before it becomes a mysterious accuracy regression.
 """
+
 import sys
 
 import numpy as np
@@ -23,13 +24,21 @@ from dicon_serve.streaming.diarizer import (
 def make_aligner() -> StnoAligner:
     """The constants SE-DiCoN-en's preprocessor and subsampler actually produce."""
     return StnoAligner(
-        sample_rate=16000, hop_samples=160, n_fft=512, stft_pad_amount=512,
-        subsampling_factor=8, conv_all_paddings=2, conv_kernel_size=3,
-        conv_stride=2, conv_ceil_mode=False, conv_repeat_num=3,
+        sample_rate=16000,
+        hop_samples=160,
+        n_fft=512,
+        stft_pad_amount=512,
+        subsampling_factor=8,
+        conv_all_paddings=2,
+        conv_kernel_size=3,
+        conv_stride=2,
+        conv_ceil_mode=False,
+        conv_repeat_num=3,
     )
 
 
 # --------------------------------------------------------------------- aligner
+
 
 def test_frame_geometry():
     a = make_aligner()
@@ -60,6 +69,7 @@ def test_pool_matches_enc_len_and_preserves_mean():
 
 # ------------------------------------------------------------------- STNO math
 
+
 def test_stno_channels_are_a_simplex():
     target = np.array([0, 1, 1, 0], dtype=np.float32)
     other = np.array([0, 0, 1, 1], dtype=np.float32)
@@ -76,12 +86,12 @@ def test_stno_channels_are_a_simplex():
 def test_resample_pads_short_diarizer_output_with_silence():
     a = make_aligner()
     n_samples = 16000 * 4
-    short = np.zeros((4, 10), dtype=np.float32)     # only 0.8 s of diarizer output
+    short = np.zeros((4, 10), dtype=np.float32)  # only 0.8 s of diarizer output
     short[1] = 1.0
     pooled = resample_stno_to_encoder(short, n_samples, a)
     assert pooled.shape == (4, a.enc_len(n_samples))
     np.testing.assert_allclose(pooled.sum(axis=0), 1.0, atol=1e-6)
-    assert pooled[0, -1] == pytest.approx(1.0)      # tail is silence, not target
+    assert pooled[0, -1] == pytest.approx(1.0)  # tail is silence, not target
 
 
 def test_slot_mask_treats_every_other_slot_as_other():
@@ -89,8 +99,8 @@ def test_slot_mask_treats_every_other_slot_as_other():
     n_samples = 16000 * 2
     t = int(np.ceil(n_samples / 16000 * 12.5))
     activity = np.zeros((t, 4), dtype=np.float32)
-    activity[:, 0] = 1.0            # slot 0 speaks throughout
-    activity[t // 2:, 2] = 1.0      # slot 2 joins halfway
+    activity[:, 0] = 1.0  # slot 0 speaks throughout
+    activity[t // 2 :, 2] = 1.0  # slot 2 joins halfway
     stno = stno_from_slot_activity(activity, 0, n_samples, a)
     assert stno.shape == (4, a.enc_len(n_samples))
     # First half: target only. Second half: overlap.
@@ -101,16 +111,16 @@ def test_slot_mask_treats_every_other_slot_as_other():
 def test_sortformer_conditioning_modes_preserve_confidence_as_documented():
     probs = np.array([[0.1, 0.5, 0.9]], dtype=np.float32)
     np.testing.assert_array_equal(
-        slot_conditioning_from_probs(probs, mask_mode="hard"), [[0, 1, 1]])
-    np.testing.assert_allclose(
-        slot_conditioning_from_probs(probs, mask_mode="soft"), probs)
+        slot_conditioning_from_probs(probs, mask_mode="hard"), [[0, 1, 1]]
+    )
+    np.testing.assert_allclose(slot_conditioning_from_probs(probs, mask_mode="soft"), probs)
     flat = slot_conditioning_from_probs(probs, mask_mode="sharp", soft_gamma=0.7)
     assert probs[0, 0] < flat[0, 0] < 0.5
     assert flat[0, 1] == pytest.approx(0.5)
     assert 0.5 < flat[0, 2] < probs[0, 2]
     np.testing.assert_allclose(
-        slot_conditioning_from_probs(probs, mask_mode="sharp", soft_gamma=1.0),
-        probs, atol=2e-8)
+        slot_conditioning_from_probs(probs, mask_mode="sharp", soft_gamma=1.0), probs, atol=2e-8
+    )
 
 
 def test_soft_slot_mask_is_still_a_simplex():
@@ -123,12 +133,12 @@ def test_soft_slot_mask_is_still_a_simplex():
 
 def test_soft_conditioning_keeps_confidence_except_where_smoothing_changes_a_run():
     probs = np.array([[0.2], [0.8], [0.2], [0.8], [0.8], [0.2]], dtype=np.float32)
-    got = slot_conditioning_from_probs(
-        probs, mask_mode="soft", min_on_s=2.0, frame_hz=1.0)
+    got = slot_conditioning_from_probs(probs, mask_mode="soft", min_on_s=2.0, frame_hz=1.0)
     np.testing.assert_allclose(got[:, 0], [0.2, 0.0, 0.2, 0.8, 0.8, 0.2])
 
 
 # ------------------------------------------------------------------- smoothing
+
 
 def test_remove_short_runs_is_not_a_no_op():
     """np.diff on a BOOLEAN array is XOR, which makes the obvious version a
@@ -154,6 +164,7 @@ def test_fill_gaps_only_bridges_interior_gaps():
 
 # ------------------------------------------------------------------------ FDDT
 
+
 def test_fddt_is_an_identity_at_init_under_an_all_target_mask():
     """`fddt_init='suppressive'` makes the target and overlap branches exact
     identities, which is what lets a warm start from the unconditioned model
@@ -165,14 +176,14 @@ def test_fddt_is_an_identity_at_init_under_an_all_target_mask():
     fddt = FDDT(d_model=8, non_target_rate=0.5, fddt_init="suppressive")
     x = torch.randn(2, 5, 8)
     mask = torch.zeros(2, 4, 5)
-    mask[:, 1] = 1.0                       # all-target
+    mask[:, 1] = 1.0  # all-target
     torch.testing.assert_close(fddt(x, mask), x, rtol=0, atol=0)
 
 
 def test_fddt_rejects_unsupported_variants():
     from dicon_serve.model.fddt import require_supported
 
-    require_supported({"is_diagonal": True})               # fine
+    require_supported({"is_diagonal": True})  # fine
     with pytest.raises(ValueError, match="full-matrix"):
         require_supported({"is_diagonal": False})
     with pytest.raises(ValueError, match="bias_only"):
@@ -183,6 +194,7 @@ def test_fddt_rejects_unsupported_variants():
 
 # ---------------------------------------------------------------------- config
 
+
 def test_config_requires_exactly_one_weight_source():
     from dicon_serve.pipeline import PipelineConfig
 
@@ -190,7 +202,7 @@ def test_config_requires_exactly_one_weight_source():
         PipelineConfig()
     with pytest.raises(ValueError, match="exactly one"):
         PipelineConfig(nemo_path="a.nemo", prequant_artifact="b/")
-    PipelineConfig(nemo_path="a.nemo")              # fine
+    PipelineConfig(nemo_path="a.nemo")  # fine
 
 
 def test_config_rejects_double_quantization_and_gpu():
@@ -218,19 +230,16 @@ def test_blank_bias_only_shifts_the_blank_logit():
         output.weight.zero_()
         output.bias.copy_(torch.tensor([1.0, 2.0, 3.0, 4.0]))
     joint = types.SimpleNamespace(
-        num_classes_with_blank=4, num_extra_outputs=0,
-        joint_net=nn.Sequential(nn.Tanh(), output))
+        num_classes_with_blank=4, num_extra_outputs=0, joint_net=nn.Sequential(nn.Tanh(), output)
+    )
     model = types.SimpleNamespace(joint=joint)
     x = torch.zeros((1, 2))
     assert apply_blank_bias(model, 0.5) == 3
-    torch.testing.assert_close(model.joint.joint_net(x),
-                               torch.tensor([[1.0, 2.0, 3.0, 3.5]]))
+    torch.testing.assert_close(model.joint.joint_net(x), torch.tensor([[1.0, 2.0, 3.0, 3.5]]))
     apply_blank_bias(model, 0.25)
-    torch.testing.assert_close(model.joint.joint_net(x),
-                               torch.tensor([[1.0, 2.0, 3.0, 3.75]]))
+    torch.testing.assert_close(model.joint.joint_net(x), torch.tensor([[1.0, 2.0, 3.0, 3.75]]))
     remove_blank_bias(model)
-    torch.testing.assert_close(model.joint.joint_net(x),
-                               torch.tensor([[1.0, 2.0, 3.0, 4.0]]))
+    torch.testing.assert_close(model.joint.joint_net(x), torch.tensor([[1.0, 2.0, 3.0, 4.0]]))
 
 
 def test_defaults_are_the_measured_deployment_config():
@@ -239,11 +248,11 @@ def test_defaults_are_the_measured_deployment_config():
     from dicon_serve.service.config import ServiceConfig
 
     cfg = PipelineConfig(nemo_path="a.nemo")
-    assert cfg.att_context == [70, 13]          # 1.12 s ASR lookahead
-    assert (cfg.diar_chunk_len, cfg.diar_right_context) == (12, 4)   # 1.28 s
-    assert cfg.diar_fifo_len == 188             # NVIDIA's; 40 costs +11.1 pp DER
-    assert cfg.quantize_diar is False           # int8 diarizer: no speed, -accuracy
-    assert cfg.diar_mask_mode == "hard"         # best general/meeting 12:4 default
+    assert cfg.att_context == [70, 13]  # 1.12 s ASR lookahead
+    assert (cfg.diar_chunk_len, cfg.diar_right_context) == (12, 4)  # 1.28 s
+    assert cfg.diar_fifo_len == 188  # NVIDIA's; 40 costs +11.1 pp DER
+    assert cfg.quantize_diar is False  # int8 diarizer: no speed, -accuracy
+    assert cfg.diar_mask_mode == "hard"  # best general/meeting 12:4 default
     assert cfg.diar_soft_gamma == 1.0
     assert cfg.blank_bias == 0.0
     assert cfg.batched is True
@@ -273,31 +282,29 @@ def test_enrollment_kv_cache_matches_multihead_attention():
     # A zero-output block is an exact identity, which would hide any error in
     # the attention it wraps. Give ffn2 and the gate real values first.
     with torch.no_grad():
-        block.ffn2.weight.normal_(0, .02)
-        block.ffn2.bias.normal_(0, .02)
-        block.gate.fill_(.7)
+        block.ffn2.weight.normal_(0, 0.02)
+        block.ffn2.bias.normal_(0, 0.02)
+        block.gate.fill_(0.7)
 
     query = torch.randn(batch, queries, d_model)
     memory = torch.randn(batch, memory_frames, d_model)
     mask = torch.zeros(batch, memory_frames, dtype=torch.bool)
-    mask[0, 12:] = True                      # a short enrollment, zero-padded
-    mask[2, :] = True                        # no enrollment at all ...
-    mask[2, 0] = False                       # ... except the NaN guard key
+    mask[0, 12:] = True  # a short enrollment, zero-padded
+    mask[2, :] = True  # no enrollment at all ...
+    mask[2, 0] = False  # ... except the NaN guard key
     active = torch.tensor([True, True, False]).view(batch, 1, 1)
 
     with torch.inference_mode():
-        reference, _ = block.attn(query, memory, memory, key_padding_mask=mask,
-                                  need_weights=False)
+        reference, _ = block.attn(query, memory, memory, key_padding_mask=mask, need_weights=False)
         cached = block._attend(query, block.project_memory(memory), mask)
     torch.testing.assert_close(cached, reference, rtol=0, atol=0)
     assert not torch.isnan(cached).any()
 
     # And through the full block, including the active-row gating.
     with torch.inference_mode():
-        out = block(query, block.project_memory(memory), key_padding_mask=mask,
-                    active_mask=active)
-    assert not torch.allclose(out[0], query[0])      # enrolled rows are changed
-    torch.testing.assert_close(out[2], query[2])     # inactive row is untouched
+        out = block(query, block.project_memory(memory), key_padding_mask=mask, active_mask=active)
+    assert not torch.allclose(out[0], query[0])  # enrolled rows are changed
+    torch.testing.assert_close(out[2], query[2])  # inactive row is untouched
 
 
 def test_projected_enrollment_memory_is_packed_key_then_value():
@@ -334,8 +341,9 @@ def test_error_logs_carry_a_traceback_but_client_errors_do_not():
     try:
         raise FileNotFoundError("/srv/models/se_dicon_int8/manifest.json")
     except FileNotFoundError:
-        record = logging.LogRecord("dicon_serve", logging.ERROR, __file__, 0,
-                                   "worker.failed", None, sys.exc_info())
+        record = logging.LogRecord(
+            "dicon_serve", logging.ERROR, __file__, 0, "worker.failed", None, sys.exc_info()
+        )
         payload = json.loads(JsonFormatter().format(record))
         assert payload["exception"] == "FileNotFoundError"
         assert "manifest.json" in payload["traceback"]

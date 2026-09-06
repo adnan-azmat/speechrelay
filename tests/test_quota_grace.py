@@ -33,11 +33,17 @@ async def _await(awaitable):
     return await asyncio.wait_for(awaitable, timeout=1)
 
 
-async def _session(scheduler: Scheduler, *, quota: float | None,
-                   consumed: float = 0.0, key_id: str | None = "key") -> str:
-    accepted = await _await(scheduler.create(
-        SessionCreate(mode=Mode.MT, expected_num_speakers=1), key_id=key_id,
-        quota_audio_seconds=quota, quota_consumed_at_admission=consumed))
+async def _session(
+    scheduler: Scheduler, *, quota: float | None, consumed: float = 0.0, key_id: str | None = "key"
+) -> str:
+    accepted = await _await(
+        scheduler.create(
+            SessionCreate(mode=Mode.MT, expected_num_speakers=1),
+            key_id=key_id,
+            quota_audio_seconds=quota,
+            quota_consumed_at_admission=consumed,
+        )
+    )
     await _await(scheduler.start_stream(accepted.session_id))
     await scheduler.next_event(accepted.session_id, timeout=1)
     return accepted.session_id
@@ -82,7 +88,9 @@ def test_keyless_operational_principal_is_never_cut():
         try:
             session_id = await _session(scheduler, quota=1, key_id=None)
             await _push_seconds(scheduler, session_id, 2)
-            assert (await scheduler.next_event(session_id, timeout=1))["type"] == "transcript.partial"
+            assert (await scheduler.next_event(session_id, timeout=1))[
+                "type"
+            ] == "transcript.partial"
             assert (await scheduler.stats())["active_sessions"] == 1
         finally:
             await scheduler.shutdown()
@@ -103,7 +111,9 @@ def test_warning_fires_once_with_cumulative_payload():
             assert warning["consumed_audio_seconds"] == 1
             assert warning["grace_audio_seconds"] == 1.25
             await _push_seconds(scheduler, session_id, 0.1)
-            assert (await scheduler.next_event(session_id, timeout=1))["type"] == "transcript.partial"
+            assert (await scheduler.next_event(session_id, timeout=1))[
+                "type"
+            ] == "transcript.partial"
             assert (await scheduler.stats())["active_sessions"] == 1
         finally:
             await scheduler.shutdown()
@@ -123,7 +133,9 @@ def test_cut_happens_at_grace_multiple_not_quota():
             await _push_seconds(scheduler, session_id, 0.15)
             emitted = await _events(scheduler, session_id, 2)
             assert {event["type"] for event in emitted} == {
-                "transcript.partial", "session.completed"}
+                "transcript.partial",
+                "session.completed",
+            }
             assert (await scheduler.stats())["active_sessions"] == 0
         finally:
             await scheduler.shutdown()
@@ -156,7 +168,10 @@ def test_multiplier_one_cuts_as_soon_as_quota_is_crossed():
             await _push_seconds(scheduler, session_id, 1)
             emitted = await _events(scheduler, session_id, 3)
             assert [event["type"] for event in emitted] == [
-                "transcript.partial", "quota.warning", "session.completed"]
+                "transcript.partial",
+                "quota.warning",
+                "session.completed",
+            ]
             assert (await scheduler.stats())["active_sessions"] == 0
         finally:
             await scheduler.shutdown()

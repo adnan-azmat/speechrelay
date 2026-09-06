@@ -27,20 +27,23 @@ def _chunks(diarizer, audio: np.ndarray):
     signal = torch.from_numpy(audio).unsqueeze(0).to(diarizer.device)
     length = torch.tensor([len(audio)], device=diarizer.device)
     features, lengths = diarizer.model.process_signal(
-        audio_signal=signal, audio_signal_length=length)
+        audio_signal=signal, audio_signal_length=length
+    )
     offset = torch.zeros(1, dtype=torch.long, device=diarizer.device)
     result = []
     for _, feat, feat_len, left, right in diarizer.model.sortformer_modules.streaming_feat_loader(
-            feat_seq=features, feat_seq_length=lengths, feat_seq_offset=offset):
+        feat_seq=features, feat_seq_length=lengths, feat_seq_offset=offset
+    ):
         output_frames = math.ceil(
-            (int(feat_len[0]) - int(left) - int(right)) / diarizer.subsampling)
-        result.append((feat[0].clone(), int(feat_len[0]), output_frames,
-                       int(left), int(right)))
+            (int(feat_len[0]) - int(left) - int(right)) / diarizer.subsampling
+        )
+        result.append((feat[0].clone(), int(feat_len[0]), output_frames, int(left), int(right)))
     return result
 
 
-def _run(diarizer, chunks, stagger: int,
-         prefill: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, list]:
+def _run(
+    diarizer, chunks, stagger: int, prefill: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray, list]:
     scheduler = SortformerBatchScheduler(diarizer, max_batch_sessions=4)
     scheduler.add_session("a")
     scheduler.add_session("b")
@@ -53,12 +56,11 @@ def _run(diarizer, chunks, stagger: int,
             if 0 <= index < len(chunks):
                 feat, length, n_out, left, right = chunks[index]
                 scheduler.submit_features(
-                    session_id, feat, length, n_out,
-                    left_offset=left, right_offset=right)
+                    session_id, feat, length, n_out, left_offset=left, right_offset=right
+                )
         for session_id, probs in scheduler.tick().items():
             outputs[session_id].append(probs)
-    return (np.concatenate(outputs["a"]), np.concatenate(outputs["b"]),
-            scheduler.step_times)
+    return (np.concatenate(outputs["a"]), np.concatenate(outputs["b"]), scheduler.step_times)
 
 
 def main() -> None:
@@ -74,35 +76,50 @@ def main() -> None:
     report = {"status": "failed"}
     try:
         audio, rate = sf.read(args.wav, dtype="float32")
-        audio = np.ascontiguousarray(audio[:int(args.seconds * rate)])
+        audio = np.ascontiguousarray(audio[: int(args.seconds * rate)])
         if rate != 16_000 or audio.ndim != 1:
             raise ValueError("wav must be 16 kHz mono")
         aligner = StnoAligner(
-            sample_rate=rate, hop_samples=160, n_fft=512, stft_pad_amount=512,
-            subsampling_factor=8, conv_all_paddings=2, conv_kernel_size=3,
-            conv_stride=2, conv_ceil_mode=False, conv_repeat_num=3)
+            sample_rate=rate,
+            hop_samples=160,
+            n_fft=512,
+            stft_pad_amount=512,
+            subsampling_factor=8,
+            conv_all_paddings=2,
+            conv_kernel_size=3,
+            conv_stride=2,
+            conv_ceil_mode=False,
+            conv_repeat_num=3,
+        )
         diarizer = BatchedSortformerStreamingStno(
-            aligner, nemo_path=Path(args.nemo), chunk_len=12,
-            chunk_right_context=4, fifo_len=188, spkcache_len=188)
+            aligner,
+            nemo_path=Path(args.nemo),
+            chunk_len=12,
+            chunk_right_context=4,
+            fifo_len=188,
+            spkcache_len=188,
+        )
         chunks = _chunks(diarizer, audio)
         prefill = None
         if args.prefill_wav:
             enrollment, enrollment_rate = sf.read(args.prefill_wav, dtype="float32")
             if enrollment_rate != rate or enrollment.ndim != 1:
                 raise ValueError("prefill wav must be 16 kHz mono")
-            prefill = np.concatenate((
-                np.ascontiguousarray(enrollment[:12 * rate]),
-                np.zeros(rate, dtype=np.float32)))
-        independent = (diarizer.slot_probs_for_audios([audio])[0]
-                       if prefill is None else
-                       diarizer.slot_probabilities_after_prefill(prefill, audio)[0])
+            prefill = np.concatenate(
+                (np.ascontiguousarray(enrollment[: 12 * rate]), np.zeros(rate, dtype=np.float32))
+            )
+        independent = (
+            diarizer.slot_probs_for_audios([audio])[0]
+            if prefill is None
+            else diarizer.slot_probabilities_after_prefill(prefill, audio)[0]
+        )
         a, b, timing = _run(diarizer, chunks, stagger=3, prefill=prefill)
         n = min(len(independent), len(a), len(b))
         state = diarizer.model.sortformer_modules.init_streaming_state(
-            batch_size=1, async_streaming=True, device=diarizer.device)
+            batch_size=1, async_streaming=True, device=diarizer.device
+        )
         fields = {
-            name: None if getattr(state, name, None) is None
-            else list(getattr(state, name).shape)
+            name: None if getattr(state, name, None) is None else list(getattr(state, name).shape)
             for name in SortformerBatchScheduler._STATE_FIELDS + ("fifo_preds", "spk_perm")
         }
         report = {

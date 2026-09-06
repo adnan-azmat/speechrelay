@@ -8,7 +8,6 @@ from collections import OrderedDict, deque
 from dataclasses import dataclass
 from typing import Hashable, Sequence
 
-import numpy as np
 import torch
 
 from dicon_serve.streaming.asr import _as_list, _configure_streaming, _timestamps
@@ -25,9 +24,9 @@ class RowRef:
 @dataclass(frozen=True)
 class AsrWork:
     row: RowRef
-    mel: torch.Tensor             # (features, mel_frames)
+    mel: torch.Tensor  # (features, mel_frames)
     mel_length: int
-    stno: torch.Tensor            # (4, encoder frames for the physical window)
+    stno: torch.Tensor  # (4, encoder frames for the physical window)
     audio_time: float
     final: bool = False
 
@@ -64,8 +63,14 @@ class AsrBatchScheduler:
     only after every encoder and decoder operation in the group succeeds.
     """
 
-    def __init__(self, model, *, att_context_size: Sequence[int] = (70, 13),
-                 device: str = "cpu", max_batch_rows: int = 24):
+    def __init__(
+        self,
+        model,
+        *,
+        att_context_size: Sequence[int] = (70, 13),
+        device: str = "cpu",
+        max_batch_rows: int = 24,
+    ):
         self.model = model.to(device).eval()
         self.device = device
         self.max_batch_rows = max_batch_rows
@@ -105,8 +110,12 @@ class AsrBatchScheduler:
             raise KeyError(f"duplicate ASR row {row!r}")
         cache_ch, cache_t, cache_len = self.model.encoder.get_initial_cache_state(batch_size=1)
         self._rows[row] = _RowState(
-            cache_ch, cache_t, cache_len,
-            WordAssembler(self.model.aligner.frame_seconds), enrollment=enrollment)
+            cache_ch,
+            cache_t,
+            cache_len,
+            WordAssembler(self.model.aligner.frame_seconds),
+            enrollment=enrollment,
+        )
         self._ready[row] = deque()
 
     def remove_row(self, row: RowRef) -> None:
@@ -115,7 +124,9 @@ class AsrBatchScheduler:
 
     def remove_session(self, session_id: str, generation: int | None = None) -> None:
         for row in list(self._rows):
-            if row.session_id == session_id and (generation is None or row.generation == generation):
+            if row.session_id == session_id and (
+                generation is None or row.generation == generation
+            ):
                 self.remove_row(row)
 
     def finalize_without_audio(self, row: RowRef, audio_time: float) -> AsrEmission:
@@ -135,8 +146,7 @@ class AsrBatchScheduler:
         state.assembler.finish(float(audio_time))
         words = tuple(state.assembler.words[before:])
         self.remove_row(row)
-        return AsrEmission(
-            row=row, words=words, partial_tokens=(), emitted_frames=0, final=True)
+        return AsrEmission(row=row, words=words, partial_tokens=(), emitted_frames=0, final=True)
 
     def submit(self, work: AsrWork) -> None:
         """Queue defensive copies of caller-owned work tensors."""
@@ -148,8 +158,9 @@ class AsrBatchScheduler:
             work.audio_time,
             work.final,
         )
-        if (not bool(torch.isfinite(copied.mel).all())
-                or not bool(torch.isfinite(copied.stno).all())):
+        if not bool(torch.isfinite(copied.mel).all()) or not bool(
+            torch.isfinite(copied.stno).all()
+        ):
             raise ValueError("ASR work must contain only finite values")
         self.submit_owned(copied)
 
@@ -159,9 +170,12 @@ class AsrBatchScheduler:
             raise KeyError(f"unknown ASR row {work.row!r}")
         mel, stno = work.mel, work.stno
         expected_device = torch.device(self.device)
-        if not (isinstance(mel, torch.Tensor) and isinstance(stno, torch.Tensor)
-                and mel.dtype == stno.dtype == torch.float32
-                and mel.device == stno.device == expected_device):
+        if not (
+            isinstance(mel, torch.Tensor)
+            and isinstance(stno, torch.Tensor)
+            and mel.dtype == stno.dtype == torch.float32
+            and mel.device == stno.device == expected_device
+        ):
             raise ValueError("owned ASR tensors must already be float32 on the scheduler device")
         if mel.ndim != 2 or not 0 < work.mel_length <= mel.shape[-1]:
             raise ValueError(f"invalid ASR mel geometry {tuple(mel.shape)}, len={work.mel_length}")
@@ -169,8 +183,11 @@ class AsrBatchScheduler:
             raise ValueError(f"ASR STNO must be (4,T), got {tuple(stno.shape)}")
         if work.audio_time < self._rows[work.row].consumed_seconds:
             raise ValueError("ASR audio time cannot move backwards")
-        self._ready[work.row].append(AsrWork(
-            work.row, mel, int(work.mel_length), stno, float(work.audio_time), bool(work.final)))
+        self._ready[work.row].append(
+            AsrWork(
+                work.row, mel, int(work.mel_length), stno, float(work.audio_time), bool(work.final)
+            )
+        )
 
     @property
     def ready_rows(self) -> tuple[RowRef, ...]:
@@ -184,8 +201,13 @@ class AsrBatchScheduler:
         groups: OrderedDict[tuple, list[AsrWork]] = OrderedDict()
         for work in selected:
             state = self._rows[work.row]
-            key = (work.mel.shape, work.stno.shape[-1], work.final,
-                   state.enrollment is not None, state.hypothesis is not None)
+            key = (
+                work.mel.shape,
+                work.stno.shape[-1],
+                work.final,
+                state.enrollment is not None,
+                state.hypothesis is not None,
+            )
             groups.setdefault(key, []).append(work)
 
         emitted: list[AsrEmission] = []
@@ -226,24 +248,34 @@ class AsrBatchScheduler:
         rows = [work.row for work in items]
         states = [self._rows[row] for row in rows]
         mel = torch.stack([work.mel for work in items])
-        mel_lens = torch.tensor([work.mel_length for work in items], dtype=torch.long,
-                                device=self.device)
+        mel_lens = torch.tensor(
+            [work.mel_length for work in items], dtype=torch.long, device=self.device
+        )
         stno = torch.stack([work.stno for work in items])
         cache_ch = torch.cat([state.cache_channel for state in states], dim=1)
         cache_t = torch.cat([state.cache_time for state in states], dim=1)
         cache_len = torch.cat([state.cache_length for state in states], dim=0)
         enrollment = _pack_enrollment([state.enrollment for state in states], self.device)
 
-        if any(value is not None for value in (
-                self.model._stno, self.model._stno_buffer, self.model._enroll_memories)):
+        if any(
+            value is not None
+            for value in (self.model._stno, self.model._stno_buffer, self.model._enroll_memories)
+        ):
             raise RuntimeError("model-global conditioning must be empty for cross-session ASR")
         t0 = time.perf_counter()
-        encoded, encoded_lens, next_ch, next_t, next_len = self.model.encoder.conditioned_stream_step(
-            mel, mel_lens, cache_ch, cache_t, cache_len,
-            keep_all_outputs=items[0].final, stno=stno,
-            enrollment_memories=None if enrollment is None else enrollment[0],
-            enrollment_mask=None if enrollment is None else enrollment[1],
-            enrollment_active=None if enrollment is None else enrollment[2],
+        encoded, encoded_lens, next_ch, next_t, next_len = (
+            self.model.encoder.conditioned_stream_step(
+                mel,
+                mel_lens,
+                cache_ch,
+                cache_t,
+                cache_len,
+                keep_all_outputs=items[0].final,
+                stno=stno,
+                enrollment_memories=None if enrollment is None else enrollment[0],
+                enrollment_mask=None if enrollment is None else enrollment[1],
+                enrollment_active=None if enrollment is None else enrollment[2],
+            )
         )
         encoder_s = time.perf_counter() - t0
         self.step_times.append((len(items), encoder_s))
@@ -260,20 +292,24 @@ class AsrBatchScheduler:
             # Decode into private state. A failure on row N must not commit
             # hypotheses/words for rows 0..N-1 while their work stays queued.
             trial = _RowState(
-                state.cache_channel, state.cache_time, state.cache_length,
-                state.assembler.fork_pending(), enrollment=state.enrollment,
+                state.cache_channel,
+                state.cache_time,
+                state.cache_length,
+                state.assembler.fork_pending(),
+                enrollment=state.enrollment,
                 hypothesis=copy.deepcopy(state.hypothesis),
                 emitted_frames=state.emitted_frames,
                 consumed_seconds=state.consumed_seconds,
             )
-            result = self._decode_row(encoded[index:index + 1], encoded_lens[index:index + 1],
-                                      work, trial)
+            result = self._decode_row(
+                encoded[index : index + 1], encoded_lens[index : index + 1], work, trial
+            )
             # A row view pins one result bounded by max_batch_rows. Two paired
             # runs observed no RSS regression, but cannot resolve an effect
             # smaller than the between-run high-water variation.
-            trial.cache_channel = next_ch[:, index:index + 1]
-            trial.cache_time = next_t[:, index:index + 1]
-            trial.cache_length = next_len[index:index + 1]
+            trial.cache_channel = next_ch[:, index : index + 1]
+            trial.cache_time = next_t[:, index : index + 1]
+            trial.cache_length = next_len[index : index + 1]
             trial.consumed_seconds = work.audio_time
             trial.emitted_frames += int(encoded_lens[index])
             staged.append(trial)
@@ -292,13 +328,15 @@ class AsrBatchScheduler:
         self.decoder_worst_step_s = max(self.decoder_worst_step_s, decoder_s)
         return results
 
-    def _decode_row(self, encoded: torch.Tensor, encoded_len: torch.Tensor,
-                    work: AsrWork, state: _RowState) -> AsrEmission:
+    def _decode_row(
+        self, encoded: torch.Tensor, encoded_len: torch.Tensor, work: AsrWork, state: _RowState
+    ) -> AsrEmission:
         previous = state.hypothesis
         n_tokens = 0 if previous is None else len(_as_list(previous.y_sequence))
         n_timestamps = 0 if previous is None else len(_timestamps(previous))
         best = self.model.decoding.rnnt_decoder_predictions_tensor(
-            encoder_output=encoded, encoded_lengths=encoded_len,
+            encoder_output=encoded,
+            encoded_lengths=encoded_len,
             return_hypotheses=True,
             partial_hypotheses=None if previous is None else [previous],
         )[0]
@@ -316,9 +354,12 @@ class AsrBatchScheduler:
         state.hypothesis = best
         words = tuple(state.assembler.words[before:])
         return AsrEmission(
-            row=work.row, words=words,
+            row=work.row,
+            words=words,
             partial_tokens=tuple(state.assembler.open_pieces),
-            emitted_frames=int(encoded_len[0]), final=work.final)
+            emitted_frames=int(encoded_len[0]),
+            final=work.final,
+        )
 
 
 def _pack_enrollment(states: Sequence[tuple | None], device: str):
@@ -331,8 +372,11 @@ def _pack_enrollment(states: Sequence[tuple | None], device: str):
         # would copy the whole key/value memory on every step to produce a
         # tensor equal to the one the row already owns.
         memories, mask, active = states[0]
-        return ({layer: value.to(device) for layer, value in memories.items()},
-                mask.to(device), active.to(device))
+        return (
+            {layer: value.to(device) for layer, value in memories.items()},
+            mask.to(device),
+            active.to(device),
+        )
     memories = [state[0] for state in states]
     masks = [state[1] for state in states]
     active = [state[2] for state in states]

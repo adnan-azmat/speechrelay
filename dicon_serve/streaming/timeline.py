@@ -30,7 +30,7 @@ class FloatAudioRing:
         for chunk in self._chunks:
             chunk_end = cursor + len(chunk)
             if chunk_end > start and cursor < end:
-                pieces.append(chunk[max(0, start - cursor):min(len(chunk), end - cursor)])
+                pieces.append(chunk[max(0, start - cursor) : min(len(chunk), end - cursor)])
             cursor = chunk_end
             if cursor >= end:
                 break
@@ -78,7 +78,7 @@ class ProbabilityRing:
         for chunk in self._chunks:
             chunk_end = cursor + len(chunk)
             if chunk_end > start and cursor < end:
-                pieces.append(chunk[max(0, start - cursor):min(len(chunk), end - cursor)])
+                pieces.append(chunk[max(0, start - cursor) : min(len(chunk), end - cursor)])
             cursor = chunk_end
             if cursor >= end:
                 break

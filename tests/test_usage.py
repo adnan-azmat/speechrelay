@@ -17,8 +17,15 @@ from dicon_serve.service.usage import UsageJournal
 
 
 def _session() -> Session:
-    return Session("session-a", "request-a", Mode.MT, "auto", key_id="key-a",
-                   principal_kind="key", project_id="project-a")
+    return Session(
+        "session-a",
+        "request-a",
+        Mode.MT,
+        "auto",
+        key_id="key-a",
+        principal_kind="key",
+        project_id="project-a",
+    )
 
 
 def _records(path):
@@ -53,8 +60,14 @@ def test_usage_records_are_cumulative_and_replay_aggregates_by_max(tmp_path):
     assert {record["schema_version"] for record in records} == {2}
     assert {record["project_id"] for record in records} == {"project-a"}
     once = {record["session_id"]: record["cumulative_audio_seconds"] for record in records}
-    replayed = {sid: max(record["cumulative_audio_seconds"] for record in records * 2
-                         if record["session_id"] == sid) for sid in once}
+    replayed = {
+        sid: max(
+            record["cumulative_audio_seconds"]
+            for record in records * 2
+            if record["session_id"] == sid
+        )
+        for sid in once
+    }
     assert replayed == once
 
 
@@ -100,13 +113,14 @@ def test_metering_charges_processed_audio_not_merely_submitted(tmp_path):
 
 def test_static_principal_usage_is_unattributed(tmp_path):
     path = tmp_path / "usage.jsonl"
+
     async def scenario():
-        scheduler = Scheduler(EchoEngine, ServiceConfig(
-            batch_wait_ms=1, usage_journal_path=str(path)))
+        scheduler = Scheduler(
+            EchoEngine, ServiceConfig(batch_wait_ms=1, usage_journal_path=str(path))
+        )
         await scheduler.start()
         try:
-            accepted = await scheduler.create(SessionCreate(mode=Mode.MT),
-                                              principal_kind="static")
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT), principal_kind="static")
             await scheduler.cancel(accepted.session_id)
         finally:
             await scheduler.shutdown()
@@ -170,16 +184,18 @@ def test_cancelling_a_streaming_session_writes_a_terminal_record(tmp_path):
     path = tmp_path / "usage.jsonl"
 
     async def scenario():
-        scheduler = Scheduler(EchoEngine, ServiceConfig(
-            batch_wait_ms=1, usage_journal_path=str(path)))
+        scheduler = Scheduler(
+            EchoEngine, ServiceConfig(batch_wait_ms=1, usage_journal_path=str(path))
+        )
         await scheduler.start()
         try:
             accepted = await scheduler.create(
                 SessionCreate(mode=Mode.MT, expected_num_speakers=1),
-                key_id="key-a", principal_kind="key")
+                key_id="key-a",
+                principal_kind="key",
+            )
             await scheduler.start_stream(accepted.session_id)
-            await scheduler.push_pcm(accepted.session_id,
-                                     np.zeros(1600, dtype="<i2").tobytes())
+            await scheduler.push_pcm(accepted.session_id, np.zeros(1600, dtype="<i2").tobytes())
             await scheduler.cancel(accepted.session_id)
             return accepted.session_id
         finally:
@@ -204,19 +220,19 @@ def test_a_journal_write_failure_does_not_fail_the_session(tmp_path):
     path = tmp_path / "usage.jsonl"
 
     async def scenario():
-        scheduler = Scheduler(EchoEngine, ServiceConfig(
-            batch_wait_ms=1, usage_journal_path=str(path)))
+        scheduler = Scheduler(
+            EchoEngine, ServiceConfig(batch_wait_ms=1, usage_journal_path=str(path))
+        )
         await scheduler.start()
         try:
+
             def explode(_line):
                 raise OSError("disk full")
 
             scheduler._usage_journal._write = explode
-            accepted = await scheduler.create(
-                SessionCreate(mode=Mode.MT, expected_num_speakers=1))
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1))
             await scheduler.start_stream(accepted.session_id)
-            await scheduler.push_pcm(accepted.session_id,
-                                     np.zeros(1600, dtype="<i2").tobytes())
+            await scheduler.push_pcm(accepted.session_id, np.zeros(1600, dtype="<i2").tobytes())
             await scheduler.cancel(accepted.session_id)
             stats = await scheduler.stats()
         finally:
@@ -233,6 +249,7 @@ def test_a_journal_write_failure_does_not_fail_the_session(tmp_path):
 
 def test_quota_usage_is_processed_seconds_without_a_journal_and_failures_are_safe():
     """Quota write-back shares the terminal hook, not the optional journal."""
+
     async def scenario():
         written = []
         seen = asyncio.Queue()
@@ -244,11 +261,11 @@ def test_quota_usage_is_processed_seconds_without_a_journal_and_failures_are_saf
         scheduler = Scheduler(EchoEngine, ServiceConfig(batch_wait_ms=1), on_usage=record)
         await scheduler.start()
         try:
-            accepted = await scheduler.create(SessionCreate(mode=Mode.MT),
-                                              key_id="key-a", principal_kind="key")
+            accepted = await scheduler.create(
+                SessionCreate(mode=Mode.MT), key_id="key-a", principal_kind="key"
+            )
             await scheduler.start_stream(accepted.session_id)
-            await scheduler.push_pcm(accepted.session_id,
-                                     np.zeros(1600, dtype="<i2").tobytes())
+            await scheduler.push_pcm(accepted.session_id, np.zeros(1600, dtype="<i2").tobytes())
             await scheduler.cancel(accepted.session_id)
             await asyncio.wait_for(seen.get(), timeout=1)
             assert written == [("key-a", 0.1)]
@@ -268,8 +285,9 @@ def test_quota_usage_is_processed_seconds_without_a_journal_and_failures_are_saf
                 raise OSError("storage unavailable")
 
             scheduler._on_usage = explode
-            failed = await scheduler.create(SessionCreate(mode=Mode.MT),
-                                            key_id="key-b", principal_kind="key")
+            failed = await scheduler.create(
+                SessionCreate(mode=Mode.MT), key_id="key-b", principal_kind="key"
+            )
             await scheduler.start_stream(failed.session_id)
             await scheduler.cancel(failed.session_id)
             while (await scheduler.next_event(failed.session_id))["type"] != "session.completed":

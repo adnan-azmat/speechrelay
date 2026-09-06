@@ -95,8 +95,10 @@ def test_resolve_max_speakers_uses_measurements_and_explicit_override():
 
 @pytest.mark.parametrize("max_speakers_per_session", (1, 2, 3, 4))
 def test_service_config_accepts_supported_speaker_caps(max_speakers_per_session: int):
-    assert ServiceConfig(
-        max_speakers_per_session=max_speakers_per_session).max_speakers_per_session == max_speakers_per_session
+    assert (
+        ServiceConfig(max_speakers_per_session=max_speakers_per_session).max_speakers_per_session
+        == max_speakers_per_session
+    )
 
 
 @pytest.mark.parametrize("max_speakers_per_session", (0, 5))
@@ -105,10 +107,13 @@ def test_service_config_rejects_unsupported_speaker_caps(max_speakers_per_sessio
         ServiceConfig(max_speakers_per_session=max_speakers_per_session)
 
 
-@pytest.mark.parametrize(("environment", "expected"), (
-    ({}, 60.0),
-    ({"DICON_WS_PING_TIMEOUT_SECONDS": "75"}, 75.0),
-))
+@pytest.mark.parametrize(
+    ("environment", "expected"),
+    (
+        ({}, 60.0),
+        ({"DICON_WS_PING_TIMEOUT_SECONDS": "75"}, 75.0),
+    ),
+)
 def test_main_passes_configured_websocket_ping_timeout(monkeypatch, environment, expected):
     called = {}
 

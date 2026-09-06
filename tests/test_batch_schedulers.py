@@ -24,8 +24,15 @@ class _FakeSortformerModules:
     def init_streaming_state(batch_size, async_streaming, device):
         fields = {
             name: torch.zeros(batch_size, 1)
-            for name in ("spkcache", "spkcache_lengths", "spkcache_preds", "fifo",
-                         "fifo_lengths", "mean_sil_emb", "n_sil_frames")
+            for name in (
+                "spkcache",
+                "spkcache_lengths",
+                "spkcache_preds",
+                "fifo",
+                "fifo_lengths",
+                "mean_sil_emb",
+                "n_sil_frames",
+            )
         }
         return SimpleNamespace(**fields, fifo_preds=None, spk_perm=None)
 
@@ -35,8 +42,15 @@ class _FakeSortformerModel:
         self.sortformer_modules = _FakeSortformerModules()
         self.fail = False
 
-    def forward_streaming_step(self, processed_signal, processed_signal_length,
-                               streaming_state, total_preds, left_offset, right_offset):
+    def forward_streaming_step(
+        self,
+        processed_signal,
+        processed_signal_length,
+        streaming_state,
+        total_preds,
+        left_offset,
+        right_offset,
+    ):
         if self.fail:
             raise RuntimeError("injected")
         for name in SortformerBatchScheduler._STATE_FIELDS:
@@ -48,8 +62,7 @@ class _FakeSortformerModel:
 
 
 def _fake_diarizer():
-    return SimpleNamespace(model=_FakeSortformerModel(), device="cpu", n_slots=4,
-                           subsampling=8)
+    return SimpleNamespace(model=_FakeSortformerModel(), device="cpu", n_slots=4, subsampling=8)
 
 
 def test_prefill_chunk_override_is_scoped_and_restored_on_failure():
@@ -79,14 +92,12 @@ def test_sortformer_new_session_can_join_after_fifo_scratch_exists():
     diarizer = _fake_diarizer()
     scheduler = SortformerBatchScheduler(diarizer)
     scheduler.add_session("old")
-    scheduler.submit_features("old", torch.zeros(16, 3), 16, 2,
-                              left_offset=0, right_offset=0)
+    scheduler.submit_features("old", torch.zeros(16, 3), 16, 2, left_offset=0, right_offset=0)
     assert set(scheduler.tick()) == {"old"}
     assert scheduler._states["old"].fifo_preds is None
     scheduler.add_session("new")
     for sid in ("old", "new"):
-        scheduler.submit_features(sid, torch.zeros(16, 3), 16, 2,
-                                  left_offset=0, right_offset=0)
+        scheduler.submit_features(sid, torch.zeros(16, 3), 16, 2, left_offset=0, right_offset=0)
     assert set(scheduler.tick()) == {"old", "new"}
 
 
@@ -94,8 +105,7 @@ def test_sortformer_failure_does_not_pop_ready_work_or_commit_state():
     diarizer = _fake_diarizer()
     scheduler = SortformerBatchScheduler(diarizer)
     scheduler.add_session("s")
-    scheduler.submit_features("s", torch.zeros(16, 3), 16, 2,
-                              left_offset=0, right_offset=0)
+    scheduler.submit_features("s", torch.zeros(16, 3), 16, 2, left_offset=0, right_offset=0)
     before = scheduler._states["s"].fifo.clone()
     diarizer.model.fail = True
     with pytest.raises(RuntimeError, match="injected"):
@@ -110,10 +120,8 @@ def test_sortformer_owned_submit_skips_copy_but_public_submit_is_private():
     scheduler.add_session("owned")
     copied = torch.ones(16, 3)
     owned = torch.ones(16, 3)
-    scheduler.submit_features(
-        "copied", copied, 16, 2, left_offset=0, right_offset=0)
-    scheduler.submit_owned_features(
-        "owned", owned, 16, 2, left_offset=0, right_offset=0)
+    scheduler.submit_features("copied", copied, 16, 2, left_offset=0, right_offset=0)
+    scheduler.submit_owned_features("owned", owned, 16, 2, left_offset=0, right_offset=0)
 
     copied.fill_(2)
     assert scheduler._ready["copied"][0].features.data_ptr() != copied.data_ptr()
@@ -126,12 +134,11 @@ def test_sortformer_owned_submit_skips_copy_but_public_submit_is_private():
     owned_scheduler = SortformerBatchScheduler(_fake_diarizer())
     public_scheduler.add_session("s")
     owned_scheduler.add_session("s")
-    public_scheduler.submit_features(
-        "s", torch.ones(16, 3), 16, 2, left_offset=0, right_offset=0)
+    public_scheduler.submit_features("s", torch.ones(16, 3), 16, 2, left_offset=0, right_offset=0)
     owned_scheduler.submit_owned_features(
-        "s", torch.ones(16, 3), 16, 2, left_offset=0, right_offset=0)
-    np.testing.assert_array_equal(
-        public_scheduler.tick()["s"], owned_scheduler.tick()["s"])
+        "s", torch.ones(16, 3), 16, 2, left_offset=0, right_offset=0
+    )
+    np.testing.assert_array_equal(public_scheduler.tick()["s"], owned_scheduler.tick()["s"])
 
 
 def test_sortformer_only_defensive_submit_scans_for_nonfinite(monkeypatch):
@@ -141,13 +148,14 @@ def test_sortformer_only_defensive_submit_scans_for_nonfinite(monkeypatch):
     invalid = torch.zeros(16, 3)
     invalid[0, 0] = torch.nan
     with pytest.raises(ValueError, match="finite"):
-        scheduler.submit_features(
-            "public", invalid, 16, 2, left_offset=0, right_offset=0)
+        scheduler.submit_features("public", invalid, 16, 2, left_offset=0, right_offset=0)
 
-    monkeypatch.setattr(torch, "isfinite", lambda _value: pytest.fail(
-        "owned engine work must not be rescanned"))
+    monkeypatch.setattr(
+        torch, "isfinite", lambda _value: pytest.fail("owned engine work must not be rescanned")
+    )
     scheduler.submit_owned_features(
-        "owned", torch.zeros(16, 3), 16, 2, left_offset=0, right_offset=0)
+        "owned", torch.zeros(16, 3), 16, 2, left_offset=0, right_offset=0
+    )
 
 
 def test_sortformer_prefill_snapshot_restores_private_tensor_copies():
@@ -157,8 +165,7 @@ def test_sortformer_prefill_snapshot_restores_private_tensor_copies():
     scheduler._states["source"].fifo.fill_(7)
     snapshot = scheduler.snapshot_session_state("source")
     scheduler.restore_session_state("target", snapshot)
-    torch.testing.assert_close(scheduler._states["target"].fifo,
-                               scheduler._states["source"].fifo)
+    torch.testing.assert_close(scheduler._states["target"].fifo, scheduler._states["source"].fifo)
     assert scheduler._states["target"].fifo.data_ptr() != snapshot["fifo"].data_ptr()
     scheduler._states["target"].fifo.add_(1)
     assert float(snapshot["fifo"].item()) == 7
@@ -173,14 +180,13 @@ def test_sortformer_over_capacity_drains_each_queued_window_once():
     scheduler = SortformerBatchScheduler(_fake_diarizer(), max_batch_sessions=2)
     for sid in ("a", "b", "c"):
         scheduler.add_session(sid)
-        scheduler.submit_features(sid, torch.zeros(16, 3), 16, 2,
-                                  left_offset=0, right_offset=0)
+        scheduler.submit_features(sid, torch.zeros(16, 3), 16, 2, left_offset=0, right_offset=0)
     first = scheduler.tick()
     second = scheduler.tick()
     assert len(first) == 2 and len(second) == 1
     assert set(first) | set(second) == {"a", "b", "c"}
     assert not scheduler.ready_sessions
-    assert scheduler.batch_fill_ratio == pytest.approx(.75)
+    assert scheduler.batch_fill_ratio == pytest.approx(0.75)
     assert scheduler.step_times.maxlen == 4096
     assert scheduler.wall_s > 0 and scheduler.worst_step_s > 0
     scheduler.reset_timing()
@@ -193,8 +199,7 @@ def test_sortformer_fairness_skips_idle_without_starving_ready_sessions():
     for sid in ("idle", "b", "c"):
         scheduler.add_session(sid)
     for sid in ("b", "c"):
-        scheduler.submit_features(sid, torch.zeros(16, 3), 16, 2,
-                                  left_offset=0, right_offset=0)
+        scheduler.submit_features(sid, torch.zeros(16, 3), 16, 2, left_offset=0, right_offset=0)
     assert list(scheduler.tick()) == ["b"]
     assert list(scheduler.tick()) == ["c"]
 
@@ -204,12 +209,12 @@ def test_sortformer_fill_ratio_includes_every_shape_group_in_a_tick():
     for sid, width in (("a", 16), ("b", 16), ("narrow", 8)):
         scheduler.add_session(sid)
         scheduler.submit_features(
-            sid, torch.zeros(width, 3), width, 1,
-            left_offset=0, right_offset=0)
+            sid, torch.zeros(width, 3), width, 1, left_offset=0, right_offset=0
+        )
     scheduler.tick()
 
     assert scheduler.last_batch_sessions == 1
-    assert scheduler.batch_fill_ratio == pytest.approx(.5)
+    assert scheduler.batch_fill_ratio == pytest.approx(0.5)
 
 
 class _FakeEncoder:
@@ -222,11 +227,15 @@ class _FakeEncoder:
         pass
 
     def get_initial_cache_state(self, batch_size=1):
-        return (torch.zeros(2, batch_size, 2, 3),
-                torch.zeros(2, batch_size, 3, 1), torch.zeros(batch_size, dtype=torch.long))
+        return (
+            torch.zeros(2, batch_size, 2, 3),
+            torch.zeros(2, batch_size, 3, 1),
+            torch.zeros(batch_size, dtype=torch.long),
+        )
 
-    def conditioned_stream_step(self, mel, mel_lens, cache_ch, cache_t, cache_len,
-                                *, keep_all_outputs, stno, **_kwargs):
+    def conditioned_stream_step(
+        self, mel, mel_lens, cache_ch, cache_t, cache_len, *, keep_all_outputs, stno, **_kwargs
+    ):
         batch = mel.shape[0]
         lengths = torch.where(mel_lens >= mel.shape[-1], 2, 1)
         encoded = torch.zeros(batch, 3, 2)
@@ -244,8 +253,9 @@ class _FakeDecoding:
         self.calls = 0
         self.fail_on_call = None
 
-    def rnnt_decoder_predictions_tensor(self, encoder_output, encoded_lengths,
-                                        return_hypotheses, partial_hypotheses):
+    def rnnt_decoder_predictions_tensor(
+        self, encoder_output, encoded_lengths, return_hypotheses, partial_hypotheses
+    ):
         self.calls += 1
         if self.calls == self.fail_on_call:
             raise RuntimeError("decoder injected failure")
@@ -263,7 +273,7 @@ class _FakeAsrModel:
         self.decoding = _FakeDecoding()
         self.tokenizer = SimpleNamespace(ids_to_tokens=lambda ids: ["▁word" for _ in ids])
         self.cfg = SimpleNamespace(decoding=SimpleNamespace(strategy="greedy_batch"))
-        self.aligner = SimpleNamespace(frame_seconds=.08)
+        self.aligner = SimpleNamespace(frame_seconds=0.08)
         self._stno = self._stno_buffer = self._enroll_memories = None
         self._dicon_streaming_att = [70, 13]
 
@@ -275,9 +285,14 @@ class _FakeAsrModel:
 
 
 def _asr_work(row, mel_length=8, final=False):
-    return AsrWork(row=row, mel=torch.zeros(3, 8), mel_length=mel_length,
-                   stno=torch.tensor([[1.0], [0], [0], [0]]).expand(4, 2).clone(),
-                   audio_time=1.0 if not final else 2.0, final=final)
+    return AsrWork(
+        row=row,
+        mel=torch.zeros(3, 8),
+        mel_length=mel_length,
+        stno=torch.tensor([[1.0], [0], [0], [0]]).expand(4, 2).clone(),
+        audio_time=1.0 if not final else 2.0,
+        final=final,
+    )
 
 
 def test_asr_rows_from_sessions_batch_with_exact_per_row_timestamps():
@@ -293,8 +308,8 @@ def test_asr_rows_from_sessions_batch_with_exact_per_row_timestamps():
     scheduler.submit(_asr_work(a, mel_length=8, final=True))
     scheduler.submit(_asr_work(b, mel_length=7, final=True))
     final = {event.row: event for event in scheduler.tick()}
-    assert final[a].words[-1].start == pytest.approx(.16)
-    assert final[b].words[-1].start == pytest.approx(.08)
+    assert final[a].words[-1].start == pytest.approx(0.16)
+    assert final[b].words[-1].start == pytest.approx(0.08)
     assert not scheduler.ready_rows
     assert scheduler.step_times.maxlen == scheduler.decoder_step_times.maxlen == 4096
     assert scheduler.encoder_wall_s > 0 and scheduler.decoder_wall_s > 0
@@ -329,9 +344,9 @@ def test_asr_owned_submit_preserves_shared_inputs_and_outputs_match_public_submi
     stno_before = shared_stno.clone()
     scheduler.submit(public)
     for row in (owned_a, owned_b):
-        scheduler.submit_owned(AsrWork(
-            row=row, mel=shared_mel, mel_length=8, stno=shared_stno,
-            audio_time=1.0))
+        scheduler.submit_owned(
+            AsrWork(row=row, mel=shared_mel, mel_length=8, stno=shared_stno, audio_time=1.0)
+        )
 
     assert scheduler._ready[public_row][0].mel.data_ptr() != public.mel.data_ptr()
     assert scheduler._ready[owned_a][0].mel is shared_mel
@@ -347,8 +362,10 @@ def test_asr_owned_submit_preserves_shared_inputs_and_outputs_match_public_submi
     # private clones; packing on the next tick is the isolation boundary.
     owned_a_state = scheduler._rows[owned_a]
     owned_b_state = scheduler._rows[owned_b]
-    assert (owned_a_state.cache_channel.untyped_storage().data_ptr()
-            == owned_b_state.cache_channel.untyped_storage().data_ptr())
+    assert (
+        owned_a_state.cache_channel.untyped_storage().data_ptr()
+        == owned_b_state.cache_channel.untyped_storage().data_ptr()
+    )
 
 
 def test_asr_only_defensive_submit_scans_for_nonfinite(monkeypatch):
@@ -361,8 +378,9 @@ def test_asr_only_defensive_submit_scans_for_nonfinite(monkeypatch):
     with pytest.raises(ValueError, match="finite"):
         scheduler.submit(invalid)
 
-    monkeypatch.setattr(torch, "isfinite", lambda _value: pytest.fail(
-        "owned engine work must not be rescanned"))
+    monkeypatch.setattr(
+        torch, "isfinite", lambda _value: pytest.fail("owned engine work must not be rescanned")
+    )
     scheduler.submit_owned(_asr_work(owned_row))
 
 
@@ -391,8 +409,10 @@ def test_asr_decoder_failure_commits_no_rows_and_retry_is_clean():
     with pytest.raises(RuntimeError, match="injected"):
         scheduler.tick()
     assert scheduler.ready_rows == (a, b)
-    assert all(state.hypothesis is None and not state.assembler.words
-               and state.emitted_frames == 0 for state in scheduler._rows.values())
+    assert all(
+        state.hypothesis is None and not state.assembler.words and state.emitted_frames == 0
+        for state in scheduler._rows.values()
+    )
     model.decoding.fail_on_call = None
     model.decoding.calls = 0
     assert {event.row for event in scheduler.tick()} == {a, b}

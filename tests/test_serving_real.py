@@ -12,6 +12,7 @@ optimization in this repo claims:
 
 CPU only. No GPU is needed or used.
 """
+
 import os
 
 import numpy as np
@@ -22,6 +23,7 @@ pytestmark = pytest.mark.slow
 
 
 # --------------------------------------------------------------------- helpers
+
 
 def all_target(aligner, n_samples: int, n_speakers: int = 1) -> np.ndarray:
     stno = np.zeros((n_speakers, 4, aligner.enc_len(n_samples)), dtype=np.float32)
@@ -42,8 +44,8 @@ def split_masks(aligner, n_samples: int) -> np.ndarray:
         stno = np.zeros((4, t), dtype=np.float32)
         target = slice(0, half) if first else slice(half, t)
         other = slice(half, t) if first else slice(0, half)
-        stno[1, target] = 1.0        # target speaks
-        stno[2, other] = 1.0         # the other speaks
+        stno[1, target] = 1.0  # target speaks
+        stno[2, other] = 1.0  # the other speaks
         masks.append(stno)
     return np.stack(masks, axis=0)
 
@@ -62,6 +64,7 @@ def word_error_rate(ref: str, hyp: str) -> float:
 
 # ------------------------------------------------------------------- alignment
 
+
 def test_stno_length_matches_the_real_encoder(model):
     """Awkward durations are where an off-by-one in the subsampling formula
     shows up; an earlier reimplementation was one frame out at 15 s."""
@@ -72,8 +75,7 @@ def test_stno_length_matches_the_real_encoder(model):
         n = int(seconds * 16000)
         audio = torch.zeros(1, n)
         with torch.inference_mode():
-            mel, mel_len = model.preprocessor(
-                input_signal=audio, length=torch.tensor([n]))
+            mel, mel_len = model.preprocessor(input_signal=audio, length=torch.tensor([n]))
             model.set_stno(torch.tensor(all_target(aligner, n)))
             encoded, _ = model.encoder(audio_signal=mel, length=mel_len)
         assert encoded.shape[-1] == aligner.enc_len(n), f"at {seconds}s"
@@ -82,11 +84,12 @@ def test_stno_length_matches_the_real_encoder(model):
 
 # ------------------------------------------------------------------------ FDDT
 
+
 def test_fddt_fusion_stays_within_fp32_tolerance(model):
     from dicon_serve.model.fddt_fused import verify_fusion
 
     report = verify_fusion(model)
-    assert report["checked"] == 25, report          # 24 layers + the initial FDDT
+    assert report["checked"] == 25, report  # 24 layers + the initial FDDT
     assert report["max_rel_err"] < 1e-5, report
     assert report["ok"], report
 
@@ -99,16 +102,18 @@ def test_fused_and_unfused_agree_on_the_trained_weights(model):
     fddt = model.fddts[0]
     x = torch.randn(2, 14, model.cfg.encoder.d_model)
     mask = torch.rand(2, 4, 14)
-    mask = mask / mask.sum(1, keepdim=True)          # a simplex, as real STNO is
+    mask = mask / mask.sum(1, keepdim=True)  # a simplex, as real STNO is
     weights, biases = _branches(fddt)
     with torch.inference_mode():
         reference = fddt(x, mask)
-        fused = (x * torch.einsum("bct,cd->btd", mask, weights)
-                 + torch.einsum("bct,cd->btd", mask, biases))
+        fused = x * torch.einsum("bct,cd->btd", mask, weights) + torch.einsum(
+            "bct,cd->btd", mask, biases
+        )
     torch.testing.assert_close(fused, reference, rtol=2e-6, atol=2e-6)
 
 
 # --------------------------------------------------------------------- batching
+
 
 def test_batched_matches_per_speaker(model, audio):
     """The whole case for batching is that it is a PURE performance change."""
@@ -122,12 +127,13 @@ def test_batched_matches_per_speaker(model, audio):
     sequential = []
     for i in range(stno.shape[0]):
         one = BatchedDiCoNStreamer(model, att_context_size=[70, 13])
-        sequential.append(one.stream_utterance(clip, stno[i:i + 1])[0])
+        sequential.append(one.stream_utterance(clip, stno[i : i + 1])[0])
 
     assert len(batched) == len(sequential) == 2
     for i, (b, s) in enumerate(zip(batched, sequential)):
-        assert b.text == s.text, (f"speaker {i} diverged\n batched:    {b.text!r}\n"
-                                  f" sequential: {s.text!r}")
+        assert b.text == s.text, (
+            f"speaker {i} diverged\n batched:    {b.text!r}\n sequential: {s.text!r}"
+        )
         assert [w.word for w in b.words] == [w.word for w in s.words]
         for wb, ws in zip(b.words, s.words):
             assert wb.start == pytest.approx(ws.start, abs=1e-6)
@@ -160,20 +166,20 @@ def test_mask_length_mismatch_fails_loudly(model, audio):
 
 # ------------------------------------------------------------------ enrollment
 
+
 def test_enrollment_prefix_capture_matches_the_full_encoder(model, audio):
     """Discarded encoder suffix layers must not affect enrollment state."""
     if model.enroll_blocks is None:
         pytest.skip("checkpoint has no enrollment blocks")
 
-    long = np.ascontiguousarray(audio[:4 * 16000])
-    short = np.ascontiguousarray(audio[:int(2.73 * 16000)])
+    long = np.ascontiguousarray(audio[: 4 * 16000])
+    short = np.ascontiguousarray(audio[: int(2.73 * 16000)])
     batch = torch.zeros(2, len(long), dtype=torch.float32)
-    batch[0, :len(long)] = torch.from_numpy(long)
-    batch[1, :len(short)] = torch.from_numpy(short)
+    batch[0, : len(long)] = torch.from_numpy(long)
+    batch[1, : len(short)] = torch.from_numpy(short)
     lengths = torch.tensor([len(long), len(short)], dtype=torch.long)
 
-    full = model.compute_enrollment_memories(
-        batch, lengths, stop_after_capture=False)
+    full = model.compute_enrollment_memories(batch, lengths, stop_after_capture=False)
     prefix = model.compute_enrollment_memories(batch, lengths)
 
     assert full is not None and prefix is not None
@@ -181,8 +187,7 @@ def test_enrollment_prefix_capture_matches_the_full_encoder(model, audio):
     prefix_memories, prefix_mask, prefix_active = prefix
     assert full_memories.keys() == prefix_memories.keys()
     for layer in full_memories:
-        torch.testing.assert_close(
-            prefix_memories[layer], full_memories[layer], rtol=0, atol=0)
+        torch.testing.assert_close(prefix_memories[layer], full_memories[layer], rtol=0, atol=0)
     torch.testing.assert_close(prefix_mask, full_mask, rtol=0, atol=0)
     torch.testing.assert_close(prefix_active, full_active, rtol=0, atol=0)
     model.clear_enrollment_memory()
@@ -217,8 +222,7 @@ def test_enrollment_does_not_leak_between_requests(audio):
     path = nemo_path()
     if not os.path.exists(path):
         pytest.skip(f"checkpoint not found: {path}")
-    pipeline = Pipeline(PipelineConfig(nemo_path=path,
-                                       threads=min(16, os.cpu_count() or 8)))
+    pipeline = Pipeline(PipelineConfig(nemo_path=path, threads=min(16, os.cpu_count() or 8)))
     if pipeline.model.enroll_blocks is None:
         pytest.skip("checkpoint has no enrollment blocks")
 
@@ -226,17 +230,19 @@ def test_enrollment_does_not_leak_between_requests(audio):
     enrollment = audio[: 4 * 16000]
 
     first_plain = pipeline.transcribe(clip)
-    pipeline.transcribe(clip, enrollments=[enrollment])       # enrolled request
-    second_plain = pipeline.transcribe(clip)                  # must be un-enrolled again
+    pipeline.transcribe(clip, enrollments=[enrollment])  # enrolled request
+    second_plain = pipeline.transcribe(clip)  # must be un-enrolled again
 
     got = [s["text"] for s in second_plain["speakers"]]
     want = [s["text"] for s in first_plain["speakers"]]
     assert got == want, (
         "an un-enrolled request inherited the previous request's enrollment:\n"
-        f" clean run: {want}\n after enrolled run: {got}")
+        f" clean run: {want}\n after enrolled run: {got}"
+    )
 
 
 # --------------------------------------------------------------------- int8
+
 
 def test_int8_keeps_the_decode_loop_in_fp32():
     """Loads its own instance: quantization mutates in place."""
@@ -261,6 +267,7 @@ def test_int8_keeps_the_decode_loop_in_fp32():
 
 # ---------------------------------------------------------------------- live
 
+
 def test_live_buffer_stays_bounded(model, audio):
     """Before trimming, the raw-audio buffer grew ~230 MB/hour/session forever."""
     from dicon_serve.streaming.asr import LiveDiCoNStreamer
@@ -271,7 +278,7 @@ def test_live_buffer_stays_bounded(model, audio):
 
     sizes, pushed = [], 0
     for offset in range(0, len(long_audio), sr):
-        chunk = long_audio[offset: offset + sr]
+        chunk = long_audio[offset : offset + sr]
         if len(chunk) == 0:
             break
         prev = streamer.aligner.enc_len(pushed)
@@ -282,9 +289,10 @@ def test_live_buffer_stays_bounded(model, audio):
         streamer.push(chunk, stno_chunk)
         sizes.append(len(streamer._audio_buf))
 
-    retained = max(sizes[len(sizes) // 2:])         # ignore the warm-up ramp
+    retained = max(sizes[len(sizes) // 2 :])  # ignore the warm-up ramp
     assert retained < 10 * sr, (
-        f"retained {retained / sr:.1f}s of audio after {pushed / sr:.0f}s — not trimmed")
+        f"retained {retained / sr:.1f}s of audio after {pushed / sr:.0f}s — not trimmed"
+    )
     assert max(sizes[-10:]) <= max(sizes[10:20]) * 2, "buffer still growing"
     assert streamer._audio_offset > 0, "nothing was ever trimmed"
     assert streamer._audio_offset + len(streamer._audio_buf) == streamer._audio_seen
@@ -311,7 +319,7 @@ def test_live_diarizer_buffer_stays_bounded_and_matches_offline(model, audio):
     diarizer.reset_stream()
     sizes, emitted = [], []
     for offset in range(0, len(clip), sr):
-        chunk = clip[offset: offset + sr]
+        chunk = clip[offset : offset + sr]
         if len(chunk) == 0:
             break
         emitted.append(diarizer.push_audio(chunk))
@@ -319,9 +327,10 @@ def test_live_diarizer_buffer_stays_bounded_and_matches_offline(model, audio):
     emitted.append(diarizer.flush())
     live = np.concatenate([e for e in emitted if len(e)], axis=0)
 
-    retained = max(sizes[len(sizes) // 2:])          # ignore the warm-up ramp
+    retained = max(sizes[len(sizes) // 2 :])  # ignore the warm-up ramp
     assert retained < 10 * sr, (
-        f"retained {retained / sr:.1f}s of audio after {len(clip) / sr:.0f}s — not trimmed")
+        f"retained {retained / sr:.1f}s of audio after {len(clip) / sr:.0f}s — not trimmed"
+    )
     assert max(sizes[-10:]) <= max(sizes[10:20]) * 2, "buffer still growing"
     assert diarizer._mel_offset > 0, "nothing was ever trimmed"
 
@@ -345,7 +354,7 @@ def test_live_matches_simulated_streaming(model, audio):
     live_streamer = LiveDiCoNStreamer(model, att_context_size=[70, 13])
     pushed = 0
     for offset in range(0, len(clip), 16000):
-        chunk = clip[offset: offset + 16000]
+        chunk = clip[offset : offset + 16000]
         if len(chunk) == 0:
             break
         prev = live_streamer.aligner.enc_len(pushed)
@@ -357,10 +366,12 @@ def test_live_matches_simulated_streaming(model, audio):
     live = live_streamer.finish()
 
     assert word_error_rate(simulated.text, live.text) < 0.20, (
-        f"\n simulated: {simulated.text!r}\n live:      {live.text!r}")
+        f"\n simulated: {simulated.text!r}\n live:      {live.text!r}"
+    )
 
 
 # ------------------------------------------------------------------- pipeline
+
 
 def test_pipeline_transcribes_and_is_faster_than_real_time(audio):
     """The headline claim, on whatever machine the test runs on."""
@@ -371,8 +382,7 @@ def test_pipeline_transcribes_and_is_faster_than_real_time(audio):
     if not os.path.exists(path):
         pytest.skip(f"checkpoint not found: {path}")
     threads = min(16, os.cpu_count() or 8)
-    pipeline = Pipeline(PipelineConfig(nemo_path=path, threads=threads,
-                                       quantize_asr=True))
+    pipeline = Pipeline(PipelineConfig(nemo_path=path, threads=threads, quantize_asr=True))
     out = pipeline.transcribe(audio[: 30 * 16000])
 
     assert out["n_speakers"] >= 1

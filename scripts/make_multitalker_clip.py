@@ -48,8 +48,7 @@ PEAK_TARGET = 0.89  # about -1.0 dBFS, leaving headroom for PCM_16
 ENROLLMENT_SECONDS = 12.0
 MAX_SPEAKER_SLOTS = 4  # Sortformer has exactly four speaker slots
 DEFAULT_LIBRISPEECH_ROOT = (
-    "/home3/adnan/data/TS_ASR/librimix_dicow/data/librispeech/"
-    "LibriSpeech/test-clean"
+    "/home3/adnan/data/TS_ASR/librimix_dicow/data/librispeech/LibriSpeech/test-clean"
 )
 SIDECAR_SCHEMA_VERSION = 1
 
@@ -143,9 +142,7 @@ def plan_turns(
             raise ValueError("every speaker needs at least one utterance")
         for duration in speaker_durations:
             if not math.isfinite(duration) or duration <= 0:
-                raise ValueError(
-                    f"utterance duration must be positive: {duration!r}"
-                )
+                raise ValueError(f"utterance duration must be positive: {duration!r}")
         pools.append([float(duration) for duration in speaker_durations])
 
     turns: list[Turn] = []
@@ -320,9 +317,7 @@ def build_enrollment(
     # Pad if the corpus is pathologically short (should not happen with cycling,
     # but keeps the length invariant exact).
     if concatenated.size < n_samples:
-        concatenated = np.pad(
-            concatenated, (0, n_samples - concatenated.size), mode="constant"
-        )
+        concatenated = np.pad(concatenated, (0, n_samples - concatenated.size), mode="constant")
     peak = float(np.max(np.abs(concatenated))) if n_samples else 0.0
     if peak == 0.0:
         _fail("enrollment is all zeros; the corpus produced no placeable audio")
@@ -490,16 +485,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                     _fail(f"{path}: expected {SAMPLE_RATE} Hz mono audio")
                 cache[key] = audio
             enroll_tracks.append(cache[key])
-        enroll = build_enrollment(
-            enroll_tracks, ENROLLMENT_SECONDS, SAMPLE_RATE
-        )
+        enroll = build_enrollment(enroll_tracks, ENROLLMENT_SECONDS, SAMPLE_RATE)
         sf.write(str(args.enrollment_out), enroll, SAMPLE_RATE, subtype="PCM_16")
-        enrollment_digest = hashlib.sha256(
-            Path(args.enrollment_out).read_bytes()
-        ).hexdigest()
-        enrollment_sources = [
-            path.relative_to(root).as_posix() for path in enroll_paths
-        ]
+        enrollment_digest = hashlib.sha256(Path(args.enrollment_out).read_bytes()).hexdigest()
+        enrollment_sources = [path.relative_to(root).as_posix() for path in enroll_paths]
 
     sidecar: dict[str, object] = {
         "schema_version": SIDECAR_SCHEMA_VERSION,
@@ -509,9 +498,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "speakers": chosen,
         "max_simultaneous_speakers": max_simultaneous_speakers(rendered),
         "overlap_ratio_requested": args.overlap_ratio,
-        "overlap_ratio_measured": round(
-            measured_overlap_ratio(rendered, args.seconds), 3
-        ),
+        "overlap_ratio_measured": round(measured_overlap_ratio(rendered, args.seconds), 3),
         "turns": [
             {
                 "speaker_id": chosen[turn.speaker_index],

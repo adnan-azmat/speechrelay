@@ -72,16 +72,21 @@ def test_close_releases_everything_for_another_pool(tmp_path: Path):
 
 def test_killed_process_releases_its_slots(tmp_path: Path):
     repo_root = str(Path(dicon_serve.__file__).resolve().parent.parent)
-    script = f'''import sys
+    script = f"""import sys
 sys.path.insert(0, {repo_root!r})
 from dicon_serve.service.host_slots import HostSlotPool
 pool = HostSlotPool({str(tmp_path)!r}, 1)
 assert pool.claim()
 print("claimed", flush=True)
 sys.stdin.read()
-'''
-    proc = subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+"""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
     pool = HostSlotPool(str(tmp_path), 1)
     try:
         readable, _, _ = select.select([proc.stdout], [], [], 5)
@@ -137,15 +142,21 @@ def test_resolve_host_max_sessions_uses_only_measured_layouts():
 def test_host_slot_config_from_env_parses_only_an_explicit_shared_directory():
     assert host_slot_config_from_env({}, 8, 2) == ({}, None)
     assert host_slot_config_from_env(
-        {"DICON_HOST_SLOT_DIR": "/slots", "DICON_WORKERS_PER_VM": "2"}, 8, 2,
+        {"DICON_HOST_SLOT_DIR": "/slots", "DICON_WORKERS_PER_VM": "2"},
+        8,
+        2,
     ) == ({"host_slot_dir": "/slots", "host_max_sessions": 4}, None)
     assert host_slot_config_from_env(
-        {"DICON_HOST_SLOT_DIR": "/slots", "DICON_HOST_MAX_SESSIONS": "6"}, 8, 2,
+        {"DICON_HOST_SLOT_DIR": "/slots", "DICON_HOST_MAX_SESSIONS": "6"},
+        8,
+        2,
     ) == ({"host_slot_dir": "/slots", "host_max_sessions": 6}, None)
-    for name, value in (("DICON_HOST_MAX_SESSIONS", "no"),
-                        ("DICON_HOST_MAX_SESSIONS", "0"),
-                        ("DICON_WORKERS_PER_VM", "no"),
-                        ("DICON_WORKERS_PER_VM", "0")):
+    for name, value in (
+        ("DICON_HOST_MAX_SESSIONS", "no"),
+        ("DICON_HOST_MAX_SESSIONS", "0"),
+        ("DICON_WORKERS_PER_VM", "no"),
+        ("DICON_WORKERS_PER_VM", "0"),
+    ):
         with pytest.raises(ValueError, match=name):
             host_slot_config_from_env({"DICON_HOST_SLOT_DIR": "/slots", name: value}, 8, 2)
 
@@ -165,10 +176,19 @@ async def _create(scheduler: Scheduler) -> str:
 def test_scheduler_host_budget_reconciles_after_cancellation(tmp_path: Path):
     async def scenario() -> None:
         metrics = Metrics()
-        scheduler = Scheduler(EchoEngine, ServiceConfig(
-            max_sessions=20, max_sortformer_sessions=20, max_asr_rows=20,
-            max_asr_batch_rows=2, batch_wait_ms=1, host_slot_dir=str(tmp_path),
-            host_max_sessions=2), metrics)
+        scheduler = Scheduler(
+            EchoEngine,
+            ServiceConfig(
+                max_sessions=20,
+                max_sortformer_sessions=20,
+                max_asr_rows=20,
+                max_asr_batch_rows=2,
+                batch_wait_ms=1,
+                host_slot_dir=str(tmp_path),
+                host_max_sessions=2,
+            ),
+            metrics,
+        )
         await scheduler.start()
         try:
             first = await _create(scheduler)

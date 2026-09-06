@@ -126,9 +126,7 @@ def available_cores(
     stay distinct.
     """
     if not allowed:
-        raise CpuSelectionError(
-            "the process CPU allowance is empty; nothing can be pinned."
-        )
+        raise CpuSelectionError("the process CPU allowance is empty; nothing can be pinned.")
     first_cpu: dict[tuple[int, int], int] = {}
     for cpu in sorted(allowed):
         core = _read_topology(sysfs_root, cpu)

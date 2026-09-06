@@ -17,8 +17,16 @@ class RecordingUploader:
             raise OSError("fixture upload failure")
 
 
-def _session(spool, name="20260801-a", *, project_id="project a", ended="2026-08-01T23:59:59Z",
-             audio=b"audio", transcript=b'{"event":"transcript.final"}\n', complete=True):
+def _session(
+    spool,
+    name="20260801-a",
+    *,
+    project_id="project a",
+    ended="2026-08-01T23:59:59Z",
+    audio=b"audio",
+    transcript=b'{"event":"transcript.final"}\n',
+    complete=True,
+):
     session = spool / name
     session.mkdir()
     if audio is not None:
@@ -26,20 +34,39 @@ def _session(spool, name="20260801-a", *, project_id="project a", ended="2026-08
     if transcript is not None:
         (session / "transcript.jsonl").write_bytes(transcript)
     if complete:
-        (session / "manifest.json").write_text(json.dumps({
-            "schema": 1, "session_id": name, "request_id": "request",
-            "project_id": project_id, "key_id": "key", "principal_kind": "anonymous",
-            "mode": "mt_asr", "sample_rate": 16000, "retention_seconds": 604800,
-            "audio_bytes": len(audio or b""), "transcript_lines": 1,
-            "audio_seconds": 0.0, "started_utc": "2026-08-01T23:00:00Z",
-            "ended_utc": ended, "reason": "completed",
-        }))
+        (session / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "session_id": name,
+                    "request_id": "request",
+                    "project_id": project_id,
+                    "key_id": "key",
+                    "principal_kind": "anonymous",
+                    "mode": "mt_asr",
+                    "sample_rate": 16000,
+                    "retention_seconds": 604800,
+                    "audio_bytes": len(audio or b""),
+                    "transcript_lines": 1,
+                    "audio_seconds": 0.0,
+                    "started_utc": "2026-08-01T23:00:00Z",
+                    "ended_utc": ended,
+                    "reason": "completed",
+                }
+            )
+        )
     return session
 
 
 def _ship(spool, uploader):
-    return ship_once(str(spool), uploader, prefix="content/v1",
-                     now=datetime(2026, 8, 2, tzinfo=timezone.utc), hostname="host", pid=1)
+    return ship_once(
+        str(spool),
+        uploader,
+        prefix="content/v1",
+        now=datetime(2026, 8, 2, tzinfo=timezone.utc),
+        hostname="host",
+        pid=1,
+    )
 
 
 def test_incomplete_session_is_never_uploaded_or_deleted(tmp_path):
@@ -60,7 +87,10 @@ def test_complete_session_uploads_manifest_last_then_deletes(tmp_path):
     result = _ship(tmp_path, uploader)
 
     assert [name.rsplit("/", 1)[-1] for name, _ in uploader.calls] == [
-        "audio.pcm", "transcript.jsonl", "manifest.json"]
+        "audio.pcm",
+        "transcript.jsonl",
+        "manifest.json",
+    ]
     assert result.shipped == result.deleted == 1
     assert not session.exists()
 
@@ -71,7 +101,10 @@ def test_transcript_failure_keeps_session_and_does_not_count_partial_success(tmp
 
     result = _ship(tmp_path, uploader)
 
-    assert [name.rsplit("/", 1)[-1] for name, _ in uploader.calls] == ["audio.pcm", "transcript.jsonl"]
+    assert [name.rsplit("/", 1)[-1] for name, _ in uploader.calls] == [
+        "audio.pcm",
+        "transcript.jsonl",
+    ]
     assert result.failed == 1
     assert result.shipped == result.deleted == result.bytes_uploaded == 0
     assert session.exists()
@@ -137,4 +170,7 @@ def test_complete_sessions_are_oldest_first_by_directory_name(tmp_path):
     _session(tmp_path, "writing", complete=False)
 
     assert [session.name for session in complete_sessions(str(tmp_path))] == [
-        "20260801-a", "20260802-b", "20260803-c"]
+        "20260801-a",
+        "20260802-b",
+        "20260803-c",
+    ]

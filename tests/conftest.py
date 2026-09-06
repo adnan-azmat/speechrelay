@@ -8,22 +8,26 @@ Tests come in two tiers:
 The slow tier is what actually proves the serving path works, so run it once on
 every host that will serve traffic. It is CPU-only; no GPU is needed.
 """
+
 import os
 
 import pytest
 
 
 def nemo_path() -> str:
-    return os.environ.get("DICON_NEMO_PATH",
-                          "/home3/adnan/exp/DiCoN/se_dicon/se_dicon.nemo")
+    return os.environ.get("DICON_NEMO_PATH", "/home3/adnan/exp/DiCoN/se_dicon/se_dicon.nemo")
 
 
 def _find_wav() -> str | None:
     override = os.environ.get("DICON_TEST_WAV")
-    candidates = [override] if override else [
-        "/home3/adnan/repos/TS-ASR-Whisper/sess_01_LOTR_JANE_mixed_input.wav",
-        "/home3/adnan/repos/TS-ASR-Whisper/HP_CITR.wav",
-    ]
+    candidates = (
+        [override]
+        if override
+        else [
+            "/home3/adnan/repos/TS-ASR-Whisper/sess_01_LOTR_JANE_mixed_input.wav",
+            "/home3/adnan/repos/TS-ASR-Whisper/HP_CITR.wav",
+        ]
+    )
     return next((p for p in candidates if p and os.path.exists(p)), None)
 
 

@@ -10,6 +10,7 @@ it is also streaming and never supplies an oracle or constant ASR mask.
 Run the real-model workload through ``slurm/mt_accuracy.sbatch``, not on a
 login node.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -85,8 +86,12 @@ def _environment(args: argparse.Namespace, pipeline: Pipeline) -> dict[str, Any]
     for cpu in affinity:
         topology = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology")
         try:
-            physical_cores.add(((topology / "physical_package_id").read_text().strip(),
-                                (topology / "core_id").read_text().strip()))
+            physical_cores.add(
+                (
+                    (topology / "physical_package_id").read_text().strip(),
+                    (topology / "core_id").read_text().strip(),
+                )
+            )
         except OSError:
             physical_cores.clear()
             break
@@ -119,7 +124,14 @@ def _scoring_tools(dicone: Path):
     from dicon.eval.seglst import normalize_hyp_segments, reference_segments, words_to_segments
     from dicon.txt_norm import get_text_norm
 
-    return aggregate, score_session, normalize_hyp_segments, reference_segments, words_to_segments, get_text_norm
+    return (
+        aggregate,
+        score_session,
+        normalize_hyp_segments,
+        reference_segments,
+        words_to_segments,
+        get_text_norm,
+    )
 
 
 def _load_cut(cut) -> np.ndarray:
@@ -143,24 +155,31 @@ def _words(speaker: dict[str, Any]):
     """Adapt the service's public word records to DiCoNe scoring events."""
     from dicon_serve.streaming.events import WordEvent
 
-    return [WordEvent(word["w"], float(word["start"]), float(word["end"]), 0.0)
-            for word in speaker["words"]]
+    return [
+        WordEvent(word["w"], float(word["start"]), float(word["end"]), 0.0)
+        for word in speaker["words"]
+    ]
 
 
-def _hypothesis_segments(output: dict[str, Any], session_id: str, normalize_hyp,
-                         words_to_segments, norm):
+def _hypothesis_segments(
+    output: dict[str, Any], session_id: str, normalize_hyp, words_to_segments, norm
+):
     segments = []
     slots = []
     for speaker in sorted(output["speakers"], key=lambda row: int(row["slot"])):
         slot = int(speaker["slot"])
         words = _words(speaker)
         segments.extend(words_to_segments(words, session_id, f"slot_{slot}", 1.0))
-        slots.append({
-            "slot": slot,
-            "text": speaker["text"],
-            "words": [{"word": word["w"], "start_s": word["start"], "end_s": word["end"]}
-                      for word in speaker["words"]],
-        })
+        slots.append(
+            {
+                "slot": slot,
+                "text": speaker["text"],
+                "words": [
+                    {"word": word["w"], "start_s": word["start"], "end_s": word["end"]}
+                    for word in speaker["words"]
+                ],
+            }
+        )
     return normalize_hyp(segments, norm), slots
 
 
@@ -180,28 +199,36 @@ def _der(cut, probabilities: np.ndarray) -> dict[str, float]:
 
     frames = int(math.ceil(float(cut.duration) * SORTFORMER_FRAME_HZ))
     probabilities = probabilities[:frames]
-    activity = probabilities >= .5
+    activity = probabilities >= 0.5
     hyp_segments = []
     for slot in range(4):
         values = activity[:, slot]
         changes = np.diff(np.concatenate([[0], values.astype(np.int8), [0]]))
         for start, end in zip(np.flatnonzero(changes == 1), np.flatnonzero(changes == -1)):
-            hyp_segments.append((f"slot_{slot}", start / SORTFORMER_FRAME_HZ,
-                                 end / SORTFORMER_FRAME_HZ))
-    ref_segments = [(str(s.speaker), float(s.start), float(s.start + s.duration))
-                    for s in cut.supervisions]
+            hyp_segments.append(
+                (f"slot_{slot}", start / SORTFORMER_FRAME_HZ, end / SORTFORMER_FRAME_HZ)
+            )
+    ref_segments = [
+        (str(s.speaker), float(s.start), float(s.start + s.duration)) for s in cut.supervisions
+    ]
     metric = DiarizationErrorRate(collar=0.0, skip_overlap=False)
     components = metric(
-        _annotation(ref_segments, str(cut.id)), _annotation(hyp_segments, str(cut.id)),
-        uem=Timeline([Segment(0.0, float(cut.duration))], uri=str(cut.id)), detailed=True,
+        _annotation(ref_segments, str(cut.id)),
+        _annotation(hyp_segments, str(cut.id)),
+        uem=Timeline([Segment(0.0, float(cut.duration))], uri=str(cut.id)),
+        detailed=True,
     )
     total = float(components["total"])
     miss = float(components["missed detection"])
     false_alarm = float(components["false alarm"])
     confusion = float(components["confusion"])
-    return {"der": (miss + false_alarm + confusion) / max(total, 1e-9),
-            "miss": miss, "false_alarm": false_alarm, "confusion": confusion,
-            "total_s": total}
+    return {
+        "der": (miss + false_alarm + confusion) / max(total, 1e-9),
+        "miss": miss,
+        "false_alarm": false_alarm,
+        "confusion": confusion,
+        "total_s": total,
+    }
 
 
 def _der_summary(rows: list[dict[str, float]]) -> dict[str, Any]:
@@ -210,26 +237,40 @@ def _der_summary(rows: list[dict[str, float]]) -> dict[str, Any]:
         for key in ("miss", "false_alarm", "confusion", "total_s"):
             sums[key] += row[key]
     total = max(sums["total_s"], 1e-9)
-    return {"der": (sums["miss"] + sums["false_alarm"] + sums["confusion"]) / total,
-            "miss": sums["miss"] / total, "false_alarm": sums["false_alarm"] / total,
-            "confusion": sums["confusion"] / total, "scored_speech_s": sums["total_s"],
-            "n_sessions": len(rows)}
+    return {
+        "der": (sums["miss"] + sums["false_alarm"] + sums["confusion"]) / total,
+        "miss": sums["miss"] / total,
+        "false_alarm": sums["false_alarm"] / total,
+        "confusion": sums["confusion"] / total,
+        "scored_speech_s": sums["total_s"],
+        "n_sessions": len(rows),
+    }
 
 
 def _assert_serving_defaults(pipeline: Pipeline) -> None:
     cfg = pipeline.cfg
-    if (pipeline.diarizer.n_slots != 4 or cfg.att_context != [70, 13]
-            or cfg.diar_chunk_len != 12 or cfg.diar_left_context != 1
-            or cfg.diar_right_context != 4 or cfg.diar_fifo_len != 188
-            or cfg.diar_spkcache_len != 188 or cfg.min_active_s != 1.0
-            or not cfg.batched or cfg.quantize_diar or not cfg.fuse_fddt_layers):
+    if (
+        pipeline.diarizer.n_slots != 4
+        or cfg.att_context != [70, 13]
+        or cfg.diar_chunk_len != 12
+        or cfg.diar_left_context != 1
+        or cfg.diar_right_context != 4
+        or cfg.diar_fifo_len != 188
+        or cfg.diar_spkcache_len != 188
+        or cfg.min_active_s != 1.0
+        or not cfg.batched
+        or cfg.quantize_diar
+        or not cfg.fuse_fddt_layers
+    ):
         raise AssertionError("MT accuracy harness must use the measured serving defaults")
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifact", required=True, help="local per-channel-int8 ASR artifact")
-    parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST), help="Lhotse multi-speaker cutset")
+    parser.add_argument(
+        "--manifest", default=str(DEFAULT_MANIFEST), help="Lhotse multi-speaker cutset"
+    )
     parser.add_argument("--output", required=True, help="run JSON path")
     parser.add_argument("--limit", type=int, help="score only the first N cuts")
     parser.add_argument("--threads", type=int, default=16)
@@ -250,37 +291,66 @@ def main() -> None:
     if not Path(args.artifact).is_dir():
         raise FileNotFoundError(args.artifact)
     output_path = Path(args.output)
-    report: dict[str, Any] = {"status": "failed", "mode": "mt_accuracy",
-                              "started_unix_s": time.time()}
+    report: dict[str, Any] = {
+        "status": "failed",
+        "mode": "mt_accuracy",
+        "started_unix_s": time.time(),
+    }
     try:
         from lhotse import CutSet
 
         cuts = list(CutSet.from_file(manifest))
         if args.limit is not None:
-            cuts = cuts[:args.limit]
+            cuts = cuts[: args.limit]
         if not cuts:
             raise ValueError("manifest selected no cuts")
         load_started = time.perf_counter()
-        pipeline = Pipeline(PipelineConfig(prequant_artifact=args.artifact, threads=args.threads,
-                                           blank_bias=0.5))
+        pipeline = Pipeline(
+            PipelineConfig(prequant_artifact=args.artifact, threads=args.threads, blank_bias=0.5)
+        )
         _assert_serving_defaults(pipeline)
         report["model_load_s"] = time.perf_counter() - load_started
-        aggregate, score_session, normalize_hyp, reference_segments, words_to_segments, get_text_norm = _scoring_tools(Path(args.dicone))
+        (
+            aggregate,
+            score_session,
+            normalize_hyp,
+            reference_segments,
+            words_to_segments,
+            get_text_norm,
+        ) = _scoring_tools(Path(args.dicone))
         norm = get_text_norm("whisper_nsf")
-        report.update({
-            "status": "running", "protocol_version": 1, "cutset": str(manifest),
-            "cutset_sha256": _sha256(manifest), "requested_cuts": len(cuts),
-            "completed_cuts": 0,
-            "config": {"cohort_size": 1, "batch_rows": 2, "schedules": {},
-                       "shuffle_seed": 0, "attention_context": [70, 13], "blank_bias": 0.5,
-                       "rnnt_decoding": "greedy", "stno": "streaming_sortformer_real",
-                       "enrollment": False, "text_normalization": "whisper_nsf",
-                       "bootstrap_samples": 10_000, "noninferiority_margin_pp": 0.10,
-                       "max_asr_batch_rows": 2, "diarizer": "fp32_streaming_sortformer_4_slots",
-                       "diarizer_cadence": [12, 4], "diar_fifo_len": 188,
-                       "diar_min_active_s": 1.0, "fddt_fusion": True},
-            "environment": _environment(args, pipeline), "sessions": [],
-        })
+        report.update(
+            {
+                "status": "running",
+                "protocol_version": 1,
+                "cutset": str(manifest),
+                "cutset_sha256": _sha256(manifest),
+                "requested_cuts": len(cuts),
+                "completed_cuts": 0,
+                "config": {
+                    "cohort_size": 1,
+                    "batch_rows": 2,
+                    "schedules": {},
+                    "shuffle_seed": 0,
+                    "attention_context": [70, 13],
+                    "blank_bias": 0.5,
+                    "rnnt_decoding": "greedy",
+                    "stno": "streaming_sortformer_real",
+                    "enrollment": False,
+                    "text_normalization": "whisper_nsf",
+                    "bootstrap_samples": 10_000,
+                    "noninferiority_margin_pp": 0.10,
+                    "max_asr_batch_rows": 2,
+                    "diarizer": "fp32_streaming_sortformer_4_slots",
+                    "diarizer_cadence": [12, 4],
+                    "diar_fifo_len": 188,
+                    "diar_min_active_s": 1.0,
+                    "fddt_fusion": True,
+                },
+                "environment": _environment(args, pipeline),
+                "sessions": [],
+            }
+        )
         _write_json(output_path, report)
         scores, ders = [], []
         for index, cut in enumerate(cuts, 1):
@@ -309,27 +379,53 @@ def main() -> None:
             der = _der(cut, probabilities)
             scores.append(score)
             ders.append(der)
-            report["sessions"].append({
-                "session_id": str(cut.id), "audio_s": float(cut.duration),
-                "reference_speakers": [{"speaker": str(s.speaker), "text": norm(s.text),
-                                        "start_s": float(s.start), "end_s": float(s.start + s.duration)}
-                                       for s in cut.supervisions],
-                "independent": {"text": " ".join(slot["text"] for slot in slots), "score": score,
-                                "speaker_slots": slots, "der": der},
-            })
+            report["sessions"].append(
+                {
+                    "session_id": str(cut.id),
+                    "audio_s": float(cut.duration),
+                    "reference_speakers": [
+                        {
+                            "speaker": str(s.speaker),
+                            "text": norm(s.text),
+                            "start_s": float(s.start),
+                            "end_s": float(s.start + s.duration),
+                        }
+                        for s in cut.supervisions
+                    ],
+                    "independent": {
+                        "text": " ".join(slot["text"] for slot in slots),
+                        "score": score,
+                        "speaker_slots": slots,
+                        "der": der,
+                    },
+                }
+            )
             report["completed_cuts"] = index
             report["audio_s"] = sum(row["audio_s"] for row in report["sessions"])
             report["peak_rss_gb"] = peak_rss_gb()
             if index % args.checkpoint_every == 0:
                 _write_json(output_path, report)
-            print(f"[{index}/{len(cuts)}] {cut.id} cpWER={score['cp_wer']:.4f} DER={der['der']:.4f}",
-                  flush=True)
+            print(
+                f"[{index}/{len(cuts)}] {cut.id} cpWER={score['cp_wer']:.4f} DER={der['der']:.4f}",
+                flush=True,
+            )
         summary = aggregate(scores)
-        summary.update({"cp_errors": sum(row["cp_errors"] for row in scores),
-                        "cp_length": sum(row["cp_length"] for row in scores)})
+        summary.update(
+            {
+                "cp_errors": sum(row["cp_errors"] for row in scores),
+                "cp_length": sum(row["cp_length"] for row in scores),
+            }
+        )
         arm = {"status": "passed", "summary": summary, "der": _der_summary(ders)}
-        report.update({"status": "passed", "baseline": arm, "arms": {"independent": arm},
-                       "current_rss_gb": current_rss_gb(), "peak_rss_gb": peak_rss_gb()})
+        report.update(
+            {
+                "status": "passed",
+                "baseline": arm,
+                "arms": {"independent": arm},
+                "current_rss_gb": current_rss_gb(),
+                "peak_rss_gb": peak_rss_gb(),
+            }
+        )
     except Exception:
         report["status"] = "failed"
         report["traceback"] = traceback.format_exc()

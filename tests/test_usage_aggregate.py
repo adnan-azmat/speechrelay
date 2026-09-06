@@ -25,12 +25,21 @@ sys.modules[_SCRIPT_SPEC.name] = _SCRIPT
 _SCRIPT_SPEC.loader.exec_module(_SCRIPT)
 
 
-def _record(session_id: str = "s-1", seq: int = 0, audio: float = 0.0,
-            submitted: float | None = None, key_id: str | None = "key-a",
-            project_id: str | None = "proj-a", principal_kind: str = "key",
-            mode: str = "mt", terminal: bool = False, reason: str | None = None,
-            emitted_at: str = "2026-08-28T12:00:00.000Z", schema_version: int = 2,
-            record_id: str | None = None) -> dict:
+def _record(
+    session_id: str = "s-1",
+    seq: int = 0,
+    audio: float = 0.0,
+    submitted: float | None = None,
+    key_id: str | None = "key-a",
+    project_id: str | None = "proj-a",
+    principal_kind: str = "key",
+    mode: str = "mt",
+    terminal: bool = False,
+    reason: str | None = None,
+    emitted_at: str = "2026-08-28T12:00:00.000Z",
+    schema_version: int = 2,
+    record_id: str | None = None,
+) -> dict:
     """A record exactly as dicon_serve/service/usage.py emits it.
 
     Schema v1 predates project_id, so for it the key is absent entirely.
@@ -57,31 +66,37 @@ def _record(session_id: str = "s-1", seq: int = 0, audio: float = 0.0,
 def _write_batch(root: Path, batch_date: str, name: str, records: list[dict]) -> Path:
     path = root / "usage" / "v1" / batch_date / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(json.dumps(record, sort_keys=True) + "\n"
-                            for record in records), encoding="utf-8")
+    path.write_text(
+        "".join(json.dumps(record, sort_keys=True) + "\n" for record in records), encoding="utf-8"
+    )
     return path
 
 
-def _run(root: Path, capsys: pytest.CaptureFixture[str],
-         *extra: str) -> tuple[int, str, str]:
+def _run(root: Path, capsys: pytest.CaptureFixture[str], *extra: str) -> tuple[int, str, str]:
     rc = _SCRIPT.main([str(root), *extra])
     captured = capsys.readouterr()
     return rc, captured.out, captured.err
 
 
-def _report_of(root: Path, capsys: pytest.CaptureFixture[str],
-               *extra: str) -> tuple[int, dict, str]:
+def _report_of(
+    root: Path, capsys: pytest.CaptureFixture[str], *extra: str
+) -> tuple[int, dict, str]:
     rc, out, err = _run(root, capsys, *extra)
     return rc, json.loads(out), err
 
 
 def test_aggregation_takes_max_per_session_not_sum(tmp_path: Path, capsys) -> None:
     """Cumulative records replayed or re-emitted must never be summed."""
-    _write_batch(tmp_path, "2026-08-28", "batch-a", [
-        _record(seq=0, audio=10.0),
-        _record(seq=1, audio=20.0),
-        _record(seq=2, audio=30.0, terminal=True, reason="completed"),
-    ])
+    _write_batch(
+        tmp_path,
+        "2026-08-28",
+        "batch-a",
+        [
+            _record(seq=0, audio=10.0),
+            _record(seq=1, audio=20.0),
+            _record(seq=2, audio=30.0, terminal=True, reason="completed"),
+        ],
+    )
     rc, report, _ = _report_of(tmp_path, capsys)
     assert rc == 0
     assert report["grand_total"] == {"audio_seconds": 30.0, "sessions": 1}
@@ -91,21 +106,31 @@ def test_aggregation_takes_max_per_session_not_sum(tmp_path: Path, capsys) -> No
 
 
 def test_two_sessions_sum_their_maxima(tmp_path: Path, capsys) -> None:
-    _write_batch(tmp_path, "2026-08-28", "batch-a", [
-        _record(session_id="s-1", seq=0, audio=10.0),
-        _record(session_id="s-1", seq=1, audio=30.0, terminal=True, reason="completed"),
-        _record(session_id="s-2", seq=0, audio=5.0, terminal=True, reason="completed"),
-    ])
+    _write_batch(
+        tmp_path,
+        "2026-08-28",
+        "batch-a",
+        [
+            _record(session_id="s-1", seq=0, audio=10.0),
+            _record(session_id="s-1", seq=1, audio=30.0, terminal=True, reason="completed"),
+            _record(session_id="s-2", seq=0, audio=5.0, terminal=True, reason="completed"),
+        ],
+    )
     rc, report, _ = _report_of(tmp_path, capsys)
     assert rc == 0
     assert report["grand_total"] == {"audio_seconds": 35.0, "sessions": 2}
 
 
 def test_two_runs_over_the_same_input_are_byte_identical(tmp_path: Path, capsys) -> None:
-    _write_batch(tmp_path, "2026-08-28", "batch-a", [
-        _record(seq=0, audio=10.0),
-        _record(seq=1, audio=30.0, terminal=True, reason="completed"),
-    ])
+    _write_batch(
+        tmp_path,
+        "2026-08-28",
+        "batch-a",
+        [
+            _record(seq=0, audio=10.0),
+            _record(seq=1, audio=30.0, terminal=True, reason="completed"),
+        ],
+    )
     rc1, out1, _ = _run(tmp_path, capsys)
     rc2, out2, _ = _run(tmp_path, capsys)
     assert rc1 == rc2 == 0
@@ -138,13 +163,25 @@ def test_at_least_once_redelivery_is_deduplicated_and_counted(tmp_path: Path, ca
 def test_line_and_file_order_do_not_change_the_answer(tmp_path: Path, capsys) -> None:
     records_day1 = [
         _record(session_id="s-1", seq=0, audio=10.0, emitted_at="2026-08-28T10:00:00.000Z"),
-        _record(session_id="s-2", seq=0, audio=7.0, emitted_at="2026-08-28T10:01:00.000Z",
-                terminal=True, reason="completed"),
+        _record(
+            session_id="s-2",
+            seq=0,
+            audio=7.0,
+            emitted_at="2026-08-28T10:01:00.000Z",
+            terminal=True,
+            reason="completed",
+        ),
     ]
     records_day2 = [
         _record(session_id="s-1", seq=1, audio=20.0, emitted_at="2026-08-29T10:00:00.000Z"),
-        _record(session_id="s-1", seq=2, audio=40.0, emitted_at="2026-08-29T10:01:00.000Z",
-                terminal=True, reason="completed"),
+        _record(
+            session_id="s-1",
+            seq=2,
+            audio=40.0,
+            emitted_at="2026-08-29T10:01:00.000Z",
+            terminal=True,
+            reason="completed",
+        ),
     ]
     ordered = tmp_path / "ordered"
     _write_batch(ordered, "2026-08-28", "a-first", records_day1)
@@ -161,9 +198,14 @@ def test_line_and_file_order_do_not_change_the_answer(tmp_path: Path, capsys) ->
 
 def test_billing_uses_processed_seconds_not_submitted(tmp_path: Path, capsys) -> None:
     """A cancelled session with queued audio bills only what was processed."""
-    _write_batch(tmp_path, "2026-08-28", "batch-a", [
-        _record(seq=0, audio=12.0, submitted=30.0, terminal=True, reason="cancelled"),
-    ])
+    _write_batch(
+        tmp_path,
+        "2026-08-28",
+        "batch-a",
+        [
+            _record(seq=0, audio=12.0, submitted=30.0, terminal=True, reason="cancelled"),
+        ],
+    )
     rc, report, _ = _report_of(tmp_path, capsys)
     assert rc == 0
     assert report["grand_total"]["audio_seconds"] == 12.0
@@ -175,9 +217,14 @@ def test_billing_uses_processed_seconds_not_submitted(tmp_path: Path, capsys) ->
 
 
 def test_schema_v1_aggregates_as_unattributed_and_is_not_dropped(tmp_path: Path, capsys) -> None:
-    _write_batch(tmp_path, "2026-08-28", "batch-a", [
-        _record(schema_version=1, audio=7.5, terminal=True, reason="completed"),
-    ])
+    _write_batch(
+        tmp_path,
+        "2026-08-28",
+        "batch-a",
+        [
+            _record(schema_version=1, audio=7.5, terminal=True, reason="completed"),
+        ],
+    )
     rc, report, _ = _report_of(tmp_path, capsys)
     assert rc == 0
     assert report["sessions"] == 1
@@ -193,10 +240,15 @@ def test_unknown_schema_version_is_refused_and_not_aggregated(tmp_path: Path, ca
     """Silently ignoring a future record under-bills; coercing it mis-bills."""
     future = _record(session_id="s-future", audio=99.0)
     future["schema_version"] = 3
-    _write_batch(tmp_path, "2026-08-28", "batch-a", [
-        _record(session_id="s-known", audio=5.0, terminal=True, reason="completed"),
-        future,
-    ])
+    _write_batch(
+        tmp_path,
+        "2026-08-28",
+        "batch-a",
+        [
+            _record(session_id="s-known", audio=5.0, terminal=True, reason="completed"),
+            future,
+        ],
+    )
     rc, report, _ = _report_of(tmp_path, capsys)
     assert rc != 0
     assert report["unsupported_schema_records"] == 1
@@ -219,14 +271,16 @@ def test_conflicting_record_id_is_reported_and_fails(tmp_path: Path, capsys) -> 
     assert report["grand_total"]["audio_seconds"] == 0
 
 
-@pytest.mark.parametrize("bad_line", [
-    "this is not json",
-    json.dumps({"schema_version": 2}),
-    json.dumps(_record(audio=-1.0)),
-    json.dumps(_record(audio=float("inf"))),
-])
-def test_malformed_line_aborts_naming_file_and_line(tmp_path: Path, capsys,
-                                                    bad_line: str) -> None:
+@pytest.mark.parametrize(
+    "bad_line",
+    [
+        "this is not json",
+        json.dumps({"schema_version": 2}),
+        json.dumps(_record(audio=-1.0)),
+        json.dumps(_record(audio=float("inf"))),
+    ],
+)
+def test_malformed_line_aborts_naming_file_and_line(tmp_path: Path, capsys, bad_line: str) -> None:
     batch = _write_batch(tmp_path, "2026-08-28", "batch-a", [_record(audio=1.0)])
     with batch.open("a", encoding="utf-8") as handle:
         handle.write(bad_line + "\n")
@@ -250,17 +304,33 @@ def test_tolerate_bad_lines_counts_them_and_still_fails(tmp_path: Path, capsys) 
 
 
 def test_since_until_filter_on_path_date_and_midnight_straddle_lists_both(
-        tmp_path: Path, capsys) -> None:
+    tmp_path: Path, capsys
+) -> None:
     """The filter follows the usage/v1/<date>/ segment, not emitted_at."""
-    _write_batch(tmp_path, "2026-08-28", "b-1", [
-        _record(seq=0, audio=10.0, emitted_at="2026-08-28T23:59:59.000Z"),
-    ])
+    _write_batch(
+        tmp_path,
+        "2026-08-28",
+        "b-1",
+        [
+            _record(seq=0, audio=10.0, emitted_at="2026-08-28T23:59:59.000Z"),
+        ],
+    )
     # Path date is the 29th although emitted_at is before midnight: a filter
     # that (wrongly) used emitted_at would drop this record from --since 29.
-    _write_batch(tmp_path, "2026-08-29", "b-2", [
-        _record(seq=1, audio=25.0, emitted_at="2026-08-28T23:59:59.500Z",
-                terminal=True, reason="completed"),
-    ])
+    _write_batch(
+        tmp_path,
+        "2026-08-29",
+        "b-2",
+        [
+            _record(
+                seq=1,
+                audio=25.0,
+                emitted_at="2026-08-28T23:59:59.500Z",
+                terminal=True,
+                reason="completed",
+            ),
+        ],
+    )
 
     rc, report, _ = _report_of(tmp_path, capsys)
     assert rc == 0
@@ -289,21 +359,55 @@ def test_since_until_filter_on_path_date_and_midnight_straddle_lists_both(
 
 def test_rollup_key_is_key_project_mode(tmp_path: Path, capsys) -> None:
     """Two projects under one key stay separate; project_id is attribution."""
-    _write_batch(tmp_path, "2026-08-28", "batch-a", [
-        _record(session_id="s-1", key_id="key-a", project_id="proj-a", mode="mt",
-                audio=10.0, terminal=True, reason="completed"),
-        _record(session_id="s-2", key_id="key-a", project_id="proj-b", mode="mt",
-                audio=20.0, terminal=True, reason="completed"),
-        _record(session_id="s-3", key_id="key-a", project_id="proj-a", mode="ts",
-                audio=30.0, terminal=True, reason="completed"),
-        _record(session_id="s-4", key_id="key-b", project_id="proj-a", mode="mt",
-                audio=40.0, terminal=True, reason="completed"),
-    ])
+    _write_batch(
+        tmp_path,
+        "2026-08-28",
+        "batch-a",
+        [
+            _record(
+                session_id="s-1",
+                key_id="key-a",
+                project_id="proj-a",
+                mode="mt",
+                audio=10.0,
+                terminal=True,
+                reason="completed",
+            ),
+            _record(
+                session_id="s-2",
+                key_id="key-a",
+                project_id="proj-b",
+                mode="mt",
+                audio=20.0,
+                terminal=True,
+                reason="completed",
+            ),
+            _record(
+                session_id="s-3",
+                key_id="key-a",
+                project_id="proj-a",
+                mode="ts",
+                audio=30.0,
+                terminal=True,
+                reason="completed",
+            ),
+            _record(
+                session_id="s-4",
+                key_id="key-b",
+                project_id="proj-a",
+                mode="mt",
+                audio=40.0,
+                terminal=True,
+                reason="completed",
+            ),
+        ],
+    )
     rc, report, _ = _report_of(tmp_path, capsys)
     assert rc == 0
-    entries = {(bucket["key_id"], bucket["project_id"],
-                bucket["mode"]): bucket["audio_seconds"]
-               for bucket in report["rollup"]}
+    entries = {
+        (bucket["key_id"], bucket["project_id"], bucket["mode"]): bucket["audio_seconds"]
+        for bucket in report["rollup"]
+    }
     assert entries == {
         ("key-a", "proj-a", "mt"): 10.0,
         ("key-a", "proj-b", "mt"): 20.0,
@@ -314,9 +418,14 @@ def test_rollup_key_is_key_project_mode(tmp_path: Path, capsys) -> None:
 
 
 def test_output_contains_no_secret_key_names(tmp_path: Path, capsys) -> None:
-    _write_batch(tmp_path, "2026-08-28", "batch-a", [
-        _record(terminal=True, reason="completed"),
-    ])
+    _write_batch(
+        tmp_path,
+        "2026-08-28",
+        "batch-a",
+        [
+            _record(terminal=True, reason="completed"),
+        ],
+    )
     rc, out, _ = _run(tmp_path, capsys)
     assert rc == 0
     forbidden = {"token", "secret", "salt", "digest"}
@@ -334,21 +443,65 @@ def test_output_contains_no_secret_key_names(tmp_path: Path, capsys) -> None:
 
 
 def test_attribution_uses_highest_seq_then_emitted_at_then_record_id(
-        tmp_path: Path, capsys) -> None:
-    _write_batch(tmp_path, "2026-08-28", "batch-a", [
-        _record(session_id="s-1", record_id="s-1:x", seq=5, key_id="key-early",
-                project_id="proj-early", emitted_at="2026-08-28T12:00:00.000Z", audio=1.0),
-        _record(session_id="s-1", record_id="s-1:y", seq=5, key_id="key-late",
-                project_id="proj-late", emitted_at="2026-08-28T12:00:01.000Z", audio=2.0),
-        _record(session_id="s-2", record_id="s-2:a", seq=0, key_id="key-a",
-                emitted_at="2026-08-28T12:00:00.000Z", audio=1.0),
-        _record(session_id="s-2", record_id="s-2:b", seq=0, key_id="key-b",
-                emitted_at="2026-08-28T12:00:00.000Z", audio=2.0),
-        _record(session_id="s-3", record_id="s-3:9", seq=9, key_id="key-high",
-                emitted_at="2026-08-28T11:00:00.000Z", audio=1.0),
-        _record(session_id="s-3", record_id="s-3:1", seq=1, key_id="key-low",
-                emitted_at="2026-08-28T12:00:00.000Z", audio=2.0),
-    ])
+    tmp_path: Path, capsys
+) -> None:
+    _write_batch(
+        tmp_path,
+        "2026-08-28",
+        "batch-a",
+        [
+            _record(
+                session_id="s-1",
+                record_id="s-1:x",
+                seq=5,
+                key_id="key-early",
+                project_id="proj-early",
+                emitted_at="2026-08-28T12:00:00.000Z",
+                audio=1.0,
+            ),
+            _record(
+                session_id="s-1",
+                record_id="s-1:y",
+                seq=5,
+                key_id="key-late",
+                project_id="proj-late",
+                emitted_at="2026-08-28T12:00:01.000Z",
+                audio=2.0,
+            ),
+            _record(
+                session_id="s-2",
+                record_id="s-2:a",
+                seq=0,
+                key_id="key-a",
+                emitted_at="2026-08-28T12:00:00.000Z",
+                audio=1.0,
+            ),
+            _record(
+                session_id="s-2",
+                record_id="s-2:b",
+                seq=0,
+                key_id="key-b",
+                emitted_at="2026-08-28T12:00:00.000Z",
+                audio=2.0,
+            ),
+            _record(
+                session_id="s-3",
+                record_id="s-3:9",
+                seq=9,
+                key_id="key-high",
+                emitted_at="2026-08-28T11:00:00.000Z",
+                audio=1.0,
+            ),
+            _record(
+                session_id="s-3",
+                record_id="s-3:1",
+                seq=1,
+                key_id="key-low",
+                emitted_at="2026-08-28T12:00:00.000Z",
+                audio=2.0,
+            ),
+        ],
+    )
     rc, report, _ = _report_of(tmp_path, capsys)
     assert rc == 0
     by_id = {session["session_id"]: session for session in report["session_detail"]}
@@ -357,13 +510,17 @@ def test_attribution_uses_highest_seq_then_emitted_at_then_record_id(
     assert by_id["s-3"]["key_id"] == "key-high"
 
 
-def test_terminal_is_any_and_reason_comes_from_the_terminal_record(
-        tmp_path: Path, capsys) -> None:
-    _write_batch(tmp_path, "2026-08-28", "batch-a", [
-        _record(session_id="s-1", seq=0, audio=1.0),
-        _record(session_id="s-1", seq=1, audio=2.0, terminal=True, reason="completed"),
-        _record(session_id="s-2", seq=0, audio=3.0),
-    ])
+def test_terminal_is_any_and_reason_comes_from_the_terminal_record(tmp_path: Path, capsys) -> None:
+    _write_batch(
+        tmp_path,
+        "2026-08-28",
+        "batch-a",
+        [
+            _record(session_id="s-1", seq=0, audio=1.0),
+            _record(session_id="s-1", seq=1, audio=2.0, terminal=True, reason="completed"),
+            _record(session_id="s-2", seq=0, audio=3.0),
+        ],
+    )
     rc, report, _ = _report_of(tmp_path, capsys)
     assert rc == 0
     by_id = {session["session_id"]: session for session in report["session_detail"]}
@@ -388,10 +545,12 @@ def test_files_outside_the_usage_v1_layout_are_ignored(tmp_path: Path, capsys) -
     (tmp_path / "stray.jsonl").write_text("not even json\n", encoding="utf-8")
     (tmp_path / "usage" / "v2" / "2026-08-28").mkdir(parents=True)
     (tmp_path / "usage" / "v2" / "2026-08-28" / "batch").write_text(
-        "not read either\n", encoding="utf-8")
+        "not read either\n", encoding="utf-8"
+    )
     (tmp_path / "usage" / "v1" / "2026-13-01").mkdir(parents=True)
     (tmp_path / "usage" / "v1" / "2026-13-01" / "batch").write_text(
-        "no such date\n", encoding="utf-8")
+        "no such date\n", encoding="utf-8"
+    )
     rc, report, _ = _report_of(tmp_path, capsys)
     assert rc == 0
     assert report["grand_total"]["audio_seconds"] == 4.0

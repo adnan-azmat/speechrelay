@@ -52,8 +52,7 @@ def _rows(manifest: Path, max_items: int) -> list[dict]:
 
 
 def _speakers(session: str, tiers: dict) -> list[str]:
-    ids = [session.split("_", 1)[0].split("-")[0],
-           session.split("_", 1)[1].split("-")[0]]
+    ids = [session.split("_", 1)[0].split("-")[0], session.split("_", 1)[1].split("-")[0]]
     speakers = [x for x in ids if x in tiers]
     return speakers if len(speakers) == 2 else sorted(tiers)
 
@@ -71,7 +70,8 @@ def generate(args) -> None:
 
     t0 = time.perf_counter()
     pipeline = TargetConditionedSTNOPipeline(
-        diarizen_hub=Path(args.stno_snapshot), device=torch.device(args.device))
+        diarizen_hub=Path(args.stno_snapshot), device=torch.device(args.device)
+    )
     load_s = time.perf_counter() - t0
     trials, infer_s, audio_s = [], 0.0, 0.0
 
@@ -106,18 +106,19 @@ def generate(args) -> None:
             infer_s += elapsed
 
         mask_file = f"{i:04d}_{session}.npz"
-        np.savez_compressed(out / mask_file, stno=np.stack(masks),
-                            probs=np.stack(probabilities))
+        np.savez_compressed(out / mask_file, stno=np.stack(masks), probs=np.stack(probabilities))
         duration = len(audio) / 16000
         audio_s += duration
-        trials.append({
-            "row": row,
-            "speakers": speakers,
-            "enrollment_paths": enrollment_paths,
-            "mask_file": mask_file,
-            "target_infer_s": target_times,
-            "audio_s": duration,
-        })
+        trials.append(
+            {
+                "row": row,
+                "speakers": speakers,
+                "enrollment_paths": enrollment_paths,
+                "mask_file": mask_file,
+                "target_infer_s": target_times,
+                "audio_s": duration,
+            }
+        )
         print(f"[{i + 1}/{len(rows)}] {session} stno={sum(target_times):.2f}s", flush=True)
 
     payload = {
@@ -149,16 +150,23 @@ def _sum_binary(rows: list[dict]) -> dict:
     fn = sum(x["fn"] for x in rows)
     precision = tp / max(tp + fp, 1)
     recall = tp / max(tp + fn, 1)
-    return {"tp": tp, "fp": fp, "fn": fn, "precision": precision,
-            "recall": recall, "f1": 2 * precision * recall / max(precision + recall, 1e-12)}
+    return {
+        "tp": tp,
+        "fp": fp,
+        "fn": fn,
+        "precision": precision,
+        "recall": recall,
+        "f1": 2 * precision * recall / max(precision + recall, 1e-12),
+    }
 
 
 def _soft_stno(binary_probs: np.ndarray) -> np.ndarray:
     """[T,2] target/other posteriors -> [4,T] soft STNO simplex."""
     target = binary_probs[:, 0]
     other = binary_probs[:, 1]
-    return np.stack([(1 - target) * (1 - other), target * (1 - other),
-                     (1 - target) * other, target * other]).astype(np.float32)
+    return np.stack(
+        [(1 - target) * (1 - other), target * (1 - other), (1 - target) * other, target * other]
+    ).astype(np.float32)
 
 
 def evaluate(args) -> None:
@@ -187,8 +195,13 @@ def evaluate(args) -> None:
 
     sort_scores, stno_scores, stno_soft_scores = [], [], []
     sort_mask_stats, stno_mask_stats = [], []
-    wall = {"sortformer_s": 0.0, "sortformer_asr_s": 0.0,
-            "stno_asr_s": 0.0, "stno_soft_asr_s": 0.0, "audio_s": 0.0}
+    wall = {
+        "sortformer_s": 0.0,
+        "sortformer_asr_s": 0.0,
+        "stno_asr_s": 0.0,
+        "stno_soft_asr_s": 0.0,
+        "audio_s": 0.0,
+    }
     completed = []
 
     for i, trial in enumerate(generated["trials"]):
@@ -208,24 +221,35 @@ def evaluate(args) -> None:
             print(f"skip {session}: Sortformer matched {len(mapping)}/{len(speakers)}", flush=True)
             continue
         soft_activity = slot_conditioning_from_probs(probs, mask_mode="soft")
-        sort_masks = np.stack([
-            stno_from_slot_activity(soft_activity, mapping[j], len(audio), pipe.aligner)
-            for j in range(len(speakers))
-        ])
+        sort_masks = np.stack(
+            [
+                stno_from_slot_activity(soft_activity, mapping[j], len(audio), pipe.aligner)
+                for j in range(len(speakers))
+            ]
+        )
 
         saved = np.load(mask_root / trial["mask_file"])
         raw_stno = saved["stno"]
-        stno_masks = np.stack([
-            resample_stno_to_encoder(mask, len(audio), pipe.aligner,
-                                     frame_hz=1.0 / generated["frame_step_s"])
-            for mask in raw_stno
-        ])
+        stno_masks = np.stack(
+            [
+                resample_stno_to_encoder(
+                    mask, len(audio), pipe.aligner, frame_hz=1.0 / generated["frame_step_s"]
+                )
+                for mask in raw_stno
+            ]
+        )
         raw_probs = saved["probs"]
-        stno_soft_masks = np.stack([
-            resample_stno_to_encoder(_soft_stno(probs), len(audio), pipe.aligner,
-                                     frame_hz=1.0 / generated["frame_step_s"])
-            for probs in raw_probs
-        ])
+        stno_soft_masks = np.stack(
+            [
+                resample_stno_to_encoder(
+                    _soft_stno(probs),
+                    len(audio),
+                    pipe.aligner,
+                    frame_hz=1.0 / generated["frame_step_s"],
+                )
+                for probs in raw_probs
+            ]
+        )
         enrollments = [load_wav(path, 12.0) for path in trial["enrollment_paths"]]
         pipe.streamer.set_enrollments(enrollments)
 
@@ -243,11 +267,14 @@ def evaluate(args) -> None:
 
         refs = ref_segments(tiers, speakers, session, norm)
         sort_score = score_session(
-            refs, hyp_segments(sort_results, speakers, session, duration, norm))
+            refs, hyp_segments(sort_results, speakers, session, duration, norm)
+        )
         stno_score = score_session(
-            refs, hyp_segments(stno_results, speakers, session, duration, norm))
+            refs, hyp_segments(stno_results, speakers, session, duration, norm)
+        )
         stno_soft_score = score_session(
-            refs, hyp_segments(stno_soft_results, speakers, session, duration, norm))
+            refs, hyp_segments(stno_soft_results, speakers, session, duration, norm)
+        )
         sort_scores.append(sort_score)
         stno_scores.append(stno_score)
         stno_soft_scores.append(stno_soft_score)
@@ -260,12 +287,21 @@ def evaluate(args) -> None:
             sort_mask_stats.append(sort_stat)
             stno_mask_stats.append(stno_stat)
             per_target.append({"speaker": speaker, "sortformer": sort_stat, "stno": stno_stat})
-        completed.append({"session_id": session, "sortformer": sort_score,
-                          "stno": stno_score, "stno_soft": stno_soft_score,
-                          "mask_stats": per_target})
-        print(f"[{i + 1}/{len(generated['trials'])}] {session} "
-              f"sort={sort_score['cp_wer']:.4f} stno={stno_score['cp_wer']:.4f} "
-              f"stno_soft={stno_soft_score['cp_wer']:.4f}", flush=True)
+        completed.append(
+            {
+                "session_id": session,
+                "sortformer": sort_score,
+                "stno": stno_score,
+                "stno_soft": stno_soft_score,
+                "mask_stats": per_target,
+            }
+        )
+        print(
+            f"[{i + 1}/{len(generated['trials'])}] {session} "
+            f"sort={sort_score['cp_wer']:.4f} stno={stno_score['cp_wer']:.4f} "
+            f"stno_soft={stno_soft_score['cp_wer']:.4f}",
+            flush=True,
+        )
 
     output = {
         "protocol": "paired_target_asr_same_int8_model_enrollment_bias",
@@ -276,22 +312,39 @@ def evaluate(args) -> None:
         "streaming_stno_soft": summarize(stno_soft_scores),
         "paired_stno_minus_sortformer": paired_bootstrap(sort_scores, stno_scores),
         "paired_stno_soft_minus_sortformer": paired_bootstrap(sort_scores, stno_soft_scores),
-        "mask_activity": {"sortformer": _sum_binary(sort_mask_stats),
-                          "streaming_stno": _sum_binary(stno_mask_stats)},
+        "mask_activity": {
+            "sortformer": _sum_binary(sort_mask_stats),
+            "streaming_stno": _sum_binary(stno_mask_stats),
+        },
         "precision": "fp32 diarizers; per-channel int8 SE-DiCoN-en and enrollment",
         "blank_bias": args.blank_bias,
         "cpu_pipeline_load_s": load_s,
         "wall": wall,
-        "stno_gpu_generation": {k: generated[k] for k in
-                                ("load_s", "infer_s", "audio_s", "chunk_s", "lookback_s")},
+        "stno_gpu_generation": {
+            k: generated[k] for k in ("load_s", "infer_s", "audio_s", "chunk_s", "lookback_s")
+        },
         "sessions": completed,
     }
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     Path(args.output).write_text(json.dumps(output, indent=2))
-    print(json.dumps({k: output[k] for k in
-                      ("n_completed", "sortformer", "streaming_stno",
-                       "streaming_stno_soft", "paired_stno_minus_sortformer",
-                       "paired_stno_soft_minus_sortformer", "mask_activity", "wall")}, indent=2))
+    print(
+        json.dumps(
+            {
+                k: output[k]
+                for k in (
+                    "n_completed",
+                    "sortformer",
+                    "streaming_stno",
+                    "streaming_stno_soft",
+                    "paired_stno_minus_sortformer",
+                    "paired_stno_soft_minus_sortformer",
+                    "mask_activity",
+                    "wall",
+                )
+            },
+            indent=2,
+        )
+    )
 
 
 def main() -> None:

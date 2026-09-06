@@ -2,6 +2,7 @@
 
 Everything here is inference-only and safe to import without a GPU.
 """
+
 from __future__ import annotations
 
 import os
@@ -16,6 +17,7 @@ import torch.nn as nn
 # --------------------------------------------------------------------------- #
 # threads
 # --------------------------------------------------------------------------- #
+
 
 def configure_threads(threads: int | None = None, interop: int = 1) -> dict:
     """Pin the torch thread budget.
@@ -39,8 +41,7 @@ def configure_threads(threads: int | None = None, interop: int = 1) -> dict:
     except RuntimeError:
         # Already initialised (a parallel region has run). Not fatal.
         pass
-    return {"threads": torch.get_num_threads(),
-            "interop": torch.get_num_interop_threads()}
+    return {"threads": torch.get_num_threads(), "interop": torch.get_num_interop_threads()}
 
 
 def cpu_features() -> dict:
@@ -58,8 +59,8 @@ def cpu_features() -> dict:
         "machine": platform.machine(),
         "avx2": "avx2" in flags,
         "avx512f": "avx512f" in flags,
-        "avx512_vnni": "avx512_vnni" in flags,   # int8 GEMM acceleration
-        "avx512_bf16": "avx512_bf16" in flags,   # bf16 GEMM; absent before Sapphire Rapids
+        "avx512_vnni": "avx512_vnni" in flags,  # int8 GEMM acceleration
+        "avx512_bf16": "avx512_bf16" in flags,  # bf16 GEMM; absent before Sapphire Rapids
         "amx_tile": "amx_tile" in flags,
         "amx_bf16": "amx_bf16" in flags,
         "amx_int8": "amx_int8" in flags,
@@ -97,10 +98,12 @@ def _module_size_mb(module: nn.Module) -> float:
     return total / 1e6
 
 
-def quantize_dynamic_int8(model: nn.Module,
-                          exclude: tuple[str, ...] = DEFAULT_QUANT_EXCLUDE,
-                          per_channel: bool = True,
-                          keep_fp32_layers: Sequence[str] = ()) -> dict:
+def quantize_dynamic_int8(
+    model: nn.Module,
+    exclude: tuple[str, ...] = DEFAULT_QUANT_EXCLUDE,
+    per_channel: bool = True,
+    keep_fp32_layers: Sequence[str] = (),
+) -> dict:
     """In-place dynamic int8 quantization of `nn.Linear` layers.
 
     Dynamic (weight-static, activation-dynamic) quantization is the right tool
@@ -146,10 +149,11 @@ def quantize_dynamic_int8(model: nn.Module,
             continue
         q = quantize_dynamic(child, {nn.Linear: qconfig}, dtype=torch.qint8, inplace=True)
         setattr(model, name, q)
-        n_swapped += sum(1 for m in q.modules()
-                         if m.__class__.__module__.startswith("torch.ao.nn.quantized"))
+        n_swapped += sum(
+            1 for m in q.modules() if m.__class__.__module__.startswith("torch.ao.nn.quantized")
+        )
 
-    for name, module in held_out:                # restore fp32 originals
+    for name, module in held_out:  # restore fp32 originals
         parent = model
         *path, leaf = name.split(".")
         for p in path:
@@ -177,6 +181,7 @@ def quantize_dynamic_int8(model: nn.Module,
 # --------------------------------------------------------------------------- #
 # resource accounting
 # --------------------------------------------------------------------------- #
+
 
 def peak_rss_gb() -> float:
     """Peak resident set size of this process, in GB.
@@ -220,5 +225,5 @@ def release_free_heap() -> float:
     try:
         ctypes.CDLL("libc.so.6").malloc_trim(0)
     except (OSError, AttributeError):
-        return 0.0                               # not glibc
+        return 0.0  # not glibc
     return max(before - current_rss_gb(), 0.0)

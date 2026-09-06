@@ -50,8 +50,7 @@ def validate_manifest(data: Any) -> list[str]:
         not isinstance(toolchain["required_tools"], list)
         or not toolchain["required_tools"]
         or any(
-            not isinstance(x, str) or not _TOOL.fullmatch(x)
-            for x in toolchain["required_tools"]
+            not isinstance(x, str) or not _TOOL.fullmatch(x) for x in toolchain["required_tools"]
         )
     ):
         errors.append("toolchain.required_tools must be non-empty safe tool names")
@@ -66,9 +65,7 @@ def validate_manifest(data: Any) -> list[str]:
                 or not isinstance(command, list)
                 or not command
             ):
-                errors.append(
-                    "each check must have a safe name and non-empty argv list"
-                )
+                errors.append("each check must have a safe name and non-empty argv list")
                 continue
             if tuple(command) not in _ALLOWED_COMMANDS or any(
                 not isinstance(token, str)
@@ -78,10 +75,7 @@ def validate_manifest(data: Any) -> list[str]:
                 for token in command
             ):
                 errors.append(f"unsafe command for check {name!r}")
-    if (
-        data.get("central_issue_url")
-        != "https://github.com/adnan-azmat/speechrelay/issues"
-    ):
+    if data.get("central_issue_url") != "https://github.com/adnan-azmat/speechrelay/issues":
         errors.append("central_issue_url must be the SpeechRelay issue tracker")
     environment = data.get("environment")
     if (
@@ -95,9 +89,7 @@ def validate_manifest(data: Any) -> list[str]:
 
 def load_manifest(root: Path) -> tuple[dict[str, Any] | None, list[str]]:
     try:
-        data = json.loads(
-            (root / ".speechrelay" / "repo.json").read_text(encoding="utf-8")
-        )
+        data = json.loads((root / ".speechrelay" / "repo.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         return None, [f"cannot read manifest: {exc}"]
     return data, validate_manifest(data)

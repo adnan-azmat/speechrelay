@@ -41,10 +41,7 @@ def _duration_pools(
     it; keeping the pools mild tests that design rather than its edge case.
     """
     rng = random.Random(seed)
-    return [
-        [rng.uniform(3.0, 6.0) for _ in range(n_utterances)]
-        for _ in range(n_speakers)
-    ]
+    return [[rng.uniform(3.0, 6.0) for _ in range(n_utterances)] for _ in range(n_speakers)]
 
 
 def _max_active_by_interval(turns: list[Turn]) -> int:
@@ -53,9 +50,7 @@ def _max_active_by_interval(turns: list[Turn]) -> int:
     peak = 0
     for lo, hi in zip(bounds, bounds[1:]):
         mid = (lo + hi) / 2
-        peak = max(
-            peak, sum(1 for turn in turns if turn.start_s <= mid < turn.end_s)
-        )
+        peak = max(peak, sum(1 for turn in turns if turn.start_s <= mid < turn.end_s))
     return peak
 
 

@@ -29,10 +29,10 @@ class StnoAligner:
     """Maps sample-level speaker activity to exact encoder-output frame counts."""
 
     sample_rate: int
-    hop_samples: int          # mel hop in samples (160)
+    hop_samples: int  # mel hop in samples (160)
     n_fft: int
-    stft_pad_amount: int      # total STFT padding (2 * (n_fft // 2) when center=True)
-    subsampling_factor: int   # encoder subsampling (8)
+    stft_pad_amount: int  # total STFT padding (2 * (n_fft // 2) when center=True)
+    subsampling_factor: int  # encoder subsampling (8)
     # ConvSubsampling internals, for the exact output-length formula:
     conv_all_paddings: int
     conv_kernel_size: int

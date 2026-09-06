@@ -21,6 +21,7 @@ a ULP-distance calculation.) Transcripts were byte-identical in every A/B run.
 Measured in isolation over 24 layers: 5.476 ms -> 1.316 ms, **4.16x**; roughly
 1-4% end to end, since FDDT is only ~5% of an encoder step.
 """
+
 from __future__ import annotations
 
 import torch
@@ -43,7 +44,7 @@ def _branches(fddt):
             return None
         weights.append(linear.weight.detach())
         biases.append(linear.bias.detach())
-    return torch.stack(weights), torch.stack(biases)      # (4, D), (4, D)
+    return torch.stack(weights), torch.stack(biases)  # (4, D), (4, D)
 
 
 def _fused_forward(self, hidden_states, stno_mask):
@@ -86,8 +87,11 @@ def fuse_fddt(model) -> dict:
         fddt.register_buffer("_fused_b", b, persistent=False)
         fddt.forward = _fused_forward.__get__(fddt, type(fddt))
         fused.append(name)
-    return {"fused": len(fused), "skipped": skipped,
-            "note": "algebraically exact; reassociation changes fp32 rounding"}
+    return {
+        "fused": len(fused),
+        "skipped": skipped,
+        "note": "algebraically exact; reassociation changes fp32 rounding",
+    }
 
 
 @torch.inference_mode()
@@ -104,7 +108,7 @@ def verify_fusion(model, batch: int = 2, frames: int = 14, tol: float = 1e-5) ->
     d = fddts[0].silence_linear.weight.numel()
     h = torch.randn(batch, frames, d)
     m = torch.rand(batch, 4, frames)
-    m = m / m.sum(1, keepdim=True)          # a simplex, as real STNO is
+    m = m / m.sum(1, keepdim=True)  # a simplex, as real STNO is
 
     worst = 0.0
     for f in fddts:

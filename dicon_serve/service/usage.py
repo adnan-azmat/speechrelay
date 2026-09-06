@@ -36,8 +36,9 @@ _SHUTDOWN = object()
 class UsageJournal:
     """Write sensitive key-scoped usage records as fsynced JSONL, when enabled."""
 
-    def __init__(self, path: str | None, metrics: Metrics, *,
-                 queue_size: int = _QUEUE_SIZE) -> None:
+    def __init__(
+        self, path: str | None, metrics: Metrics, *, queue_size: int = _QUEUE_SIZE
+    ) -> None:
         self._path = path
         self._metrics = metrics
         self._logger = logging.getLogger("dicon_serve.usage")
@@ -45,12 +46,12 @@ class UsageJournal:
         self._thread: threading.Thread | None = None
         if path is not None:
             self._queue = queue.Queue(maxsize=queue_size)
-            self._thread = threading.Thread(target=self._drain, name="usage-journal",
-                                            daemon=True)
+            self._thread = threading.Thread(target=self._drain, name="usage-journal", daemon=True)
             self._thread.start()
 
-    def emit(self, session: Session, *, sample_rate: int, terminal: bool,
-             reason: str | None = None) -> None:
+    def emit(
+        self, session: Session, *, sample_rate: int, terminal: bool, reason: str | None = None
+    ) -> None:
         if self._queue is None:
             return
         seq = session.usage_record_seq
@@ -78,8 +79,9 @@ class UsageJournal:
             "cumulative_audio_seconds": session.processed_audio_samples / sample_rate,
             "cumulative_submitted_audio_seconds": session.audio_samples / sample_rate,
             "seq": seq,
-            "emitted_at": datetime.now(timezone.utc).isoformat(
-                timespec="milliseconds").replace("+00:00", "Z"),
+            "emitted_at": datetime.now(timezone.utc)
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z"),
             "terminal": terminal,
             "reason": reason if terminal else None,
         }
@@ -115,7 +117,7 @@ class UsageJournal:
 
     def _drain(self) -> None:
         while True:
-            line = self._queue.get()          # type: ignore[union-attr]
+            line = self._queue.get()  # type: ignore[union-attr]
             if line is _SHUTDOWN:
                 return
             try:
@@ -128,7 +130,7 @@ class UsageJournal:
                 self._metrics.inc("usage_records_written")
 
     def _write(self, line: bytes) -> None:
-        path = Path(self._path)           # type: ignore[arg-type]
+        path = Path(self._path)  # type: ignore[arg-type]
         fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
             # Existing files may predate this worker: tighten their mode too.

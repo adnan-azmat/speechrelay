@@ -9,9 +9,7 @@ import session_doctor  # noqa: E402
 
 
 def run(root, *args):
-    return subprocess.run(
-        ["git", *args], cwd=root, check=True, text=True, stdout=subprocess.PIPE
-    )
+    return subprocess.run(["git", *args], cwd=root, check=True, text=True, stdout=subprocess.PIPE)
 
 
 def make_repo(tmp_path, branch="main"):
@@ -118,8 +116,7 @@ def test_run_checks_handles_missing_executable_and_failure(tmp_path, monkeypatch
     monkeypatch.setattr(session_doctor.subprocess, "run", missing_python)
     data = session_doctor.report(root, run_checks=True)
     assert all(
-        item == {"status": "unknown", "sha": data["sha"]}
-        for item in data["checks"].values()
+        item == {"status": "unknown", "sha": data["sha"]} for item in data["checks"].values()
     )
 
     def failed_python(command, *args, **kwargs):
@@ -129,10 +126,7 @@ def test_run_checks_handles_missing_executable_and_failure(tmp_path, monkeypatch
 
     monkeypatch.setattr(session_doctor.subprocess, "run", failed_python)
     data = session_doctor.report(root, run_checks=True)
-    assert all(
-        item == {"status": "fail", "sha": data["sha"]}
-        for item in data["checks"].values()
-    )
+    assert all(item == {"status": "fail", "sha": data["sha"]} for item in data["checks"].values())
 
     def timed_out_python(command, *args, **kwargs):
         if command[0] == "python":
@@ -142,8 +136,7 @@ def test_run_checks_handles_missing_executable_and_failure(tmp_path, monkeypatch
     monkeypatch.setattr(session_doctor.subprocess, "run", timed_out_python)
     data = session_doctor.report(root, run_checks=True)
     assert all(
-        item == {"status": "unknown", "sha": data["sha"]}
-        for item in data["checks"].values()
+        item == {"status": "unknown", "sha": data["sha"]} for item in data["checks"].values()
     )
 
 

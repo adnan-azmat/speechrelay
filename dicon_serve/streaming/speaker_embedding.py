@@ -43,9 +43,7 @@ class SpeakerEmbeddingAdapter:
         if not path.is_file():
             raise FileNotFoundError(f"speaker embedding checkpoint not found: {path}")
         if path.suffix != ".nemo":
-            raise ValueError(
-                f"speaker embedding checkpoint must be a .nemo file: {path}"
-            )
+            raise ValueError(f"speaker embedding checkpoint must be a .nemo file: {path}")
 
         # An explicit archive path keeps restoration offline: unlike
         # ``from_pretrained``, restore_from has no registry or download step.
@@ -102,9 +100,7 @@ class SpeakerEmbeddingAdapter:
         return None
 
     @torch.inference_mode()
-    def embed_batch(
-        self, audios: Sequence[np.ndarray], sample_rate: int = 16_000
-    ) -> np.ndarray:
+    def embed_batch(self, audios: Sequence[np.ndarray], sample_rate: int = 16_000) -> np.ndarray:
         """Embed variable-length mono float32 waveforms as an ``(B, D)`` array."""
         if sample_rate != self.sample_rate:
             raise ValueError(
@@ -113,9 +109,7 @@ class SpeakerEmbeddingAdapter:
         if not audios:
             raise ValueError("audios must contain at least one waveform")
 
-        arrays = [
-            self._validate_audio(audio, index) for index, audio in enumerate(audios)
-        ]
+        arrays = [self._validate_audio(audio, index) for index, audio in enumerate(audios)]
         lengths = torch.tensor([len(audio) for audio in arrays], dtype=torch.long)
         batch = torch.zeros((len(arrays), int(lengths.max())), dtype=torch.float32)
         for row, audio in enumerate(arrays):
@@ -123,15 +117,9 @@ class SpeakerEmbeddingAdapter:
 
         output = self._model(input_signal=batch, input_signal_length=lengths)
         if not isinstance(output, tuple) or len(output) < 2:
-            raise RuntimeError(
-                "speaker embedding model did not return (logits, embeddings)"
-            )
+            raise RuntimeError("speaker embedding model did not return (logits, embeddings)")
         embeddings = output[1]
-        if (
-            embeddings is None
-            or embeddings.ndim != 2
-            or embeddings.shape[0] != len(arrays)
-        ):
+        if embeddings is None or embeddings.ndim != 2 or embeddings.shape[0] != len(arrays):
             shape = None if embeddings is None else tuple(embeddings.shape)
             raise RuntimeError(f"invalid speaker embedding output shape: {shape}")
         if not bool(torch.isfinite(embeddings).all()):
@@ -150,9 +138,7 @@ class SpeakerEmbeddingAdapter:
         if array.dtype != np.float32:
             raise TypeError(f"audio {index} must have dtype float32, got {array.dtype}")
         if array.ndim != 1:
-            raise ValueError(
-                f"audio {index} must be mono with shape (samples,), got {array.shape}"
-            )
+            raise ValueError(f"audio {index} must be mono with shape (samples,), got {array.shape}")
         if not self._min_samples <= len(array) <= self._max_samples:
             raise ValueError(
                 f"audio {index} has {len(array)} samples; expected "

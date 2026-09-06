@@ -3,7 +3,11 @@
 import pytest
 
 from dicon_serve.service import server
-from dicon_serve.service.config import MEASURED_MAX_SESSIONS, resolve_max_sessions, resolve_max_speakers
+from dicon_serve.service.config import (
+    MEASURED_MAX_SESSIONS,
+    resolve_max_sessions,
+    resolve_max_speakers,
+)
 
 
 @pytest.mark.parametrize(
@@ -46,8 +50,11 @@ def test_server_resolves_speakers_before_sessions(monkeypatch):
     monkeypatch.setenv("DICON_THREADS", "8")
     monkeypatch.setenv("DICON_MAX_SPEAKERS_PER_SESSION", "2")
     monkeypatch.delenv("DICON_MAX_SESSIONS", raising=False)
-    monkeypatch.setattr(server, "create_app",
-                        lambda _engine_factory, config, _key_store: captured.setdefault("config", config))
+    monkeypatch.setattr(
+        server,
+        "create_app",
+        lambda _engine_factory, config, _key_store: captured.setdefault("config", config),
+    )
 
     server.build_app_from_env()
 

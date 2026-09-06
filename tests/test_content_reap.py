@@ -13,10 +13,20 @@ from dicon_serve.service.content_reap import ReapResult, reap_once, reap_spool
 NOW = datetime(2026, 8, 2, tzinfo=timezone.utc)
 
 
-def _manifest(session_id="session-a", *, project_id="project-a", ended="2026-08-01T00:00:00Z",
-              retention_seconds=86400):
-    return {"session_id": session_id, "project_id": project_id, "ended_utc": ended,
-            "retention_seconds": retention_seconds, "key_id": "not-for-output"}
+def _manifest(
+    session_id="session-a",
+    *,
+    project_id="project-a",
+    ended="2026-08-01T00:00:00Z",
+    retention_seconds=86400,
+):
+    return {
+        "session_id": session_id,
+        "project_id": project_id,
+        "ended_utc": ended,
+        "retention_seconds": retention_seconds,
+        "key_id": "not-for-output",
+    }
 
 
 class FakeBlobStore:
@@ -59,10 +69,20 @@ def test_expiry_boundary_and_manifest_retention(monkeypatch):
     assert before.deleted_sessions == 0 and before.skipped_live == 1
     assert after.deleted_sessions == 1
     assert [name.rsplit("/", 1)[-1] for name in store.deleted] == [
-        "manifest.json", "transcript.jsonl", "audio.pcm"]
+        "manifest.json",
+        "transcript.jsonl",
+        "audio.pcm",
+    ]
     monkeypatch.setenv("DICON_CONTENT_MAX_RETENTION_SECONDS", "604800")
-    assert reap_once(FakeBlobStore({_name(manifest): manifest}), FakeBlobStore({}),
-                     prefix="content/v1", now=NOW + timedelta(seconds=1)).deleted_sessions == 1
+    assert (
+        reap_once(
+            FakeBlobStore({_name(manifest): manifest}),
+            FakeBlobStore({}),
+            prefix="content/v1",
+            now=NOW + timedelta(seconds=1),
+        ).deleted_sessions
+        == 1
+    )
 
 
 def test_pagination_and_404_are_idempotent(monkeypatch):
@@ -70,10 +90,12 @@ def test_pagination_and_404_are_idempotent(monkeypatch):
     names = {_name(first): first, _name(second): second}
     store = FakeBlobStore(names, pages=[[_name(first)], [_name(second)]])
     original_delete = store.delete
+
     def absent_once(name):
         if name.endswith("first/manifest.json"):
             raise urllib.error.HTTPError("https://example.invalid", 404, "gone", {}, None)
         original_delete(name)
+
     store.delete = absent_once
     monkeypatch.setenv("DICON_USAGE_BLOB_PREFIX", "usage/v1")
 
@@ -85,7 +107,10 @@ def test_pagination_and_404_are_idempotent(monkeypatch):
 
 
 def test_targeted_project_delete_leaves_other_project(monkeypatch):
-    wanted, other = _manifest("wanted", project_id="wanted", retention_seconds=999999), _manifest("other", project_id="other", retention_seconds=999999)
+    wanted, other = (
+        _manifest("wanted", project_id="wanted", retention_seconds=999999),
+        _manifest("other", project_id="other", retention_seconds=999999),
+    )
     store = FakeBlobStore({_name(wanted): wanted, _name(other): other})
     monkeypatch.setenv("DICON_USAGE_BLOB_PREFIX", "usage/v1")
 
@@ -111,10 +136,13 @@ def test_overlap_refuses_and_failure_does_not_stop_tick(monkeypatch):
 
 def test_reap_spool_removes_only_old_orphan(tmp_path):
     orphan, complete, recent = tmp_path / "orphan", tmp_path / "complete", tmp_path / "recent"
-    orphan.mkdir(); complete.mkdir(); recent.mkdir()
+    orphan.mkdir()
+    complete.mkdir()
+    recent.mkdir()
     (complete / "manifest.json").write_text("{}")
     old = (NOW - timedelta(days=2)).timestamp()
-    os.utime(orphan, (old, old)); os.utime(complete, (old, old))
+    os.utime(orphan, (old, old))
+    os.utime(complete, (old, old))
 
     assert reap_spool(str(tmp_path), NOW, 86400) == 1
     assert not orphan.exists() and complete.exists() and recent.exists()
@@ -133,8 +161,10 @@ def test_content_delete_requires_selector_and_cli_scopes(monkeypatch, tmp_path):
 
     calls = []
     monkeypatch.setattr("dicon_serve.service.content_reap.AzureBlobLister", lambda *args: object())
-    monkeypatch.setattr("dicon_serve.service.content_reap.reap_once",
-                        lambda *args, **kwargs: calls.append(kwargs) or ReapResult())
+    monkeypatch.setattr(
+        "dicon_serve.service.content_reap.reap_once",
+        lambda *args, **kwargs: calls.append(kwargs) or ReapResult(),
+    )
     assert _content_command(["delete", "--project-id", "wanted"]) == 0
     assert calls[0]["prefix"] == "content/v1"
     assert calls[0]["project_id"] == "wanted" and calls[0]["session_id"] is None
@@ -190,14 +220,17 @@ def test_azure_lister_parses_names_and_next_marker(monkeypatch):
 
     def fake_urlopen(request, timeout=None):
         seen.append(request.full_url)
-        return _FakeResponse(_LIST_XML_PAGE1 if "marker=" not in request.full_url
-                             else _LIST_XML_LAST)
+        return _FakeResponse(
+            _LIST_XML_PAGE1 if "marker=" not in request.full_url else _LIST_XML_LAST
+        )
 
     monkeypatch.setattr(reap.urllib.request, "urlopen", fake_urlopen)
 
     names, marker = lister.list("content/v1/")
-    assert names == ["content/v1/p1/2026-08-30/s1/manifest.json",
-                     "content/v1/p1/2026-08-30/s1/audio.pcm"]
+    assert names == [
+        "content/v1/p1/2026-08-30/s1/manifest.json",
+        "content/v1/p1/2026-08-30/s1/audio.pcm",
+    ]
     assert marker == "2!MTAy!MDAwMQ--"
 
     names2, marker2 = lister.list("content/v1/", marker)

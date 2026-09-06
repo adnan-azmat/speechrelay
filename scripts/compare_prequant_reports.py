@@ -26,10 +26,8 @@ def main() -> None:
     left, right = _speaker_payload(reference), _speaker_payload(candidate)
     result = {
         "status": "passed" if left == right else "diverged",
-        "reference_artifact_torch": reference["config"]["quant_asr"]["manifest"][
-            "torch_version"],
-        "candidate_artifact_torch": candidate["config"]["quant_asr"]["manifest"][
-            "torch_version"],
+        "reference_artifact_torch": reference["config"]["quant_asr"]["manifest"]["torch_version"],
+        "candidate_artifact_torch": candidate["config"]["quant_asr"]["manifest"]["torch_version"],
         "reference_speakers": left,
         "candidate_speakers": right,
     }

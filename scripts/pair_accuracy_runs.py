@@ -79,9 +79,7 @@ def _require(report: dict[str, Any], path: tuple[str, ...], label: str) -> Any:
     return node
 
 
-def _agree(
-    a: dict[str, Any], b: dict[str, Any], path: tuple[str, ...], label: str
-) -> Any:
+def _agree(a: dict[str, Any], b: dict[str, Any], path: tuple[str, ...], label: str) -> Any:
     left = _require(a, path, label)
     right = _require(b, path, label)
     if left != right:
@@ -96,9 +94,7 @@ def _check_complete(report: dict[str, Any], side: str) -> None:
     requested = _require(report, ("requested_cuts",), "requested_cuts")
     completed = _require(report, ("completed_cuts",), "completed_cuts")
     if requested != completed:
-        raise ValueError(
-            f"{side} run is partial: {completed} of {requested} cuts completed"
-        )
+        raise ValueError(f"{side} run is partial: {completed} of {requested} cuts completed")
 
 
 def _arms(config: dict[str, Any]) -> tuple[str, ...]:
@@ -113,9 +109,7 @@ def _rows(report: dict[str, Any], arm: str) -> list[dict[str, Any]]:
         raise ValueError("report has no scored sessions")
     try:
         nodes = [
-            session["independent"]
-            if arm == "independent"
-            else session["batched"][arm]
+            session["independent"] if arm == "independent" else session["batched"][arm]
             for session in sessions
         ]
     except KeyError as error:
@@ -128,9 +122,7 @@ def _rows(report: dict[str, Any], arm: str) -> list[dict[str, Any]]:
     return rows
 
 
-def _divergence(
-    baseline: list[dict[str, Any]], candidate: list[dict[str, Any]]
-) -> dict[str, Any]:
+def _divergence(baseline: list[dict[str, Any]], candidate: list[dict[str, Any]]) -> dict[str, Any]:
     """Count how much the two runs actually disagree, in both directions.
 
     ``delta_pp`` is a mean over all sessions and cancels symmetric disagreement.
@@ -138,9 +130,7 @@ def _divergence(
     much, which way" — the question a cross-host regression report is really
     being asked.
     """
-    differing_texts = sum(
-        left["text"] != right["text"] for left, right in zip(baseline, candidate)
-    )
+    differing_texts = sum(left["text"] != right["text"] for left, right in zip(baseline, candidate))
     deltas = [
         (right["cp_errors"] - left["cp_errors"], left["session_id"])
         for left, right in zip(baseline, candidate)
@@ -165,8 +155,7 @@ def _divergence(
         "net_words": int(worse - better),
         "worst_session": worst,
         "note": (
-            "the honest N for the difference distribution is "
-            "discordant_sessions, not sessions"
+            "the honest N for the difference distribution is discordant_sessions, not sessions"
         ),
     }
 
@@ -189,12 +178,8 @@ def pair(
         _agree(a, b, ("environment", key), f"environment {key!r}")
     baseline, candidate = _rows(a, arm), _rows(b, arm)
     if len(baseline) != len(candidate):
-        raise ValueError(
-            f"runs scored {len(baseline)} and {len(candidate)} sessions"
-        )
-    if [row["session_id"] for row in baseline] != [
-        row["session_id"] for row in candidate
-    ]:
+        raise ValueError(f"runs scored {len(baseline)} and {len(candidate)} sessions")
+    if [row["session_id"] for row in baseline] != [row["session_id"] for row in candidate]:
         raise ValueError("session ids are not aligned; refusing to pair")
     result = _paired_bootstrap(baseline, candidate, samples=samples, seed=seed)
     result["arm"] = arm

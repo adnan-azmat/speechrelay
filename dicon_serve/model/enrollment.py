@@ -31,16 +31,17 @@ from torch.nn import functional as F
 class CrossAttentionEnrollBlock(nn.Module):
     """Identity-initialized gated cross-attention over enrollment memory."""
 
-    def __init__(self, d_model: int, num_heads: int = 8, ffn_dim: int | None = None,
-                 dropout: float = 0.1):
+    def __init__(
+        self, d_model: int, num_heads: int = 8, ffn_dim: int | None = None, dropout: float = 0.1
+    ):
         super().__init__()
         ffn_dim = int(ffn_dim or 4 * d_model)
         if ffn_dim < d_model:
-            raise ValueError(f"ffn_dim ({ffn_dim}) must be >= d_model ({d_model}) "
-                             "for the identity FFN init")
+            raise ValueError(
+                f"ffn_dim ({ffn_dim}) must be >= d_model ({d_model}) for the identity FFN init"
+            )
         self.d_model = d_model
-        self.attn = nn.MultiheadAttention(d_model, num_heads, dropout=dropout,
-                                          batch_first=True)
+        self.attn = nn.MultiheadAttention(d_model, num_heads, dropout=dropout, batch_first=True)
         self.gate = nn.Parameter(torch.tensor(0.0))
         self.ffn1 = nn.Linear(2 * d_model, ffn_dim)
         self.act = nn.GELU()
@@ -61,8 +62,9 @@ class CrossAttentionEnrollBlock(nn.Module):
         with torch.no_grad():
             nn.init.xavier_uniform_(self.ffn1.weight, gain=0.1)
             self.ffn1.bias.zero_()
-            self.ffn1.weight[:d, :d] += torch.eye(d, device=self.ffn1.weight.device,
-                                                  dtype=self.ffn1.weight.dtype)
+            self.ffn1.weight[:d, :d] += torch.eye(
+                d, device=self.ffn1.weight.device, dtype=self.ffn1.weight.dtype
+            )
             self.ffn2.weight.zero_()
             self.ffn2.bias.zero_()
             self.gate.zero_()
@@ -70,7 +72,7 @@ class CrossAttentionEnrollBlock(nn.Module):
             # similarity in a shared subspace, so the block starts by attending
             # to enrollment frames acoustically similar to the current frame.
             ipw = self.attn.in_proj_weight
-            ipw[d:2 * d] = ipw[:d]
+            ipw[d : 2 * d] = ipw[:d]
 
     def project_memory(self, memory: torch.Tensor) -> torch.Tensor:
         """Project a static enrollment memory into packed attention keys/values.
@@ -83,17 +85,20 @@ class CrossAttentionEnrollBlock(nn.Module):
         call, so caching cannot perturb the result.
         """
         bias = self.attn.in_proj_bias
-        return F.linear(memory, self.attn.in_proj_weight[self.d_model:],
-                        None if bias is None else bias[self.d_model:])
+        return F.linear(
+            memory,
+            self.attn.in_proj_weight[self.d_model :],
+            None if bias is None else bias[self.d_model :],
+        )
 
-    def _attend(self, query: torch.Tensor, memory_kv: torch.Tensor,
-                key_padding_mask: torch.Tensor | None) -> torch.Tensor:
+    def _attend(
+        self, query: torch.Tensor, memory_kv: torch.Tensor, key_padding_mask: torch.Tensor | None
+    ) -> torch.Tensor:
         d, heads = self.d_model, self.attn.num_heads
         head_dim = d // heads
         batch, tgt, _ = query.shape
         bias = self.attn.in_proj_bias
-        q = F.linear(query, self.attn.in_proj_weight[:d],
-                     None if bias is None else bias[:d])
+        q = F.linear(query, self.attn.in_proj_weight[:d], None if bias is None else bias[:d])
         key, value = memory_kv.chunk(2, dim=-1)
         src = key.shape[1]
         q = q.view(batch, tgt, heads, head_dim).transpose(1, 2)
@@ -103,21 +108,26 @@ class CrossAttentionEnrollBlock(nn.Module):
         if key_padding_mask is not None:
             # Match nn.MultiheadAttention: a boolean "ignore" mask becomes an
             # additive -inf float mask broadcast over heads and queries.
-            mask = torch.zeros(key_padding_mask.shape, dtype=q.dtype,
-                               device=q.device)
+            mask = torch.zeros(key_padding_mask.shape, dtype=q.dtype, device=q.device)
             mask = mask.masked_fill(key_padding_mask, float("-inf"))
             mask = mask.view(batch, 1, 1, src)
         attended = F.scaled_dot_product_attention(
-            q, key, value, mask, self.attn.dropout if self.training else 0.0)
+            q, key, value, mask, self.attn.dropout if self.training else 0.0
+        )
         return self.attn.out_proj(attended.transpose(1, 2).reshape(batch, tgt, d))
 
-    def forward(self, query: torch.Tensor, memory_kv: torch.Tensor,
-                key_padding_mask: torch.Tensor | None = None,
-                active_mask: torch.Tensor | None = None) -> torch.Tensor:
+    def forward(
+        self,
+        query: torch.Tensor,
+        memory_kv: torch.Tensor,
+        key_padding_mask: torch.Tensor | None = None,
+        active_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """`memory_kv` is `project_memory` output, not raw enrollment states."""
         attn = self._attend(query, memory_kv, key_padding_mask)
-        update = self.drop2(self.ffn2(self.drop1(self.act(
-            self.ffn1(torch.cat([attn, query], dim=-1))))))
+        update = self.drop2(
+            self.ffn2(self.drop1(self.act(self.ffn1(torch.cat([attn, query], dim=-1)))))
+        )
         if active_mask is not None:
             # Batch elements with no enrollment get a zero update, so one batched
             # encoder pass can mix enrolled and un-enrolled speakers.

@@ -26,8 +26,13 @@ def word_distance(left: str, right: str) -> float:
     for index, word in enumerate(a, 1):
         current = [index]
         for column, other in enumerate(b, 1):
-            current.append(min(previous[column] + 1, current[column - 1] + 1,
-                               previous[column - 1] + (word != other)))
+            current.append(
+                min(
+                    previous[column] + 1,
+                    current[column - 1] + 1,
+                    previous[column - 1] + (word != other),
+                )
+            )
         previous = current
     return previous[-1] / max(len(a), len(b), 1)
 
@@ -48,13 +53,19 @@ def main() -> None:
         audio, rate = sf.read(args.wav, dtype="float32")
         if rate != 16_000 or audio.ndim != 1:
             raise ValueError("validation wav must be 16 kHz mono")
-        audio = audio[:int(args.seconds * rate)]
-        engine = RealStreamingEngine(RealEngineConfig(
-            pipeline=PipelineConfig(
-                prequant_artifact=args.artifact, threads=args.threads,
-                blank_bias=.5, diar_mask_mode="hard"),
-            max_sortformer_sessions=4, max_asr_rows=8,
-        ))
+        audio = audio[: int(args.seconds * rate)]
+        engine = RealStreamingEngine(
+            RealEngineConfig(
+                pipeline=PipelineConfig(
+                    prequant_artifact=args.artifact,
+                    threads=args.threads,
+                    blank_bias=0.5,
+                    diar_mask_mode="hard",
+                ),
+                max_sortformer_sessions=4,
+                max_asr_rows=8,
+            )
+        )
         sessions = {
             name: Session(name, f"request-{name}", Mode.MT, 2)
             for name in ("session-a", "session-b")
@@ -62,8 +73,8 @@ def main() -> None:
         for session in sessions.values():
             engine.open(session)
 
-        chunk = int(.32 * rate)
-        chunks = [audio[offset:offset + chunk] for offset in range(0, len(audio), chunk)]
+        chunk = int(0.32 * rate)
+        chunks = [audio[offset : offset + chunk] for offset in range(0, len(audio), chunk)]
         all_events = {name: [] for name in sessions}
         stagger = 3
         for tick in range(len(chunks) + stagger):
@@ -77,8 +88,9 @@ def main() -> None:
                 continue
             produced = engine.process(work)
             for session_id, events in produced.items():
-                all_events[session_id].extend({"kind": event.kind, **event.payload}
-                                              for event in events)
+                all_events[session_id].extend(
+                    {"kind": event.kind, **event.payload} for event in events
+                )
 
         finals = {
             sid: [event for event in events if event["kind"] == "final"]
@@ -93,13 +105,15 @@ def main() -> None:
         texts = {sid: [event["text"] for event in rows] for sid, rows in finals.items()}
         if len(texts["session-a"]) != len(texts["session-b"]):
             raise AssertionError(f"staggered sessions emitted different row counts: {texts}")
-        cohort_distances = [word_distance(left, right) for left, right in zip(
-            texts["session-a"], texts["session-b"])]
+        cohort_distances = [
+            word_distance(left, right)
+            for left, right in zip(texts["session-a"], texts["session-b"])
+        ]
         # Dynamic-int8 activations use a batch-wide scale, so an unrelated row
         # can cause small RNNT transcript differences. This smoke catches state
         # corruption; the paired corpus job, not a one-clip equality assertion,
         # is the adoption gate for accuracy equivalence.
-        if max(cohort_distances, default=0.0) > .50:
+        if max(cohort_distances, default=0.0) > 0.50:
             raise AssertionError(f"staggered transcript distance is excessive: {texts}")
         diar_batches = [batch for batch, _seconds in engine.diarizer.step_times]
         asr_batches = [batch for batch, _seconds in engine.asr.step_times]
@@ -108,8 +122,10 @@ def main() -> None:
         if max(asr_batches, default=0) < 2:
             raise AssertionError("no cross-session ASR-row batch was observed")
         report = {
-            "status": "passed", "audio_seconds": len(audio) / rate,
-            "events": all_events, "final_text": texts,
+            "status": "passed",
+            "audio_seconds": len(audio) / rate,
+            "events": all_events,
+            "final_text": texts,
             "cohort_word_distances": cohort_distances,
             "sortformer_batch_sizes": diar_batches,
             "asr_batch_sizes": asr_batches,

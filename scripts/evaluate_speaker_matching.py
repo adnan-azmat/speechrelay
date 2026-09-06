@@ -84,17 +84,27 @@ def _load_audio(path: Path) -> np.ndarray:
 
 
 def _embed_many(
-    embedder, paths: Sequence[Path], batch_size: int,
+    embedder,
+    paths: Sequence[Path],
+    batch_size: int,
     masks: Sequence[Path | None] | None = None,
 ) -> list[np.ndarray]:
     result: list[np.ndarray] = []
     for start in range(0, len(paths), batch_size):
         audios = [_load_audio(path) for path in paths[start : start + batch_size]]
-        selected_masks = (None if masks is None else [
-            None if path is None else np.load(path)
-            for path in masks[start : start + batch_size]])
-        result.extend(embedder.embed_batch(audios) if selected_masks is None
-                      else embedder.embed_batch(audios, masks=selected_masks))
+        selected_masks = (
+            None
+            if masks is None
+            else [
+                None if path is None else np.load(path)
+                for path in masks[start : start + batch_size]
+            ]
+        )
+        result.extend(
+            embedder.embed_batch(audios)
+            if selected_masks is None
+            else embedder.embed_batch(audios, masks=selected_masks)
+        )
     return result
 
 
@@ -105,9 +115,9 @@ class _PyannoteWeightedEmbedder:
         from pyannote.audio.pipelines.speaker_verification import (
             PretrainedSpeakerEmbedding,
         )
+
         self.checkpoint = checkpoint
-        self.model = PretrainedSpeakerEmbedding(
-            str(checkpoint), device=torch.device("cpu"))
+        self.model = PretrainedSpeakerEmbedding(str(checkpoint), device=torch.device("cpu"))
 
     def embed_batch(self, audios, sample_rate: int = 16_000, masks=None):
         if sample_rate != 16_000:
@@ -115,7 +125,7 @@ class _PyannoteWeightedEmbedder:
         width = max(len(audio) for audio in audios)
         waveforms = torch.zeros(len(audios), 1, width)
         for index, audio in enumerate(audios):
-            waveforms[index, 0, :len(audio)] = torch.from_numpy(audio)
+            waveforms[index, 0, : len(audio)] = torch.from_numpy(audio)
         weights = None
         if masks is not None:
             mask_width = max(len(mask) if mask is not None else 1 for mask in masks)
@@ -124,8 +134,9 @@ class _PyannoteWeightedEmbedder:
                 if mask is None:
                     weights[index] = 1.0
                 else:
-                    weights[index, :len(mask)] = torch.from_numpy(
-                        np.asarray(mask, dtype=np.float32))
+                    weights[index, : len(mask)] = torch.from_numpy(
+                        np.asarray(mask, dtype=np.float32)
+                    )
         embeddings = np.asarray(self.model(waveforms, masks=weights), dtype=np.float32)
         norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
         if not np.isfinite(embeddings).all() or np.any(norms <= 0):
@@ -133,9 +144,13 @@ class _PyannoteWeightedEmbedder:
         return embeddings / norms
 
     def metadata(self):
-        return {"adapter": "pyannote_wespeaker_weighted_pooling",
-                "checkpoint": self.checkpoint.name, "device": "cpu",
-                "precision": "float32", "l2_normalized": True}
+        return {
+            "adapter": "pyannote_wespeaker_weighted_pooling",
+            "checkpoint": self.checkpoint.name,
+            "device": "cpu",
+            "precision": "float32",
+            "l2_normalized": True,
+        }
 
 
 class _RedimNet2Embedder:
@@ -209,8 +224,7 @@ class _TimedEmbedder:
         if masks is None:
             result = self.backend.embed_batch(audios, sample_rate=sample_rate)
         else:
-            result = self.backend.embed_batch(
-                audios, sample_rate=sample_rate, masks=masks)
+            result = self.backend.embed_batch(audios, sample_rate=sample_rate, masks=masks)
         self.wall_s += time.perf_counter() - started
         self.audio_s += sum(len(audio) / sample_rate for audio in audios)
         self.clips += len(audios)
@@ -281,9 +295,7 @@ def match_session(
             {
                 "end_s": end_s,
                 "scores": {str(slot): score for slot, score in ranked},
-                "evidence_s": {
-                    str(slot): durations[slot] for slot in sorted(durations)
-                },
+                "evidence_s": {str(slot): durations[slot] for slot in sorted(durations)},
                 "candidate_slot": candidate,
                 "candidate_run": pending_count,
             }
@@ -325,9 +337,7 @@ def summarize(rows: Sequence[dict[str, object]]) -> dict[str, object]:
     absent = [row for row in rows if not row["target_present"]]
     correct = [row for row in present if row["correct"]]
     rejected = [row for row in present if row["locked_slot"] is None]
-    wrong = [
-        row for row in present if row["locked_slot"] is not None and not row["correct"]
-    ]
+    wrong = [row for row in present if row["locked_slot"] is not None and not row["correct"]]
     false_accepts = [row for row in absent if row["locked_slot"] is not None]
     denominator_present = max(len(present), 1)
     denominator_absent = max(len(absent), 1)
@@ -336,28 +346,20 @@ def summarize(rows: Sequence[dict[str, object]]) -> dict[str, object]:
         "target_present_sessions": len(present),
         "target_absent_sessions": len(absent),
         "correct_identifications": len(correct),
-        "identification_accuracy": (
-            len(correct) / denominator_present if present else None
-        ),
+        "identification_accuracy": (len(correct) / denominator_present if present else None),
         "false_rejections": len(rejected),
-        "false_rejection_rate": (
-            len(rejected) / denominator_present if present else None
-        ),
+        "false_rejection_rate": (len(rejected) / denominator_present if present else None),
         "misidentifications": len(wrong),
         "misidentification_rate": len(wrong) / denominator_present if present else None,
         "false_accepts": len(false_accepts),
-        "false_accept_rate": (
-            len(false_accepts) / denominator_absent if absent else None
-        ),
+        "false_accept_rate": (len(false_accepts) / denominator_absent if absent else None),
         "correct_lock_latency_s": _percentiles(
             float(row["lock_end_s"]) for row in correct if row["lock_end_s"] is not None
         ),
     }
 
 
-def _read_manifest(
-    path: Path, shard_index: int, num_shards: int
-) -> list[dict[str, object]]:
+def _read_manifest(path: Path, shard_index: int, num_shards: int) -> list[dict[str, object]]:
     rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     return rows[shard_index::num_shards]
 
@@ -378,9 +380,7 @@ def _validate_row(row: dict[str, object], base: Path) -> None:
     if not row["enrollment_source_id"] or not row["mixture_source_id"]:
         raise ValueError("source IDs must be non-empty")
     if row["enrollment_source_id"] == row["mixture_source_id"]:
-        raise ValueError(
-            f"session {row['session_id']}: enrollment leaks from mixture source"
-        )
+        raise ValueError(f"session {row['session_id']}: enrollment leaks from mixture source")
     if not str(row["evidence_method"]).startswith("sortformer_causal_"):
         raise ValueError("evidence_method must describe causal Sortformer evidence")
     target_present = row["target_present"]
@@ -444,9 +444,11 @@ def main() -> None:
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--checkpoint", type=Path, default=DEFAULT_TITANET_NEMO)
-    parser.add_argument("--backend", choices=(
-        "titanet", "pyannote_weighted", "redimnet2_b0", "redimnet2_b1"),
-                        default="titanet")
+    parser.add_argument(
+        "--backend",
+        choices=("titanet", "pyannote_weighted", "redimnet2_b0", "redimnet2_b1"),
+        default="titanet",
+    )
     parser.add_argument("--redimnet-source", type=Path)
     parser.add_argument("--thresholds", type=_parse_floats, default=[0.50, 0.55, 0.60])
     parser.add_argument("--margins", type=_parse_floats, default=[0.00, 0.05])
@@ -495,7 +497,8 @@ def main() -> None:
         if args.redimnet_source is None:
             parser.error("--redimnet-source is required for a ReDimNet2 backend")
         backend = _RedimNet2Embedder(
-            args.redimnet_source, args.checkpoint, args.backend.removeprefix("redimnet2_"))
+            args.redimnet_source, args.checkpoint, args.backend.removeprefix("redimnet2_")
+        )
     embedder = _TimedEmbedder(backend)
 
     for index, row in enumerate(rows):
@@ -503,13 +506,17 @@ def main() -> None:
         enrollment_path = _path(str(row["enrollment_audio"]), manifest_path.parent)
         enrollment = embedder.embed_batch([_load_audio(enrollment_path)])[0]
         evidence_rows = row["evidence"]
-        paths = [
-            _path(str(item["audio"]), manifest_path.parent) for item in evidence_rows
+        paths = [_path(str(item["audio"]), manifest_path.parent) for item in evidence_rows]
+        mask_paths = [
+            (_path(str(item["weights"]), manifest_path.parent) if "weights" in item else None)
+            for item in evidence_rows
         ]
-        mask_paths = [(_path(str(item["weights"]), manifest_path.parent)
-                       if "weights" in item else None) for item in evidence_rows]
-        embeddings = _embed_many(embedder, paths, args.embedding_batch_size,
-                                 masks=mask_paths if any(mask_paths) else None)
+        embeddings = _embed_many(
+            embedder,
+            paths,
+            args.embedding_batch_size,
+            masks=mask_paths if any(mask_paths) else None,
+        )
         evidence = []
         for item, path, embedding in zip(evidence_rows, paths, embeddings):
             info = sf.info(path)
@@ -517,8 +524,7 @@ def main() -> None:
                 {
                     "slot": int(item["slot"]),
                     "end_s": float(item["end_s"]),
-                    "duration_s": float(item.get(
-                        "duration_s", info.frames / info.samplerate)),
+                    "duration_s": float(item.get("duration_s", info.frames / info.samplerate)),
                     "embedding": embedding,
                 }
             )

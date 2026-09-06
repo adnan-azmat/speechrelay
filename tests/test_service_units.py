@@ -66,8 +66,12 @@ def test_session_lifecycle_rejects_skips_and_terminal_reuse():
     session = Session("s", "r", Mode.MT, "auto")
     with pytest.raises(ValueError, match="illegal"):
         session.transition(SessionState.STREAMING)
-    for state in (SessionState.READY, SessionState.STREAMING,
-                  SessionState.FLUSHING, SessionState.COMPLETED):
+    for state in (
+        SessionState.READY,
+        SessionState.STREAMING,
+        SessionState.FLUSHING,
+        SessionState.COMPLETED,
+    ):
         session.transition(state)
     assert session.state.terminal
     with pytest.raises(ValueError, match="illegal"):
@@ -83,19 +87,20 @@ def test_asr_forward_ceiling_is_separate_from_admission_budget():
 
 
 def test_speaker_count_is_downstream_stable_and_late_speaker_can_replace():
-    selector = SpeakerCountSelector(2, min_evidence_frames=2, release_frames=3,
-                                    replacement_margin_frames=2)
-    first = np.array([[.9, .8, 0, 0], [.9, .8, 0, 0]], dtype=np.float32)
+    selector = SpeakerCountSelector(
+        2, min_evidence_frames=2, release_frames=3, replacement_margin_frames=2
+    )
+    first = np.array([[0.9, 0.8, 0, 0], [0.9, 0.8, 0, 0]], dtype=np.float32)
     assert selector.update(first) == (0, 1)
     # A brief third speaker does not immediately evict either identity.
-    assert selector.update(np.array([[0, .8, .9, 0]], dtype=np.float32)) == (0, 1)
-    late = np.array([[0, .8, .9, 0]] * 5, dtype=np.float32)
+    assert selector.update(np.array([[0, 0.8, 0.9, 0]], dtype=np.float32)) == (0, 1)
+    late = np.array([[0, 0.8, 0.9, 0]] * 5, dtype=np.float32)
     assert selector.update(late) == (1, 2)
 
 
 def test_auto_speaker_count_admits_evidence_without_four_row_floor():
     selector = SpeakerCountSelector("auto", min_evidence_frames=2)
-    probs = np.array([[.9, 0, 0, 0], [.9, 0, 0, 0]], dtype=np.float32)
+    probs = np.array([[0.9, 0, 0, 0], [0.9, 0, 0, 0]], dtype=np.float32)
     assert selector.update(probs) == (0,)
 
 
@@ -103,7 +108,8 @@ def test_target_activity_does_not_accumulate_sparse_leakage_forever():
     activity = deque()
     for _ in range(20):
         assert not _update_activity_window(
-            activity, np.array([True, False, False, False]), required=5)
+            activity, np.array([True, False, False, False]), required=5
+        )
     assert _update_activity_window(activity, np.ones(5, dtype=bool), required=5)
 
 
@@ -140,11 +146,14 @@ def test_exact_enrollment_cache_skips_repeat_model_setup():
     diarizer = Diarizer()
     engine = object.__new__(RealStreamingEngine)
     engine.config = SimpleNamespace(
-        enrollment_cache_entries=2, target_prefill_seconds=1,
-        target_prefill_gap_seconds=1, target_prefill_chunk_frames=12)
+        enrollment_cache_entries=2,
+        target_prefill_seconds=1,
+        target_prefill_gap_seconds=1,
+        target_prefill_chunk_frames=12,
+    )
     engine.pipeline = SimpleNamespace(
-        streamer=streamer,
-        model=SimpleNamespace(clear_enrollment_memory=lambda: None))
+        streamer=streamer, model=SimpleNamespace(clear_enrollment_memory=lambda: None)
+    )
     engine.diarizer = diarizer
     engine._enroll_phase_s = {"asr_memory": 0.0, "sortformer_prefill": 0.0}
     engine._enroll_worst_s = {"asr_memory": 0.0, "sortformer_prefill": 0.0}
@@ -153,15 +162,17 @@ def test_exact_enrollment_cache_skips_repeat_model_setup():
     engine._enrollment_cache_misses = 0
     audio = np.arange(16_000, dtype=np.float32)
 
-    first = SimpleNamespace(session_id="first", enrollment_audio=None,
-                            enrollment_state=None, target_slot=None)
+    first = SimpleNamespace(
+        session_id="first", enrollment_audio=None, enrollment_state=None, target_slot=None
+    )
     engine.sessions = {"first": first}
     engine.enroll(SimpleNamespace(session_id="first"), audio)
     assert streamer.calls == diarizer.prime_calls == 1
     assert engine._enrollment_cache_misses == 1
 
-    second = SimpleNamespace(session_id="second", enrollment_audio=None,
-                             enrollment_state=None, target_slot=None)
+    second = SimpleNamespace(
+        session_id="second", enrollment_audio=None, enrollment_state=None, target_slot=None
+    )
     engine.sessions = {"second": second}
     engine.enroll(SimpleNamespace(session_id="second"), audio.copy())
     assert streamer.calls == diarizer.prime_calls == 1
@@ -173,12 +184,13 @@ def test_exact_enrollment_cache_skips_repeat_model_setup():
     # window. A shorter, different enrollment must miss the exact cache and
     # retain Sortformer's ordinary live cadence (chunk_len=None).
     diarizer.prime_session_audio = lambda _sid, _audio, *, chunk_len=None: (
-        setattr(diarizer, "short_chunk_len", chunk_len) or 3)
-    short = SimpleNamespace(session_id="short", enrollment_audio=None,
-                            enrollment_state=None, target_slot=None)
+        setattr(diarizer, "short_chunk_len", chunk_len) or 3
+    )
+    short = SimpleNamespace(
+        session_id="short", enrollment_audio=None, enrollment_state=None, target_slot=None
+    )
     engine.sessions = {"short": short}
-    engine.enroll(SimpleNamespace(session_id="short"),
-                  np.arange(8_000, dtype=np.float32))
+    engine.enroll(SimpleNamespace(session_id="short"), np.arange(8_000, dtype=np.float32))
     assert diarizer.short_chunk_len is None
     assert engine._enrollment_cache_misses == 2
 
@@ -191,9 +203,13 @@ def test_model_owner_entry_points_run_in_inference_mode():
     engine.config = SimpleNamespace(slot_min_evidence_frames=2)
     engine.sessions = {}
     engine._generation = 0
-    engine.diarizer = SimpleNamespace(add_session=lambda _sid: (
-        pytest.fail("open ran outside inference mode")
-        if not torch.is_inference_mode_enabled() else None))
+    engine.diarizer = SimpleNamespace(
+        add_session=lambda _sid: (
+            pytest.fail("open ran outside inference mode")
+            if not torch.is_inference_mode_enabled()
+            else None
+        )
+    )
     session = Session("s", "r", Mode.MT, 1)
     engine.open(session)
 
@@ -242,13 +258,25 @@ def test_final_flush_stall_fails_only_the_incomplete_session():
     engine = object.__new__(RealStreamingEngine)
     audio = FloatAudioRing()
     state = SimpleNamespace(
-        session_id="stalled", generation=1, audio=audio,
-        diar_final=False, diar_done=False, rows={},
-        enrollment_audio=None, enrollment_state=None)
+        session_id="stalled",
+        generation=1,
+        audio=audio,
+        diar_final=False,
+        diar_done=False,
+        rows={},
+        enrollment_audio=None,
+        enrollment_state=None,
+    )
     healthy = SimpleNamespace(
-        session_id="healthy", generation=2, audio=FloatAudioRing(),
-        diar_final=False, diar_done=True, rows={},
-        enrollment_audio=None, enrollment_state=None)
+        session_id="healthy",
+        generation=2,
+        audio=FloatAudioRing(),
+        diar_final=False,
+        diar_done=True,
+        rows={},
+        enrollment_audio=None,
+        enrollment_state=None,
+    )
     engine.sessions = {"stalled": state, "healthy": healthy}
     engine._process_wall_s = engine._audio_s = 0.0
     engine._max_audio_buffer_samples = 0
@@ -258,19 +286,23 @@ def test_final_flush_stall_fails_only_the_incomplete_session():
     removed_asr = []
     engine.diarizer = SimpleNamespace(remove_session=removed_diar.append)
     engine.asr = SimpleNamespace(
-        remove_session=lambda session_id, generation: removed_asr.append(
-            (session_id, generation)))
+        remove_session=lambda session_id, generation: removed_asr.append((session_id, generation))
+    )
     engine._finish_if_ready = lambda *_args: None
     trimmed = []
     engine._trim = lambda item: trimmed.append(item.session_id)
 
-    events = engine.process([
-        AudioWork("stalled", np.zeros(160, dtype=np.float32), final=True),
-        AudioWork("healthy", np.zeros(160, dtype=np.float32), final=True),
-    ])
+    events = engine.process(
+        [
+            AudioWork("stalled", np.zeros(160, dtype=np.float32), final=True),
+            AudioWork("healthy", np.zeros(160, dtype=np.float32), final=True),
+        ]
+    )
 
-    assert [(event.kind, event.payload.get("reason"))
-            for event in events["stalled"]] == [("error", None), ("completed", "failed")]
+    assert [(event.kind, event.payload.get("reason")) for event in events["stalled"]] == [
+        ("error", None),
+        ("completed", "failed"),
+    ]
     assert "stalled without progress" in events["stalled"][0].payload["message"]
     assert events["healthy"] == []
     assert engine.sessions == {"healthy": healthy}
@@ -283,9 +315,15 @@ def test_final_flush_accepts_exact_boundary_completion_without_a_forward():
     engine = object.__new__(RealStreamingEngine)
     audio = FloatAudioRing()
     state = SimpleNamespace(
-        session_id="s", generation=1, audio=audio,
-        diar_final=False, diar_done=False, rows={},
-        enrollment_audio=None, enrollment_state=None)
+        session_id="s",
+        generation=1,
+        audio=audio,
+        diar_final=False,
+        diar_done=False,
+        rows={},
+        enrollment_audio=None,
+        enrollment_state=None,
+    )
     engine.sessions = {"s": state}
     engine._process_wall_s = engine._audio_s = 0.0
     engine._max_audio_buffer_samples = 0
@@ -299,18 +337,24 @@ def test_final_flush_accepts_exact_boundary_completion_without_a_forward():
     engine._finish_if_ready = lambda *_args: None
     engine._trim = lambda *_args: None
 
-    assert engine.process([
-        AudioWork("s", np.zeros(160, dtype=np.float32), final=True)
-    ]) == {"s": []}
+    assert engine.process([AudioWork("s", np.zeros(160, dtype=np.float32), final=True)]) == {
+        "s": []
+    }
 
 
 def test_final_flush_safety_limit_fails_the_session_without_raising():
     engine = object.__new__(RealStreamingEngine)
     audio = FloatAudioRing()
     state = SimpleNamespace(
-        session_id="s", generation=1, audio=audio,
-        diar_final=False, diar_done=False, rows={},
-        enrollment_audio=None, enrollment_state=None)
+        session_id="s",
+        generation=1,
+        audio=audio,
+        diar_final=False,
+        diar_done=False,
+        rows={},
+        enrollment_audio=None,
+        enrollment_state=None,
+    )
     engine.sessions = {"s": state}
     engine._process_wall_s = engine._audio_s = 0.0
     engine._max_audio_buffer_samples = 0
@@ -328,9 +372,7 @@ def test_final_flush_safety_limit_fails_the_session_without_raising():
     engine._finish_if_ready = lambda *_args: None
     engine._trim = lambda *_args: None
 
-    events = engine.process([
-        AudioWork("s", np.zeros(160, dtype=np.float32), final=True)
-    ])
+    events = engine.process([AudioWork("s", np.zeros(160, dtype=np.float32), final=True)])
     assert [event.kind for event in events["s"]] == ["error", "completed"]
     assert "exceeded the safety limit" in events["s"][0].payload["message"]
     assert events["s"][1].payload["reason"] == "failed"
@@ -349,14 +391,14 @@ def test_process_local_diar_features_are_bit_exact_and_preprocessed_once():
     model = DiarModel()
     engine = object.__new__(RealStreamingEngine)
     engine.pipeline = SimpleNamespace(
-        aligner=SimpleNamespace(hop_samples=1), cfg=SimpleNamespace(device="cpu"))
+        aligner=SimpleNamespace(hop_samples=1), cfg=SimpleNamespace(device="cpu")
+    )
     engine.diarizer = SimpleNamespace(model=model)
     states = []
     for sid, width in (("a", 7), ("b", 5)):
         audio = FloatAudioRing()
         audio.append(np.arange(width, dtype=np.float32))
-        states.append(SimpleNamespace(
-            session_id=sid, audio=audio, diar_mel_offset=0))
+        states.append(SimpleNamespace(session_id=sid, audio=audio, diar_mel_offset=0))
 
     reference = engine._diar_features(states)
     cache = {}
@@ -384,24 +426,28 @@ def test_aligned_speaker_rows_share_bit_exact_asr_preprocessing():
     engine = object.__new__(RealStreamingEngine)
     streaming_cfg = SimpleNamespace(chunk_size=8, pre_encode_cache_size=2)
     engine.asr = SimpleNamespace(
-        model=SimpleNamespace(encoder=SimpleNamespace(streaming_cfg=streaming_cfg)))
+        model=SimpleNamespace(encoder=SimpleNamespace(streaming_cfg=streaming_cfg))
+    )
     engine.pipeline = SimpleNamespace(
         cfg=SimpleNamespace(device="cpu", diar_mask_mode="hard"),
         aligner=SimpleNamespace(hop_samples=1, n_fft=0, subsampling_factor=8),
-        model=SimpleNamespace(preprocessor=preprocessor))
+        model=SimpleNamespace(preprocessor=preprocessor),
+    )
     audio = FloatAudioRing()
     audio.append(np.arange(8, dtype=np.float32))
     probabilities = ProbabilityRing()
     values = np.zeros((8, 4), dtype=np.float32)
-    values[:, :2] = .75
+    values[:, :2] = 0.75
     probabilities.append(values)
     state = SimpleNamespace(
-        session_id="s", audio=audio, probabilities=probabilities,
-        diar_done=False, diar_final=False, mode=Mode.MT)
-    rows = [
-        _Transcript(RowRef("s", 1, slot), mel_index=0, frame_cursor=0)
-        for slot in (0, 1)
-    ]
+        session_id="s",
+        audio=audio,
+        probabilities=probabilities,
+        diar_done=False,
+        diar_final=False,
+        mode=Mode.MT,
+    )
+    rows = [_Transcript(RowRef("s", 1, slot), mel_index=0, frame_cursor=0) for slot in (0, 1)]
 
     reference = [engine._prepare_asr_work(state, row) for row in rows]
     cache = {}
@@ -432,12 +478,17 @@ def test_fixed_count_replacement_releases_committed_row_before_admission():
     engine.config = SimpleNamespace(slot_preroll_frames=25)
     engine.diarizer = SimpleNamespace(diarizer=SimpleNamespace(subsampling=8))
     old = _Transcript(
-        RowRef("s", 1, 0), 0, 0,
+        RowRef("s", 1, 0),
+        0,
+        0,
         words=[SimpleNamespace(word="committed")],
-        published_words=1, open_word="unfinished",
+        published_words=1,
+        open_word="unfinished",
     )
     state = SimpleNamespace(
-        session_id="s", generation=1, rows={0: old},
+        session_id="s",
+        generation=1,
+        rows={0: old},
         selector=SimpleNamespace(expected=1),
         probabilities=SimpleNamespace(start=0, end=50),
         audio=SimpleNamespace(end=32_000),
@@ -450,11 +501,18 @@ def test_fixed_count_replacement_releases_committed_row_before_admission():
     assert events[0].payload["text"] == "committed"
 
 
-def _partial(speaker: str, stable: int, appended: list[str], open_word: str = "",
-             revision: int = 0) -> dict:
-    return {"type": "transcript.partial", "speaker": speaker, "revision": revision,
-            "stable_prefix_words": stable, "appended": appended,
-            "open_word": open_word, "audio_end_s": 1.0}
+def _partial(
+    speaker: str, stable: int, appended: list[str], open_word: str = "", revision: int = 0
+) -> dict:
+    return {
+        "type": "transcript.partial",
+        "speaker": speaker,
+        "revision": revision,
+        "stable_prefix_words": stable,
+        "appended": appended,
+        "open_word": open_word,
+        "audio_end_s": 1.0,
+    }
 
 
 def _fill_mailbox(mailbox: _OutboundMailbox, count: int) -> None:
@@ -465,9 +523,12 @@ def _fill_mailbox(mailbox: _OutboundMailbox, count: int) -> None:
 def test_partial_payload_does_not_grow_with_transcript_length():
     """A partial carries one step of words, not the whole session so far."""
     transcript = _Transcript(
-        RowRef("s", 1, 0), 0, 0,
+        RowRef("s", 1, 0),
+        0,
+        0,
         words=[SimpleNamespace(word=f"w{index}") for index in range(5_000)],
-        published_words=5_000)
+        published_words=5_000,
+    )
     delta = transcript.commit([SimpleNamespace(word="hello")], "wor")
     assert delta["stable_prefix_words"] == 5_000
     assert delta["appended"] == ["hello"]
@@ -489,8 +550,7 @@ def test_coalescing_a_partial_concatenates_committed_words():
         assert mailbox.put(_partial("speaker_0", 0, ["alpha"], "be", revision=1)) == "accepted"
         assert mailbox.put(_partial("speaker_0", 1, ["beta"], "ga", revision=2)) == "coalesced"
         assert mailbox.put(_partial("speaker_0", 2, ["gamma"], "", revision=3)) == "coalesced"
-        merged = [item for item in mailbox._items
-                  if item["type"] == "transcript.partial"][0]
+        merged = [item for item in mailbox._items if item["type"] == "transcript.partial"][0]
         assert merged["stable_prefix_words"] == 0
         assert merged["appended"] == ["alpha", "beta", "gamma"]
         assert merged["open_word"] == ""
@@ -507,8 +567,7 @@ def test_a_gapped_partial_is_reported_rather_than_merged_wrongly():
         mailbox.put(_partial("speaker_0", 0, ["alpha"]))
         # stable_prefix_words 7 cannot follow a delta that ended at word 1.
         assert mailbox.put(_partial("speaker_0", 7, ["theta"])) == "dropped"
-        kept = [item for item in mailbox._items
-                if item["type"] == "transcript.partial"][0]
+        kept = [item for item in mailbox._items if item["type"] == "transcript.partial"][0]
         assert kept["stable_prefix_words"] == 7
     finally:
         loop.close()
@@ -522,8 +581,7 @@ def test_reclaiming_a_partial_for_an_essential_event_merges_it_forward():
         mailbox.put(_partial("speaker_0", 1, ["beta"], revision=2))
         mailbox.put({"type": "speaker.update", "speaker": "speaker_0"})
         assert mailbox.put({"type": "transcript.final", "speaker": "speaker_0"}) == "accepted"
-        partials = [item for item in mailbox._items
-                    if item["type"] == "transcript.partial"]
+        partials = [item for item in mailbox._items if item["type"] == "transcript.partial"]
         assert len(partials) == 1
         assert partials[0]["stable_prefix_words"] == 0
         assert partials[0]["appended"] == ["alpha", "beta"]
@@ -532,23 +590,24 @@ def test_reclaiming_a_partial_for_an_essential_event_merges_it_forward():
 
 
 def test_target_match_requires_score_margin_and_hysteresis_then_rematches():
-    matcher = TargetSlotMatcher(np.array([1.0, 0.0]), accept=.7, reject=.3,
-                                margin=.1, lock_updates=2, rematch_updates=2)
-    ambiguous = {0: np.array([1.0, 0.0]), 1: np.array([.99, .01])}
+    matcher = TargetSlotMatcher(
+        np.array([1.0, 0.0]), accept=0.7, reject=0.3, margin=0.1, lock_updates=2, rematch_updates=2
+    )
+    ambiguous = {0: np.array([1.0, 0.0]), 1: np.array([0.99, 0.01])}
     assert not matcher.update(ambiguous).locked
     clear = {0: np.array([1.0, 0.0]), 1: np.array([0.0, 1.0])}
     assert not matcher.update(clear).locked
     assert matcher.update(clear).locked
     switched = {0: np.array([0.0, 1.0]), 1: np.array([1.0, 0.0])}
-    assert matcher.update(switched).slot == 0       # first bad update: hold lock
-    assert not matcher.update(switched).locked      # unlock before accepting new target
+    assert matcher.update(switched).slot == 0  # first bad update: hold lock
+    assert not matcher.update(switched).locked  # unlock before accepting new target
 
 
 def test_metrics_are_prometheus_compatible_and_do_not_label_sessions():
     metrics = Metrics()
     metrics.inc("sessions_created")
     metrics.set("active_sessions", 2)
-    metrics.observe_latency("partial_latency_seconds", .2)
+    metrics.observe_latency("partial_latency_seconds", 0.2)
     text = metrics.render()
     assert "dicon_sessions_created_total 1.0" in text
     assert 'dicon_partial_latency_seconds_bucket{le="0.25"} 1' in text
@@ -565,11 +624,13 @@ def test_scheduler_batches_staggered_sessions_and_cleans_up_cancellation():
                 scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1)),
                 scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1)),
             )
-            await asyncio.gather(scheduler.start_stream(a.session_id),
-                                 scheduler.start_stream(b.session_id))
+            await asyncio.gather(
+                scheduler.start_stream(a.session_id), scheduler.start_stream(b.session_id)
+            )
             pcm = np.zeros(1600, dtype="<i2").tobytes()
-            await asyncio.gather(scheduler.push_pcm(a.session_id, pcm),
-                                 scheduler.push_pcm(b.session_id, pcm))
+            await asyncio.gather(
+                scheduler.push_pcm(a.session_id, pcm), scheduler.push_pcm(b.session_id, pcm)
+            )
             assert any(set(batch) == {a.session_id, b.session_id} for batch in engine.batches)
             await scheduler.cancel(a.session_id)
             assert a.session_id in engine.cancelled
@@ -577,6 +638,7 @@ def test_scheduler_batches_staggered_sessions_and_cleans_up_cancellation():
             assert stats["active_sessions"] == 1
         finally:
             await scheduler.shutdown()
+
     asyncio.run(scenario())
 
 
@@ -605,15 +667,15 @@ def test_cancel_waits_for_the_model_owner_call_to_finish():
         scheduler = Scheduler(lambda: engine, ServiceConfig(batch_wait_ms=1))
         await scheduler.start()
         try:
-            accepted = await scheduler.create(SessionCreate(
-                mode=Mode.MT, expected_num_speakers=1))
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1))
             await scheduler.start_stream(accepted.session_id)
             await scheduler.next_event(accepted.session_id)
-            push = asyncio.create_task(scheduler.push_pcm(
-                accepted.session_id, np.zeros(1600, dtype="<i2").tobytes()))
+            push = asyncio.create_task(
+                scheduler.push_pcm(accepted.session_id, np.zeros(1600, dtype="<i2").tobytes())
+            )
             assert await asyncio.to_thread(engine.entered.wait, 1)
             cancel = asyncio.create_task(scheduler.cancel(accepted.session_id))
-            await asyncio.sleep(.02)
+            await asyncio.sleep(0.02)
             assert not cancel.done()
             engine.release.set()
             await push
@@ -633,11 +695,19 @@ def test_scheduler_delivers_residual_events_for_session_outside_current_cohort()
             current = {item.session_id for item in work}
             for session_id, samples in self.sessions.items():
                 if session_id not in current:
-                    result[session_id] = [SimpleNamespace(kind="partial", payload={
-                        "speaker": "speaker_0", "appended": ["residual"],
-                        "open_word": "", "revision": 1,
-                        "stable_prefix_words": 0, "audio_end_s": samples / 16_000,
-                    })]
+                    result[session_id] = [
+                        SimpleNamespace(
+                            kind="partial",
+                            payload={
+                                "speaker": "speaker_0",
+                                "appended": ["residual"],
+                                "open_word": "",
+                                "revision": 1,
+                                "stable_prefix_words": 0,
+                                "audio_end_s": samples / 16_000,
+                            },
+                        )
+                    ]
             return result
 
     async def scenario():
@@ -651,7 +721,7 @@ def test_scheduler_delivers_residual_events_for_session_outside_current_cohort()
             await scheduler.next_event(a.session_id)  # streaming state
             await scheduler.next_event(b.session_id)
             await scheduler.push_pcm(a.session_id, np.zeros(1600, dtype="<i2").tobytes())
-            residual = await scheduler.next_event(b.session_id, timeout=.5)
+            residual = await scheduler.next_event(b.session_id, timeout=0.5)
             assert residual["type"] == "transcript.partial"
             assert residual["appended"] == ["residual"]
         finally:
@@ -670,19 +740,23 @@ def test_batched_inference_failure_marks_worker_unready_and_fails_cohort():
         scheduler = Scheduler(lambda: engine, ServiceConfig(batch_wait_ms=20))
         await scheduler.start()
         try:
-            sessions = [await scheduler.create(SessionCreate(mode=Mode.MT))
-                        for _ in range(2)]
+            sessions = [await scheduler.create(SessionCreate(mode=Mode.MT)) for _ in range(2)]
             for session in sessions:
                 await scheduler.start_stream(session.session_id)
                 await scheduler.next_event(session.session_id)
-            results = await asyncio.gather(*(
-                scheduler.push_pcm(
-                    session.session_id, np.zeros(1600, dtype="<i2").tobytes())
-                for session in sessions), return_exceptions=True)
+            results = await asyncio.gather(
+                *(
+                    scheduler.push_pcm(session.session_id, np.zeros(1600, dtype="<i2").tobytes())
+                    for session in sessions
+                ),
+                return_exceptions=True,
+            )
             assert all(isinstance(result, RuntimeError) for result in results)
             for session in sessions:
-                events = [await scheduler.next_event(session.session_id, timeout=1),
-                          await scheduler.next_event(session.session_id, timeout=1)]
+                events = [
+                    await scheduler.next_event(session.session_id, timeout=1),
+                    await scheduler.next_event(session.session_id, timeout=1),
+                ]
                 assert [event["type"] for event in events] == ["error", "session.completed"]
             assert not scheduler.ready
             assert {session.session_id for session in sessions} <= engine.cancelled
@@ -699,7 +773,8 @@ def test_protocol_failure_preserves_overload_code_and_retryability():
         try:
             accepted = await scheduler.create(SessionCreate(mode=Mode.MT))
             await scheduler.fail_protocol(
-                accepted.session_id, code="overload", message="busy", retryable=True)
+                accepted.session_id, code="overload", message="busy", retryable=True
+            )
             error = await scheduler.next_event(accepted.session_id)
             assert error["code"] == "overload" and error["retryable"] is True
         finally:
@@ -710,47 +785,51 @@ def test_protocol_failure_preserves_overload_code_and_retryability():
 
 def test_scheduler_admission_and_backpressure_are_explicit():
     async def scenario():
-        scheduler = Scheduler(EchoEngine, ServiceConfig(max_sessions=1,
-                              max_queued_audio_seconds=.05, batch_wait_ms=1))
+        scheduler = Scheduler(
+            EchoEngine,
+            ServiceConfig(max_sessions=1, max_queued_audio_seconds=0.05, batch_wait_ms=1),
+        )
         await scheduler.start()
         try:
-            accepted = await scheduler.create(SessionCreate(mode=Mode.MT,
-                                                               expected_num_speakers=1))
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1))
             with pytest.raises(Overloaded):
-                await scheduler.create(SessionCreate(mode=Mode.MT,
-                                                      expected_num_speakers=1))
+                await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1))
             await scheduler.start_stream(accepted.session_id)
             with pytest.raises(InvalidRequest, match="queue"):
-                await scheduler.push_pcm(accepted.session_id,
-                                         np.zeros(1000, dtype="<i2").tobytes())
+                await scheduler.push_pcm(accepted.session_id, np.zeros(1000, dtype="<i2").tobytes())
         finally:
             await scheduler.shutdown()
+
     asyncio.run(scenario())
 
 
 def test_session_and_row_budgets_recover_after_cancellation():
     async def scenario():
-        scheduler = Scheduler(EchoEngine, ServiceConfig(
-            max_sessions=2, max_sortformer_sessions=2, max_asr_rows=2,
-            max_asr_batch_rows=2, batch_wait_ms=1))
+        scheduler = Scheduler(
+            EchoEngine,
+            ServiceConfig(
+                max_sessions=2,
+                max_sortformer_sessions=2,
+                max_asr_rows=2,
+                max_asr_batch_rows=2,
+                batch_wait_ms=1,
+            ),
+        )
         await scheduler.start()
         try:
-            first = await scheduler.create(SessionCreate(
-                mode=Mode.MT, expected_num_speakers=1))
-            second = await scheduler.create(SessionCreate(
-                mode=Mode.MT, expected_num_speakers=1))
+            first = await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1))
+            second = await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1))
             with pytest.raises(Overloaded, match="active-session"):
-                await scheduler.create(SessionCreate(
-                    mode=Mode.MT, expected_num_speakers=1))
+                await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1))
 
             await scheduler.cancel(first.session_id)
             with pytest.raises(Overloaded, match="ASR-row"):
-                await scheduler.create(SessionCreate(
-                    mode=Mode.MT, expected_num_speakers=2))
+                await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=2))
 
             await scheduler.cancel(second.session_id)
-            replacement = await scheduler.create(SessionCreate(
-                mode=Mode.MT, expected_num_speakers=2))
+            replacement = await scheduler.create(
+                SessionCreate(mode=Mode.MT, expected_num_speakers=2)
+            )
             assert replacement.state == "ready"
         finally:
             await scheduler.shutdown()
@@ -760,24 +839,26 @@ def test_session_and_row_budgets_recover_after_cancellation():
 
 def test_sortformer_session_admission_limit_is_independent():
     async def scenario():
-        scheduler = Scheduler(EchoEngine, ServiceConfig(
-            max_sessions=2, max_sortformer_sessions=1, batch_wait_ms=1))
+        scheduler = Scheduler(
+            EchoEngine, ServiceConfig(max_sessions=2, max_sortformer_sessions=1, batch_wait_ms=1)
+        )
         await scheduler.start()
         try:
-            await scheduler.create(SessionCreate(
-                mode=Mode.MT, expected_num_speakers=1))
+            await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1))
             with pytest.raises(Overloaded, match="Sortformer"):
-                await scheduler.create(SessionCreate(
-                    mode=Mode.MT, expected_num_speakers=1))
+                await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1))
         finally:
             await scheduler.shutdown()
+
     asyncio.run(scenario())
 
 
 def test_unmeasured_mixed_mt_ts_load_is_rejected_by_default():
     async def scenario():
-        scheduler = Scheduler(EchoEngine, ServiceConfig(
-            max_sessions=4, max_sessions_with_enrollment=1, batch_wait_ms=1))
+        scheduler = Scheduler(
+            EchoEngine,
+            ServiceConfig(max_sessions=4, max_sessions_with_enrollment=1, batch_wait_ms=1),
+        )
         await scheduler.start()
         try:
             mt = await scheduler.create(SessionCreate(mode=Mode.MT))
@@ -806,6 +887,7 @@ def test_session_mailbox_has_single_transport_owner_and_base64_is_bounded():
             assert not scheduler.claim(accepted.session_id)
         finally:
             await scheduler.shutdown()
+
     asyncio.run(scenario())
     encoded = base64.b64encode(b"1234").decode()
     assert decode_audio_b64(encoded, max_bytes=4) == b"1234"
@@ -831,12 +913,12 @@ def test_cancelled_command_future_does_not_kill_model_owner():
             accepted = await scheduler.create(SessionCreate(mode=Mode.MT))
             future = concurrent.futures.Future()
             future.cancel()
-            scheduler._commands.put_nowait(
-                _Command(_Kind.PING, accepted.session_id, None, future))
-            await asyncio.sleep(.05)
+            scheduler._commands.put_nowait(_Command(_Kind.PING, accepted.session_id, None, future))
+            await asyncio.sleep(0.05)
             assert (await scheduler.stats())["ready"]
         finally:
             await scheduler.shutdown()
+
     asyncio.run(scenario())
 
 
@@ -853,28 +935,28 @@ def test_non_droppable_stop_discards_collected_audio_with_full_control_queue():
         engine = EchoEngine()
         scheduler = GatedScheduler(lambda: engine, ServiceConfig(batch_wait_ms=100))
         await scheduler.start()
-        accepted = await scheduler.create(SessionCreate(
-            mode=Mode.MT, expected_num_speakers=1))
+        accepted = await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1))
         await scheduler.start_stream(accepted.session_id)
         scheduler.gate.clear()
-        await asyncio.sleep(.12)
-        push = asyncio.create_task(scheduler.push_pcm(
-            accepted.session_id, np.zeros(1600, dtype="<i2").tobytes()))
+        await asyncio.sleep(0.12)
+        push = asyncio.create_task(
+            scheduler.push_pcm(accepted.session_id, np.zeros(1600, dtype="<i2").tobytes())
+        )
         scheduler.gate.set()  # owner takes AUDIO, then waits for its batch cohort
-        await asyncio.sleep(.01)
+        await asyncio.sleep(0.01)
         scheduler.gate.clear()
         for _ in range(scheduler._control.maxsize):
             future = concurrent.futures.Future()
             future.cancel()
-            scheduler._control.put_nowait(
-                _Command(_Kind.PING, accepted.session_id, None, future))
+            scheduler._control.put_nowait(_Command(_Kind.PING, accepted.session_id, None, future))
         shutdown = asyncio.create_task(scheduler.shutdown())
-        await asyncio.sleep(.01)
+        await asyncio.sleep(0.01)
         scheduler.gate.set()
         await shutdown
         await push
         assert not engine.sessions
         assert not engine.batches
+
     asyncio.run(scenario())
 
 
@@ -905,12 +987,10 @@ def test_cancel_refreshes_engine_gauge_before_terminal_delivery():
 
 def test_completed_event_survives_a_saturated_mailbox():
     async def scenario():
-        scheduler = Scheduler(EchoEngine, ServiceConfig(
-            batch_wait_ms=1, max_pending_events=1))
+        scheduler = Scheduler(EchoEngine, ServiceConfig(batch_wait_ms=1, max_pending_events=1))
         await scheduler.start()
         try:
-            accepted = await scheduler.create(SessionCreate(
-                mode=Mode.MT, expected_num_speakers=1))
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1))
             await scheduler.start_stream(accepted.session_id)
             for _ in range(9):
                 await scheduler.ping(accepted.session_id)
@@ -920,6 +1000,7 @@ def test_completed_event_survives_a_saturated_mailbox():
             assert events[-1]["reason"] == "cancelled"
         finally:
             await scheduler.shutdown()
+
     asyncio.run(scenario())
 
 
@@ -930,12 +1011,13 @@ def test_mailbox_clears_a_stale_asyncio_wakeup():
         assert (await mailbox.get())["type"] == "pong"
 
         async def delayed_put():
-            await asyncio.sleep(.01)
+            await asyncio.sleep(0.01)
             mailbox.put({"type": "session.completed"})
 
         producer = asyncio.create_task(delayed_put())
-        assert (await asyncio.wait_for(mailbox.get(), .2))["type"] == "session.completed"
+        assert (await asyncio.wait_for(mailbox.get(), 0.2))["type"] == "session.completed"
         await producer
+
     asyncio.run(scenario())
 
 
@@ -952,6 +1034,7 @@ def test_ts_requires_enrollment_before_start():
             await scheduler.start_stream(accepted.session_id)
         finally:
             await scheduler.shutdown()
+
     asyncio.run(scenario())
 
 
@@ -965,6 +1048,7 @@ def test_default_ts_budget_rejects_a_second_enrolled_session():
                 await scheduler.create(SessionCreate(mode=Mode.TS))
         finally:
             await scheduler.shutdown()
+
     asyncio.run(scenario())
 
 
@@ -979,10 +1063,11 @@ def test_enrollment_failure_isolated_and_releases_admission():
         try:
             accepted = await scheduler.create(SessionCreate(mode=Mode.TS))
             with pytest.raises(RuntimeError, match="internal inference"):
-                await scheduler.enroll(
-                    accepted.session_id, np.zeros(8000, dtype="<i2").tobytes())
-            events = [await scheduler.next_event(accepted.session_id),
-                      await scheduler.next_event(accepted.session_id)]
+                await scheduler.enroll(accepted.session_id, np.zeros(8000, dtype="<i2").tobytes())
+            events = [
+                await scheduler.next_event(accepted.session_id),
+                await scheduler.next_event(accepted.session_id),
+            ]
             assert [event["type"] for event in events] == ["error", "session.completed"]
             assert "checkpoint" not in str(events)
             # The failed target session no longer consumes its one-row budget.
@@ -990,6 +1075,7 @@ def test_enrollment_failure_isolated_and_releases_admission():
             assert replacement.state == "enrolling"
         finally:
             await scheduler.shutdown()
+
     asyncio.run(scenario())
 
 
@@ -998,14 +1084,20 @@ def test_http_health_readiness_metadata_and_websocket_protocol():
     with TestClient(app) as client:
         assert client.get("/health").json() == {"status": "ok"}
         assert client.get("/ready").json() == {
-            "ready": True, "reason": None, "ApplicationHealthState": "Healthy"}
+            "ready": True,
+            "reason": None,
+            "ApplicationHealthState": "Healthy",
+        }
         metadata = client.get("/v1/metadata").json()
         assert metadata["protocol_version"] == "1.0"
-        accepted = client.post("/v1/sessions", json={
-            "mode": "mt_asr", "expected_num_speakers": 1,
-        }).json()
-        with client.websocket_connect(accepted["websocket_url"],
-                                      subprotocols=["dicon.v1"]) as ws:
+        accepted = client.post(
+            "/v1/sessions",
+            json={
+                "mode": "mt_asr",
+                "expected_num_speakers": 1,
+            },
+        ).json()
+        with client.websocket_connect(accepted["websocket_url"], subprotocols=["dicon.v1"]) as ws:
             ws.send_json({"type": "stream.start"})
             assert ws.receive_json()["state"] == "streaming"
             ws.send_json({"type": "ping"})
@@ -1013,8 +1105,7 @@ def test_http_health_readiness_metadata_and_websocket_protocol():
             ws.send_bytes(np.zeros(1600, dtype="<i2").tobytes())
             assert ws.receive_json()["type"] == "transcript.partial"
             ws.send_json({"type": "stream.end"})
-            seen = {ws.receive_json()["type"], ws.receive_json()["type"],
-                    ws.receive_json()["type"]}
+            seen = {ws.receive_json()["type"], ws.receive_json()["type"], ws.receive_json()["type"]}
             assert {"transcript.partial", "transcript.final", "session.completed"} == seen
 
 
@@ -1029,8 +1120,10 @@ def test_ready_probe_emits_azure_healthy_state():
 
 
 def test_not_ready_probe_emits_azure_unhealthy_state_and_reason():
-    app = create_app(EchoEngine, ServiceConfig(
-        auth_header=_CREDENTIAL, batch_wait_ms=1, drain_timeout_seconds=.01))
+    app = create_app(
+        EchoEngine,
+        ServiceConfig(auth_header=_CREDENTIAL, batch_wait_ms=1, drain_timeout_seconds=0.01),
+    )
     with TestClient(app) as client:
         client.post("/v1/admin/drain", headers={"Authorization": _CREDENTIAL})
         response = client.get("/ready")
@@ -1049,10 +1142,13 @@ def test_ready_probe_uses_exact_azure_wire_key():
 
 
 def test_ready_response_health_state_is_derived_from_ready():
-    assert ReadyResponse(ready=True).model_dump(by_alias=True)[
-        "ApplicationHealthState"] == "Healthy"
-    assert ReadyResponse(ready=False).model_dump(by_alias=True)[
-        "ApplicationHealthState"] == "Unhealthy"
+    assert (
+        ReadyResponse(ready=True).model_dump(by_alias=True)["ApplicationHealthState"] == "Healthy"
+    )
+    assert (
+        ReadyResponse(ready=False).model_dump(by_alias=True)["ApplicationHealthState"]
+        == "Unhealthy"
+    )
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
         ReadyResponse(ready=True, ApplicationHealthState="Unhealthy")
 
@@ -1061,8 +1157,7 @@ def test_single_connection_create_and_stream_needs_no_worker_affinity():
     app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1))
     with TestClient(app) as client:
         with client.websocket_connect("/v1/stream", subprotocols=["dicon.v1"]) as ws:
-            ws.send_json({"type": "session.create", "mode": "mt_asr",
-                          "expected_num_speakers": 1})
+            ws.send_json({"type": "session.create", "mode": "mt_asr", "expected_num_speakers": 1})
             accepted = ws.receive_json()
             assert accepted["type"] == "session.accepted"
             assert accepted["state"] == "ready"
@@ -1082,9 +1177,13 @@ def test_quota_refuses_keys_but_never_static_principals(tmp_path):
         store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
         issued = await store.issue(label="trial")
         stored = await store._get(issued.record.key_id)
-        await store._put(_StoredKey(
-            _replace(stored.record, quota_audio_seconds=1.0, consumed_audio_seconds=1.0),
-            stored.salt, stored.digest))
+        await store._put(
+            _StoredKey(
+                _replace(stored.record, quota_audio_seconds=1.0, consumed_audio_seconds=1.0),
+                stored.salt,
+                stored.digest,
+            )
+        )
         return store, issued
 
     store, issued = asyncio.run(prepare())
@@ -1095,11 +1194,16 @@ def test_quota_refuses_keys_but_never_static_principals(tmp_path):
         assert refused.status_code == 402
         assert refused.json()["error"]["code"] == "quota_exhausted"
         # The fleet credential is operational rather than a customer balance.
-        assert client.post("/v1/sessions", json={"mode": "mt_asr"},
-                           headers={"Authorization": _CREDENTIAL}).status_code == 200
+        assert (
+            client.post(
+                "/v1/sessions", json={"mode": "mt_asr"}, headers={"Authorization": _CREDENTIAL}
+            ).status_code
+            == 200
+        )
         with pytest.raises(WebSocketDenialResponse) as denied:
-            with client.websocket_connect("/v1/stream", subprotocols=["dicon.v1"],
-                                          headers=key_headers):
+            with client.websocket_connect(
+                "/v1/stream", subprotocols=["dicon.v1"], headers=key_headers
+            ):
                 pass
         assert denied.value.status_code == 402
         assert denied.value.json()["error"]["code"] == "quota_exhausted"
@@ -1119,13 +1223,21 @@ def test_scoped_tokens_limit_routes_and_unrestricted_keys_remain_compatible(tmp_
         asr_headers = {"Authorization": "Bearer " + asr.token}
         admin_headers = {"Authorization": "Bearer " + admin.token}
         unrestricted_headers = {"Authorization": "Bearer " + unrestricted.token}
-        assert client.post("/v1/sessions", json={"mode": "mt_asr"},
-                           headers=asr_headers).status_code == 200
+        assert (
+            client.post("/v1/sessions", json={"mode": "mt_asr"}, headers=asr_headers).status_code
+            == 200
+        )
         assert client.get("/v1/metadata", headers=asr_headers).status_code == 403
-        assert client.post("/v1/sessions", json={"mode": "mt_asr"},
-                           headers=admin_headers).status_code == 403
-        assert client.post("/v1/sessions", json={"mode": "mt_asr"},
-                           headers=unrestricted_headers).status_code == 200
+        assert (
+            client.post("/v1/sessions", json={"mode": "mt_asr"}, headers=admin_headers).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/v1/sessions", json={"mode": "mt_asr"}, headers=unrestricted_headers
+            ).status_code
+            == 200
+        )
         assert client.get("/v1/metadata", headers=unrestricted_headers).status_code == 200
 
 
@@ -1134,16 +1246,23 @@ def test_expired_token_fails_authentication_before_scope(tmp_path):
         store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
         issued = await store.issue(label="expired", scopes=("asr",), ttl_seconds=1)
         stored = await store._get(issued.record.key_id)
-        await store._put(_StoredKey(
-            _replace(stored.record, expires_at=stored.record.created_at),
-            stored.salt, stored.digest))
+        await store._put(
+            _StoredKey(
+                _replace(stored.record, expires_at=stored.record.created_at),
+                stored.salt,
+                stored.digest,
+            )
+        )
         return store, issued
 
     store, issued = asyncio.run(prepare())
     app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1), store)
     with TestClient(app) as client:
-        response = client.post("/v1/sessions", json={"mode": "mt_asr"},
-                               headers={"Authorization": "Bearer " + issued.token})
+        response = client.post(
+            "/v1/sessions",
+            json={"mode": "mt_asr"},
+            headers={"Authorization": "Bearer " + issued.token},
+        )
         assert response.status_code == 401
         assert response.json()["error"]["code"] == "unauthorized"
 
@@ -1156,14 +1275,15 @@ _SECRET = _CREDENTIAL.split(" ", 1)[1]
 
 def test_authenticated_admin_drain_removes_readiness():
     engine = EchoEngine()
-    app = create_app(lambda: engine, ServiceConfig(
-        auth_header=_CREDENTIAL, batch_wait_ms=1, drain_timeout_seconds=.01))
+    app = create_app(
+        lambda: engine,
+        ServiceConfig(auth_header=_CREDENTIAL, batch_wait_ms=1, drain_timeout_seconds=0.01),
+    )
     with TestClient(app) as client:
         accepted = client.post(
-            "/v1/sessions", json={"mode": "mt_asr"},
-            headers={"Authorization": _CREDENTIAL}).json()
-        response = client.post(
-            "/v1/admin/drain", headers={"Authorization": _CREDENTIAL})
+            "/v1/sessions", json={"mode": "mt_asr"}, headers={"Authorization": _CREDENTIAL}
+        ).json()
+        response = client.post("/v1/admin/drain", headers={"Authorization": _CREDENTIAL})
         assert response.json() == {"draining": True, "active_sessions": 0}
         assert client.get("/ready").status_code == 503
         assert accepted["session_id"] in engine.cancelled
@@ -1182,13 +1302,16 @@ def test_configured_auth_protects_metadata_and_metrics():
 def test_http_rejects_invalid_expected_count_and_odd_pcm():
     app = create_app(EchoEngine)
     with TestClient(app) as client:
-        response = client.post("/v1/sessions", json={
-            "mode": "mt_asr", "expected_num_speakers": 5,
-        })
+        response = client.post(
+            "/v1/sessions",
+            json={
+                "mode": "mt_asr",
+                "expected_num_speakers": 5,
+            },
+        )
         assert response.status_code == 422
         accepted = client.post("/v1/sessions", json={"mode": "mt_asr"}).json()
-        with client.websocket_connect(accepted["websocket_url"],
-                                      subprotocols=["dicon.v1"]) as ws:
+        with client.websocket_connect(accepted["websocket_url"], subprotocols=["dicon.v1"]) as ws:
             ws.send_json({"type": "stream.start"})
             ws.receive_json()
             ws.send_bytes(b"x")
@@ -1202,7 +1325,9 @@ def test_whole_file_endpoint_feeds_the_live_core():
     with TestClient(app) as client:
         response = client.post(
             "/v1/transcriptions?mode=mt_asr&expected_num_speakers=1",
-            content=wav.getvalue(), headers={"Content-Type": "audio/wav"})
+            content=wav.getvalue(),
+            headers={"Content-Type": "audio/wav"},
+        )
         assert response.status_code == 200
         payload = response.json()
         assert payload["transcripts"][0]["text"] == "audio 0.20s"
@@ -1215,23 +1340,29 @@ def test_websocket_does_not_drop_rapid_enrollment_start_and_audio_frames():
     enrollment = np.zeros(8000, dtype="<i2").tobytes()
     audio = np.zeros(1600, dtype="<i2").tobytes()
     with TestClient(app) as client:
-        accepted = client.post("/v1/sessions", json={
-            "mode": "ts_asr", "expected_num_speakers": 1,
-        }).json()
-        with client.websocket_connect(accepted["websocket_url"],
-                                      subprotocols=["dicon.v1"]) as ws:
+        accepted = client.post(
+            "/v1/sessions",
+            json={
+                "mode": "ts_asr",
+                "expected_num_speakers": 1,
+            },
+        ).json()
+        with client.websocket_connect(accepted["websocket_url"], subprotocols=["dicon.v1"]) as ws:
             # Send without waiting for the two state events. Outbound traffic
             # must never cancel and discard an in-flight receive.
-            ws.send_json({"type": "enrollment.submit", "audio_b64":
-                          base64.b64encode(enrollment).decode()})
+            ws.send_json(
+                {"type": "enrollment.submit", "audio_b64": base64.b64encode(enrollment).decode()}
+            )
             ws.send_json({"type": "stream.start"})
             ws.send_bytes(audio)
             ws.send_json({"type": "stream.end"})
             events = []
             while not events or events[-1]["type"] != "session.completed":
                 events.append(ws.receive_json())
-            assert [event["state"] for event in events
-                    if event["type"] == "session.state"] == ["ready", "streaming"]
+            assert [event["state"] for event in events if event["type"] == "session.state"] == [
+                "ready",
+                "streaming",
+            ]
             assert any(event["type"] == "transcript.final" for event in events)
 
 
@@ -1247,12 +1378,12 @@ def test_websocket_does_not_drop_rapid_enrollment_start_and_audio_frames():
 _AUTH = ServiceConfig(auth_header=_CREDENTIAL, batch_wait_ms=1)
 _WS_ROUTES = ("/v1/stream", "/v1/sessions/whatever/stream")
 _BAD_CREDENTIALS = (
-    None,                                  # no header at all
-    "",                                    # empty header
-    "Bearer wrong-but-the-right-length",   # wrong value
-    _CREDENTIAL + "-and-more",             # correct prefix, wrong suffix
-    _CREDENTIAL[:-1],                      # prefix of the credential
-    _CREDENTIAL.lower(),                   # case differs
+    None,  # no header at all
+    "",  # empty header
+    "Bearer wrong-but-the-right-length",  # wrong value
+    _CREDENTIAL + "-and-more",  # correct prefix, wrong suffix
+    _CREDENTIAL[:-1],  # prefix of the credential
+    _CREDENTIAL.lower(),  # case differs
 )
 
 
@@ -1290,10 +1421,12 @@ def test_failed_authorization_logs_the_resolved_throttle_source(caplog):
     throttle = app_module._FailedAuthThrottle(burst=2, clock=lambda: 0.0)
     with caplog.at_level(logging.WARNING, logger="dicon_serve.auth"):
         with pytest.raises(Unauthorized):
-            asyncio.run(app_module._authorize(
-                _AUTH, "Bearer invalid", _RejectingKeyStore(), throttle, source))
-    records = [record for record in caplog.records
-               if record.getMessage() == "auth.failed"]
+            asyncio.run(
+                app_module._authorize(
+                    _AUTH, "Bearer invalid", _RejectingKeyStore(), throttle, source
+                )
+            )
+    records = [record for record in caplog.records if record.getMessage() == "auth.failed"]
     assert len(records) == 1
     fields = records[0].fields
     assert fields["throttle_source"] == source
@@ -1305,15 +1438,18 @@ def test_exhausted_failed_authorization_logs_exhausted_bucket(caplog):
     source = "203.0.113.8"
     throttle = app_module._FailedAuthThrottle(burst=1, clock=lambda: 0.0)
     with pytest.raises(Unauthorized):
-        asyncio.run(app_module._authorize(
-            _AUTH, "Bearer invalid", _RejectingKeyStore(), throttle, source))
+        asyncio.run(
+            app_module._authorize(_AUTH, "Bearer invalid", _RejectingKeyStore(), throttle, source)
+        )
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="dicon_serve.auth"):
         with pytest.raises(Unauthorized):
-            asyncio.run(app_module._authorize(
-                _AUTH, "Bearer invalid", _RejectingKeyStore(), throttle, source))
-    records = [record for record in caplog.records
-               if record.getMessage() == "auth.failed"]
+            asyncio.run(
+                app_module._authorize(
+                    _AUTH, "Bearer invalid", _RejectingKeyStore(), throttle, source
+                )
+            )
+    records = [record for record in caplog.records if record.getMessage() == "auth.failed"]
     assert len(records) == 1
     fields = records[0].fields
     assert fields["throttle_source"] == source
@@ -1326,8 +1462,11 @@ def test_failed_authorization_logs_never_contain_the_credential(caplog):
     throttle = app_module._FailedAuthThrottle(burst=2, clock=lambda: 0.0)
     with caplog.at_level(logging.DEBUG):
         with pytest.raises(Unauthorized):
-            asyncio.run(app_module._authorize(
-                _AUTH, credential, _RejectingKeyStore(), throttle, "203.0.113.9"))
+            asyncio.run(
+                app_module._authorize(
+                    _AUTH, credential, _RejectingKeyStore(), throttle, "203.0.113.9"
+                )
+            )
     for record in caplog.records:
         assert "leakcanary" not in record.getMessage()
         for value in getattr(record, "fields", {}).values():
@@ -1337,68 +1476,99 @@ def test_failed_authorization_logs_never_contain_the_credential(caplog):
 def test_successful_authorization_does_not_log_failed_auth(caplog):
     throttle = app_module._FailedAuthThrottle(burst=2, clock=lambda: 0.0)
     with caplog.at_level(logging.WARNING, logger="dicon_serve.auth"):
-        principal = asyncio.run(app_module._authorize(
-            _AUTH, _CREDENTIAL, _RejectingKeyStore(), throttle, "203.0.113.10"))
+        principal = asyncio.run(
+            app_module._authorize(
+                _AUTH, _CREDENTIAL, _RejectingKeyStore(), throttle, "203.0.113.10"
+            )
+        )
     assert principal.kind == "static"
-    assert not [record for record in caplog.records
-                if record.getMessage() == "auth.failed"]
+    assert not [record for record in caplog.records if record.getMessage() == "auth.failed"]
 
 
 def test_throttle_forwarded_header_is_off_by_default():
     app, store = _throttle_test_app(ServiceConfig(batch_wait_ms=1))
     with TestClient(app, client=("10.0.0.5", 4242)) as client:
         for forwarded in ("203.0.113.7", "203.0.113.8"):
-            response = client.post("/v1/sessions", json={"mode": "mt_asr"}, headers={
-                "Authorization": "Bearer invalid", "CF-Connecting-IP": forwarded})
+            response = client.post(
+                "/v1/sessions",
+                json={"mode": "mt_asr"},
+                headers={"Authorization": "Bearer invalid", "CF-Connecting-IP": forwarded},
+            )
             assert response.status_code == 401
     assert len(store.verifications) == 1
 
 
 def test_throttle_honours_forwarded_header_from_a_trusted_peer():
-    app, store = _throttle_test_app(ServiceConfig(
-        batch_wait_ms=1, throttle_trusted_peers="10.0.0.0/8",
-        throttle_client_header="cf-connecting-ip"))
+    app, store = _throttle_test_app(
+        ServiceConfig(
+            batch_wait_ms=1,
+            throttle_trusted_peers="10.0.0.0/8",
+            throttle_client_header="cf-connecting-ip",
+        )
+    )
     with TestClient(app, client=("10.0.0.5", 4242)) as client:
         for forwarded in ("203.0.113.7", "203.0.113.7", "203.0.113.8"):
-            response = client.post("/v1/sessions", json={"mode": "mt_asr"}, headers={
-                "Authorization": "Bearer invalid", "CF-Connecting-IP": forwarded})
+            response = client.post(
+                "/v1/sessions",
+                json={"mode": "mt_asr"},
+                headers={"Authorization": "Bearer invalid", "CF-Connecting-IP": forwarded},
+            )
             assert response.status_code == 401
     assert len(store.verifications) == 2
 
 
 def test_throttle_ignores_forwarded_header_from_an_untrusted_peer():
-    app, store = _throttle_test_app(ServiceConfig(
-        batch_wait_ms=1, throttle_trusted_peers="10.0.0.0/8",
-        throttle_client_header="CF-Connecting-IP"))
+    app, store = _throttle_test_app(
+        ServiceConfig(
+            batch_wait_ms=1,
+            throttle_trusted_peers="10.0.0.0/8",
+            throttle_client_header="CF-Connecting-IP",
+        )
+    )
     with TestClient(app, client=("192.0.2.5", 4242)) as client:
         for forwarded in ("203.0.113.7", "203.0.113.8"):
-            response = client.post("/v1/sessions", json={"mode": "mt_asr"}, headers={
-                "Authorization": "Bearer invalid", "CF-Connecting-IP": forwarded})
+            response = client.post(
+                "/v1/sessions",
+                json={"mode": "mt_asr"},
+                headers={"Authorization": "Bearer invalid", "CF-Connecting-IP": forwarded},
+            )
             assert response.status_code == 401
     assert len(store.verifications) == 1
 
 
 def test_throttle_garbage_forwarded_header_falls_back_to_the_peer():
-    app, store = _throttle_test_app(ServiceConfig(
-        batch_wait_ms=1, throttle_trusted_peers="10.0.0.0/8",
-        throttle_client_header="CF-Connecting-IP"))
+    app, store = _throttle_test_app(
+        ServiceConfig(
+            batch_wait_ms=1,
+            throttle_trusted_peers="10.0.0.0/8",
+            throttle_client_header="CF-Connecting-IP",
+        )
+    )
     with TestClient(app, client=("10.0.0.5", 4242)) as client:
         for forwarded in ("not-an-ip", "still-not-an-ip"):
-            response = client.post("/v1/sessions", json={"mode": "mt_asr"}, headers={
-                "Authorization": "Bearer invalid", "CF-Connecting-IP": forwarded})
+            response = client.post(
+                "/v1/sessions",
+                json={"mode": "mt_asr"},
+                headers={"Authorization": "Bearer invalid", "CF-Connecting-IP": forwarded},
+            )
             assert response.status_code == 401
     assert len(store.verifications) == 1
 
 
 def test_websocket_throttle_honours_forwarded_header_from_a_trusted_peer():
-    app, store = _throttle_test_app(ServiceConfig(
-        batch_wait_ms=1, throttle_trusted_peers="10.0.0.0/8",
-        throttle_client_header="CF-Connecting-IP"))
+    app, store = _throttle_test_app(
+        ServiceConfig(
+            batch_wait_ms=1,
+            throttle_trusted_peers="10.0.0.0/8",
+            throttle_client_header="CF-Connecting-IP",
+        )
+    )
     with TestClient(app, client=("10.0.0.5", 4242)) as client:
         for forwarded in ("203.0.113.7", "203.0.113.7", "203.0.113.8"):
             with pytest.raises(WebSocketDenialResponse) as excinfo:
-                with client.websocket_connect("/v1/stream", subprotocols=["dicon.v1"],
-                                              headers={"CF-Connecting-IP": forwarded}):
+                with client.websocket_connect(
+                    "/v1/stream", subprotocols=["dicon.v1"], headers={"CF-Connecting-IP": forwarded}
+                ):
                     pass
             assert excinfo.value.status_code == 401
     assert len(store.verifications) == 2
@@ -1412,12 +1582,16 @@ def test_throttle_trusted_peer_misconfiguration_is_refused(monkeypatch):
 
 
 def test_drain_keeps_its_real_peer_when_throttle_headers_are_enabled():
-    app = create_app(EchoEngine, ServiceConfig(
-        batch_wait_ms=1, throttle_trusted_peers="10.0.0.0/8",
-        throttle_client_header="CF-Connecting-IP"))
+    app = create_app(
+        EchoEngine,
+        ServiceConfig(
+            batch_wait_ms=1,
+            throttle_trusted_peers="10.0.0.0/8",
+            throttle_client_header="CF-Connecting-IP",
+        ),
+    )
     with TestClient(app, client=("10.0.0.5", 4242)) as client:
-        response = client.post("/v1/admin/drain", headers={
-            "CF-Connecting-IP": "127.0.0.1"})
+        response = client.post("/v1/admin/drain", headers={"CF-Connecting-IP": "127.0.0.1"})
         assert response.status_code == 401
         assert client.get("/ready").status_code == 200
 
@@ -1429,12 +1603,11 @@ def test_websocket_auth_failure_is_a_real_http_401_handshake(route, credential):
     headers = {} if credential is None else {"Authorization": credential}
     with TestClient(app) as client:
         with pytest.raises(WebSocketDenialResponse) as excinfo:
-            with client.websocket_connect(route, subprotocols=["dicon.v1"],
-                                          headers=headers):
+            with client.websocket_connect(route, subprotocols=["dicon.v1"], headers=headers):
                 pass
         assert excinfo.value.status_code == 401
         assert excinfo.value.json()["error"]["code"] == "unauthorized"
-        assert _SECRET not in excinfo.value.text   # never echo the credential
+        assert _SECRET not in excinfo.value.text  # never echo the credential
 
 
 @pytest.mark.parametrize("route", _WS_ROUTES)
@@ -1443,15 +1616,13 @@ def test_websocket_accepts_the_configured_credential(route):
     with TestClient(app) as client:
         headers = {"Authorization": _CREDENTIAL}
         if route == "/v1/stream":
-            with client.websocket_connect(route, subprotocols=["dicon.v1"],
-                                          headers=headers) as ws:
+            with client.websocket_connect(route, subprotocols=["dicon.v1"], headers=headers) as ws:
                 ws.send_json({"type": "session.create", "mode": "mt_asr"})
                 assert ws.receive_json()["type"] == "session.accepted"
         else:
             # An authorized but unknown session is a 4409, not an auth failure.
             with pytest.raises(WebSocketDisconnect) as excinfo:
-                with client.websocket_connect(route, subprotocols=["dicon.v1"],
-                                              headers=headers):
+                with client.websocket_connect(route, subprotocols=["dicon.v1"], headers=headers):
                     pass
             assert not isinstance(excinfo.value, WebSocketDenialResponse)
             assert excinfo.value.code == 4409
@@ -1466,7 +1637,7 @@ def test_websocket_accepts_keystore_token_as_bearer_subprotocol(tmp_path):
     app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1), store)
     with TestClient(app) as client:
         with client.websocket_connect(
-                "/v1/stream", subprotocols=["dicon.v1", "BeArEr." + issued.token]
+            "/v1/stream", subprotocols=["dicon.v1", "BeArEr." + issued.token]
         ) as ws:
             # Only the application protocol may be selected in the response.
             assert ws.accepted_subprotocol == "dicon.v1"
@@ -1478,17 +1649,22 @@ def test_websocket_authorization_header_still_works_and_wins_over_subprotocol():
     app = create_app(EchoEngine, _AUTH)
     with TestClient(app) as client:
         with client.websocket_connect(
-                "/v1/stream", subprotocols=["dicon.v1", "bearer.not-a-valid-token"],
-                headers={"Authorization": _CREDENTIAL}) as ws:
+            "/v1/stream",
+            subprotocols=["dicon.v1", "bearer.not-a-valid-token"],
+            headers={"Authorization": _CREDENTIAL},
+        ) as ws:
             assert ws.accepted_subprotocol == "dicon.v1"
             ws.send_json({"type": "session.create", "mode": "mt_asr"})
             assert ws.receive_json()["type"] == "session.accepted"
 
 
-@pytest.mark.parametrize("subprotocols", [
-    ["dicon.v1", "bearer."],
-    ["dicon.v1", "bearer.not-a-valid-token"],
-])
+@pytest.mark.parametrize(
+    "subprotocols",
+    [
+        ["dicon.v1", "bearer."],
+        ["dicon.v1", "bearer.not-a-valid-token"],
+    ],
+)
 def test_websocket_refuses_malformed_or_unknown_bearer_subprotocol(subprotocols):
     app = create_app(EchoEngine, _AUTH)
     with TestClient(app) as client:
@@ -1504,9 +1680,13 @@ def test_websocket_bearer_subprotocol_enforces_expiry_and_asr_scope(tmp_path):
         store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
         expired = await store.issue(label="expired", scopes=("asr",), ttl_seconds=1)
         stored = await store._get(expired.record.key_id)
-        await store._put(_StoredKey(
-            _replace(stored.record, expires_at=stored.record.created_at),
-            stored.salt, stored.digest))
+        await store._put(
+            _StoredKey(
+                _replace(stored.record, expires_at=stored.record.created_at),
+                stored.salt,
+                stored.digest,
+            )
+        )
         admin_only = await store.issue(label="admin", scopes=("admin",))
         return store, expired, admin_only
 
@@ -1516,7 +1696,8 @@ def test_websocket_bearer_subprotocol_enforces_expiry_and_asr_scope(tmp_path):
         for token, status in ((expired.token, 401), (admin_only.token, 403)):
             with pytest.raises(WebSocketDenialResponse) as excinfo:
                 with client.websocket_connect(
-                        "/v1/stream", subprotocols=["dicon.v1", "bearer." + token]):
+                    "/v1/stream", subprotocols=["dicon.v1", "bearer." + token]
+                ):
                     pass
             assert excinfo.value.status_code == status
 
@@ -1537,8 +1718,9 @@ def test_configured_auth_protects_sessions_and_transcriptions():
         assert client.post("/v1/transcriptions", content=b"not-a-wav").status_code == 401
         # 401 precedes body parsing, so an unauthorized caller cannot probe the
         # audio decoder either.
-        response = client.post("/v1/sessions", json={"mode": "mt_asr"},
-                               headers={"Authorization": _CREDENTIAL})
+        response = client.post(
+            "/v1/sessions", json={"mode": "mt_asr"}, headers={"Authorization": _CREDENTIAL}
+        )
         assert response.status_code == 200
 
 
@@ -1553,8 +1735,7 @@ def test_probes_stay_reachable_when_auth_is_configured():
 
 
 @pytest.mark.parametrize("config", [ServiceConfig(), _AUTH])
-@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json",
-                                  "/docs/oauth2-redirect"])
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"])
 def test_interactive_docs_routes_are_not_served(config, path):
     """They are unauthenticated by construction and publish /v1/admin/drain."""
     app = create_app(EchoEngine, config)
@@ -1577,8 +1758,7 @@ def test_configured_credential_is_required_even_from_loopback():
     with TestClient(app, client=("127.0.0.1", 4242)) as client:
         assert client.post("/v1/admin/drain").status_code == 401
         assert client.get("/ready").status_code == 200
-    app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1,
-                                               drain_timeout_seconds=.01))
+    app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1, drain_timeout_seconds=0.01))
     with TestClient(app, client=("127.0.0.1", 4242)) as client:
         assert client.post("/v1/admin/drain").status_code == 200
 
@@ -1590,11 +1770,11 @@ def test_non_ascii_authorization_is_unauthorized_not_a_traceback(route):
     app = create_app(EchoEngine, _AUTH)
     with TestClient(app) as client:
         assert client.get("/v1/metadata", headers=headers).status_code == 401
-        assert client.post("/v1/sessions", json={"mode": "mt_asr"},
-                           headers=headers).status_code == 401
+        assert (
+            client.post("/v1/sessions", json={"mode": "mt_asr"}, headers=headers).status_code == 401
+        )
         with pytest.raises(WebSocketDenialResponse) as excinfo:
-            with client.websocket_connect(route, subprotocols=["dicon.v1"],
-                                          headers=headers):
+            with client.websocket_connect(route, subprotocols=["dicon.v1"], headers=headers):
                 pass
         assert excinfo.value.status_code == 401
 
@@ -1606,7 +1786,7 @@ def test_a_reachable_bind_without_a_credential_refuses_to_start(host):
     assert "DICON_AUTH_HEADER" in str(excinfo.value)
     assert resolve_bind_host({"DICON_HOST": host, "DICON_AUTH_HEADER": _SECRET}) == host
     assert resolve_bind_host({"DICON_HOST": host, "DICON_AUTH_DISABLED": "1"}) == host
-    assert _SECRET not in str(excinfo.value)   # the value never reaches an error
+    assert _SECRET not in str(excinfo.value)  # the value never reaches an error
 
 
 @pytest.mark.parametrize("host", [None, "127.0.0.1", "::1", "localhost", "127.5.5.5"])
@@ -1635,10 +1815,12 @@ def test_the_startup_refusal_does_not_teach_its_own_bypass(host):
 @pytest.mark.parametrize("flag", ["1", "true", "YES", " on "])
 def test_the_escape_hatch_logs_an_error_event_every_time(host, flag, caplog):
     with caplog.at_level(logging.ERROR, logger="dicon_serve.server"):
-        assert resolve_bind_host({"DICON_HOST": host,
-                                  "DICON_AUTH_DISABLED": flag}) == host
-    records = [record for record in caplog.records
-               if record.getMessage() == "auth.disabled_on_routable_bind"]
+        assert resolve_bind_host({"DICON_HOST": host, "DICON_AUTH_DISABLED": flag}) == host
+    records = [
+        record
+        for record in caplog.records
+        if record.getMessage() == "auth.disabled_on_routable_bind"
+    ]
     assert len(records) == 1
     assert records[0].levelno == logging.ERROR
     fields = records[0].fields
@@ -1647,28 +1829,36 @@ def test_the_escape_hatch_logs_an_error_event_every_time(host, flag, caplog):
     assert "UNAUTHENTICATED" in fields["detail"]
 
 
-@pytest.mark.parametrize("env", [
-    {"DICON_HOST": "127.0.0.1", "DICON_AUTH_DISABLED": "1"},   # not routable
-    {"DICON_HOST": "0.0.0.0", "DICON_AUTH_HEADER": _SECRET,
-     "DICON_AUTH_DISABLED": "1"},                              # authenticated
-    {"DICON_HOST": "0.0.0.0", "DICON_AUTH_DISABLED": "no"},    # not honoured
-])
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"DICON_HOST": "127.0.0.1", "DICON_AUTH_DISABLED": "1"},  # not routable
+        {
+            "DICON_HOST": "0.0.0.0",
+            "DICON_AUTH_HEADER": _SECRET,
+            "DICON_AUTH_DISABLED": "1",
+        },  # authenticated
+        {"DICON_HOST": "0.0.0.0", "DICON_AUTH_DISABLED": "no"},  # not honoured
+    ],
+)
 def test_no_hatch_event_when_the_hatch_did_not_open(env, caplog):
     with caplog.at_level(logging.ERROR, logger="dicon_serve.server"):
         try:
             resolve_bind_host(env)
         except RuntimeError:
             pass
-    assert not [record for record in caplog.records
-                if record.getMessage() == "auth.disabled_on_routable_bind"]
+    assert not [
+        record
+        for record in caplog.records
+        if record.getMessage() == "auth.disabled_on_routable_bind"
+    ]
 
 
 def test_the_hatch_event_renders_as_one_json_line_without_the_credential(caplog):
     """The JSON formatter is what an operator's log aggregator actually reads."""
     with caplog.at_level(logging.ERROR, logger="dicon_serve.server"):
         resolve_bind_host({"DICON_HOST": "0.0.0.0", "DICON_AUTH_DISABLED": "1"})
-    record, = [r for r in caplog.records
-               if r.getMessage() == "auth.disabled_on_routable_bind"]
+    (record,) = [r for r in caplog.records if r.getMessage() == "auth.disabled_on_routable_bind"]
     payload = json.loads(JsonFormatter().format(record))
     assert payload["level"] == "error"
     assert payload["event"] == "auth.disabled_on_routable_bind"
@@ -1679,8 +1869,7 @@ def test_the_hatch_event_renders_as_one_json_line_without_the_credential(caplog)
 # --- F2: the posture is externally observable -------------------------------
 
 
-@pytest.mark.parametrize("config, expected", [(ServiceConfig(), False),
-                                              (_AUTH, True)])
+@pytest.mark.parametrize("config, expected", [(ServiceConfig(), False), (_AUTH, True)])
 def test_metrics_carry_an_auth_configured_gauge(config, expected):
     app = create_app(EchoEngine, config)
     headers = {"Authorization": _CREDENTIAL} if expected else {}
@@ -1697,50 +1886,65 @@ def test_metadata_reports_that_the_worker_is_serving_unauthenticated():
         assert client.get("/v1/metadata").json()["auth_configured"] is False
     app = create_app(EchoEngine, _AUTH)
     with TestClient(app) as client:
-        metadata = client.get("/v1/metadata",
-                              headers={"Authorization": _CREDENTIAL}).json()
+        metadata = client.get("/v1/metadata", headers={"Authorization": _CREDENTIAL}).json()
         assert metadata["auth_configured"] is True
         # An added field must not disturb what the smoke job gates on.
         assert metadata["protocol_version"] == "1.0"
-        assert set(metadata) >= {"service", "service_version", "protocol_version",
-                                 "ready", "draining", "model", "limits"}
+        assert set(metadata) >= {
+            "service",
+            "service_version",
+            "protocol_version",
+            "ready",
+            "draining",
+            "model",
+            "limits",
+        }
 
 
 # --- F3/F6: a credential that is too weak, or unpresentable, is rejected -----
 
 
-@pytest.mark.parametrize("credential", [
-    "zq9",                                 # three characters
-    "",                                    # empty
-    "Bearer zq9",                          # the scheme word carries no secrecy
-    "Bearer zq9456789abcde",               # fifteen characters, one short
-    "zq9456789abcde",                      # fifteen, no scheme word
-])
+@pytest.mark.parametrize(
+    "credential",
+    [
+        "zq9",  # three characters
+        "",  # empty
+        "Bearer zq9",  # the scheme word carries no secrecy
+        "Bearer zq9456789abcde",  # fifteen characters, one short
+        "zq9456789abcde",  # fifteen, no scheme word
+    ],
+)
 def test_a_trivially_short_credential_is_rejected_at_config_time(credential):
     with pytest.raises(ValueError) as excinfo:
         ServiceConfig(auth_header=credential)
     assert "auth_header" in str(excinfo.value)
-    assert "zq9" not in str(excinfo.value)   # the value never reaches an error
+    assert "zq9" not in str(excinfo.value)  # the value never reaches an error
 
 
-@pytest.mark.parametrize("credential", [
-    "Bearer f4c1a8d0e2b6947ç",        # a byte >= 0x80 after utf-8
-    "Bearer €0123456789abcdef",       # euro sign
-    "Bearer 0123456789abcdef ",            # trailing whitespace HTTP strips
-    " Bearer 0123456789abcdef",            # leading whitespace HTTP strips
-    "Bearer 0123456789abcdef\n",           # CR/LF is forbidden in a value
-])
+@pytest.mark.parametrize(
+    "credential",
+    [
+        "Bearer f4c1a8d0e2b6947ç",  # a byte >= 0x80 after utf-8
+        "Bearer €0123456789abcdef",  # euro sign
+        "Bearer 0123456789abcdef ",  # trailing whitespace HTTP strips
+        " Bearer 0123456789abcdef",  # leading whitespace HTTP strips
+        "Bearer 0123456789abcdef\n",  # CR/LF is forbidden in a value
+    ],
+)
 def test_an_unpresentable_credential_is_rejected_at_config_time(credential):
     """It would 401 every caller while looking correctly configured."""
     with pytest.raises(ValueError):
         ServiceConfig(auth_header=credential)
 
 
-@pytest.mark.parametrize("credential", [
-    "Bearer 0123456789abcdef",             # exactly at the floor
-    "0123456789abcdef",                    # no scheme word
-    "Basic " + "a" * 40,
-])
+@pytest.mark.parametrize(
+    "credential",
+    [
+        "Bearer 0123456789abcdef",  # exactly at the floor
+        "0123456789abcdef",  # no scheme word
+        "Basic " + "a" * 40,
+    ],
+)
 def test_a_credential_at_or_above_the_floor_is_accepted(credential):
     assert ServiceConfig(auth_header=credential).auth_header == credential
 
@@ -1755,7 +1959,7 @@ def test_the_fence_rejects_a_weak_credential_before_anything_loads(credential):
 
 # --- SR-092: the credential arrives in a FILE, and holds more than one -------
 
-_SECOND = "Bearer 9d4B7e2A0c6F5183"          # the "new" value during a rotation
+_SECOND = "Bearer 9d4B7e2A0c6F5183"  # the "new" value during a rotation
 
 
 def _credential_file(tmp_path, body):
@@ -1768,18 +1972,19 @@ def test_a_credential_file_is_read_and_is_the_deployed_form(tmp_path):
     """The value must never have to appear in an env var a host can leak."""
     path = _credential_file(tmp_path, _CREDENTIAL)
     assert resolve_auth_credentials({"DICON_AUTH_HEADER_FILE": path}) == (_CREDENTIAL,)
-    assert resolve_bind_host({"DICON_HOST": "0.0.0.0",
-                              "DICON_AUTH_HEADER_FILE": path}) == "0.0.0.0"
+    assert resolve_bind_host({"DICON_HOST": "0.0.0.0", "DICON_AUTH_HEADER_FILE": path}) == "0.0.0.0"
 
 
-@pytest.mark.parametrize("body", [
-    _CREDENTIAL,                                    # no trailing newline
-    _CREDENTIAL + "\n",                             # exactly one, the `echo` case
-    _CREDENTIAL + "\n\n\n",                         # trailing blank lines
-    "\n" + _CREDENTIAL + "\n",                      # a leading blank line
-])
-def test_exactly_one_newline_per_line_is_stripped_and_blank_lines_ignored(
-        tmp_path, body):
+@pytest.mark.parametrize(
+    "body",
+    [
+        _CREDENTIAL,  # no trailing newline
+        _CREDENTIAL + "\n",  # exactly one, the `echo` case
+        _CREDENTIAL + "\n\n\n",  # trailing blank lines
+        "\n" + _CREDENTIAL + "\n",  # a leading blank line
+    ],
+)
+def test_exactly_one_newline_per_line_is_stripped_and_blank_lines_ignored(tmp_path, body):
     """`echo value > file` must not produce a refusal about whitespace.
 
     config.py rejects surrounding whitespace, so a newline left on the value
@@ -1798,46 +2003,45 @@ def test_every_line_of_the_file_is_accepted_so_a_rotation_costs_no_401s(tmp_path
     balancer sends them to whichever half of the fleet it likes.
     """
     path = _credential_file(tmp_path, f"{_CREDENTIAL}\n{_SECOND}\n")
-    assert resolve_auth_credentials(
-        {"DICON_AUTH_HEADER_FILE": path}) == (_CREDENTIAL, _SECOND)
+    assert resolve_auth_credentials({"DICON_AUTH_HEADER_FILE": path}) == (_CREDENTIAL, _SECOND)
     config = ServiceConfig(auth_headers=(_CREDENTIAL, _SECOND), batch_wait_ms=1)
     app = create_app(EchoEngine, config)
     with TestClient(app) as client:
-        for credential in (_CREDENTIAL, _SECOND):      # the LATER entry too
-            response = client.get("/v1/metadata",
-                                  headers={"Authorization": credential})
+        for credential in (_CREDENTIAL, _SECOND):  # the LATER entry too
+            response = client.get("/v1/metadata", headers={"Authorization": credential})
             assert response.status_code == 200
             assert response.json()["auth_configured"] is True
-        assert client.get("/v1/metadata",
-                          headers={"Authorization": "Bearer " + "z" * 20}
-                          ).status_code == 401
+        assert (
+            client.get("/v1/metadata", headers={"Authorization": "Bearer " + "z" * 20}).status_code
+            == 401
+        )
         body = client.get("/metrics", headers={"Authorization": _SECOND}).text
         assert "dicon_auth_configured 1.0" in body
 
 
-def test_an_empty_credential_file_is_no_credential_and_still_fences_the_bind(
-        tmp_path):
+def test_an_empty_credential_file_is_no_credential_and_still_fences_the_bind(tmp_path):
     """The dangerous reading of an empty file is "auth configured, value empty"."""
     for body in ("", "\n", "   \n\n\t\n"):
         path = _credential_file(tmp_path, body)
         assert resolve_auth_credentials({"DICON_AUTH_HEADER_FILE": path}) == ()
         assert ServiceConfig(auth_headers=()).accepted_auth_headers == ()
         with pytest.raises(RuntimeError) as excinfo:
-            resolve_bind_host({"DICON_HOST": "0.0.0.0",
-                               "DICON_AUTH_HEADER_FILE": path})
+            resolve_bind_host({"DICON_HOST": "0.0.0.0", "DICON_AUTH_HEADER_FILE": path})
         message = str(excinfo.value)
         assert "DICON_AUTH_HEADER" in message and "127.0.0.1" in message
-        assert "DICON_AUTH_DISABLED" not in message   # never teaches its bypass
+        assert "DICON_AUTH_DISABLED" not in message  # never teaches its bypass
 
 
-@pytest.mark.parametrize("entry", [
-    " " + _CREDENTIAL,                     # a leading space HTTP would strip
-    _CREDENTIAL + " ",                     # a trailing space, same
-    "Bearer zq9é0123456789abc",            # non-ASCII: unpresentable
-    "Bearer zq9456789abcde",               # fifteen characters, one short
-])
-def test_every_entry_is_validated_and_the_value_never_reaches_the_error(
-        tmp_path, entry):
+@pytest.mark.parametrize(
+    "entry",
+    [
+        " " + _CREDENTIAL,  # a leading space HTTP would strip
+        _CREDENTIAL + " ",  # a trailing space, same
+        "Bearer zq9é0123456789abc",  # non-ASCII: unpresentable
+        "Bearer zq9456789abcde",  # fifteen characters, one short
+    ],
+)
+def test_every_entry_is_validated_and_the_value_never_reaches_the_error(tmp_path, entry):
     """One bad line refuses the whole file: a half-loaded fleet is worse."""
     path = _credential_file(tmp_path, f"{_CREDENTIAL}\n{entry}\n")
     with pytest.raises(ValueError) as excinfo:
@@ -1857,7 +2061,7 @@ def test_a_missing_or_unreadable_file_names_the_path_and_nothing_else(tmp_path):
     unreadable.write_text(_CREDENTIAL)
     unreadable.chmod(0o000)
     try:
-        if os.access(str(unreadable), os.R_OK):        # root ignores the mode
+        if os.access(str(unreadable), os.R_OK):  # root ignores the mode
             pytest.skip("running as root: the mode cannot make a file unreadable")
         with pytest.raises(RuntimeError) as excinfo:
             resolve_auth_credentials({"DICON_AUTH_HEADER_FILE": str(unreadable)})
@@ -1872,8 +2076,7 @@ def test_setting_both_the_file_and_the_variable_is_refused(tmp_path):
     """Precedence is what an operator gets wrong mid-rotation; refuse instead."""
     path = _credential_file(tmp_path, _CREDENTIAL)
     with pytest.raises(RuntimeError) as excinfo:
-        resolve_auth_credentials({"DICON_AUTH_HEADER_FILE": path,
-                                  "DICON_AUTH_HEADER": _CREDENTIAL})
+        resolve_auth_credentials({"DICON_AUTH_HEADER_FILE": path, "DICON_AUTH_HEADER": _CREDENTIAL})
     message = str(excinfo.value)
     assert "DICON_AUTH_HEADER" in message and "DICON_AUTH_HEADER_FILE" in message
     assert _SECRET not in message
@@ -1893,7 +2096,7 @@ def test_authorize_compares_every_entry_rather_than_stopping_at_a_match():
     config = ServiceConfig(auth_headers=(_CREDENTIAL, _SECOND))
     with mock.patch.object(app_module.secrets, "compare_digest", counting):
         asyncio.run(app_module._authorize(config, _CREDENTIAL))  # FIRST matches
-        assert len(compared) == 2                      # both still compared
+        assert len(compared) == 2  # both still compared
         compared.clear()
         with pytest.raises(Unauthorized):
             asyncio.run(app_module._authorize(config, "Bearer " + "z" * 20))
@@ -1913,7 +2116,8 @@ def test_tail_below_one_encoder_frame_declines_a_sub_subsampling_flush():
     """
     engine = object.__new__(RealStreamingEngine)
     engine.pipeline = SimpleNamespace(
-        aligner=SimpleNamespace(hop_samples=160, subsampling_factor=8))
+        aligner=SimpleNamespace(hop_samples=160, subsampling_factor=8)
+    )
     window = 8 * 160  # one encoder frame's worth of audio
 
     def tail(remaining_samples):
@@ -1979,14 +2183,21 @@ def test_asr_round_forces_finalisation_and_clears_the_row_for_a_short_final_tail
     engine.pipeline = SimpleNamespace(
         cfg=SimpleNamespace(device="cpu", diar_mask_mode="hard"),
         aligner=SimpleNamespace(hop_samples=160, n_fft=0, subsampling_factor=8),
-        model=SimpleNamespace(preprocessor=_NoPreprocessor()))
+        model=SimpleNamespace(preprocessor=_NoPreprocessor()),
+    )
     audio = FloatAudioRing()
     audio.append(np.zeros(64, dtype=np.float32))  # far below the 1280-sample window
     row = RowRef("s", 1, 0)
     transcript = _Transcript(row=row, mel_index=0, frame_cursor=0)
     state = SimpleNamespace(
-        session_id="s", audio=audio, probabilities=ProbabilityRing(),
-        diar_done=True, diar_final=True, mode=Mode.MT, rows={0: transcript})
+        session_id="s",
+        audio=audio,
+        probabilities=ProbabilityRing(),
+        diar_done=True,
+        diar_final=True,
+        mode=Mode.MT,
+        rows={0: transcript},
+    )
     engine.sessions = {"s": state}
 
     events = {"s": []}
@@ -2022,7 +2233,8 @@ def test_asr_round_submits_work_for_a_full_window_tail_and_skips_forced_finalisa
     engine.pipeline = SimpleNamespace(
         cfg=SimpleNamespace(device="cpu", diar_mask_mode="hard"),
         aligner=SimpleNamespace(hop_samples=160, n_fft=0, subsampling_factor=8),
-        model=SimpleNamespace(preprocessor=_StackPreprocessor()))
+        model=SimpleNamespace(preprocessor=_StackPreprocessor()),
+    )
     window = 8 * 160  # subsampling_factor * hop_samples -- exactly one encoder window
     audio = FloatAudioRing()
     audio.append(np.arange(window, dtype=np.float32))
@@ -2030,11 +2242,17 @@ def test_asr_round_submits_work_for_a_full_window_tail_and_skips_forced_finalisa
     transcript = _Transcript(row=row, mel_index=0, frame_cursor=0)
     probabilities = ProbabilityRing()
     values = np.zeros((8, 4), dtype=np.float32)
-    values[:, :2] = .75
+    values[:, :2] = 0.75
     probabilities.append(values)
     state = SimpleNamespace(
-        session_id="s", audio=audio, probabilities=probabilities,
-        diar_done=True, diar_final=True, mode=Mode.MT, rows={0: transcript})
+        session_id="s",
+        audio=audio,
+        probabilities=probabilities,
+        diar_done=True,
+        diar_final=True,
+        mode=Mode.MT,
+        rows={0: transcript},
+    )
     engine.sessions = {"s": state}
 
     events = {"s": []}
@@ -2071,6 +2289,7 @@ def _collect_until_timeout(scheduler, session_id, timeout=0.2):
                 events.append(await scheduler.next_event(session_id, timeout=timeout))
             except asyncio.TimeoutError:
                 return events
+
     return drain
 
 
@@ -2121,27 +2340,25 @@ def test_resume_defaults_off_and_off_disconnect_destroys_the_session():
     async def scenario():
         engine = EchoEngine()
         config = ServiceConfig(batch_wait_ms=1)
-        assert config.resume_enabled is False   # the default IS the off switch
+        assert config.resume_enabled is False  # the default IS the off switch
         scheduler = Scheduler(lambda: engine, config)
         await scheduler.start()
         try:
-            accepted = await scheduler.create(SessionCreate(
-                mode=Mode.MT, expected_num_speakers=1))
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1))
             sid = accepted.session_id
             await scheduler.start_stream(sid)
             await scheduler.next_event(sid)
-            assert scheduler._resume_buffers == {}   # absence, not just default
-            await app_module._serve_claimed_websocket(
-                _lost_transport(), scheduler, sid, config)
+            assert scheduler._resume_buffers == {}  # absence, not just default
+            await app_module._serve_claimed_websocket(_lost_transport(), scheduler, sid, config)
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 if sid in engine.cancelled:
                     break
-                await asyncio.sleep(.02)
-            assert sid in engine.cancelled           # destroyed, as today
+                await asyncio.sleep(0.02)
+            assert sid in engine.cancelled  # destroyed, as today
             assert sid not in scheduler._claimed_transports
             assert sid not in scheduler._event_queues
-            assert scheduler._resume_buffers == {}   # nothing retained
+            assert scheduler._resume_buffers == {}  # nothing retained
         finally:
             await scheduler.shutdown()
 
@@ -2149,7 +2366,6 @@ def test_resume_defaults_off_and_off_disconnect_destroys_the_session():
 
 
 def test_a_detached_session_survives_disconnect_then_grace_expires_it():
-
     async def scenario():
         engine = EchoEngine()
         # The grace must be wide enough that the "survived" assertion below
@@ -2158,8 +2374,7 @@ def test_a_detached_session_survives_disconnect_then_grace_expires_it():
         # on CI (run 33151603019) while passing locally, which is the signature
         # of a timing assumption, not a regression. Expiry is still genuinely
         # observed — the loop below polls for it rather than assuming it.
-        config = ServiceConfig(batch_wait_ms=1, resume_enabled=True,
-                               resume_grace_seconds=2.0)
+        config = ServiceConfig(batch_wait_ms=1, resume_enabled=True, resume_grace_seconds=2.0)
         scheduler = Scheduler(lambda: engine, config)
         await scheduler.start()
         try:
@@ -2167,11 +2382,10 @@ def test_a_detached_session_survives_disconnect_then_grace_expires_it():
             sid = accepted.session_id
             await scheduler.start_stream(sid)
             await scheduler.next_event(sid)
-            await app_module._serve_claimed_websocket(
-                _lost_transport(), scheduler, sid, config)
-            assert sid not in scheduler._claimed_transports   # reattachable
+            await app_module._serve_claimed_websocket(_lost_transport(), scheduler, sid, config)
+            assert sid not in scheduler._claimed_transports  # reattachable
             assert (await scheduler.stats())["active_sessions"] == 1
-            assert sid not in engine.cancelled                # survived
+            assert sid not in engine.cancelled  # survived
             assert sid in scheduler._resume_buffers
             # Generous because the grace is now 2 s and a loaded runner adds
             # scheduling delay on top; the loop breaks as soon as it expires,
@@ -2180,9 +2394,9 @@ def test_a_detached_session_survives_disconnect_then_grace_expires_it():
             while time.monotonic() < deadline:
                 if (await scheduler.stats())["active_sessions"] == 0:
                     break
-                await asyncio.sleep(.02)
+                await asyncio.sleep(0.02)
             assert (await scheduler.stats())["active_sessions"] == 0
-            assert sid in engine.cancelled                    # then cancelled
+            assert sid in engine.cancelled  # then cancelled
             assert sid not in scheduler._resume_buffers
             with pytest.raises(ResumeUnavailable) as gone:
                 await scheduler.begin_resume(sid, 0)
@@ -2197,13 +2411,18 @@ def test_reattach_replays_exactly_the_events_after_the_presented_seq():
     """Positive control for every rejection test below: valid resumes work."""
 
     async def scenario():
-        scheduler = Scheduler(EchoEngine, ServiceConfig(
-            batch_wait_ms=1, resume_enabled=True, resume_buffer_events=32,
-            resume_grace_seconds=30))
+        scheduler = Scheduler(
+            EchoEngine,
+            ServiceConfig(
+                batch_wait_ms=1,
+                resume_enabled=True,
+                resume_buffer_events=32,
+                resume_grace_seconds=30,
+            ),
+        )
         await scheduler.start()
         try:
-            accepted = await scheduler.create(SessionCreate(
-                mode=Mode.MT, expected_num_speakers=1))
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1))
             sid = accepted.session_id
             await scheduler.start_stream(sid)
             pcm = np.zeros(1600, dtype="<i2").tobytes()
@@ -2222,7 +2441,9 @@ def test_reattach_replays_exactly_the_events_after_the_presented_seq():
             # Strictly after seq 1, in order, no duplicates, no gaps — then
             # the ack, which carries the next seq so order stays monotonic.
             assert [(event["seq"], event["type"]) for event in replayed] == [
-                (2, "transcript.partial"), (3, "session.resumed")]
+                (2, "transcript.partial"),
+                (3, "session.resumed"),
+            ]
             assert replayed[-1]["replayed_events"] == 1
         finally:
             await scheduler.shutdown()
@@ -2232,18 +2453,24 @@ def test_reattach_replays_exactly_the_events_after_the_presented_seq():
 
 def test_resume_older_than_the_retained_buffer_fails_without_partial_replay():
     async def scenario():
-        scheduler = Scheduler(EchoEngine, ServiceConfig(
-            batch_wait_ms=1, resume_enabled=True, resume_buffer_events=4,
-            resume_grace_seconds=30))
+        scheduler = Scheduler(
+            EchoEngine,
+            ServiceConfig(
+                batch_wait_ms=1,
+                resume_enabled=True,
+                resume_buffer_events=4,
+                resume_grace_seconds=30,
+            ),
+        )
         await scheduler.start()
         try:
             accepted = await scheduler.create(SessionCreate(mode=Mode.MT))
             sid = accepted.session_id
             await scheduler.start_stream(sid)
-            await scheduler.next_event(sid)               # session.state, seq 0
+            await scheduler.next_event(sid)  # session.state, seq 0
             for _ in range(6):
                 await scheduler.ping(sid)
-                await scheduler.next_event(sid)           # pong, seqs 1..6
+                await scheduler.next_event(sid)  # pong, seqs 1..6
             ring = scheduler._resume_buffers[sid]
             assert [event["seq"] for event in ring] == [3, 4, 5, 6]
             with pytest.raises(ResumeUnavailable) as excinfo:
@@ -2262,9 +2489,15 @@ def test_resume_older_than_the_retained_buffer_fails_without_partial_replay():
 
 def test_resume_from_beyond_newest_or_with_no_history_is_refused():
     async def scenario():
-        scheduler = Scheduler(EchoEngine, ServiceConfig(
-            batch_wait_ms=1, resume_enabled=True, resume_buffer_events=8,
-            resume_grace_seconds=30))
+        scheduler = Scheduler(
+            EchoEngine,
+            ServiceConfig(
+                batch_wait_ms=1,
+                resume_enabled=True,
+                resume_buffer_events=8,
+                resume_grace_seconds=30,
+            ),
+        )
         await scheduler.start()
         try:
             fresh = await scheduler.create(SessionCreate(mode=Mode.MT))
@@ -2290,8 +2523,9 @@ def test_resume_of_unknown_completed_or_cancelled_sessions_is_rejected():
     proves an identical setup succeeds when the session is live."""
 
     async def scenario():
-        scheduler = Scheduler(EchoEngine, ServiceConfig(
-            batch_wait_ms=1, resume_enabled=True, resume_grace_seconds=30))
+        scheduler = Scheduler(
+            EchoEngine, ServiceConfig(batch_wait_ms=1, resume_enabled=True, resume_grace_seconds=30)
+        )
         await scheduler.start()
         try:
             with pytest.raises(ResumeUnavailable) as unknown:
@@ -2302,9 +2536,8 @@ def test_resume_of_unknown_completed_or_cancelled_sessions_is_rejected():
             await scheduler.start_stream(completed.session_id)
             await scheduler.next_event(completed.session_id)
             await scheduler.finish(completed.session_id)
-            while (await scheduler.next_event(completed.session_id))["type"] != \
-                    "session.completed":
-                pass                       # delivery releases the mailbox
+            while (await scheduler.next_event(completed.session_id))["type"] != "session.completed":
+                pass  # delivery releases the mailbox
             with pytest.raises(ResumeUnavailable) as done:
                 await scheduler.begin_resume(completed.session_id, 0)
             assert done.value.reason == "unknown_session"
@@ -2322,9 +2555,15 @@ def test_resume_of_unknown_completed_or_cancelled_sessions_is_rejected():
 
 def test_the_resume_ring_stays_bounded_over_a_long_session():
     async def scenario():
-        scheduler = Scheduler(EchoEngine, ServiceConfig(
-            batch_wait_ms=1, resume_enabled=True, resume_buffer_events=8,
-            resume_grace_seconds=30))
+        scheduler = Scheduler(
+            EchoEngine,
+            ServiceConfig(
+                batch_wait_ms=1,
+                resume_enabled=True,
+                resume_buffer_events=8,
+                resume_grace_seconds=30,
+            ),
+        )
         await scheduler.start()
         try:
             accepted = await scheduler.create(SessionCreate(mode=Mode.MT))
@@ -2334,8 +2573,8 @@ def test_the_resume_ring_stays_bounded_over_a_long_session():
             ring = scheduler._resume_buffers[sid]
             for _ in range(40):
                 await scheduler.ping(sid)
-                await scheduler.next_event(sid, timeout=.5)
-                assert len(ring) <= 8      # never grows past its bound
+                await scheduler.next_event(sid, timeout=0.5)
+                assert len(ring) <= 8  # never grows past its bound
             # Contiguous ascending window over the newest events only.
             assert [event["seq"] for event in ring] == list(range(33, 41))
         finally:
@@ -2347,8 +2586,10 @@ def test_the_resume_ring_stays_bounded_over_a_long_session():
 def test_an_unreattached_detached_session_is_cancelled_when_grace_expires():
     async def scenario():
         engine = EchoEngine()
-        scheduler = Scheduler(lambda: engine, ServiceConfig(
-            batch_wait_ms=1, resume_enabled=True, resume_grace_seconds=.05))
+        scheduler = Scheduler(
+            lambda: engine,
+            ServiceConfig(batch_wait_ms=1, resume_enabled=True, resume_grace_seconds=0.05),
+        )
         await scheduler.start()
         try:
             accepted = await scheduler.create(SessionCreate(mode=Mode.MT))
@@ -2360,7 +2601,7 @@ def test_an_unreattached_detached_session_is_cancelled_when_grace_expires():
             while time.monotonic() < deadline:
                 if (await scheduler.stats())["active_sessions"] == 0:
                     break
-                await asyncio.sleep(.02)
+                await asyncio.sleep(0.02)
             assert (await scheduler.stats())["active_sessions"] == 0
             assert sid in engine.cancelled
             assert sid not in scheduler._resume_buffers
@@ -2380,8 +2621,10 @@ def test_a_stale_detach_never_marks_a_live_reattached_session():
 
     async def scenario():
         engine = EchoEngine()
-        scheduler = Scheduler(lambda: engine, ServiceConfig(
-            batch_wait_ms=1, resume_enabled=True, resume_grace_seconds=.05))
+        scheduler = Scheduler(
+            lambda: engine,
+            ServiceConfig(batch_wait_ms=1, resume_enabled=True, resume_grace_seconds=0.05),
+        )
         await scheduler.start()
         try:
             accepted = await scheduler.create(SessionCreate(mode=Mode.MT))
@@ -2389,16 +2632,15 @@ def test_a_stale_detach_never_marks_a_live_reattached_session():
             await scheduler.start_stream(sid)
             await scheduler.next_event(sid)
             await scheduler.push_pcm(sid, np.zeros(1600, dtype="<i2").tobytes())
-            scheduler._claimed_transports.discard(sid)     # old transport lost
+            scheduler._claimed_transports.discard(sid)  # old transport lost
             assert await scheduler.begin_resume(sid, 0) == 1
             future = concurrent.futures.Future()
-            scheduler._control.put_nowait(
-                _Command(_Kind.DETACH, sid, None, future))
-            await asyncio.wrap_future(future)              # stale DETACH lands
-            deadline = time.monotonic() + .5               # several grace windows
+            scheduler._control.put_nowait(_Command(_Kind.DETACH, sid, None, future))
+            await asyncio.wrap_future(future)  # stale DETACH lands
+            deadline = time.monotonic() + 0.5  # several grace windows
             while time.monotonic() < deadline:
                 assert (await scheduler.stats())["active_sessions"] == 1
-                await asyncio.sleep(.02)
+                await asyncio.sleep(0.02)
         finally:
             await scheduler.shutdown()
 
@@ -2406,14 +2648,18 @@ def test_a_stale_detach_never_marks_a_live_reattached_session():
 
 
 def test_websocket_reattach_replays_then_continues_live():
-    app = create_app(EchoEngine, ServiceConfig(
-        batch_wait_ms=1, resume_enabled=True, resume_buffer_events=16,
-        resume_grace_seconds=30))
+    app = create_app(
+        EchoEngine,
+        ServiceConfig(
+            batch_wait_ms=1, resume_enabled=True, resume_buffer_events=16, resume_grace_seconds=30
+        ),
+    )
     audio = np.zeros(1600, dtype="<i2").tobytes()
     with TestClient(app) as client:
         scheduler = app.state.scheduler
-        accepted = client.post("/v1/sessions", json={
-            "mode": "mt_asr", "expected_num_speakers": 1}).json()
+        accepted = client.post(
+            "/v1/sessions", json={"mode": "mt_asr", "expected_num_speakers": 1}
+        ).json()
         url = accepted["websocket_url"]
         # No context manager: exiting one while the handler is mid-detach
         # cancels the app task (TestClient behaviour, pre-existing), so the
@@ -2425,12 +2671,12 @@ def test_websocket_reattach_replays_then_continues_live():
             ws.send_bytes(audio)
             partial = ws.receive_json()
             assert first["seq"] == 0 and partial["seq"] == 1
-            ws.close()                      # abrupt transport loss
+            ws.close()  # abrupt transport loss
             sid = accepted["session_id"]
             assert _wait_until(lambda: sid not in scheduler._claimed_transports)
             reattached = client.websocket_connect(
-                f"{url}?last_seq={partial['seq'] - 1}",
-                subprotocols=["dicon.v1"]).__enter__()
+                f"{url}?last_seq={partial['seq'] - 1}", subprotocols=["dicon.v1"]
+            ).__enter__()
             try:
                 replayed = reattached.receive_json()
                 ack = reattached.receive_json()
@@ -2439,7 +2685,7 @@ def test_websocket_reattach_replays_then_continues_live():
                 assert ack["type"] == "session.resumed"
                 assert ack["replayed_events"] == 1
                 assert ack["seq"] == partial["seq"] + 1
-                reattached.send_bytes(audio)       # live events continue the seq
+                reattached.send_bytes(audio)  # live events continue the seq
                 live = reattached.receive_json()
                 assert live["seq"] == ack["seq"] + 1
                 assert live["type"] == "transcript.partial"
@@ -2451,17 +2697,22 @@ def test_websocket_reattach_replays_then_continues_live():
 
 def test_resume_authorization_is_identical_to_a_fresh_connection():
     """A session id is a public identifier, never a bearer token."""
-    app = create_app(EchoEngine, ServiceConfig(
-        auth_header=_CREDENTIAL, batch_wait_ms=1, resume_enabled=True,
-        resume_buffer_events=16, resume_grace_seconds=30))
+    app = create_app(
+        EchoEngine,
+        ServiceConfig(
+            auth_header=_CREDENTIAL,
+            batch_wait_ms=1,
+            resume_enabled=True,
+            resume_buffer_events=16,
+            resume_grace_seconds=30,
+        ),
+    )
     headers = {"Authorization": _CREDENTIAL}
     with TestClient(app) as client:
         scheduler = app.state.scheduler
-        accepted = client.post("/v1/sessions", json={"mode": "mt_asr"},
-                               headers=headers).json()
+        accepted = client.post("/v1/sessions", json={"mode": "mt_asr"}, headers=headers).json()
         url = accepted["websocket_url"]
-        ws = client.websocket_connect(url, subprotocols=["dicon.v1"],
-                                      headers=headers).__enter__()
+        ws = client.websocket_connect(url, subprotocols=["dicon.v1"], headers=headers).__enter__()
         try:
             ws.send_json({"type": "stream.start"})
             state = ws.receive_json()
@@ -2473,19 +2724,23 @@ def test_resume_authorization_is_identical_to_a_fresh_connection():
         # Unauthenticated reattach: refused at the handshake exactly like an
         # unauthenticated fresh connect on the same URL.
         with pytest.raises(WebSocketDenialResponse) as denied:
-            with client.websocket_connect(f"{url}?last_seq={state['seq']}",
-                                          subprotocols=["dicon.v1"]):
+            with client.websocket_connect(
+                f"{url}?last_seq={state['seq']}", subprotocols=["dicon.v1"]
+            ):
                 pass
         with pytest.raises(WebSocketDenialResponse) as fresh_denied:
             with client.websocket_connect(url, subprotocols=["dicon.v1"]):
                 pass
         assert denied.value.status_code == fresh_denied.value.status_code == 401
-        assert denied.value.json()["error"]["code"] == \
-            fresh_denied.value.json()["error"]["code"] == "unauthorized"
+        assert (
+            denied.value.json()["error"]["code"]
+            == fresh_denied.value.json()["error"]["code"]
+            == "unauthorized"
+        )
         # Positive control: the same reattach WITH the credential resumes.
-        with client.websocket_connect(f"{url}?last_seq={state['seq']}",
-                                      subprotocols=["dicon.v1"],
-                                      headers=headers) as ws:
+        with client.websocket_connect(
+            f"{url}?last_seq={state['seq']}", subprotocols=["dicon.v1"], headers=headers
+        ) as ws:
             ack = ws.receive_json()
             assert ack["type"] == "session.resumed"
             assert ack["replayed_events"] == 0
@@ -2503,8 +2758,8 @@ def test_a_resume_request_against_a_worker_with_resume_disabled_is_refused():
                 assert event["type"] == "error"
                 assert event["code"] == "validation"
                 assert "disabled" in event["message"]
-                ws.receive_json()          # next read hits the close frame
-        assert excinfo.value.code == 4400   # positive control: resume-on test above
+                ws.receive_json()  # next read hits the close frame
+        assert excinfo.value.code == 4400  # positive control: resume-on test above
         # ...and the session itself is untouched by the refused attempt.
         assert accepted["session_id"] in app.state.scheduler._event_queues
 
@@ -2521,6 +2776,7 @@ def _read_until_close(ws, timeout: float = 5.0):
     3.04 s. A healthy server closes immediately, so this ceiling is never
     reached and costs no wall time.
     """
+
     def collect():
         events = []
         while True:
@@ -2535,7 +2791,8 @@ def _read_until_close(ws, timeout: float = 5.0):
     except concurrent.futures.TimeoutError:
         raise AssertionError(
             "server never sent a close frame within "
-            f"{timeout}s; a real client observes that as an abrupt 1006 (#79)")
+            f"{timeout}s; a real client observes that as an abrupt 1006 (#79)"
+        )
     finally:
         pool.shutdown(wait=False)
 
@@ -2552,7 +2809,7 @@ class _RecordingTransport:
         pass
 
     async def receive(self):
-        await self._server_done.wait()     # park like a real receiver
+        await self._server_done.wait()  # park like a real receiver
         raise WebSocketDisconnect(1000)
 
     async def send_json(self, payload):
@@ -2579,11 +2836,10 @@ def test_drain_terminal_event_closes_the_socket_with_code_1001():
             sid = accepted.session_id
             await scheduler.start_stream(sid)
             await scheduler.next_event(sid)
-            await scheduler.finish(sid)          # completed lands in mailbox
-            scheduler._draining = True           # the drain cancelled it
+            await scheduler.finish(sid)  # completed lands in mailbox
+            scheduler._draining = True  # the drain cancelled it
             transport = _RecordingTransport()
-            await app_module._serve_claimed_websocket(
-                transport, scheduler, sid, config)
+            await app_module._serve_claimed_websocket(transport, scheduler, sid, config)
             assert transport.closed == [(1001, "server draining")]
             assert transport.sent[-1] == "session.completed"
         finally:
@@ -2608,8 +2864,7 @@ def test_terminal_completion_closes_the_socket_with_code_1000():
             await scheduler.next_event(sid)
             await scheduler.finish(sid)
             transport = _RecordingTransport()
-            await app_module._serve_claimed_websocket(
-                transport, scheduler, sid, config)
+            await app_module._serve_claimed_websocket(transport, scheduler, sid, config)
             assert transport.closed == [(1000, "session completed")]
             assert transport.sent[-1] == "session.completed"
         finally:
@@ -2620,15 +2875,13 @@ def test_terminal_completion_closes_the_socket_with_code_1000():
 
 def test_successful_session_closes_with_code_1000():
     engine = EchoEngine()
-    app = create_app(lambda: engine, ServiceConfig(
-        auth_header=_CREDENTIAL, batch_wait_ms=1))
+    app = create_app(lambda: engine, ServiceConfig(auth_header=_CREDENTIAL, batch_wait_ms=1))
     headers = {"Authorization": _CREDENTIAL}
     with TestClient(app) as client:
-        accepted = client.post("/v1/sessions", json={"mode": "mt_asr"},
-                               headers=headers).json()
-        with client.websocket_connect(accepted["websocket_url"],
-                                      subprotocols=["dicon.v1"],
-                                      headers=headers) as ws:
+        accepted = client.post("/v1/sessions", json={"mode": "mt_asr"}, headers=headers).json()
+        with client.websocket_connect(
+            accepted["websocket_url"], subprotocols=["dicon.v1"], headers=headers
+        ) as ws:
             ws.send_json({"type": "stream.start"})
             assert ws.receive_json()["type"] == "session.state"
             ws.send_json({"type": "stream.end"})
@@ -2641,8 +2894,7 @@ def test_established_stream_validation_failure_delivers_error_then_closes():
     app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1))
     with TestClient(app) as client:
         accepted = client.post("/v1/sessions", json={"mode": "mt_asr"}).json()
-        with client.websocket_connect(accepted["websocket_url"],
-                                      subprotocols=["dicon.v1"]) as ws:
+        with client.websocket_connect(accepted["websocket_url"], subprotocols=["dicon.v1"]) as ws:
             ws.send_json({"type": "stream.start"})
             assert ws.receive_json()["type"] == "session.state"
             ws.send_json({"type": "not-a-real-message"})
@@ -2655,29 +2907,28 @@ def test_established_stream_validation_failure_delivers_error_then_closes():
 
 def test_admin_drain_endpoint_produces_the_same_notice_and_1001_close():
     engine = EchoEngine()
-    app = create_app(lambda: engine, ServiceConfig(
-        auth_header=_CREDENTIAL, batch_wait_ms=1, drain_timeout_seconds=.01))
+    app = create_app(
+        lambda: engine,
+        ServiceConfig(auth_header=_CREDENTIAL, batch_wait_ms=1, drain_timeout_seconds=0.01),
+    )
     headers = {"Authorization": _CREDENTIAL}
     with TestClient(app) as client:
-        accepted = client.post("/v1/sessions", json={"mode": "mt_asr"},
-                               headers=headers).json()
-        with client.websocket_connect(accepted["websocket_url"],
-                                      subprotocols=["dicon.v1"],
-                                      headers=headers) as ws:
+        accepted = client.post("/v1/sessions", json={"mode": "mt_asr"}, headers=headers).json()
+        with client.websocket_connect(
+            accepted["websocket_url"], subprotocols=["dicon.v1"], headers=headers
+        ) as ws:
             ws.send_json({"type": "stream.start"})
             assert ws.receive_json()["type"] == "session.state"
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                posted = pool.submit(client.post, "/v1/admin/drain",
-                                     headers=headers)
+                posted = pool.submit(client.post, "/v1/admin/drain", headers=headers)
                 notice = ws.receive_json()
                 completed = ws.receive_json()
                 events, close_code = _read_until_close(ws)
-                assert posted.result().json() == {
-                    "draining": True, "active_sessions": 0}
+                assert posted.result().json() == {"draining": True, "active_sessions": 0}
         assert notice["type"] == "drain.notice"
         assert completed["type"] == "session.completed"
         assert events == []
-        assert close_code == 1001                  # the actual close code
+        assert close_code == 1001  # the actual close code
         assert accepted["session_id"] in engine.cancelled
 
 
@@ -2685,20 +2936,23 @@ def test_resume_env_parsing_defaults_to_off_and_validates_values():
     assert resume_config_from_env({}) == {}
     for value in ("0", "false", "no", "off", "", "  "):
         assert resume_config_from_env({"DICON_SESSION_RESUME": value}) == {}
-    assert resume_config_from_env({"DICON_SESSION_RESUME": "1"}) == {
-        "resume_enabled": True}
-    parsed = resume_config_from_env({
-        "DICON_SESSION_RESUME": "true",
-        "DICON_RESUME_BUFFER_EVENTS": "512",
-        "DICON_RESUME_GRACE_SECONDS": "2.5"})
-    assert parsed == {"resume_enabled": True, "resume_buffer_events": 512,
-                      "resume_grace_seconds": 2.5}
+    assert resume_config_from_env({"DICON_SESSION_RESUME": "1"}) == {"resume_enabled": True}
+    parsed = resume_config_from_env(
+        {
+            "DICON_SESSION_RESUME": "true",
+            "DICON_RESUME_BUFFER_EVENTS": "512",
+            "DICON_RESUME_GRACE_SECONDS": "2.5",
+        }
+    )
+    assert parsed == {
+        "resume_enabled": True,
+        "resume_buffer_events": 512,
+        "resume_grace_seconds": 2.5,
+    }
     with pytest.raises(ValueError, match="DICON_RESUME_BUFFER_EVENTS"):
-        resume_config_from_env({"DICON_SESSION_RESUME": "1",
-                                "DICON_RESUME_BUFFER_EVENTS": "zero"})
+        resume_config_from_env({"DICON_SESSION_RESUME": "1", "DICON_RESUME_BUFFER_EVENTS": "zero"})
     with pytest.raises(ValueError, match="DICON_RESUME_GRACE_SECONDS"):
-        resume_config_from_env({"DICON_SESSION_RESUME": "1",
-                                "DICON_RESUME_GRACE_SECONDS": "-1"})
+        resume_config_from_env({"DICON_SESSION_RESUME": "1", "DICON_RESUME_GRACE_SECONDS": "-1"})
     with pytest.raises(ValueError, match="positive"):
         ServiceConfig(resume_buffer_events=0)
     with pytest.raises(ValueError, match="positive"):
@@ -2747,5 +3001,6 @@ def test_websocket_denial_sends_no_headers_of_its_own():
     assert response.status_code == 401
     assert response.raw_headers == [], (
         "the denial response must set no headers; uvicorn appends its own and "
-        "duplicates make the response unparseable to strict clients")
+        "duplicates make the response unparseable to strict clients"
+    )
     assert json.loads(response.body)["error"]["code"] == "unauthorized"

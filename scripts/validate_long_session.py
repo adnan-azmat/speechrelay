@@ -56,22 +56,29 @@ async def run(args) -> dict:
     required = int(args.seconds * rate)
     audio = np.tile(audio, (required + len(audio) - 1) // len(audio))[:required]
     pcm = np.clip(audio * 32768, -32768, 32767).astype("<i2")
-    pipeline = PipelineConfig(prequant_artifact=args.artifact, sortformer_nemo=args.sortformer,
-                              threads=args.threads)
-    engine_config = RealEngineConfig(pipeline=pipeline, max_sortformer_sessions=1,
-                                     max_asr_rows=4)
-    scheduler = Scheduler(lambda: RealStreamingEngine(engine_config), ServiceConfig(
-        max_sessions=1, max_sortformer_sessions=1, max_asr_rows=4,
-        max_enrolled_asr_rows=4,
-        max_audio_seconds=args.seconds + 1, max_queued_audio_seconds=2,
-        idle_timeout_seconds=300, batch_wait_ms=1))
+    pipeline = PipelineConfig(
+        prequant_artifact=args.artifact, sortformer_nemo=args.sortformer, threads=args.threads
+    )
+    engine_config = RealEngineConfig(pipeline=pipeline, max_sortformer_sessions=1, max_asr_rows=4)
+    scheduler = Scheduler(
+        lambda: RealStreamingEngine(engine_config),
+        ServiceConfig(
+            max_sessions=1,
+            max_sortformer_sessions=1,
+            max_asr_rows=4,
+            max_enrolled_asr_rows=4,
+            max_audio_seconds=args.seconds + 1,
+            max_queued_audio_seconds=2,
+            idle_timeout_seconds=300,
+            batch_wait_ms=1,
+        ),
+    )
     started = time.perf_counter()
     await scheduler.start()
     try:
         ready_s = time.perf_counter() - started
         rss_ready = _rss_bytes()
-        accepted = await scheduler.create(SessionCreate(
-            mode=Mode.MT, expected_num_speakers=4))
+        accepted = await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=4))
         await scheduler.start_stream(accepted.session_id)
 
         async def consume():
@@ -83,7 +90,7 @@ async def run(args) -> dict:
                     return events
 
         consumer = asyncio.create_task(consume())
-        chunk = int(.32 * rate)
+        chunk = int(0.32 * rate)
         infer_started = time.perf_counter()
         # Bounded buffers are not the only way a long session can degrade. Any
         # per-step work that scales with transcript length - rebuilding a
@@ -94,7 +101,7 @@ async def run(args) -> dict:
         segment_audio_s = max(args.seconds / 10, 1.0)
         marker = _segment_marker(0.0, infer_started)
         for offset in range(0, len(pcm), chunk):
-            await scheduler.push_pcm(accepted.session_id, pcm[offset:offset + chunk].tobytes())
+            await scheduler.push_pcm(accepted.session_id, pcm[offset : offset + chunk].tobytes())
             position = (offset + chunk) / rate
             if position - marker["audio_s"] >= segment_audio_s:
                 segments.append(_close_segment(marker, position))
@@ -110,10 +117,14 @@ async def run(args) -> dict:
         steady = segments[1:]
         first, last = (steady[0], steady[-1]) if len(steady) > 1 else (None, None)
         return {
-            "complete": True, "slurm_job_id": os.environ["SLURM_JOB_ID"],
-            "audio_s": args.seconds, "load_and_warm_s": ready_s,
-            "processing_wall_s": infer_s, "throughput": args.seconds / infer_s,
-            "rss_ready_bytes": rss_ready, "peak_rss_bytes": _rss_bytes(),
+            "complete": True,
+            "slurm_job_id": os.environ["SLURM_JOB_ID"],
+            "audio_s": args.seconds,
+            "load_and_warm_s": ready_s,
+            "processing_wall_s": infer_s,
+            "throughput": args.seconds / infer_s,
+            "rss_ready_bytes": rss_ready,
+            "peak_rss_bytes": _rss_bytes(),
             "partials": sum(x["type"] == "transcript.partial" for x in events),
             "finals": sum(x["type"] == "transcript.final" for x in events),
             "terminal_reason": events[-1].get("reason"),
@@ -124,9 +135,10 @@ async def run(args) -> dict:
             # it so excluding that segment stays visible rather than tacit.
             "late_over_early_cpu_ratio": (
                 last["cpu_s_per_audio_s"] / first["cpu_s_per_audio_s"]
-                if first and first["cpu_s_per_audio_s"] else None),
-            "warmup_cpu_s_per_audio_s": (
-                segments[0]["cpu_s_per_audio_s"] if segments else None),
+                if first and first["cpu_s_per_audio_s"]
+                else None
+            ),
+            "warmup_cpu_s_per_audio_s": (segments[0]["cpu_s_per_audio_s"] if segments else None),
             "prometheus_text": metrics,
         }
     finally:

@@ -20,8 +20,7 @@ ROOT = Path(__file__).parents[1] / "contracts" / "v1"
 
 def canonical(value):
     return (
-        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        + "\n"
+        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
     ).encode()
 
 
@@ -92,9 +91,7 @@ def test_fixture_is_canonical_and_versioned_to_this_supplier_revision():
     metadata_path = ROOT / "metadata.json"
     metadata = json.loads(metadata_path.read_text())
     assert metadata["supplier_git_revision"] == value["supplier_revision"]
-    assert (
-        metadata["fixture_sha256"] == hashlib.sha256(fixture.read_bytes()).hexdigest()
-    )
+    assert metadata["fixture_sha256"] == hashlib.sha256(fixture.read_bytes()).hexdigest()
 
 
 def test_examples_validate_against_runtime_models_and_contract_enums():
@@ -103,9 +100,10 @@ def test_examples_validate_against_runtime_models_and_contract_enums():
     validate(schema, bundle)
     examples = bundle["examples"]
     record = examples["token_record"]
-    assert set(record) == {
-        field.name for field in KeyRecord.__dataclass_fields__.values()
-    } | {"salt", "digest"}
+    assert set(record) == {field.name for field in KeyRecord.__dataclass_fields__.values()} | {
+        "salt",
+        "digest",
+    }
     models = {
         "session.state": StateEvent,
         "transcript.partial": PartialTranscript,
@@ -134,9 +132,7 @@ def test_contract_schema_rejects_required_field_and_incompatible_enum_regression
     with pytest.raises(AssertionError):
         validate(schema, bundle)
     bundle = json.loads((ROOT / "speechrelay-contracts.json").read_text())
-    bad = dict(
-        next(event for event in example["session_events"] if event["type"] == "error")
-    )
+    bad = dict(next(event for event in example["session_events"] if event["type"] == "error"))
     bad["code"] = "incompatible"
     bundle["examples"] = dict(example, session_events=[bad])
     with pytest.raises(AssertionError):

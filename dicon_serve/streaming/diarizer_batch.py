@@ -58,12 +58,18 @@ class BatchedSortformerStreamingStno:
     paths will disagree.
     """
 
-    def __init__(self, aligner: StnoAligner, device: str = "cpu",
-                 nemo_path: Optional[Path] = None,
-                 chunk_len: int = 12, chunk_left_context: int = 1,
-                 chunk_right_context: int = 4,
-                 fifo_len: int = 188, spkcache_len: int = 188,
-                 spkcache_update_period: int = 144):
+    def __init__(
+        self,
+        aligner: StnoAligner,
+        device: str = "cpu",
+        nemo_path: Optional[Path] = None,
+        chunk_len: int = 12,
+        chunk_left_context: int = 1,
+        chunk_right_context: int = 4,
+        fifo_len: int = 188,
+        spkcache_len: int = 188,
+        spkcache_update_period: int = 144,
+    ):
         from nemo.collections.asr.models import SortformerEncLabelModel
 
         path = Path(nemo_path) if nemo_path else resolve_sortformer_nemo()
@@ -115,8 +121,9 @@ class BatchedSortformerStreamingStno:
         return (m.chunk_len + m.chunk_right_context) / SORTFORMER_FRAME_HZ
 
     @torch.inference_mode()
-    def slot_probs_for_audios(self, audios: Sequence[np.ndarray],
-                              sample_rate: Optional[int] = None) -> list[np.ndarray]:
+    def slot_probs_for_audios(
+        self, audios: Sequence[np.ndarray], sample_rate: Optional[int] = None
+    ) -> list[np.ndarray]:
         """Causally diarize independent, possibly unequal-length sessions.
 
         The returned frame count for session i is `ceil(mel_length_i /
@@ -134,19 +141,24 @@ class BatchedSortformerStreamingStno:
 
         t0 = time.perf_counter()
         lengths = torch.tensor([len(a) for a in arrays], dtype=torch.long, device=self.device)
-        signal = torch.zeros((len(arrays), int(lengths.max())), dtype=torch.float32,
-                             device=self.device)
+        signal = torch.zeros(
+            (len(arrays), int(lengths.max())), dtype=torch.float32, device=self.device
+        )
         for i, audio in enumerate(arrays):
             signal[i, : len(audio)] = torch.from_numpy(audio).to(self.device)
 
-        feats, feat_lens = self.model.process_signal(audio_signal=signal,
-                                                     audio_signal_length=lengths)
+        feats, feat_lens = self.model.process_signal(
+            audio_signal=signal, audio_signal_length=lengths
+        )
         feats = feats[:, :, : int(feat_lens.max())]
         total = self._stream_over_features(feats, feat_lens)
-        frame_lens = torch.div(feat_lens + self.subsampling - 1, self.subsampling,
-                               rounding_mode="floor")
-        result = [total[i, : int(frame_lens[i])].cpu().numpy().astype(np.float32)
-                  for i in range(len(arrays))]
+        frame_lens = torch.div(
+            feat_lens + self.subsampling - 1, self.subsampling, rounding_mode="floor"
+        )
+        result = [
+            total[i, : int(frame_lens[i])].cpu().numpy().astype(np.float32)
+            for i in range(len(arrays))
+        ]
         self.wall_s += time.perf_counter() - t0
         self.audio_s += sum(len(a) / sr for a in arrays)
         return result
@@ -163,7 +175,8 @@ class BatchedSortformerStreamingStno:
         policy before using them for admission.
         """
         probabilities, history = self.slot_probabilities_and_profile_history(
-            audio, sample_rate=sample_rate)
+            audio, sample_rate=sample_rate
+        )
         return probabilities, (history[-1][1] if history else {})
 
     @torch.inference_mode()
@@ -179,23 +192,27 @@ class BatchedSortformerStreamingStno:
         signal = torch.from_numpy(array).to(self.device).unsqueeze(0)
         length = torch.tensor([len(array)], dtype=torch.long, device=self.device)
         features, feature_lengths = self.model.process_signal(
-            audio_signal=signal, audio_signal_length=length)
+            audio_signal=signal, audio_signal_length=length
+        )
         total, _, history = self._stream_over_features_with_state(
-            features[:, :, :int(feature_lengths.max())], feature_lengths,
-            keep_profile_history=True)
+            features[:, :, : int(feature_lengths.max())], feature_lengths, keep_profile_history=True
+        )
         frames = (int(feature_lengths[0]) + self.subsampling - 1) // self.subsampling
         probabilities = total[0, :frames].cpu().numpy().astype(np.float32)
         return probabilities, history
 
     @torch.inference_mode()
     def slot_probabilities_after_prefill(
-        self, prefill: np.ndarray, audio: np.ndarray,
+        self,
+        prefill: np.ndarray,
+        audio: np.ndarray,
         sample_rate: Optional[int] = None,
         prefill_chunk_len: int | None = None,
     ) -> tuple[np.ndarray, list[tuple[int, dict[int, np.ndarray]]]]:
         """Diarize ``audio`` from cache state built only from ``prefill``."""
         state = self.streaming_state_for_audio(
-            prefill, sample_rate=sample_rate, chunk_len=prefill_chunk_len)
+            prefill, sample_rate=sample_rate, chunk_len=prefill_chunk_len
+        )
         # Match scheduler pack/split semantics: these are per-step scratch,
         # whereas cache/FIFO tensors are persistent session state.
         state.spk_perm = None
@@ -204,25 +221,32 @@ class BatchedSortformerStreamingStno:
         signal = torch.from_numpy(array).to(self.device).unsqueeze(0)
         length = torch.tensor([len(array)], dtype=torch.long, device=self.device)
         features, feature_lengths = self.model.process_signal(
-            audio_signal=signal, audio_signal_length=length)
+            audio_signal=signal, audio_signal_length=length
+        )
         total, _, history = self._stream_over_features_with_state(
-            features[:, :, :int(feature_lengths.max())], feature_lengths,
-            keep_profile_history=True, initial_state=state)
+            features[:, :, : int(feature_lengths.max())],
+            feature_lengths,
+            keep_profile_history=True,
+            initial_state=state,
+        )
         frames = (int(feature_lengths[0]) + self.subsampling - 1) // self.subsampling
         return total[0, :frames].cpu().numpy().astype(np.float32), history
 
     @torch.inference_mode()
-    def streaming_state_for_audio(self, audio: np.ndarray,
-                                  sample_rate: Optional[int] = None,
-                                  chunk_len: int | None = None):
+    def streaming_state_for_audio(
+        self, audio: np.ndarray, sample_rate: Optional[int] = None, chunk_len: int | None = None
+    ):
         """Build a fresh streaming state from enrollment/prefill audio."""
         state, _ = self.streaming_state_and_probabilities_for_audio(
-            audio, sample_rate=sample_rate, chunk_len=chunk_len)
+            audio, sample_rate=sample_rate, chunk_len=chunk_len
+        )
         return state
 
     @torch.inference_mode()
     def streaming_state_and_probabilities_for_audio(
-        self, audio: np.ndarray, sample_rate: Optional[int] = None,
+        self,
+        audio: np.ndarray,
+        sample_rate: Optional[int] = None,
         chunk_len: int | None = None,
     ):
         """Build state once and return its emitted slot probabilities."""
@@ -236,10 +260,12 @@ class BatchedSortformerStreamingStno:
         signal = torch.from_numpy(array).to(self.device).unsqueeze(0)
         length = torch.tensor([len(array)], dtype=torch.long, device=self.device)
         features, feature_lengths = self.model.process_signal(
-            audio_signal=signal, audio_signal_length=length)
+            audio_signal=signal, audio_signal_length=length
+        )
         with self._temporary_chunk_len(chunk_len):
             total, state, _ = self._stream_over_features_with_state(
-                features[:, :, :int(feature_lengths.max())], feature_lengths)
+                features[:, :, : int(feature_lengths.max())], feature_lengths
+            )
         frames = (int(feature_lengths[0]) + self.subsampling - 1) // self.subsampling
         probabilities = total[0, :frames].cpu().numpy().astype(np.float32)
         return state, probabilities
@@ -275,27 +301,37 @@ class BatchedSortformerStreamingStno:
         total, _, _ = self._stream_over_features_with_state(feats, feat_lens)
         return total
 
-    def _stream_over_features_with_state(self, feats: torch.Tensor,
-                                         feat_lens: torch.Tensor,
-                                         *, keep_profile_history: bool = False,
-                                         initial_state=None):
+    def _stream_over_features_with_state(
+        self,
+        feats: torch.Tensor,
+        feat_lens: torch.Tensor,
+        *,
+        keep_profile_history: bool = False,
+        initial_state=None,
+    ):
         m = self.model.sortformer_modules
         batch = feats.shape[0]
-        state = (initial_state if initial_state is not None else
-                 m.init_streaming_state(batch_size=batch, async_streaming=True,
-                                        device=self.device))
+        state = (
+            initial_state
+            if initial_state is not None
+            else m.init_streaming_state(batch_size=batch, async_streaming=True, device=self.device)
+        )
         total = torch.zeros((batch, 0, self.n_slots), device=self.device)
         offset = torch.zeros((batch,), dtype=torch.long, device=self.device)
-        loader = m.streaming_feat_loader(feat_seq=feats, feat_seq_length=feat_lens,
-                                         feat_seq_offset=offset)
+        loader = m.streaming_feat_loader(
+            feat_seq=feats, feat_seq_length=feat_lens, feat_seq_offset=offset
+        )
         self.step_times = []
         profile_history: list[tuple[int, dict[int, np.ndarray]]] = []
         for _, chunk_feat, chunk_lens, left_offset, right_offset in loader:
             t0 = time.perf_counter()
             state, total = self.model.forward_streaming_step(
-                processed_signal=chunk_feat, processed_signal_length=chunk_lens,
-                streaming_state=state, total_preds=total,
-                left_offset=left_offset, right_offset=right_offset,
+                processed_signal=chunk_feat,
+                processed_signal_length=chunk_lens,
+                streaming_state=state,
+                total_preds=total,
+                left_offset=left_offset,
+                right_offset=right_offset,
             )
             self.step_times.append(time.perf_counter() - t0)
             if keep_profile_history:
@@ -326,8 +362,13 @@ class SortformerBatchScheduler:
     asr_tick_seconds = 1.12
 
     _STATE_FIELDS = (
-        "spkcache", "spkcache_lengths", "spkcache_preds", "fifo",
-        "fifo_lengths", "mean_sil_emb", "n_sil_frames",
+        "spkcache",
+        "spkcache_lengths",
+        "spkcache_preds",
+        "fifo",
+        "fifo_lengths",
+        "mean_sil_emb",
+        "n_sil_frames",
     )
 
     def __init__(self, diarizer: BatchedSortformerStreamingStno, max_batch_sessions: int = 16):
@@ -368,28 +409,47 @@ class SortformerBatchScheduler:
             raise KeyError(f"duplicate Sortformer session {session_id!r}")
         m = self.model.sortformer_modules
         self._states[session_id] = m.init_streaming_state(
-            batch_size=1, async_streaming=True, device=self.device)
+            batch_size=1, async_streaming=True, device=self.device
+        )
         self._ready[session_id] = deque()
 
     def remove_session(self, session_id: Hashable) -> None:
         del self._states[session_id]
         del self._ready[session_id]
 
-    def submit_features(self, session_id: Hashable, features: torch.Tensor,
-                        feature_length: int, output_frames: int, *,
-                        left_offset: int, right_offset: int) -> None:
+    def submit_features(
+        self,
+        session_id: Hashable,
+        features: torch.Tensor,
+        feature_length: int,
+        output_frames: int,
+        *,
+        left_offset: int,
+        right_offset: int,
+    ) -> None:
         """Queue a defensive copy of one already-framed streaming window."""
-        features = torch.as_tensor(
-            features, dtype=torch.float32, device=self.device).clone()
+        features = torch.as_tensor(features, dtype=torch.float32, device=self.device).clone()
         if not bool(torch.isfinite(features).all()):
             raise ValueError("features must contain only finite values")
         self.submit_owned_features(
-            session_id, features, feature_length, output_frames,
-            left_offset=left_offset, right_offset=right_offset)
+            session_id,
+            features,
+            feature_length,
+            output_frames,
+            left_offset=left_offset,
+            right_offset=right_offset,
+        )
 
-    def submit_owned_features(self, session_id: Hashable, features: torch.Tensor,
-                              feature_length: int, output_frames: int, *,
-                              left_offset: int, right_offset: int) -> None:
+    def submit_owned_features(
+        self,
+        session_id: Hashable,
+        features: torch.Tensor,
+        feature_length: int,
+        output_frames: int,
+        *,
+        left_offset: int,
+        right_offset: int,
+    ) -> None:
         """Queue a tensor whose ownership is transferred by the caller.
 
         The caller must neither mutate nor reuse ``features`` after this call.
@@ -398,9 +458,11 @@ class SortformerBatchScheduler:
         """
         if session_id not in self._states:
             raise KeyError(f"unknown Sortformer session {session_id!r}")
-        if not (isinstance(features, torch.Tensor)
-                and features.dtype == torch.float32
-                and features.device == torch.device(self.device)):
+        if not (
+            isinstance(features, torch.Tensor)
+            and features.dtype == torch.float32
+            and features.device == torch.device(self.device)
+        ):
             raise ValueError("owned features must already be float32 on the scheduler device")
         if features.ndim != 2:
             raise ValueError(f"features must be (mel_frames, mel_bins), got {features.shape}")
@@ -411,10 +473,17 @@ class SortformerBatchScheduler:
         max_output = (feature_length + self.diarizer.subsampling - 1) // self.diarizer.subsampling
         if output_frames > max_output:
             raise ValueError(
-                f"output_frames {output_frames} exceeds the window maximum {max_output}")
+                f"output_frames {output_frames} exceeds the window maximum {max_output}"
+            )
         self._ready[session_id].append(
-            _ReadyChunk(features, int(feature_length), int(output_frames),
-                        int(left_offset), int(right_offset)))
+            _ReadyChunk(
+                features,
+                int(feature_length),
+                int(output_frames),
+                int(left_offset),
+                int(right_offset),
+            )
+        )
 
     @property
     def ready_sessions(self) -> tuple[Hashable, ...]:
@@ -444,8 +513,7 @@ class SortformerBatchScheduler:
                 last_selected = index
                 if selected >= self.max_batch_sessions:
                     break
-        self._cursor = ((last_selected + 1) if selected else (start + 1)) \
-            % max(len(session_ids), 1)
+        self._cursor = ((last_selected + 1) if selected else (start + 1)) % max(len(session_ids), 1)
 
         emitted: dict[Hashable, np.ndarray] = {}
         for (left_offset, right_offset, _width), items in groups.items():
@@ -458,15 +526,19 @@ class SortformerBatchScheduler:
                 if chunk.features.shape[1] != feat_dim:
                     raise ValueError("all ready chunks must use the same mel feature dimension")
                 batch[i, : chunk.features.shape[0]] = chunk.features
-            lengths = torch.tensor([c.feature_length for c in chunks],
-                                   dtype=torch.long, device=self.device)
+            lengths = torch.tensor(
+                [c.feature_length for c in chunks], dtype=torch.long, device=self.device
+            )
             state = self._pack_states(session_ids)
             total = torch.zeros((len(chunks), 0, self.diarizer.n_slots), device=self.device)
             t0 = time.perf_counter()
             state, preds = self.model.forward_streaming_step(
-                processed_signal=batch, processed_signal_length=lengths,
-                streaming_state=state, total_preds=total,
-                left_offset=left_offset, right_offset=right_offset,
+                processed_signal=batch,
+                processed_signal_length=lengths,
+                streaming_state=state,
+                total_preds=total,
+                left_offset=left_offset,
+                right_offset=right_offset,
             )
             step_s = time.perf_counter() - t0
             self.step_times.append((len(chunks), step_s))
@@ -477,8 +549,9 @@ class SortformerBatchScheduler:
             self.forward_steps += 1
             self._split_states(session_ids, state)
             for i, (sid, chunk) in enumerate(items):
-                emitted[sid] = preds[i, : chunk.output_frames].cpu().numpy().astype(
-                    np.float32, copy=False)
+                emitted[sid] = (
+                    preds[i, : chunk.output_frames].cpu().numpy().astype(np.float32, copy=False)
+                )
                 popped = self._ready[sid].popleft()
                 if popped is not chunk:
                     raise RuntimeError("Sortformer ready queue changed during a model forward")
@@ -486,8 +559,9 @@ class SortformerBatchScheduler:
 
     def _pack_states(self, session_ids: Sequence[Hashable]):
         m = self.model.sortformer_modules
-        packed = m.init_streaming_state(batch_size=len(session_ids),
-                                        async_streaming=True, device=self.device)
+        packed = m.init_streaming_state(
+            batch_size=len(session_ids), async_streaming=True, device=self.device
+        )
         states = [self._states[sid] for sid in session_ids]
         for field in self._STATE_FIELDS:
             values = [getattr(state, field, None) for state in states]
@@ -497,7 +571,7 @@ class SortformerBatchScheduler:
                 raise RuntimeError(f"inconsistent per-session Sortformer state field {field}")
             else:
                 setattr(packed, field, torch.cat(values, dim=0))
-        packed.spk_perm = None   # async inference never speaker-permutes cache entries
+        packed.spk_perm = None  # async inference never speaker-permutes cache entries
         # NeMo recreates fifo_preds as per-step scratch. Persisting it makes a
         # new session (None) impossible to batch with an ongoing one (tensor).
         packed.fifo_preds = None
@@ -508,7 +582,7 @@ class SortformerBatchScheduler:
             state = self._states[sid]
             for field in self._STATE_FIELDS:
                 value = getattr(packed, field, None)
-                setattr(state, field, None if value is None else value[i:i + 1])
+                setattr(state, field, None if value is None else value[i : i + 1])
             state.spk_perm = None
             state.fifo_preds = None
 
@@ -520,13 +594,13 @@ class SortformerBatchScheduler:
             raise RuntimeError("cannot snapshot a session with queued diarizer work")
         state = self._states[session_id]
         return {
-            field: (None if getattr(state, field, None) is None
-                    else getattr(state, field).clone())
+            field: (None if getattr(state, field, None) is None else getattr(state, field).clone())
             for field in self._STATE_FIELDS
         }
 
-    def restore_session_state(self, session_id: Hashable,
-                              snapshot: dict[str, torch.Tensor | None]) -> None:
+    def restore_session_state(
+        self, session_id: Hashable, snapshot: dict[str, torch.Tensor | None]
+    ) -> None:
         """Install a private copy of a previously snapshotted prefill state."""
         if session_id not in self._states:
             raise KeyError(f"unknown Sortformer session {session_id!r}")
@@ -535,8 +609,10 @@ class SortformerBatchScheduler:
         missing = set(self._STATE_FIELDS) - set(snapshot)
         extra = set(snapshot) - set(self._STATE_FIELDS)
         if missing or extra:
-            raise ValueError(f"invalid Sortformer snapshot fields; missing={sorted(missing)}, "
-                             f"extra={sorted(extra)}")
+            raise ValueError(
+                f"invalid Sortformer snapshot fields; missing={sorted(missing)}, "
+                f"extra={sorted(extra)}"
+            )
         state = self._states[session_id]
         for field in self._STATE_FIELDS:
             value = snapshot[field]
@@ -544,16 +620,17 @@ class SortformerBatchScheduler:
         state.spk_perm = None
         state.fifo_preds = None
 
-    def prime_session_audio(self, session_id: Hashable, audio: np.ndarray,
-                            *, chunk_len: int | None = None) -> int:
+    def prime_session_audio(
+        self, session_id: Hashable, audio: np.ndarray, *, chunk_len: int | None = None
+    ) -> int:
         """Prefill an unused session and return its dominant arrival-order slot."""
         if session_id not in self._states:
             raise KeyError(f"unknown Sortformer session {session_id!r}")
         if self._ready[session_id]:
             raise RuntimeError("cannot prefill a session with queued diarizer work")
-        packed, probabilities = (
-            self.diarizer.streaming_state_and_probabilities_for_audio(
-                audio, chunk_len=chunk_len))
+        packed, probabilities = self.diarizer.streaming_state_and_probabilities_for_audio(
+            audio, chunk_len=chunk_len
+        )
         self._split_states([session_id], packed)
         return int(np.argmax(probabilities.sum(axis=0)))
 
@@ -578,9 +655,12 @@ def speaker_cache_profiles(state, batch_index: int = 0) -> dict[int, np.ndarray]
         return {}
     profiles: dict[int, np.ndarray] = {}
     for slot in range(probabilities.shape[1]):
-        others = torch.cat((probabilities[:, :slot], probabilities[:, slot + 1:]), dim=1)
-        other = others.max(dim=1).values if others.shape[1] else torch.zeros_like(
-            probabilities[:, slot])
+        others = torch.cat((probabilities[:, :slot], probabilities[:, slot + 1 :]), dim=1)
+        other = (
+            others.max(dim=1).values
+            if others.shape[1]
+            else torch.zeros_like(probabilities[:, slot])
+        )
         weights = probabilities[:, slot] * (1.0 - other)
         if float(weights.sum()) < 1.0:
             continue

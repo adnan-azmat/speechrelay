@@ -60,7 +60,7 @@ def load_wav(path, max_s=None):
 def tier_activity(intervals, n_samples):
     out = np.zeros(n_samples, dtype=np.float32)
     for start, end, _ in intervals:
-        out[int(start * 16000):int(end * 16000)] = 1.0
+        out[int(start * 16000) : int(end * 16000)] = 1.0
     return out
 
 
@@ -78,9 +78,15 @@ def ref_segments(tiers, speakers, session, norm):
         for group in groups:
             words = norm(" ".join(x[2] for x in group))
             if words:
-                out.append({"session_id": session, "speaker": spk,
-                            "start_time": group[0][0], "end_time": group[-1][1],
-                            "words": words})
+                out.append(
+                    {
+                        "session_id": session,
+                        "speaker": spk,
+                        "start_time": group[0][0],
+                        "end_time": group[-1][1],
+                        "words": words,
+                    }
+                )
     return out
 
 
@@ -111,8 +117,15 @@ def hyp_segments(results, speakers, session, duration, norm):
     for result, spk in zip(results, speakers):
         words = norm(result.text)
         if words:
-            out.append({"session_id": session, "speaker": spk, "start_time": 0.0,
-                        "end_time": duration, "words": words})
+            out.append(
+                {
+                    "session_id": session,
+                    "speaker": spk,
+                    "start_time": 0.0,
+                    "end_time": duration,
+                    "words": words,
+                }
+            )
     return out
 
 
@@ -131,15 +144,22 @@ def paired_bootstrap(a, b, seed=20260803, n_boot=10000):
         be = sum(b[i]["cp_errors"] for i in idx)
         bl = sum(b[i]["cp_length"] for i in idx)
         deltas[j] = be / max(bl, 1) - ae / max(al, 1)
-    return {"delta_pp": 100 * (summarize(b)["cp_wer_micro"] - summarize(a)["cp_wer_micro"]),
-            "ci95_pp": [100 * float(x) for x in np.percentile(deltas, [2.5, 97.5])],
-            "p_profile_better": float(np.mean(deltas < 0))}
+    return {
+        "delta_pp": 100 * (summarize(b)["cp_wer_micro"] - summarize(a)["cp_wer_micro"]),
+        "ci95_pp": [100 * float(x) for x in np.percentile(deltas, [2.5, 97.5])],
+        "p_profile_better": float(np.mean(deltas < 0)),
+    }
 
 
 def write_result(path, baseline, profile, meta):
-    payload = {**meta, "baseline": summarize(baseline), "profile": summarize(profile),
-               "paired": paired_bootstrap(baseline, profile),
-               "sessions_baseline": baseline, "sessions_profile": profile}
+    payload = {
+        **meta,
+        "baseline": summarize(baseline),
+        "profile": summarize(profile),
+        "paired": paired_bootstrap(baseline, profile),
+        "sessions_baseline": baseline,
+        "sessions_profile": profile,
+    }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2))
 
@@ -150,8 +170,11 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--output", required=True)
     p.add_argument("--eval-root", default=str(EVAL_ROOT))
-    p.add_argument("--manifest", default=None,
-                   help="defaults to <eval-root>/datasets/l2m/wav16k/max/test/manifest.jsonl")
+    p.add_argument(
+        "--manifest",
+        default=None,
+        help="defaults to <eval-root>/datasets/l2m/wav16k/max/test/manifest.jsonl",
+    )
     p.add_argument("--enroll-index", default=str(ENROLL_INDEX))
     p.add_argument("--nemo-path", default="/home3/adnan/exp/DiCoN/se_dicon/se_dicon.nemo")
     p.add_argument("--num-shards", type=int, default=20)
@@ -160,30 +183,35 @@ def main():
     args = p.parse_args()
 
     EVAL_ROOT = Path(args.eval_root)
-    manifest = Path(args.manifest) if args.manifest else (
-        EVAL_ROOT / "datasets/l2m/wav16k/max/test/manifest.jsonl")
+    manifest = (
+        Path(args.manifest)
+        if args.manifest
+        else (EVAL_ROOT / "datasets/l2m/wav16k/max/test/manifest.jsonl")
+    )
     rows = [json.loads(x) for x in manifest.open()]
-    rows = rows[args.shard_index::args.num_shards]
+    rows = rows[args.shard_index :: args.num_shards]
     if args.max_items:
-        rows = rows[:args.max_items]
+        rows = rows[: args.max_items]
     enroll_index = json.loads(Path(args.enroll_index).read_text())
     norm = get_text_norm("whisper_nsf")
     out_path = Path(args.output)
 
     cfg = PipelineConfig(
         nemo_path=args.nemo_path,
-        threads=16, quantize_asr=True, diar_mask_mode="hard", blank_bias=0.0)
+        threads=16,
+        quantize_asr=True,
+        diar_mask_mode="hard",
+        blank_bias=0.0,
+    )
     pipe = Pipeline(cfg)
     baseline, profile = [], []
-    wall = {"diar_s": 0.0, "baseline_decode_s": 0.0, "profile_decode_s": 0.0,
-            "audio_s": 0.0}
+    wall = {"diar_s": 0.0, "baseline_decode_s": 0.0, "profile_decode_s": 0.0, "audio_s": 0.0}
 
     for i, row in enumerate(rows):
         session = row["session_id"]
         audio = load_wav(EVAL_ROOT / row["mix_clean"])
         tiers = parse_textgrid(EVAL_ROOT / row["textgrid"])
-        ids = [session.split("_", 1)[0].split("-")[0],
-               session.split("_", 1)[1].split("-")[0]]
+        ids = [session.split("_", 1)[0].split("-")[0], session.split("_", 1)[1].split("-")[0]]
         speakers = [x for x in ids if x in tiers]
         if len(speakers) != 2:
             speakers = sorted(tiers)
@@ -206,13 +234,19 @@ def main():
             selected_speakers.append(spk)
         pipe.streamer.set_enrollments(enrollments)
 
-        hard_masks = np.stack([
-            stno_from_slot_activity(hard_activity, slot, len(audio), pipe.aligner)
-            for _, _, slot in matched])
+        hard_masks = np.stack(
+            [
+                stno_from_slot_activity(hard_activity, slot, len(audio), pipe.aligner)
+                for _, _, slot in matched
+            ]
+        )
         soft_activity = slot_conditioning_from_probs(probs, mask_mode="soft")
-        soft_masks = np.stack([
-            stno_from_slot_activity(soft_activity, slot, len(audio), pipe.aligner)
-            for _, _, slot in matched])
+        soft_masks = np.stack(
+            [
+                stno_from_slot_activity(soft_activity, slot, len(audio), pipe.aligner)
+                for _, _, slot in matched
+            ]
+        )
 
         remove_blank_bias(pipe.model)
         t0 = time.perf_counter()
@@ -226,24 +260,36 @@ def main():
 
         refs = ref_segments(tiers, speakers, session, norm)
         duration = len(audio) / 16000
-        baseline.append(score_session(
-            refs, hyp_segments(hard_results, selected_speakers, session, duration, norm)))
-        profile.append(score_session(
-            refs, hyp_segments(soft_results, selected_speakers, session, duration, norm)))
+        baseline.append(
+            score_session(
+                refs, hyp_segments(hard_results, selected_speakers, session, duration, norm)
+            )
+        )
+        profile.append(
+            score_session(
+                refs, hyp_segments(soft_results, selected_speakers, session, duration, norm)
+            )
+        )
 
         if (i + 1) % 10 == 0 or i + 1 == len(rows):
-            meta = {"protocol": "current_cpu_12x4_int8_l2m_enroll",
-                    "n_requested": len(rows), "n_completed": len(baseline),
-                    "shard": f"{args.shard_index}/{args.num_shards}",
-                    "baseline_config": {"mask_mode": "hard", "blank_bias": 0.0},
-                    "profile_config": {"mask_mode": "soft", "blank_bias": 0.5},
-                    "precision": "fp32 Sortformer + per-channel int8 ASR/enrollment",
-                    "wall": wall}
+            meta = {
+                "protocol": "current_cpu_12x4_int8_l2m_enroll",
+                "n_requested": len(rows),
+                "n_completed": len(baseline),
+                "shard": f"{args.shard_index}/{args.num_shards}",
+                "baseline_config": {"mask_mode": "hard", "blank_bias": 0.0},
+                "profile_config": {"mask_mode": "soft", "blank_bias": 0.5},
+                "precision": "fp32 Sortformer + per-channel int8 ASR/enrollment",
+                "wall": wall,
+            }
             write_result(out_path, baseline, profile, meta)
             delta = paired_bootstrap(baseline, profile, n_boot=1000)
-            print(f"[{i + 1}/{len(rows)}] hard={summarize(baseline)['cp_wer_micro']:.4f} "
-                  f"profile={summarize(profile)['cp_wer_micro']:.4f} "
-                  f"delta={delta['delta_pp']:+.3f}pp", flush=True)
+            print(
+                f"[{i + 1}/{len(rows)}] hard={summarize(baseline)['cp_wer_micro']:.4f} "
+                f"profile={summarize(profile)['cp_wer_micro']:.4f} "
+                f"delta={delta['delta_pp']:+.3f}pp",
+                flush=True,
+            )
 
 
 if __name__ == "__main__":

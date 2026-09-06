@@ -11,12 +11,8 @@ import torch
 
 from dicon_serve.streaming.speaker_embedding import SpeakerEmbeddingAdapter
 
-_EVAL_PATH = (
-    Path(__file__).resolve().parents[1] / "scripts/evaluate_speaker_matching.py"
-)
-_EVAL_SPEC = importlib.util.spec_from_file_location(
-    "evaluate_speaker_matching", _EVAL_PATH
-)
+_EVAL_PATH = Path(__file__).resolve().parents[1] / "scripts/evaluate_speaker_matching.py"
+_EVAL_SPEC = importlib.util.spec_from_file_location("evaluate_speaker_matching", _EVAL_PATH)
 assert _EVAL_SPEC is not None and _EVAL_SPEC.loader is not None
 _EVAL = importlib.util.module_from_spec(_EVAL_SPEC)
 sys.modules[_EVAL_SPEC.name] = _EVAL
@@ -160,9 +156,7 @@ def test_matching_uses_accumulated_evidence_and_consecutive_decisions():
             "embedding": np.array([0.1, 0.9], dtype=np.float32),
         },
     ]
-    policy = MatchPolicy(
-        threshold=0.8, margin=0.2, min_evidence_s=1.0, consecutive_windows=2
-    )
+    policy = MatchPolicy(threshold=0.8, margin=0.2, min_evidence_s=1.0, consecutive_windows=2)
 
     decision = match_session(np.array([1.0, 0.0], dtype=np.float32), evidence, policy)
 

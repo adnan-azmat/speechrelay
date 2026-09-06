@@ -92,7 +92,7 @@ def test_sbatch_places_drivers_on_the_cpus_beyond_the_model_cores():
     # The reserved CPUs are exactly the allocation past MODEL_CORES.
     assert "MODEL_CORES" in body
     assert "ALLOCATED_CPUS" in body
-    assert re.search(r'driver_mask=\$\(driver_group\)', source)
+    assert re.search(r"driver_mask=\$\(driver_group\)", source)
     assert re.search(r'driver_prefix=\(taskset -c "\$driver_mask"\)', source)
 
 
@@ -101,4 +101,4 @@ def test_sbatch_tolerates_an_allocation_with_no_spare_cpus():
     """A fixed 16-core host has no driver cores; it must still launch."""
     source = _SBATCH.read_text()
     assert 'if [ -n "$driver_mask" ]; then driver_prefix=(taskset -c "$driver_mask"); fi' in source
-    assert 'driver_prefix=()' in source
+    assert "driver_prefix=()" in source

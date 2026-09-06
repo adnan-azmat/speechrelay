@@ -74,9 +74,11 @@ def refusal_details(payload: dict[str, Any]) -> tuple[Any, Any, Any]:
     error = payload.get("error", {})
     if not isinstance(error, dict):
         error = {}
-    return (payload.get("code", error.get("code")),
-            payload.get("message", error.get("message")),
-            payload.get("retryable", error.get("retryable")))
+    return (
+        payload.get("code", error.get("code")),
+        payload.get("message", error.get("message")),
+        payload.get("retryable", error.get("retryable")),
+    )
 
 
 def connect_delay(index: int, stagger_seconds: float) -> float:
@@ -118,15 +120,29 @@ class TranscriptAccumulator:
         self.words[speaker] = self.finals[speaker].split()
 
 
-async def one_session(index: int, url: str, pcm: bytes, headers: dict[str, str],
-                      subprotocols: list[str], start_gate: asyncio.Event,
-                      readiness: asyncio.Queue[None], connect_delay_seconds: float = 0.0) -> dict[str, Any]:
-    result: dict[str, Any] = {"session_index": index, "samples": [], "gaps": {},
-                              "error_events": 0, "completed": False,
-                              "close_code": None, "failure": None,
-                              "refusal_code": None, "refusal_message": None,
-                              "refusal_retryable": None,
-                              "sender_drift_s": None}
+async def one_session(
+    index: int,
+    url: str,
+    pcm: bytes,
+    headers: dict[str, str],
+    subprotocols: list[str],
+    start_gate: asyncio.Event,
+    readiness: asyncio.Queue[None],
+    connect_delay_seconds: float = 0.0,
+) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "session_index": index,
+        "samples": [],
+        "gaps": {},
+        "error_events": 0,
+        "completed": False,
+        "close_code": None,
+        "failure": None,
+        "refusal_code": None,
+        "refusal_message": None,
+        "refusal_retryable": None,
+        "sender_drift_s": None,
+    }
     view = TranscriptAccumulator()
     websocket = None
     stream_start: float | None = None
@@ -134,16 +150,27 @@ async def one_session(index: int, url: str, pcm: bytes, headers: dict[str, str],
         if connect_delay_seconds > 0:
             # Stagger admission only; start_gate still releases all audio clocks together.
             await asyncio.sleep(connect_delay_seconds)
-        async with connect(url, subprotocols=subprotocols, additional_headers=headers or None,
-                           max_size=2**20, ping_interval=None, proxy=None) as websocket:
-            await websocket.send(json.dumps({"type": "session.create", "mode": "mt_asr",
-                                              "expected_num_speakers": 2}))
+        async with connect(
+            url,
+            subprotocols=subprotocols,
+            additional_headers=headers or None,
+            max_size=2**20,
+            ping_interval=None,
+            proxy=None,
+        ) as websocket:
+            await websocket.send(
+                json.dumps({"type": "session.create", "mode": "mt_asr", "expected_num_speakers": 2})
+            )
             accepted = json.loads(await websocket.recv())
             if accepted.get("type") != "session.accepted":
-                (result["refusal_code"], result["refusal_message"],
-                 result["refusal_retryable"]) = refusal_details(accepted)
-                result["failure"] = (f"session was not accepted: {result['refusal_message']}"
-                                     if result["refusal_message"] is not None else "session was not accepted")
+                (result["refusal_code"], result["refusal_message"], result["refusal_retryable"]) = (
+                    refusal_details(accepted)
+                )
+                result["failure"] = (
+                    f"session was not accepted: {result['refusal_message']}"
+                    if result["refusal_message"] is not None
+                    else "session was not accepted"
+                )
                 readiness.put_nowait(None)
                 try:
                     await websocket.recv()
@@ -168,12 +195,14 @@ async def one_session(index: int, url: str, pcm: bytes, headers: dict[str, str],
                             if stream_start is not None:
                                 received = time.perf_counter()
                                 audio_end = float(event["audio_end_s"])
-                                result["samples"].append({
-                                    "audio_end_s": audio_end,
-                                    "recv_wall_offset": received - stream_start,
-                                    "latency_s": received - (stream_start + audio_end),
-                                    "session_index": index,
-                                })
+                                result["samples"].append(
+                                    {
+                                        "audio_end_s": audio_end,
+                                        "recv_wall_offset": received - stream_start,
+                                        "latency_s": received - (stream_start + audio_end),
+                                        "session_index": index,
+                                    }
+                                )
                         elif kind == "transcript.final":
                             view.final(event)
                         elif kind == "error":
@@ -190,7 +219,7 @@ async def one_session(index: int, url: str, pcm: bytes, headers: dict[str, str],
             stream_start = time.perf_counter()
             sent_samples = 0
             for offset in range(0, len(pcm), CHUNK_BYTES):
-                chunk = pcm[offset:offset + CHUNK_BYTES]
+                chunk = pcm[offset : offset + CHUNK_BYTES]
                 sent_samples += len(chunk) // 2
                 # Pace against an ABSOLUTE schedule, and send at the END of the
                 # window the chunk covers. Two separate corrections:
@@ -212,8 +241,9 @@ async def one_session(index: int, url: str, pcm: bytes, headers: dict[str, str],
             # How far the SENDER itself ended up from its own schedule. Near
             # zero means the rising-lag verdict below describes the server, not
             # this client. Report it rather than assuming it.
-            result["sender_drift_s"] = (
-                time.perf_counter() - (stream_start + sent_samples / SAMPLE_RATE))
+            result["sender_drift_s"] = time.perf_counter() - (
+                stream_start + sent_samples / SAMPLE_RATE
+            )
             await websocket.send(json.dumps({"type": "stream.end"}))
             try:
                 await asyncio.wait_for(receiver, timeout=180)
@@ -224,9 +254,12 @@ async def one_session(index: int, url: str, pcm: bytes, headers: dict[str, str],
             await capture_close_code(websocket, result)
     except InvalidStatus as exc:
         status = exc.response.status_code
-        result["failure"] = (f"authorization failure (HTTP {status}; credential "
-                             f"{'supplied' if headers or len(subprotocols) > 1 else 'not supplied'})"
-                             if status in (401, 403) else f"handshake rejected (HTTP {status})")
+        result["failure"] = (
+            f"authorization failure (HTTP {status}; credential "
+            f"{'supplied' if headers or len(subprotocols) > 1 else 'not supplied'})"
+            if status in (401, 403)
+            else f"handshake rejected (HTTP {status})"
+        )
     except ConnectionClosed as exc:
         result["close_code"] = exc.code
         result["failure"] = "websocket closed before completion"
@@ -243,10 +276,19 @@ async def one_session(index: int, url: str, pcm: bytes, headers: dict[str, str],
 def bucket_samples(samples: list[dict[str, Any]], seconds: float) -> list[dict[str, Any]]:
     groups: dict[float, list[float]] = defaultdict(list)
     for sample in samples:
-        groups[math.floor(float(sample["audio_end_s"]) / seconds) * seconds].append(sample["latency_s"])
-    return [{"start_s": start, "sample_count": len(values), "p50_s": percentile(values, 50),
-             "p90_s": percentile(values, 90), "max_s": max(values)}
-            for start, values in sorted(groups.items())]
+        groups[math.floor(float(sample["audio_end_s"]) / seconds) * seconds].append(
+            sample["latency_s"]
+        )
+    return [
+        {
+            "start_s": start,
+            "sample_count": len(values),
+            "p50_s": percentile(values, 50),
+            "p90_s": percentile(values, 90),
+            "max_s": max(values),
+        }
+        for start, values in sorted(groups.items())
+    ]
 
 
 def main() -> int:
@@ -256,7 +298,7 @@ def main() -> int:
     parser.add_argument("--sessions", type=int, default=2)
     parser.add_argument("--min-seconds", type=float, default=120)
     parser.add_argument("--bucket-seconds", type=float, default=15)
-    parser.add_argument("--max-slope", type=float, default=.02)
+    parser.add_argument("--max-slope", type=float, default=0.02)
     parser.add_argument("--connect-stagger-seconds", type=float, default=0.0)
     parser.add_argument("--auth-header", default=os.environ.get("DICON_AUTHORIZATION"))
     parser.add_argument("--bearer-subprotocol", default=os.environ.get("DICON_BEARER"))
@@ -272,15 +314,29 @@ def main() -> int:
         parser.error(str(exc))
     url = endpoint_url(args.url)
     headers = {"Authorization": args.auth_header} if args.auth_header else {}
-    subprotocols = ["dicon.v1"] + ([f"bearer.{args.bearer_subprotocol}"] if args.bearer_subprotocol else [])
+    subprotocols = ["dicon.v1"] + (
+        [f"bearer.{args.bearer_subprotocol}"] if args.bearer_subprotocol else []
+    )
     started = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
     async def run() -> list[dict[str, Any]]:
         gate = asyncio.Event()
         readiness: asyncio.Queue[None] = asyncio.Queue()
-        tasks = [asyncio.create_task(one_session(i, url, pcm, headers, subprotocols, gate, readiness,
-                                                 connect_delay(i, args.connect_stagger_seconds)))
-                 for i in range(args.sessions)]
+        tasks = [
+            asyncio.create_task(
+                one_session(
+                    i,
+                    url,
+                    pcm,
+                    headers,
+                    subprotocols,
+                    gate,
+                    readiness,
+                    connect_delay(i, args.connect_stagger_seconds),
+                )
+            )
+            for i in range(args.sessions)
+        ]
         # All sessions perform admission independently; only then are their
         # stream clocks released together, making them genuine concurrent load.
         for _ in tasks:
@@ -294,49 +350,88 @@ def main() -> int:
     steady = [bucket for bucket in buckets if bucket["start_s"] >= 30]
     slope: float | None = None
     if len(steady) >= 2:
-        slope = float(np.polyfit([b["start_s"] for b in steady], [b["p50_s"] for b in steady], 1)[0])
+        slope = float(
+            np.polyfit([b["start_s"] for b in steady], [b["p50_s"] for b in steady], 1)[0]
+        )
     flatness = "FLAT" if slope is not None and slope < args.max_slope else "RISING"
     aggregate_values = [sample["latency_s"] for sample in samples]
-    report = {"started_at_utc": started, "endpoint_url": url, "sessions": args.sessions,
-              "min_seconds": args.min_seconds, "bucket_seconds": args.bucket_seconds,
-              "max_slope": args.max_slope, "connect_stagger_seconds": args.connect_stagger_seconds,
-              "wav_path": str(Path(args.wav)),
-              "wav_duration_s": wav_duration, "audio_looped": looped, "audio_loop_count": loop_count,
-              "session_results": results, "raw_samples": samples, "buckets": buckets,
-              "flatness": {"warmup_excluded_before_s": 30, "slope_s_per_audio_s": slope,
-                           "verdict": flatness},
-              "aggregate": {"sample_count": len(samples), "p50_s": percentile(aggregate_values, 50),
-                            "p90_s": percentile(aggregate_values, 90), "p99_s": percentile(aggregate_values, 99),
-                            "max_s": max(aggregate_values) if aggregate_values else None}}
+    report = {
+        "started_at_utc": started,
+        "endpoint_url": url,
+        "sessions": args.sessions,
+        "min_seconds": args.min_seconds,
+        "bucket_seconds": args.bucket_seconds,
+        "max_slope": args.max_slope,
+        "connect_stagger_seconds": args.connect_stagger_seconds,
+        "wav_path": str(Path(args.wav)),
+        "wav_duration_s": wav_duration,
+        "audio_looped": looped,
+        "audio_loop_count": loop_count,
+        "session_results": results,
+        "raw_samples": samples,
+        "buckets": buckets,
+        "flatness": {
+            "warmup_excluded_before_s": 30,
+            "slope_s_per_audio_s": slope,
+            "verdict": flatness,
+        },
+        "aggregate": {
+            "sample_count": len(samples),
+            "p50_s": percentile(aggregate_values, 50),
+            "p90_s": percentile(aggregate_values, 90),
+            "p99_s": percentile(aggregate_values, 99),
+            "max_s": max(aggregate_values) if aggregate_values else None,
+        },
+    }
     for result in results:
         values = [s["latency_s"] for s in result["samples"]]
-        print(f"session {result['session_index']}: close={result['close_code']} samples={len(values)} "
-              f"p50={percentile(values, 50)} p90={percentile(values, 90)} p99={percentile(values, 99)} "
-              f"max={max(values) if values else None} gaps={result['gaps']} errors={result['error_events']} "
-              f"completed={result['completed']} sender_drift_s={result['sender_drift_s']}"
-              + (f" refusal={result['refusal_message']}"
-                 if result["refusal_message"] is not None else ""))
+        print(
+            f"session {result['session_index']}: close={result['close_code']} "
+            f"samples={len(values)} "
+            f"p50={percentile(values, 50)} p90={percentile(values, 90)} "
+            f"p99={percentile(values, 99)} "
+            f"max={max(values) if values else None} gaps={result['gaps']} "
+            f"errors={result['error_events']} "
+            f"completed={result['completed']} sender_drift_s={result['sender_drift_s']}"
+            + (
+                f" refusal={result['refusal_message']}"
+                if result["refusal_message"] is not None
+                else ""
+            )
+        )
     refusals = defaultdict(int)
     for result in results:
-        if result["failure"] is not None and result["failure"].startswith("session was not accepted"):
+        if result["failure"] is not None and result["failure"].startswith(
+            "session was not accepted"
+        ):
             refusals[result["refusal_message"]] += 1
     for message, count in refusals.items():
         print(f'refusals: {count} x "{message if message is not None else "<no message>"}"')
     print(f"audio: wav_duration={wav_duration:.3f}s looped={looped} loop_count={loop_count}")
     print("buckets (combined sessions; by audio_end_s): start_s samples p50_s p90_s max_s")
     for bucket in buckets:
-        print(f"{bucket['start_s']:.3f} {bucket['sample_count']} {bucket['p50_s']:.6f} "
-              f"{bucket['p90_s']:.6f} {bucket['max_s']:.6f}")
-    print("flatness: excludes buckets before 30s as warm-up; threshold is a harness heuristic, not a measured system invariant.")
+        print(
+            f"{bucket['start_s']:.3f} {bucket['sample_count']} {bucket['p50_s']:.6f} "
+            f"{bucket['p90_s']:.6f} {bucket['max_s']:.6f}"
+        )
+    print(
+        "flatness: excludes buckets before 30s as warm-up; threshold is a harness "
+        "heuristic, not a measured system invariant."
+    )
     print(f"flatness verdict: {flatness}; slope_s_per_audio_s={slope}; max_slope={args.max_slope}")
     if args.json_path:
         Path(args.json_path).write_text(json.dumps(report, indent=2) + "\n")
     failures = []
-    if any(r["close_code"] != 1000 for r in results): failures.append("non-1000 close code")
-    if any(r["gaps"] for r in results): failures.append("dropped-partial gap")
-    if any(r["error_events"] for r in results): failures.append("error event")
-    if any(not r["completed"] for r in results): failures.append("missing session.completed")
-    if flatness != "FLAT": failures.append("rising or insufficient flatness trend")
+    if any(r["close_code"] != 1000 for r in results):
+        failures.append("non-1000 close code")
+    if any(r["gaps"] for r in results):
+        failures.append("dropped-partial gap")
+    if any(r["error_events"] for r in results):
+        failures.append("error event")
+    if any(not r["completed"] for r in results):
+        failures.append("missing session.completed")
+    if flatness != "FLAT":
+        failures.append("rising or insufficient flatness trend")
     if failures:
         print("FAIL: " + "; ".join(failures))
         return 1

@@ -41,8 +41,13 @@ def _dig(row: dict, path: str):
 
 
 def _key(arm: dict) -> tuple:
-    return (arm["requested_sessions"], arm["pacing"], arm.get("ts_sessions"),
-            arm.get("mixed_durations"), arm.get("cancel_after_s"))
+    return (
+        arm["requested_sessions"],
+        arm["pacing"],
+        arm.get("ts_sessions"),
+        arm.get("mixed_durations"),
+        arm.get("cancel_after_s"),
+    )
 
 
 def _label(key: tuple) -> str:
@@ -116,8 +121,7 @@ def main() -> None:
     parser.add_argument("treatment", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    text = compare(json.loads(args.baseline.read_text()),
-                   json.loads(args.treatment.read_text()))
+    text = compare(json.loads(args.baseline.read_text()), json.loads(args.treatment.read_text()))
     print(text)
     if args.output:
         args.output.write_text(text + "\n")

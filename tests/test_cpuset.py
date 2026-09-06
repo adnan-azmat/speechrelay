@@ -44,13 +44,11 @@ def make_sysfs(root, layout):
 SMT_OFF_8 = {cpu: (0, cpu) for cpu in range(8)}
 
 # One socket, SMT on: cpus 0..3 are cores 0..3, cpus 4..7 are their siblings.
-SMT_ON_8 = {**{cpu: (0, cpu) for cpu in range(4)},
-            **{cpu + 4: (0, cpu) for cpu in range(4)}}
+SMT_ON_8 = {**{cpu: (0, cpu) for cpu in range(4)}, **{cpu + 4: (0, cpu) for cpu in range(4)}}
 
 # Two sockets, SMT off, and core_id RESTARTS at 0 on the second package. This
 # is the case that `core_id` alone gets wrong.
-DUAL_SOCKET_8 = {**{cpu: (0, cpu) for cpu in range(4)},
-                 **{cpu + 4: (1, cpu) for cpu in range(4)}}
+DUAL_SOCKET_8 = {**{cpu: (0, cpu) for cpu in range(4)}, **{cpu + 4: (1, cpu) for cpu in range(4)}}
 
 
 def test_smt_off_single_socket_picks_requested_width(tmp_path):
@@ -67,7 +65,7 @@ def test_smt_on_collapses_siblings_to_one_core(tmp_path):
     # Eight allowed CPUs, but only four physical cores exist.
     selection = select_cores(4, allowed=set(range(8)), sysfs_root=sysfs)
     assert selection.available == 4
-    assert selection.cpus == (0, 1, 2, 3)          # never a sibling pair
+    assert selection.cpus == (0, 1, 2, 3)  # never a sibling pair
     assert selection.cores == ((0, 0), (0, 1), (0, 2), (0, 3))
 
 
@@ -105,7 +103,7 @@ def test_allowance_narrower_than_requested_raises(tmp_path):
     with pytest.raises(CpuSelectionError) as excinfo:
         select_cores(16, allowed={0, 1, 2, 3}, sysfs_root=sysfs)
     message = str(excinfo.value)
-    assert "16" in message and "only 4" in message      # names both numbers
+    assert "16" in message and "only 4" in message  # names both numbers
 
 
 def test_fewer_than_two_whole_cores_raises(tmp_path):
@@ -113,8 +111,8 @@ def test_fewer_than_two_whole_cores_raises(tmp_path):
     with pytest.raises(CpuSelectionError) as excinfo:
         select_cores(allowed={3}, sysfs_root=sysfs)
     message = str(excinfo.value)
-    assert "28.36" in message                            # cites the measurement
-    assert "DICON_CPU_PIN=off" in message                # names the bypass
+    assert "28.36" in message  # cites the measurement
+    assert "DICON_CPU_PIN=off" in message  # names the bypass
 
 
 def test_width_below_floor_raises(tmp_path):
@@ -135,9 +133,9 @@ def test_missing_topology_directory_raises(tmp_path):
     with pytest.raises(CpuSelectionError) as excinfo:
         select_cores(2, allowed={0, 1}, sysfs_root=str(tmp_path / "absent"))
     message = str(excinfo.value)
-    assert "topology" in message                          # names the path
+    assert "topology" in message  # names the path
     assert "DICON_CPU_PIN=off" in message
-    assert sysfs                                          # fixture really built
+    assert sysfs  # fixture really built
 
 
 def test_unparsable_topology_raises(tmp_path):
@@ -233,8 +231,8 @@ def test_configure_cpu_affinity_off_is_a_no_op(monkeypatch, capsys):
     before = os.sched_getaffinity(0)
     env = {"DICON_CPU_PIN": "off", "DICON_THREADS": "16"}
     assert configure_cpu_affinity(env) is None
-    assert env["DICON_THREADS"] == "16"          # untouched
-    assert os.sched_getaffinity(0) == before     # nothing pinned
+    assert env["DICON_THREADS"] == "16"  # untouched
+    assert os.sched_getaffinity(0) == before  # nothing pinned
     assert "cpu_pin_disabled" in capsys.readouterr().out
 
 

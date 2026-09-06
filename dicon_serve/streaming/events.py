@@ -7,9 +7,9 @@ from typing import List
 @dataclass
 class WordEvent:
     word: str
-    start: float        # audio time of first token's encoder frame (s)
-    end: float          # audio time just after last token's frame (s)
-    emitted_at: float   # audio time that had been consumed when the word became final (s)
+    start: float  # audio time of first token's encoder frame (s)
+    end: float  # audio time just after last token's frame (s)
+    emitted_at: float  # audio time that had been consumed when the word became final (s)
 
     @property
     def latency(self) -> float:
@@ -19,7 +19,9 @@ class WordEvent:
 @dataclass
 class StreamResult:
     words: List[WordEvent] = field(default_factory=list)
-    partial_tokens: List[str] = field(default_factory=list)  # tokens of the in-flight (unfinished) word
+    partial_tokens: List[str] = field(
+        default_factory=list
+    )  # tokens of the in-flight (unfinished) word
 
     @property
     def text(self) -> str:
@@ -34,7 +36,7 @@ class WordAssembler:
 
     def __init__(self, frame_seconds: float):
         self.frame_seconds = frame_seconds
-        self._pieces: List[str] = []   # pieces of the currently open word
+        self._pieces: List[str] = []  # pieces of the currently open word
         self._frames: List[int] = []
         self.words: List[WordEvent] = []
 
@@ -43,12 +45,14 @@ class WordAssembler:
             return
         word = "".join(self._pieces).replace("▁", "").strip()
         if word:
-            self.words.append(WordEvent(
-                word=word,
-                start=self._frames[0] * self.frame_seconds,
-                end=(self._frames[-1] + 1) * self.frame_seconds,
-                emitted_at=emitted_at,
-            ))
+            self.words.append(
+                WordEvent(
+                    word=word,
+                    start=self._frames[0] * self.frame_seconds,
+                    end=(self._frames[-1] + 1) * self.frame_seconds,
+                    emitted_at=emitted_at,
+                )
+            )
         self._pieces, self._frames = [], []
 
     def add(self, piece: str, global_frame: int, emitted_at: float):

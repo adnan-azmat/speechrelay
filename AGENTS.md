@@ -66,3 +66,15 @@ Every lane spec states: decided values and rejected alternatives; owned files pl
 - Review reads the final file, never the lane summary; verifies every `file:line` citation; checks `git diff --stat` (large deletions on an extend task mean a rewrite); and reruns the full verification itself.
 - Before typing, write the decided-spec checklist (issue/acceptance and falsification, owned paths, invariants, interfaces, tests, evidence required, owner action). If an item is undecided, stop for the owner. Make the smallest complete change; no drive-by formatting or refactors.
 - Review asks: in owned paths, every invariant preserved, no cloud/network/secret behavior, acceptance and falsification met, focused negative test where relevant, exactly what was run stated. Reject mutable HEAD/test-count/deployment-status prose and claims without dated evidence. Do not commit/push unless the owner explicitly assigned that role.
+
+## Writing: plain English, and comments that earn their place
+
+- **Write plain, standard English.** In instructions, comments, commit messages,
+  issue updates and customer-facing copy. No ornamental or cryptic phrasing, no
+  padding. A reader who was not in the conversation should understand it.
+- **Delete comments that restate what the code plainly does.** Keep and require
+  comments that explain **why** a non-obvious choice was made — a constraint, a
+  measurement, a bug that a naive change would reintroduce. Those are the most
+  valuable text in this project and several actively prevent regressions.
+- Prefer reuse and small modules over repetition. Do not add a second way to do
+  something that already has one.

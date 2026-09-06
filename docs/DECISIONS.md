@@ -3029,3 +3029,153 @@ They remain the real launch gate.
 The owner declined to fix the next session's first task, on the grounds that
 re-triage should decide it fresh. Re-triage has found something material in all
 four sessions so far. Start there, not from a plan written the session before.
+
+## Owner decisions — 2026-09-06, launch scope and the storage gate
+
+A long working session with the owner. These supersede nothing above; they
+settle #46, #47, #48, #49, #30, #43, #92 and #93, and open new work.
+
+### Launch scope: the free playground only
+
+**Launch is the free, sign-up-gated playground.** Paid plans and the public API
+open later. Stripe (#28), the Visual Studio Azure subscription (#9) and Vercel
+Hobby (#91) all **stay as they are for now**. But everything must be **ready to
+go live before launch** — "later" means not opened, not not-built.
+
+### Two re-triage corrections that changed the picture
+
+* **The privacy policy, ToS and DPA were already written and published.** They
+  were recorded as unstarted. `speechrelay-www/src/lib/legal.ts` holds all
+  three, and `/privacy`, `/terms` and `/dpa` return **HTTP 200 on the public
+  internet today**. `www` auto-deploys on push. Any wording change is therefore
+  a live publication, not a draft.
+* **#71's control-plane waitlist capture was also already done** —
+  `api_access_waitlist`, `POST /api/waitlist`, four tests including one that
+  asserts the email is never logged.
+* `speechrelay-www/README.md` still says "no deployment yet". That is stale and
+  contradicted by `GO_LIVE.md` line 37.
+
+### Session storage IS being built, and it is the launch gate
+
+The owner wants the legal documents written in **present tense**, describing
+storage as a live feature. Storage does not exist: `content_config_from_env`
+(`config.py:426`) is a stub called from nowhere, and there is no table, no
+retention job, no deletion path and no UI.
+
+**The ordering resolves it, and the ordering is binding.** Storage is built
+**before** launch, and the policy rewrite is the **last commit** of that work.
+Because the pages are already public, publishing present-tense claims first
+would put false statements about voice-data processing on a live site. Do not
+push the wording ahead of the feature.
+
+Add a check that fails when the published policy claims storage while the
+storage path is switched off, so the words and the code cannot drift apart.
+
+**Decided shape:**
+
+* **Audio and transcripts are both stored.** The owner chose this over a
+  transcripts-only v1 after being shown that transcripts-only keeps "we never
+  store your audio" true.
+* **Audio lives in Azure Blob Storage**; transcripts in the existing Postgres.
+  No new vendor, no new sub-processor, and lifecycle rules do most of the
+  retention work.
+* **Playground: history ON by default. API: OFF by default, per project.**
+* **30 days by default, both.** Adjustable in settings to a **fixed set** —
+  Off / 7 / 30 / 90 days — never a free-form number, which is a support and
+  compliance burden for no benefit.
+* **Users can download their own sessions.** The DPA's "data export is not
+  currently offered" line goes.
+
+### Consent: nobody agrees to anything today
+
+Verified, not assumed: `speechrelay-control/src/app/page.tsx` is a heading and a
+"Sign in" link, and the whole control codebase contains **no match for "terms"
+or "agree"**. There is no agreement at sign-up at all.
+
+Two things are therefore required before recording is on by default (#49):
+
+1. **An agreement at sign-up** — "By continuing you agree to the Terms and
+   Privacy Policy", with working links. This is missing entirely and is needed
+   regardless of storage.
+2. **A line where the microphone button is** — recorded, kept 30 days, and how
+   to turn it off. This is what covers **the other speakers**, who never visited
+   the site and never signed anything. Multi-talker mode records two people; only
+   one of them is a user.
+
+The owner was shown the bystander problem twice and confirmed audio-on-by-default
+for the playground both times. Recorded as decided, with the mitigation above.
+
+### The DPA's voice claim has to change
+
+"Voice and biometric data are not stored" becomes false once audio is stored.
+Replacement keeps the valuable and still-true part: **we store session audio
+when history is on; we do not create voiceprints or biometric identifiers from
+it, we do not use it to identify anyone, and we never use it to train models.**
+
+### #30 pricing: $0.90 per audio-hour stands
+
+Price from the **$0.157/session-hour** figure (4x4 cores, lag genuinely flat),
+**not** the $0.078 one — that cheaper arm's lag rises ~0.32 s over 120 s and was
+never established for hour-long calls. $0.90 is roughly 6x the sturdy figure,
+leaving gateway, storage, egress, support and margin. The number is already
+published as planned, and `speechrelay-www` pins the allowlist to exactly
+{0.90, 2, 4}.
+
+### #43 CI/CD: build and publish only
+
+CI builds the worker image, publishes it by digest, and runs the paired accuracy
+gate before any model or precision change. **Deployment stays manual**, matching
+how the fleet is actually operated. No staging environment — that would be a
+second always-on bill while #91 is open.
+
+### #92 and #93 are deferred, but the fleet is open
+
+The runbook (#92) and the release-acceptance gate (#93) are not scheduled.
+Separately, the owner widened Azure access — see below.
+
+### Azure: no per-session cap for development
+
+Superseding the "~4 hours, under $3" cap recorded earlier the same day: sessions
+may **bring the fleet up whenever needed** for testing, debugging, or making the
+site live. **Two rules remain hard: always return capacity to zero when
+finished, and always report actual hours used.** At ~$0.68/hr the risk is not one
+session; it is a fleet left running overnight because a session ended badly.
+
+### The websites are barely started, and that is now in scope
+
+Measured: 21 pages across five apps, and **no CSS anywhere except the
+playground** (173 lines). `www`, `docs`, `app` and `status` are unstyled HTML.
+There is no shared header, footer or navigation, and nothing links the sites to
+one another.
+
+* **One shared design system across all five**, so they read as one product.
+  Use good front-end tooling where it helps; keep the backend lean and
+  unbloated.
+* **The apex is the front door.** `speechrelay.online` is the entry point;
+  `play`, `docs`, `app` and `status` stay as subdomains with a shared header
+  linking them. Current Vercel projects and DNS stay exactly as they are — the
+  work is navigation and consistency, not moving anything.
+
+### Code quality: gates, and the comment rule that matters
+
+Existing baseline is good and should not be re-litigated: Prettier everywhere,
+ESLint with `no-explicit-any`, TypeScript `strict` **and**
+`noUncheckedIndexedAccess`, the text-hygiene gate. The gap is Python — the core
+repo's ruff selects only `E` and `F`.
+
+Adding: wider ruff rules; dead-code and unused-export detection; duplicate-code
+detection; complexity and file-size limits. **Advisory first, then blocking** —
+turning four new gates on at once across six repositories would go red
+everywhere, and a gate that everyone disables is worse than no gate.
+
+**On comments, the distinction is load-bearing.** Delete comments that restate
+what the code plainly does. **Keep and require the ones that explain why a
+non-obvious choice was made.** `speechrelay-play/eslint.config.mjs` carries a
+comment explaining that wrapping an already-flat config makes ESLint die on a
+circular plugin graph; delete it and someone reintroduces the crash. This
+project has repeatedly rediscovered problems a comment had already recorded.
+
+Also to be added to `AGENTS.md` / `CLAUDE.md`: **write plain, standard English.**
+Some models drift into cryptic or ornamental phrasing. Instructions, comments,
+commit messages and customer copy should all be readable by someone who has not
+been in the conversation.

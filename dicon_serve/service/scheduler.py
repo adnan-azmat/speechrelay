@@ -1029,6 +1029,12 @@ class Scheduler:
                         self._usage_journal.emit(
                             session, sample_rate=self.config.sample_rate, terminal=False
                         )
+                    if (
+                        self.config.quota_writeback_seconds > 0
+                        and session.processed_audio_samples - session.usage_last_writeback_samples
+                        >= self.config.quota_writeback_seconds * self.config.sample_rate
+                    ):
+                        self._flush_quota(session)
             # Bounded catch-up can progress a session that supplied no new
             # audio in this transport cohort. Deliver those events as well.
             for session_id, engine_events in produced.items():
@@ -1256,6 +1262,23 @@ class Scheduler:
                 self._cancel(sessions, engine, session.session_id, "quota exhausted")
                 self.metrics.inc("quota_cancellations")
 
+    def _flush_quota(self, session: Session) -> None:
+        """Write whole-sample deltas, which telescope exactly to the session total.
+
+        KeyStore.add_consumption is additive, so it expects deltas rather than
+        a running total that would over-charge on every flush.
+        """
+        if session.key_id is None or self._on_usage is None:
+            return
+        delta = session.processed_audio_samples - session.usage_last_writeback_samples
+        if delta <= 0:
+            return
+        session.usage_last_writeback_samples = session.processed_audio_samples
+        self.metrics.inc("quota_writebacks")
+        self._loop.call_soon_threadsafe(
+            self._schedule_usage, session.key_id, delta / self.config.sample_rate
+        )
+
     def _emit(self, session: Session, kind: str, payload: dict) -> None:
         if kind == "final" and session.store_content and self._content_recorder is not None:
             self._content_recorder.transcript(session, payload)
@@ -1270,9 +1293,8 @@ class Scheduler:
                 terminal=True,
                 reason=payload.get("reason"),
             )
-        if kind == "completed" and session.key_id is not None and self._on_usage is not None:
-            seconds = session.processed_audio_samples / self.config.sample_rate
-            self._loop.call_soon_threadsafe(self._schedule_usage, session.key_id, seconds)
+        if kind == "completed":
+            self._flush_quota(session)
         type_map = {
             "state": "session.state",
             "partial": "transcript.partial",

@@ -110,6 +110,7 @@ def build_app_from_env():
         idle_timeout_seconds=_float("DICON_IDLE_TIMEOUT_SECONDS", 30),
         drain_timeout_seconds=_float("DICON_DRAIN_TIMEOUT_SECONDS", 45),
         usage_checkpoint_seconds=_float("DICON_USAGE_CHECKPOINT_SECONDS", 60),
+        quota_writeback_seconds=_float("DICON_QUOTA_WRITEBACK_SECONDS", 60),
         usage_journal_path=os.environ.get("DICON_USAGE_JOURNAL") or None,
         throttle_trusted_peers=os.environ.get("DICON_THROTTLE_TRUSTED_PEERS") or None,
         throttle_client_header=os.environ.get("DICON_THROTTLE_CLIENT_HEADER") or None,

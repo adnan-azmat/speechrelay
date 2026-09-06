@@ -244,6 +244,7 @@ class ServiceConfig:
     # externally; the only in-process signal of a full disk is
     # `usage_records_dropped` incrementing after writes have already failed.
     usage_checkpoint_seconds: float = 60.0
+    quota_writeback_seconds: float = 60.0
     usage_journal_path: str | None = None
     # Local content spooling is an explicit worker-level opt-in. Retention is
     # capped here so a client can never exceed the published seven-day limit.
@@ -312,6 +313,8 @@ class ServiceConfig:
             )
         if self.quota_grace_multiplier < 1.0:
             raise ValueError("quota_grace_multiplier must be at least 1.0")
+        if self.quota_writeback_seconds < 0:
+            raise ValueError("quota_writeback_seconds must not be negative")
         if self.content_max_retention_seconds <= 0:
             raise ValueError("content_max_retention_seconds must be positive")
         if self.content_default_retention_seconds <= 0:

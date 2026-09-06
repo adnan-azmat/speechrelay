@@ -162,6 +162,7 @@ Service variables:
 | `DICON_USAGE_BLOB_CONTAINER` | `usage` | private Azure Blob container for shipped usage batches |
 | `DICON_USAGE_BLOB_PREFIX` | `usage/v1` | blob-name prefix for shipped usage batches |
 | `DICON_USAGE_CHECKPOINT_SECONDS` | `60.0` | `ServiceConfig.usage_checkpoint_seconds`: a non-terminal usage record is written every this-many seconds of audio *processed*, not wall clock, so a hard kill loses at most one interval |
+| `DICON_QUOTA_WRITEBACK_SECONDS` | `60.0` | Durable quota consumption is written back every this-many seconds of audio *processed*; `0` writes back only at session completion, as the service did before. This is a chosen operational value, not a measurement. |
 
 `expected_num_speakers=auto|1|2|3|4` is per session. Sortformer always emits
 four neural slots; the setting limits downstream stable slot admission and ASR

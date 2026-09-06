@@ -80,6 +80,7 @@ class Session:
     # resume (#66) is not solved here, so it is outside this dedupe guarantee.
     usage_record_seq: int = 0
     usage_last_checkpoint_samples: int = 0
+    usage_last_writeback_samples: int = 0
 
     def transition(self, target: SessionState) -> None:
         if target not in _ALLOWED[self.state]:

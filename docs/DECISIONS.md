@@ -3435,9 +3435,17 @@ auto-deploys on push), the two references in this file, and the clamp assertion
 in `tests/test_content_toggle.py:43`. The cross-repo contract carries no
 retention field, so no consumer needs updating; that was checked, not assumed.
 
-**One sub-decision is deliberately still open.** #99 makes the playground
-history ON by default at **30 days**, where the published playground promise is
-**24 hours**. Moving an on-by-default duration from 24 hours to 30 days, for
-anonymous sign-ups, is a larger change to a public commitment than the API one,
-and the owner has not been asked about it separately. **Do not publish a
-playground duration until the owner names it.** The API side is decided at 90.
+**The playground default is settled too (owner, 2026-09-07): 30 days, history
+ON by default, for free users.** This supersedes the published 24-hour playground
+promise, so `content_default_retention_seconds` moves from `86400` to `2592000`
+and the 24-hour figure is rewritten everywhere it appears alongside the API
+durations. **API storage stays OFF by default, per project**, exactly as #99 and
+the 2026-08-30 entry both had it.
+
+**Both surfaces are user-selectable across the whole fixed set.** A playground
+user can turn history off or choose 7, 30 or 90 days; a project can turn API
+storage on and choose the same. The defaults differ — playground on at 30 days,
+API off — but neither is a ceiling on what the user may pick, and the cap for
+both is the worker's 90 days. The set stays **Off / 7 / 30 / 90 and never a
+free-form number of days**, as #99 requires, so no caller can name a duration
+the reaper was not built to honour.

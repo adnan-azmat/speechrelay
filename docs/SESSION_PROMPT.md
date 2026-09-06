@@ -155,15 +155,14 @@ settled that the ticket body does not say:
    updating the `DELIBERATELY_UNWIRED` entry in
    `tests/test_config_env_reachability.py`. Everything else left in #99 is
    control-plane and UI.
-2. **The retention cap goes to 90 days** (owner, 2026-09-07):
-   `content_max_retention_seconds` becomes `7776000`. See `docs/DECISIONS.md`
-   for the full list of places a duration is published — **change all of them in
-   one commit or none**, and two of them are live on sites that auto-deploy.
-
-**One sub-decision is still open and must not be guessed:** #99 makes the
-playground history ON by default at **30 days**, where the published playground
-promise is **24 hours**. Ask the owner before publishing any playground
-duration. The API side is decided at 90.
+2. **Retention is fully decided** (owner, 2026-09-07). Cap 90 days:
+   `content_max_retention_seconds` becomes `7776000`. Playground defaults to
+   history ON at **30 days** for free users: `content_default_retention_seconds`
+   becomes `2592000`. API stays **OFF by default, per project**. Both surfaces
+   are user-selectable across Off / 7 / 30 / 90 and never a free-form number.
+   See `docs/DECISIONS.md` for the full list of places a duration is published —
+   **change all of them in one commit or none**, and two of them are live on
+   sites that auto-deploy. Nothing there is left for you to guess.
 
 What remains to build: transcript storage in the existing Postgres; the fixed
 Off/7/30/90 setting per account and per project; session history and download;
@@ -307,9 +306,13 @@ Nothing is deployed; the fleet is at capacity 0.
 * **The playground does not reconnect by itself, and must not start** (#88).
   After an abnormal close, "Try again" calls `reset()` back to idle and a new
   capture needs a fresh "Start microphone" gesture. Two clicks, not one.
-* **The content retention cap is 90 days** (`content_max_retention_seconds`
-  becomes `7776000`), superseding the 2026-08-30 "playground 24 hours, API 7
-  days" entry (#99, owner, 2026-09-07). Every published duration is rewritten in
+* **Retention is fully decided (#99, owner, 2026-09-07), superseding the
+  2026-08-30 "playground 24 hours, API 7 days" entry.** The cap is **90 days**
+  (`content_max_retention_seconds` becomes `7776000`). The **playground defaults
+  to history ON at 30 days** for free users (`content_default_retention_seconds`
+  `86400` -> `2592000`); the **API stays OFF by default, per project**. **Both
+  are user-selectable across the whole set** — Off / 7 / 30 / 90, and **never a
+  free-form number of days**. The defaults differ; neither is a ceiling. Every published duration is rewritten in
   the same commit as the legal rewrite, and `docs/DECISIONS.md` lists all eight
   places one appears — two of them live on sites that auto-deploy on push.
   **Change all of them or none.** The cross-repo contract carries no retention
@@ -327,13 +330,6 @@ Nothing is deployed; the fleet is at capacity 0.
   or `privacy@`, and that is unknown. The existing `rua` reports arrive at
   `dmarc@speechrelay.online` and answer it from data. Do not change the policy
   without the owner confirming.
-* **The playground retention default (#99).** The API cap is decided at 90 days
-  (owner, 2026-09-07). The playground is **not**: #99 says history ON by default
-  at 30 days, and the currently published playground promise is **24 hours**.
-  Moving an on-by-default duration from 24 hours to 30 days, for anonymous
-  sign-ups, is a bigger change to a public commitment than the API one and the
-  owner has not been asked about it separately. Build the setting; **do not
-  publish a playground duration until the owner names it.**
 * **Stripe keys (#28), #91 cost reconciliation, #9 subscription.** All staying
   as they are for now.
 

@@ -2948,3 +2948,84 @@ general rule: **a handler whose first parameter is meaningful must never be
 passed directly to `onClick`.** A regression test now fails when the fix is
 reverted, and the test harness's `Element` type models a handler that receives
 an argument, because React's does.
+
+## Owner decisions — 2026-09-06 (fourth session)
+
+Recorded so future sessions do not have to stop and ask. These are the owner's
+answers, not an agent's inference.
+
+### Standing authorizations for future sessions
+
+Pre-authorized, no mid-session ask needed:
+
+* **Package installs from public registries** (npm, PyPI) into these
+  repositories. A network call, no money.
+* **`git push` to the six SpeechRelay repositories.** A push deploys nothing —
+  no Azure, Vercel, ACR or DNS write is involved — and CI runs on every push.
+* **Issue writes** in the central queue: file, comment, label, close.
+* **Slurm job submission** on the existing cluster allocation. No cash cost, but
+  it consumes shared compute, so it still goes through Slurm and never a login
+  node.
+
+**Azure remains capped, not free.** Future sessions may start the fleet without
+asking **up to roughly four hours, under about $3, per session**; they must
+**deallocate afterwards** and **report actual hours used**. Anything beyond that
+cap stops and asks. Everything else billable — Vercel paid tiers, Neon, ACR,
+DNS — still requires an explicit ask. The fleet is at capacity 0 and costs
+~$0.68/hr for both scale sets.
+
+### #78 — the TS evidence gate trades toward rejection
+
+Owner decision: **tighten. Prefer a false rejection over a wrong-speaker lock.**
+
+The full-corpus measurement (Slurm `6205`) put wrong-speaker locks at
+**9.875%** against **10.875%** false rejections — nearly the same size, which
+is not the trade the design claims to make. The reasoning behind the decision:
+**a confidently returned wrong-speaker transcript is undetectable by the user**,
+while a rejection is visible and recoverable.
+
+The direction is decided; **the operating point is not.** Do not pick a
+threshold by judgement. Measure the false-rejection / wrong-lock curve on the
+existing corpus first and choose the point from data. This ticket is no longer
+`needs-owner`.
+
+### #73 and #80 — both fixed, but they are NOT the same fix
+
+The owner asked for both to be resolved properly. They share a symptom —
+a rate limiter holding state in one process — and diverge completely on the
+correct answer, so they close on their own evidence rather than together.
+
+* **#80 (worker).** `_FailedAuthThrottle` is per uvicorn process, and there are
+  `workersPerVm` (currently 2) per host, so one attacker's effective burst is
+  `workersPerVm x 120` rather than the documented 120. Share the bucket across
+  the host's worker processes. **No new dependency, no network write on the
+  failed-auth path, and no new stored data.** Correct the documented burst
+  number in the same change. Do **not** fix this by widening the per-process
+  burst — that would make the documentation match the wrong behaviour.
+* **#73 (control plane).** Vercel scales horizontally and cold-starts, so a
+  module-level `Map` cannot hold a limit. Use a **separate rate-limit table**
+  keyed by a **salted hash** of the caller address, with rows **auto-purged
+  after one hour**. `playground_attempts` **stays anonymous exactly as it is
+  today** — the salted hash goes in its own short-retention table, never into
+  the demand-signal table, whose "identifies nobody" property is the reason that
+  table is trustworthy as a demand count.
+
+Rejected: putting the worker's throttle state in the control plane's store.
+It would put a network write on the failed-auth path and couple the worker to
+control-plane infrastructure for a defence-in-depth bound.
+
+**The salted address hash and its one-hour retention are an input to #47** and
+must appear in the retention document when that is written.
+
+### #46 and #47 stay with the owner, and engineering does not start them
+
+The owner will write the privacy policy, ToS, DPA and retention position
+**together with the assistant in a later session**. Until then future sessions
+**leave #46 and #47 alone** — no drafts, no policy prose, no substrate document.
+They remain the real launch gate.
+
+### Next-session priority is not pre-committed
+
+The owner declined to fix the next session's first task, on the grounds that
+re-triage should decide it fresh. Re-triage has found something material in all
+four sessions so far. Start there, not from a plan written the session before.

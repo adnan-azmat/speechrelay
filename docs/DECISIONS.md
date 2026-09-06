@@ -3179,3 +3179,62 @@ Also to be added to `AGENTS.md` / `CLAUDE.md`: **write plain, standard English.*
 Some models drift into cryptic or ornamental phrasing. Instructions, comments,
 commit messages and customer copy should all be readable by someone who has not
 been in the conversation.
+
+## The session prompt is versioned, symlinked, and gated — 2026-09-07
+
+Two handoff files existed and neither worked.
+
+* `docs/SESSION_PROMPT.md` was version-controlled but **two weeks stale**. It
+  named `perf/engine-efficiency` as the default branch and stated "there is no
+  `main`", which had stopped being true.
+* `~/repos/SpeechRelay/session-kickoff.md` held the current text but was
+  **untracked and outside any git repository** — one lost machine or wiped
+  directory from gone, with no history and no review.
+
+And `AGENTS.md` said "no prose handoff", which contradicted the existence of
+both.
+
+**Resolved:** `docs/SESSION_PROMPT.md` is the single canonical copy, and
+`session-kickoff.md` is now a **symlink** to it. The paste path a human uses and
+the version-controlled content are the same bytes, so they cannot drift.
+
+The contradiction is resolved rather than ignored: **the issues and check
+receipts carry machine-readable state** — what landed, what was verified, what
+is ready. **The prompt carries what an issue cannot** — what is worth doing
+next, what the owner decided, and the traps this repo has sprung. Both are
+required; neither replaces the other.
+
+`tests/test_session_prompt.py` enforces the mechanical half: the branch it names
+must match `.speechrelay/repo.json`, no superseded `perf/*` branch may be named,
+every `dicon_serve` SHA it cites must resolve, the date must parse, and the
+maintenance contract must still be present. It **cannot** tell whether the prose
+is true — that is judgement and belongs to the session that ends.
+
+The gate found a real gap the moment it ran: the prompt never named the default
+branch at all, so a session had nothing to check against. Falsified three ways —
+reintroducing the exact `perf/engine-efficiency` staleness, citing a
+non-existent SHA, and deleting the maintenance contract each fail a named test.
+
+**If the prompt and reality disagree, reality wins and the prompt is the bug.**
+
+## Cloudflare Email Routing is fully configured — verified 2026-09-07
+
+Supersedes the 2026-08-30 entry above, which recorded two blockers. **Both are
+resolved and the earlier text is now wrong.**
+
+Verified against the Cloudflare API with the `cloudflare_token` credential,
+which **can** read Email Routing — the 2026-08-30 note that no token could is
+out of date. Five addresses forward to the owner's mailbox and all are enabled:
+`privacy@`, `contact@`, `support@`, `security@` and `dmarc@`. The destination
+address is **verified**. The catch-all is deliberately off (drop). Public DNS
+agrees: MX points at `route1/2/3.mx.cloudflare.net` and SPF publishes
+`v=spf1 include:_spf.mx.cloudflare.net ~all`.
+
+This matters because `privacy@speechrelay.online` is published on three live
+public pages as the route for data requests. That commitment is now confirmed
+to work rather than assumed.
+
+Still true and unchanged: Email Routing handles **receiving** only. Sending from
+the domain — login mail and Stripe receipts — additionally needs DKIM and DMARC
+records, which the zone still does not publish. No token value was printed at
+any point.

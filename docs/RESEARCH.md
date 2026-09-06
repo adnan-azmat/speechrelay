@@ -40,8 +40,13 @@ The adopted target path reuses Sortformer's documented arrival-order cache:
 enrollment audio pre-fills a reserved slot before live frames, and a one-second
 live-activity gate rejects absence. This removes a model and avoids extracting a
 speaker embedding from inseparable mixture audio. On the 40-session non-leaky
-screen it produced 29/32 correct locks, 3/32 no-match, 0/32 wrong locks, and 0/8
-absent accepts. Native post-hoc cache cosine matching was also rejected: its
+screen (32 target-present, 8 target-absent) it produced 29/32 correct locks,
+3/32 no-match, 0/32 wrong locks, and 0/8 absent accepts. A later full-corpus
+non-oracle run (Slurm job `6205`, 3,000 cuts) measured 79.25% correct target
+locks and a 9.875% wrong-speaker lock rate over 2,400 target-present sessions;
+the `0/32` above is a 32-trial screen and must not be read as a wrong-speaker
+rate. `docs/ACCURACY.md` §9c carries the full record (issue #78). Native
+post-hoc cache cosine matching was also rejected: its
 best zero-FAR causal policy identified only 20/32 targets.
 
 ### ReDimNet2 B0/B1 screen
@@ -68,8 +73,12 @@ was 0.0158/0.0167 versus TitaNet's batched 0.0083. The upstream ReDimNet2
 forward has no length argument, so unequal clips were processed independently
 to avoid padding changing attentive pooling. These component figures do not
 measure the production prefill policy, which loads no speaker-verification
-model and remains far more accurate at 29/32 correct, 0/32 wrong, and 0/8
-absent accepts.
+model. That policy recorded 29/32 correct, 0/32 wrong, and 0/8 absent accepts
+on its own 40-session screen (32 present / 8 absent), a different manifest from
+this 37-session screen (30 present / 7 absent), so the two are not directly
+comparable. The production policy's full-corpus wrong-speaker rate is 9.875%;
+`docs/ACCURACY.md` §9c carries the full record (issue #78). A comparison needs
+matched corpora, which nobody has run.
 
 Raw results are under
 `/home3/adnan/data/TS_ASR/dicon_serve_prod_20260806/redimnet2/`. B0/B1 release

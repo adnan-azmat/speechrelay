@@ -2696,3 +2696,146 @@ The guard deliberately does not descend into closures, so a call reachable only
 through one is not counted. That errs toward a loud false alarm, which is the
 correct failure direction for a guard whose purpose is to stop configuration
 from being silently dead.
+
+## Agent tooling is ignored, not tracked — owner, 2026-09-06 (#95)
+
+Four untracked paths kept every checkout permanently dirty: `.agents/`,
+`.claude/skills/neon`, `.claude/skills/neon-postgres` and `skills-lock.json`.
+That is not cosmetic. `session_doctor.py --write-evidence` refuses to certify a
+dirty tree, so the check receipt could only ever be produced from a clean clone
+— which means the one machine-readable artifact a session is supposed to leave
+behind could not be produced by the checkout that did the work.
+
+**Owner decision: ignore all four.** They are per-checkout agent tooling, not
+service content. `skills-lock.json` looks like a lockfile and was the reason to
+ask rather than assume; the answer was that it records what an agent fetched
+into this checkout, so it is in the same class as the rest.
+
+Demonstrated, not asserted: after the change `--write-evidence` exits 0 with
+`"dirty": false`, and `git status --porcelain` is still empty **after** the
+write — the receipt being gitignored is what stops its own presence poisoning
+the next run through the dirty-tree guard.
+
+## Durable quota accounting is periodic, not only at completion (#29, 2026-09-06)
+
+`Scheduler._emit` called `_on_usage` — `key_store.add_consumption`, the thing
+that advances the `consumed_audio_seconds` the control plane charges a
+playground account's lifetime allowance against — **only** on the `completed`
+event. A session that never reached one wrote nothing, so a worker killed hard
+mid-session (SIGKILL, an OOM, a host reboot, a scale-set instance replaced)
+billed **zero** for every session it was serving, however much audio those
+sessions had processed. N06's falsification list names process death
+explicitly; this was the hole it names.
+
+The usage *journal* had already been given the right shape, checkpointing in
+the batch loop with a comment saying a hard kill then loses at most one
+interval. The durable write-back now does the same thing at the same point, at
+`DICON_QUOTA_WRITEBACK_SECONDS` (default 60). **`0` means completion-only**,
+which is exactly the previous behaviour, so the off switch is a real one and is
+kept reachable — it is deliberately excluded from the `positive` validation
+dict for that reason.
+
+Two properties make this safe without touching `keystore.py`, which is vendored
+byte-for-byte into `speechrelay-control` and pinned by sha256 from both sides:
+deltas are computed in **whole samples**, so they telescope exactly to the
+session total, and `add_consumption` was **already additive** and
+ETag-conditional, so deltas are what it expects. Sending a running total instead
+double-bills, which is what `assert 6.0 == 3` demonstrates when that fault is
+reinjected.
+
+`_enforce_quota_grace` is untouched. It sums the admission snapshot with this
+session's processed audio, so the warning and the `quota * 1.25` cut fire at
+exactly the same points as before.
+
+## A playground grant reserves its allowance the moment it is issued (#29, 2026-09-06)
+
+`reconcileLedger` totalled only consumption **observed on a key record**, so a
+grant that had been handed out and not yet spent counted zero against the
+lifetime allowance. With `PLAYGROUND_GRANTS_PER_DAY = 5` and
+`PLAYGROUND_AUDIO_SECONDS = 300` a user could hold five simultaneously valid
+tokens worth 1500 s against a 3600 s lifetime while the ledger reported nothing
+used. Two browser tabs were enough to start. The "strict" lifetime gate was not
+strict.
+
+An unexpired, unsettled grant now reserves its **unredeemed remainder**
+(`quota - settled`), so the reservation shrinks as the grant is spent and is
+never double-counted; when it expires unredeemed the row moves to `settled` and
+the reservation is released. Availability is `settled + reserved`.
+
+**A NULL `expires_at` counts as already past.** Rows written before this change
+have no expiry recorded, and treating them as outstanding forever would
+retroactively shrink existing users' remaining allowance. The column is nullable
+for that reason, not by accident.
+
+The ledger write is `greatest(existing, new)`, so a replayed or reordered
+reconciliation cannot move a settled total backwards. Monotonicity is a property
+of the statement, not of the caller's ordering.
+
+**Accounting in integer samples is deliberately NOT done.** N06 asks for it, but
+`consumed_audio_seconds` is a float fixed by the key-record contract vendored
+into `speechrelay-control` and pinned by sha256 from both sides. Changing it is
+a cross-repo contract change, and starting it inside this work would have
+coupled a correctness fix to a contract migration.
+
+## Issue the key record after the commit, never inside it — owner, 2026-09-06 (#29)
+
+The playground token route called `getKeyStore().put(record)` **inside** the
+database transaction, and its own comment admitted the consequence: a PostgreSQL
+COMMIT failure after a successful `put()` leaves an authenticating key record
+with no `api_keys` row and no `playground_grants` row — a working token that no
+ledger will ever charge.
+
+**Owner decision: fail closed.** The transaction commits first with the grant
+`pending`, then the key record is written and the grant becomes `active`. A
+failure anywhere in that window leaves a `pending` grant that still counts
+against the account's availability, because assuming a possibly-written key is
+usable is the only safe assumption.
+
+The trade is stated rather than hidden: this costs one user one grant, which a
+retry recovers, instead of handing out uncapped free audio, which nothing
+recovers. `pending` and `active` are equivalent for availability; only `settled`
+releases.
+
+## A spent allowance is never a sign-in prompt (#89, 2026-09-06)
+
+The playground treated **every** 401 and 403 from `/api/playground/token` as
+"sign in". The control plane refuses a spent lifetime allowance with 403 and
+`code: "playground_lifetime_exhausted"`, so that user was told to sign in,
+signed in successfully, and was told to sign in again — the endless sign-in loop
+#89's falsification names.
+
+`tokenFailure(status, code)` maps the endpoint's real answers onto distinct
+kinds — `auth`, `unverified`, `exhausted`, `throttled`, `busy`, `unavailable`,
+and `unknown` for anything unrecognised — each carrying `signIn` and `retryable`
+beside its copy. **`signIn` is false for `exhausted` and `throttled`.** Offering
+the sign-in link to someone whose allowance is spent is precisely what turns a
+refusal into a loop, so the flag is the decision and the copy follows it.
+
+A related property was pinned with a regression test rather than changed:
+`fetchFleetStatus` returns `"unknown"` for a failed readiness probe and only
+ever `"down"` for an explicit `{"fleet": "down"}`. The fleet-down copy tells the
+visitor the fleet was stopped on purpose, so a probe failure must never render
+as a deliberate shutdown.
+
+## `pnpm build` is a real repo check; it needs a placeholder `DATABASE_URL` (#96, 2026-09-06)
+
+#96 recorded two guesses about `speechrelay-control`'s build, and measurement
+contradicted both.
+
+CI **does** run `pnpm build` — step 11 of the `test` job — and it passed at
+`ad54b7b`. It had only looked absent because `pnpm format:check` is step 7 and
+had been failing since `7cb518e`, so nothing after it ever ran. And the local
+failure is a missing **`DATABASE_URL`**, not the `AUTH_*` variables: with
+`DATABASE_URL=postgresql://replace-me` set and every `AUTH_*` absent the build
+succeeds, and with it removed it fails with `Error: DATABASE_URL is required`
+under `Failed to collect page data for /api/auth/[...nextauth]`.
+
+So the check is genuine, offline and enforced, and it stays in the checks table
+— documented rather than demoted. **No credential is involved**; the placeholder
+is never connected to during a build, which is why this could be settled without
+setting, reading or printing any `AUTH_*` value.
+
+The general lesson, which has now cost this project twice: **a red CI badge can
+mean the gate never ran.** Read which jobs and steps ran, not the conclusion.
+The same one-line formatting defect had left five repositories red, and in each
+of them lint, typecheck, test and build had not executed since.

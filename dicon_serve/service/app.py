@@ -22,6 +22,13 @@ from pydantic import TypeAdapter, ValidationError
 from starlette.websockets import WebSocketDisconnect
 
 from dicon_serve import __version__
+from dicon_serve.service.auth_throttle import (
+    FAILED_AUTH_BURST as _FAILED_AUTH_BURST,
+    FAILED_AUTH_REFILL_PER_SECOND as _FAILED_AUTH_REFILL_PER_SECOND,
+    FAILED_AUTH_SOURCE_CAP as _FAILED_AUTH_SOURCE_CAP,
+    FAILED_AUTH_SOURCE_IDLE_SECONDS as _FAILED_AUTH_SOURCE_IDLE_SECONDS,
+    HostFailedAuthThrottle,
+)
 from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.engine import InferenceEngine
 from dicon_serve.service.keystore import KeyStore
@@ -60,16 +67,6 @@ from dicon_serve.service.scheduler import (
 
 _CLIENT_MESSAGE = TypeAdapter(ClientMessage)
 _WS_CREATE = TypeAdapter(WebSocketSessionCreate)
-
-
-# These deliberately generous defaults are a judgement call, not measured
-# capacity figures. They protect Table lookups from one source without changing
-# normal deployments' behaviour; operators needing a tighter policy must put a
-# rate limiter in front of the service.
-_FAILED_AUTH_REFILL_PER_SECOND = 1.0
-_FAILED_AUTH_BURST = 120
-_FAILED_AUTH_SOURCE_CAP = 10_000
-_FAILED_AUTH_SOURCE_IDLE_SECONDS = 3_600.0
 
 
 @dataclass
@@ -195,7 +192,14 @@ def create_app(
         openapi_url=None,
     )
     app.state.scheduler = scheduler
-    auth_throttle = _FailedAuthThrottle()
+    if cfg.auth_throttle_dir:
+        try:
+            auth_throttle = HostFailedAuthThrottle(cfg.auth_throttle_dir)
+        except OSError:
+            logging.getLogger("dicon_serve.auth").error("auth_throttle.store_unavailable")
+            auth_throttle = _FailedAuthThrottle()
+    else:
+        auth_throttle = _FailedAuthThrottle()
     app.state.auth_throttle = auth_throttle
 
     @app.exception_handler(ServiceError)

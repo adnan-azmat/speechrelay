@@ -3260,3 +3260,62 @@ those, not from a guess.
 
 Email Routing still handles **receiving** only. No token value was printed at
 any point.
+
+### The failed-auth throttle bucket is shared per host, not per process (#80, 2026-09-07)
+
+`_FailedAuthThrottle` held its token buckets in one uvicorn process's memory.
+A host runs `workersPerVm` of them — currently two — so one source's effective
+burst against a host was up to `workersPerVm x 120`, and a legitimate client's
+budget was split across independent buckets, making the 401 it received
+irreproducible. Observed on 2026-09-05 while proving #75: two failed
+authorizations from two addresses landed on two different worker processes.
+
+**Fixed host-locally**, with a new opt-in directory `DICON_AUTH_THROTTLE_DIR`.
+`HostFailedAuthThrottle` (`dicon_serve/service/auth_throttle.py`) keeps one
+small file per source, locked with `flock(LOCK_EX)` for the read-modify-write of
+a token bucket. This reuses the mechanism `host_slots.py` already established
+for sharing state between the two co-tenant workers — an advisory lock on a
+host-local tmpfs directory — rather than introducing a second one. It is not the
+same data structure: a host slot lock is held for a session's lifetime and the
+lock *is* the slot, whereas this lock is held only across one bucket update.
+
+Decisions inside it that are not obvious:
+
+- **The filename is the sha256 of the source, never the source.** The key can
+  come from a trusted proxy header (`DICON_THROTTLE_CLIENT_HEADER`), so a raw
+  name would be an attacker-controlled path.
+- **`exhausted()` never creates a file.** It runs on the authorization path for
+  every request presenting a non-static credential, including every legitimate
+  one, and a legitimate client never records a failure. Creating state there
+  would put a write on the success path.
+- **`time.monotonic()`, not wall time.** On Linux `CLOCK_MONOTONIC` is
+  boot-relative and shared by every process on the host, and the store is
+  host-local by definition, so both workers read one timeline — and it cannot
+  jump backwards under NTP. Refill clamps elapsed time at zero so a file left
+  from a previous boot cannot grant extra tokens.
+- **Fail open on any `OSError`.** This is a defence-in-depth bound on
+  `key_store.verify()`, not an authorization control: the constant-time static
+  comparison runs first and completes fully, and a wrong credential is rejected
+  every time regardless of bucket state. A broken state directory must degrade
+  to today's unthrottled behaviour, never to an outage for valid credentials.
+  The first failure logs `auth_throttle.store_unavailable` once per process and
+  never the source or the path.
+
+**Rejected: routing this through the control plane's store.** #80's body
+suggested it was "probably the same answer" as #73. It is not. That would put a
+network write on the failed-auth path and couple the worker to control-plane
+infrastructure, for a bound that is not an authorization control. **#73 and #80
+close on their own evidence and do not close together.**
+
+**Rejected: widening the per-process burst to 240 so the documentation matches.**
+That makes the number agree with the wrong behaviour instead of correcting it.
+
+The bucket's scope had never been written down, which is how this went
+unnoticed. `docs/CONFIGURATION.md` now states it: unset means one bucket per
+worker process, set means one bucket per host, and **neither setting creates a
+fleet-wide bucket.** The 120-token burst and 1-per-second refill are documented
+there for the first time as well.
+
+Still not measured, and the ticket's caveat stands: nobody has driven a source
+to `throttle_exhausted: true` on the live fleet. The burst and refill remain
+unit-tested only.

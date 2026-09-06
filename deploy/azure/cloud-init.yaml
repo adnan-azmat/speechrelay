@@ -164,7 +164,7 @@ write_files:
       # in runcmd, because runcmd runs at FIRST BOOT ONLY and a reboot would
       # otherwise leave every worker with its host budget silently disabled.
       # Both workers run as uid 1000 and create this idempotently.
-      install -d -m 0770 -o 1000 -g 1000 /run/dicon/slots
+      install -d -m 0770 -o 1000 -g 1000 /run/dicon/slots /run/dicon/auth-throttle
       # issue #58/#39: admission must not exceed what this width was MEASURED
       # to sustain. DICON_MAX_SESSIONS is deliberately NOT set here -- the
       # worker derives it from MEASURED_MAX_SESSIONS, which is keyed by
@@ -249,6 +249,7 @@ write_files:
         -v /var/lib/dicon/usage:/var/lib/dicon/usage \
         -v /var/lib/dicon/content:/var/lib/dicon/content \
         -v /run/dicon/slots:/var/lib/dicon/slots \
+        -v /run/dicon/auth-throttle:/var/lib/dicon/auth-throttle \
         -e DICON_HOST=0.0.0.0 \
         -e DICON_AUTH_HEADER_FILE=/etc/dicon/credential \
         -e DICON_THROTTLE_CLIENT_HEADER=cf-connecting-ip \
@@ -256,6 +257,7 @@ write_files:
         -e DICON_USAGE_JOURNAL=/var/lib/dicon/usage/usage.jsonl \
         -e DICON_CONTENT_SPOOL=/var/lib/dicon/content \
         -e DICON_HOST_SLOT_DIR=/var/lib/dicon/slots \
+        -e DICON_AUTH_THROTTLE_DIR=/var/lib/dicon/auth-throttle \
         -e DICON_WORKERS_PER_VM="$workers_per_vm" \
         -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
         -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo \

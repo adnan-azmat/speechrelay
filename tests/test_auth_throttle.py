@@ -1,8 +1,12 @@
 import asyncio
+import hashlib
+import os
+import time
 
 import pytest
 
-from dicon_serve.service.app import _FailedAuthThrottle, _authorize
+from dicon_serve.service.app import _FailedAuthThrottle, _authorize, create_app
+from dicon_serve.service.auth_throttle import HostFailedAuthThrottle
 from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.errors import Unauthorized
 
@@ -88,3 +92,99 @@ def test_tracked_sources_are_lru_bounded():
         throttle.record_failure(source)
     assert len(throttle._sources) == 2
     assert list(throttle._sources) == ["b", "c"]
+
+
+def test_host_throttle_allows_exactly_the_burst_then_refuses(tmp_path):
+    throttle = HostFailedAuthThrottle(str(tmp_path), burst=2, clock=lambda: 0.0)
+    assert throttle.record_failure("source")
+    assert throttle.record_failure("source")
+    assert not throttle.record_failure("source")
+
+
+def test_host_throttle_is_shared_by_separate_instances(tmp_path):
+    first = HostFailedAuthThrottle(str(tmp_path), burst=2, clock=lambda: 0.0)
+    second = HostFailedAuthThrottle(str(tmp_path), burst=2, clock=lambda: 0.0)
+    assert first.record_failure("source")
+    assert first.record_failure("source")
+    assert second.exhausted("source")
+
+
+def test_host_throttle_refills_and_never_exceeds_burst(tmp_path):
+    clock = [0.0]
+    throttle = HostFailedAuthThrottle(
+        str(tmp_path), burst=2, refill_per_second=0.5, clock=lambda: clock[0]
+    )
+    assert throttle.record_failure("source")
+    assert throttle.record_failure("source")
+    clock[0] = 2.0
+    assert throttle.record_failure("source")
+    assert throttle.exhausted("source")
+    clock[0] = 20.0
+    assert throttle.record_failure("source")
+    assert throttle.record_failure("source")
+    assert not throttle.record_failure("source")
+
+
+def test_host_throttle_does_not_create_state_for_unseen_source(tmp_path):
+    throttle = HostFailedAuthThrottle(str(tmp_path))
+    assert not throttle.exhausted("unseen")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_host_throttle_sources_have_separate_budgets(tmp_path):
+    throttle = HostFailedAuthThrottle(str(tmp_path), burst=1, clock=lambda: 0.0)
+    assert throttle.record_failure("one")
+    assert throttle.exhausted("one")
+    assert not throttle.exhausted("two")
+    assert throttle.record_failure("two")
+
+
+def test_host_throttle_future_timestamp_does_not_refill(tmp_path):
+    throttle = HostFailedAuthThrottle(str(tmp_path), burst=2, clock=lambda: 5.0)
+    path = tmp_path / hashlib.sha256(b"source").hexdigest()
+    path.write_text("1.0 10.0\n", encoding="ascii")
+    assert throttle.record_failure("source")
+    assert not throttle.record_failure("source")
+
+
+@pytest.mark.parametrize("contents", [b"", b"not a bucket"])
+def test_host_throttle_recovers_from_corrupt_file(tmp_path, contents):
+    throttle = HostFailedAuthThrottle(str(tmp_path), burst=1, clock=lambda: 0.0)
+    path = tmp_path / hashlib.sha256(b"source").hexdigest()
+    path.write_bytes(contents)
+    assert throttle.record_failure("source")
+    assert not throttle.record_failure("source")
+
+
+def test_host_throttle_reaps_idle_files_and_caps_directory(tmp_path):
+    clock = [0.0]
+    throttle = HostFailedAuthThrottle(
+        str(tmp_path), source_cap=2, idle_seconds=1.0, reap_interval=0.0, clock=lambda: clock[0]
+    )
+    assert throttle.record_failure("stale")
+    stale = tmp_path / hashlib.sha256(b"stale").hexdigest()
+    os.utime(stale, (time.time() - 2.0, time.time() - 2.0))
+    assert throttle.record_failure("fresh")
+    assert not stale.exists()
+    assert throttle.record_failure("two")
+    assert throttle.record_failure("three")
+    throttle.exhausted("fresh")
+    assert len(list(tmp_path.iterdir())) <= 2
+
+
+def test_host_throttle_fails_open_when_store_is_unavailable(tmp_path, monkeypatch):
+    throttle = HostFailedAuthThrottle(str(tmp_path))
+
+    def unavailable(*_args, **_kwargs):
+        raise OSError("unavailable")
+
+    monkeypatch.setattr("dicon_serve.service.auth_throttle.os.open", unavailable)
+    assert throttle.record_failure("source")
+    assert not throttle.exhausted("source")
+
+
+def test_create_app_selects_host_throttle_only_when_configured(tmp_path):
+    shared = create_app(lambda: None, ServiceConfig(auth_throttle_dir=str(tmp_path)))
+    local = create_app(lambda: None, ServiceConfig())
+    assert isinstance(shared.state.auth_throttle, HostFailedAuthThrottle)
+    assert isinstance(local.state.auth_throttle, _FailedAuthThrottle)

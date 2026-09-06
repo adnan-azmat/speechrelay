@@ -1779,13 +1779,14 @@ also retained a client bucket. This closes #75's per-source discrimination
 scope. **Not measured:** live exhaustion; the 120-token burst and 1/s refill
 remain unit-tested only.
 
-### Throttle bucket scope is per worker process (#80, P2)
+### Throttle bucket scope is per host when configured (#80, P2)
 
 The two requests landed on different worker processes (`nginx` `least_conn`).
-`_FailedAuthThrottle` is per-process in-memory state, so with `workersPerVm=2`
-one client's budget is split across two independent 120-token buckets. This is
-not a regression and does not reopen #75; the 2x figure is arithmetic from
-`workersPerVm=2`, not observed exhaustion.
+`DICON_AUTH_THROTTLE_DIR` now shares a host-local, flock-protected bucket
+between co-tenant workers, so the deployed two-worker host has one 120-token
+burst rather than two. The directory is tmpfs-backed and has no fleet-wide
+scope. This does not reopen #75. Nobody has driven a source to
+`throttle_exhausted: true` on the live fleet; exhaustion remains unmeasured.
 
 ### The concurrent-session ceiling is measured: four (2026-09-05)
 

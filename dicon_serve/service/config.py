@@ -273,6 +273,8 @@ class ServiceConfig:
     # never rewrite the ASGI peer used by the unauthenticated drain exemption.
     throttle_trusted_peers: str | None = None
     throttle_client_header: str | None = None
+    # Unset is per worker process; set is per host, never per fleet.
+    auth_throttle_dir: str | None = None
     throttle_trusted_networks: tuple[IPv4Network | IPv6Network, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:

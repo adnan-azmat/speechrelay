@@ -5,12 +5,16 @@ from pathlib import Path
 
 import pytest
 
+from dicon_serve.service.app import Principal, _enforce_entitlements
+from dicon_serve.service.errors import Forbidden
 from dicon_serve.service.keystore import KeyRecord
 from dicon_serve.service.protocol import (
     Completed,
     ErrorEvent,
+    Mode,
     PartialTranscript,
     QuotaWarning,
+    SessionCreate,
     StateEvent,
 )
 
@@ -87,7 +91,7 @@ def test_fixture_is_canonical_and_versioned_to_this_supplier_revision():
     fixture = ROOT / "speechrelay-contracts.json"
     value = json.loads(fixture.read_text())
     assert fixture.read_bytes() == canonical(value)
-    assert value["supplier_revision"] == "d9a9a9648e07cf37c105f88cda8a2e4fb0c21623"
+    assert value["supplier_revision"] == "7e82f0c7a63caa5c3ac2df9abe5ed736a766bfe9"
     metadata_path = ROOT / "metadata.json"
     metadata = json.loads(metadata_path.read_text())
     assert metadata["supplier_git_revision"] == value["supplier_revision"]
@@ -132,6 +136,12 @@ def test_contract_schema_rejects_required_field_and_incompatible_enum_regression
     with pytest.raises(AssertionError):
         validate(schema, bundle)
     bundle = json.loads((ROOT / "speechrelay-contracts.json").read_text())
+    invalid_policy = dict(example["playground_entitlement_policy"])
+    invalid_policy.pop("issued_scopes")
+    bundle["examples"] = dict(example, playground_entitlement_policy=invalid_policy)
+    with pytest.raises(AssertionError):
+        validate(schema, bundle)
+    bundle = json.loads((ROOT / "speechrelay-contracts.json").read_text())
     bad = dict(next(event for event in example["session_events"] if event["type"] == "error"))
     bad["code"] = "incompatible"
     bundle["examples"] = dict(example, session_events=[bad])
@@ -145,3 +155,71 @@ def test_contract_schema_rejects_required_field_and_incompatible_enum_regression
     bundle["examples"] = dict(example, playground_entitlement_policy=invalid_policy)
     with pytest.raises(AssertionError):
         validate(schema, bundle)
+    bundle = json.loads((ROOT / "speechrelay-contracts.json").read_text())
+    invalid_policy = dict(example["playground_entitlement_policy"])
+    invalid_policy["unknown"] = True
+    bundle["examples"] = dict(example, playground_entitlement_policy=invalid_policy)
+    with pytest.raises(AssertionError):
+        validate(schema, bundle)
+
+
+def test_playground_issued_scopes_are_derived_from_policy():
+    policy = json.loads((ROOT / "speechrelay-contracts.json").read_text())["examples"][
+        "playground_entitlement_policy"
+    ]
+
+    def derived_scopes(value):
+        modes = {"mt_asr": "mode_mt", "ts_asr": "mode_ts"}
+        scopes = [value["scope"]]
+        scopes.extend(modes[mode] for mode in value["allowed_modes"])
+        scopes.append(f"speakers_{value['max_expected_speakers']}")
+        if value["store_content"]:
+            scopes.append("store_content")
+        return scopes
+
+    assert policy["issued_scopes"][0] == policy["scope"]
+    assert derived_scopes(policy) == policy["issued_scopes"]
+    changed_speakers = dict(policy, max_expected_speakers=3)
+    assert derived_scopes(changed_speakers) != policy["issued_scopes"]
+
+
+def test_playground_issued_scopes_are_enforced_by_worker():
+    policy = json.loads((ROOT / "speechrelay-contracts.json").read_text())["examples"][
+        "playground_entitlement_policy"
+    ]
+
+    class Metrics:
+        def inc(self, _name):
+            pass
+
+    class SchedulerStub:
+        metrics = Metrics()
+
+    principal = Principal(kind="key", key_id="a" * 16, scopes=tuple(policy["issued_scopes"]))
+    scheduler = SchedulerStub()
+    _enforce_entitlements(
+        principal, SessionCreate(mode=Mode.MT, expected_num_speakers=2), scheduler
+    )
+    with pytest.raises(Forbidden, match="token is not entitled to this mode"):
+        _enforce_entitlements(
+            principal,
+            SessionCreate(
+                mode=Mode.TS,
+                expected_num_speakers=2,  # Load-bearing: reaches the mode branch.
+            ),
+            scheduler,
+        )
+    with pytest.raises(Forbidden, match="token is not entitled to this speaker count"):
+        _enforce_entitlements(
+            principal, SessionCreate(mode=Mode.MT, expected_num_speakers=3), scheduler
+        )
+    with pytest.raises(Forbidden, match="token is not entitled to content retention"):
+        _enforce_entitlements(
+            principal,
+            SessionCreate(
+                mode=Mode.MT,
+                expected_num_speakers=2,  # Load-bearing: reaches the retention branch.
+                store_content=True,
+            ),
+            scheduler,
+        )

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only repository readiness report.  It never writes or exposes env values."""
+"""Repository readiness report.  It writes only an explicit evidence receipt, never env values."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 from repo_manifest import load_manifest
@@ -88,10 +90,17 @@ def report(root: Path, run_checks: bool = False, probe_github_queue: bool = Fals
         recorded = {}
     for name in evidence:
         item = recorded.get(name, {}) if isinstance(recorded, dict) else {}
-        if item.get("sha") == sha and item.get("status") == "pass":
-            evidence[name] = {"status": "pass", "sha": sha}
+        if (
+            isinstance(item, dict)
+            and item.get("sha") == sha
+            and item.get("status") in {"pass", "fail", "unknown"}
+        ):
+            evidence[name] = {"status": item["status"], "sha": sha}
         elif item:
-            evidence[name] = {"status": "stale", "sha": item.get("sha")}
+            evidence[name] = {
+                "status": "stale",
+                "sha": item.get("sha") if isinstance(item, dict) else None,
+            }
     if run_checks and manifest_errors == []:
         for name, command in manifest["checks"].items():
             result = run_suppressed(command, root)
@@ -120,22 +129,61 @@ def report(root: Path, run_checks: bool = False, probe_github_queue: bool = Fals
     }
 
 
+def write_evidence(root: Path, data: dict) -> bool:
+    """Atomically write check outcomes only when they certify a clean committed tree."""
+    if data["dirty"]:
+        print("refusing to write evidence for a dirty working tree", file=sys.stderr)
+        return False
+    if data["sha"] is None:
+        print("refusing to write evidence without a commit SHA", file=sys.stderr)
+        return False
+    evidence_file = root / ".speechrelay" / "check-evidence.json"
+    evidence_file.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        name: {"status": item["status"], "sha": data["sha"]}
+        for name, item in data["checks"].items()
+    }
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=evidence_file.parent, delete=False
+        ) as temporary:
+            temporary.write(json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n")
+            temporary_path = Path(temporary.name)
+        os.replace(temporary_path, evidence_file)
+    except OSError as exc:
+        print(f"cannot write evidence: {exc}", file=sys.stderr)
+        return False
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", action="store_true", help="emit deterministic JSON")
     parser.add_argument("--run-checks", action="store_true", help="explicitly run declared checks")
+    parser.add_argument(
+        "--write-evidence",
+        action="store_true",
+        help="run declared checks and explicitly write their evidence receipt",
+    )
     parser.add_argument(
         "--probe-github",
         action="store_true",
         help="explicitly run the read-only GitHub queue probe",
     )
     args = parser.parse_args()
-    data = report(Path.cwd(), args.run_checks, args.probe_github)
+    data = report(Path.cwd(), args.run_checks or args.write_evidence, args.probe_github)
     if args.json:
         print(json.dumps(data, sort_keys=True, separators=(",", ":")))
     else:
         print(json.dumps(data, sort_keys=True, indent=2))
-    return 0 if data["manifest"]["valid"] else 2
+    if not data["manifest"]["valid"]:
+        return 2
+    if args.write_evidence:
+        if not write_evidence(Path.cwd(), data):
+            return 2
+        if any(item["status"] != "pass" for item in data["checks"].values()):
+            return 1
+    return 0
 
 
 if __name__ == "__main__":

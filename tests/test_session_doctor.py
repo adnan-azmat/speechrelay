@@ -150,6 +150,90 @@ def test_stale_receipt_never_passes(tmp_path):
     assert data["checks"]["governance_tests"]["status"] == "unknown"
 
 
+def test_current_sha_failed_receipt_reports_failure(tmp_path):
+    root = make_repo(tmp_path)
+    sha = run(root, "rev-parse", "HEAD").stdout.strip()
+    (root / ".speechrelay" / "check-evidence.json").write_text(
+        json.dumps({"text_hygiene": {"sha": sha, "status": "fail"}})
+    )
+    assert session_doctor.report(root)["checks"]["text_hygiene"] == {"status": "fail", "sha": sha}
+
+
+def test_stale_pass_receipt_reports_stale(tmp_path):
+    root = make_repo(tmp_path)
+    (root / ".speechrelay" / "check-evidence.json").write_text(
+        json.dumps({"text_hygiene": {"sha": "old-sha", "status": "pass"}})
+    )
+    assert session_doctor.report(root)["checks"]["text_hygiene"] == {
+        "status": "stale",
+        "sha": "old-sha",
+    }
+
+
+def test_write_evidence_round_trip_on_clean_tree(tmp_path, monkeypatch):
+    root = make_repo(tmp_path)
+    manifest = json.loads((root / ".speechrelay/repo.json").read_text())
+    manifest["checks"] = {"passing": ["python", "-c", "raise SystemExit(0)"]}
+    monkeypatch.setattr(session_doctor, "load_manifest", lambda _: (manifest, []))
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sys, "argv", ["session_doctor.py", "--write-evidence"])
+    assert session_doctor.main() == 0
+    evidence_file = root / ".speechrelay" / "check-evidence.json"
+    evidence = json.loads(evidence_file.read_text())
+    data = session_doctor.report(root)
+    assert evidence == {"passing": {"sha": data["sha"], "status": "pass"}}
+    assert data["checks"]["passing"] == {"status": "pass", "sha": data["sha"]}
+
+
+def test_write_evidence_refuses_dirty_tree(tmp_path, monkeypatch):
+    root = make_repo(tmp_path)
+    manifest = json.loads((root / ".speechrelay/repo.json").read_text())
+    manifest["checks"] = {"passing": ["python", "-c", "raise SystemExit(0)"]}
+    (root / "README").write_text("dirty\n")
+    monkeypatch.setattr(session_doctor, "load_manifest", lambda _: (manifest, []))
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sys, "argv", ["session_doctor.py", "--write-evidence"])
+    assert session_doctor.main() != 0
+    assert not (root / ".speechrelay" / "check-evidence.json").exists()
+
+
+def test_write_evidence_records_failed_check_and_exits_nonzero(tmp_path, monkeypatch):
+    root = make_repo(tmp_path)
+    manifest = json.loads((root / ".speechrelay/repo.json").read_text())
+    manifest["checks"] = {"failing": ["python", "-c", "raise SystemExit(1)"]}
+    monkeypatch.setattr(session_doctor, "load_manifest", lambda _: (manifest, []))
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sys, "argv", ["session_doctor.py", "--write-evidence"])
+    assert session_doctor.main() != 0
+    evidence = json.loads((root / ".speechrelay" / "check-evidence.json").read_text())
+    assert evidence["failing"]["status"] == "fail"
+
+
+def test_corrupt_evidence_reads_unknown_and_is_atomically_replaced(tmp_path, monkeypatch):
+    root = make_repo(tmp_path)
+    evidence_file = root / ".speechrelay" / "check-evidence.json"
+    evidence_file.write_text('{"text_hygiene":')
+    run(root, "add", ".speechrelay/check-evidence.json")
+    run(root, "commit", "-m", "corrupt evidence")
+    assert session_doctor.report(root)["checks"]["text_hygiene"]["status"] == "unknown"
+    manifest = json.loads((root / ".speechrelay/repo.json").read_text())
+    manifest["checks"] = {"passing": ["python", "-c", "raise SystemExit(0)"]}
+    replaced = []
+    original_replace = session_doctor.os.replace
+
+    def replace(source, destination):
+        replaced.append((source, destination))
+        original_replace(source, destination)
+
+    monkeypatch.setattr(session_doctor, "load_manifest", lambda _: (manifest, []))
+    monkeypatch.setattr(session_doctor.os, "replace", replace)
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sys, "argv", ["session_doctor.py", "--write-evidence"])
+    assert session_doctor.main() == 0
+    assert replaced and replaced[0][1] == evidence_file
+    assert json.loads(evidence_file.read_text())["passing"]["status"] == "pass"
+
+
 def test_manifest_rejects_unknown_and_unsafe_commands(tmp_path):
     root = make_repo(tmp_path)
     path = root / ".speechrelay/repo.json"

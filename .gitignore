@@ -17,3 +17,10 @@ results/
 .env
 .env.*
 !.env.example
+
+# The session-doctor check receipt certifies that THIS checkout ran the declared
+# checks at a specific commit. It is per-checkout local evidence, not shared
+# state: committing it would pin a sha that is necessarily its own parent, so it
+# would always read back as stale, and leaving it untracked made every tree
+# permanently dirty -- which `--write-evidence` refuses to certify.
+.speechrelay/check-evidence.json

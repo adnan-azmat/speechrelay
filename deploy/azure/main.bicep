@@ -31,11 +31,14 @@ param keystoreTableName string = 'apikeys'
 param modelVersion string
 
 @description('''Immutable container image reference. Startup requires an @sha256:
-digest. Defaults to ACR Tasks tag cu5, pushed 2026-08-29: 196/196 constraint
-pins make DICON_KEYSTORE=table runnable at all. It is UNPROVEN as a service:
-no model load, audio, or WebSocket, unlike superseded 95cc213c... (smoke job
-2893), which cannot run the table backend -- see docs/DEPLOYMENT.md.''')
-param containerImage string = 'speechrelayacr.azurecr.io/dicon-serve@sha256:eb5a67e70442b3d21ecc98b2b37a03d617a5c4ef790c9ee19cc432cd77196a56'
+digest. Defaults to ACR Tasks tag cub, pushed 2026-09-07 from dicon_serve
+b06dc40, the first published image containing #87 entitlement enforcement and
+#99 content wiring. Its build gates passed: architecture amd64, 196/196
+constraint pins, and an in-image tier of 684 passed, 24 skipped, 27 deselected
+(the deselected ones read the repository checkout an image does not carry).
+It is UNPROVEN as a service: no model load, audio, or WebSocket -- see
+docs/DEPLOYMENT.md.''')
+param containerImage string = 'speechrelayacr.azurecr.io/dicon-serve@sha256:5507c1f7947c1f64d1a3299416fc6862e74ad12e439df4f7a1985536c9f3dc55'
 
 @description('Existing private Azure Container Registry containing containerImage. Defaults to speechrelayacr, the only registry this project has (Basic, centralindia, admin user and anonymous pull both disabled).')
 param containerRegistryName string = 'speechrelayacr'

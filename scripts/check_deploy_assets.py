@@ -96,6 +96,13 @@ KEYSTORE_CAPABLE_IMAGE_DIGESTS = {
     # 425 passed / 15 skipped (docs/DEPLOYMENT.md section 13). UNPROVEN as a
     # service: no model load, no audio, no WebSocket.
     "sha256:eb5a67e70442b3d21ecc98b2b37a03d617a5c4ef790c9ee19cc432cd77196a56",
+    # ACR Tasks push `cub`, 2026-09-07, from dicon_serve b06dc40. Run cub
+    # reported `constraint pins matched: 196/196` and an in-image fast tier of
+    # 684 passed / 24 skipped / 27 deselected, with the amd64 architecture gate
+    # green. First published image carrying #87 entitlement enforcement and #99
+    # content wiring. UNPROVEN as a service: no model load, no audio, no
+    # WebSocket.
+    "sha256:5507c1f7947c1f64d1a3299416fc6862e74ad12e439df4f7a1985536c9f3dc55",
 }
 
 # Total Regional vCPUs is the binding Azure limit and counts every family, so a

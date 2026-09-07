@@ -4,7 +4,7 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-07** (fifth session).
+Last updated: **2026-09-07** (sixth session).
 
 ## The maintenance contract — this is the part that keeps working
 
@@ -58,22 +58,22 @@ Queue: <https://github.com/adnan-azmat/speechrelay/issues>
 
 ## This session's intent
 
-**Move fast and go wide.** The owner wants throughput: run **4–6 lanes at once**
+**Move fast and go wide.** The owner wants throughput: run **4-6 lanes at once**
 on disjoint file sets, take several issues per session, and keep lanes busy.
 Your job is deciding, specifying, reviewing, verifying, committing and
 integrating — not typing. Delegate per the routing table in `AGENTS.md`.
 
-**The owner set this session's order on 2026-09-07: #99 first with most of the
-lanes, then go wide with what is left.** See *This session's plan* below, which
-also says how to split lanes inside one repository without colliding — the
-constraint that decided the previous session's scope.
-
 **Budget roughly half the session for orchestrator verification.** Lanes cannot
-run a browser, cannot bind a socket, cannot spawn `git`, and cannot reach a
-network. Every browser suite, every falsification mutation, every `pnpm build`
-and every deploy-asset check in the fifth session was run by the orchestrator,
-and three of them changed the answer. Four lanes finished inside an hour;
-verifying and integrating them took longer than writing their specs.
+run a browser, bind a socket, or reach a network. In the sixth session every
+Playwright run, every Azure call and every full-suite rerun was the
+orchestrator's, and **two lanes reported success on work that was broken** —
+one because it ran only its own test file, one because it wrote a duplicate
+early return that defeated its own fix. Reading the final diff caught both.
+
+**The login node is shared and was at load 45-50 for much of the sixth
+session.** A `pnpm test` that normally takes three minutes took seventeen, and
+one vitest run failed with a worker RPC timeout that was pure load. **Re-run
+before believing a failure**, and do not shorten a suite to make it finish.
 
 ## First: re-triage, then trust nothing you are told is done
 
@@ -106,87 +106,92 @@ something recorded as done whose evidence has drifted.
 
 ## Where the queue actually stands
 
-**#80, #73, #88 and #100 all landed on 2026-09-07** across five repositories,
-all pushed, all green on CI with every job and step confirmed to have run.
-**#88, #89 and #90 are CLOSED** — the browser gates they were waiting on exist
-and run in CI. #80 and #73 are in `status:review`. #100 is one of two passes.
+**Landed and pushed on 2026-09-07 (sixth session), all verified by the
+orchestrator, not by a lane report:**
 
-## This session's plan, decided by the owner on 2026-09-07
+* `dicon_serve` — **#99's worker half is on.** `content_config_from_env` is
+  wired into `build_app_from_env` (`66b0937`), the retention constants are at
+  the decided 90-day cap and 30-day default, and `store_content` now **fails
+  closed for an unrestricted key** (`b06dc40`). The in-image test gate works
+  again (`d3ea85f`) and the worker image is repinned (`be924b6`).
+* `speechrelay-control` — **#99's retention schema and the sessions API.**
+  `5b02c71` adds `stored_sessions`, `playground_settings`,
+  `projects.content_retention_seconds` and `src/lib/retention.ts`; `b47b720`
+  adds `/api/sessions` list, read, download and delete with the ownership rule.
+* `speechrelay-play` — **#100 pass two** (`093f301`): the design system is
+  vendored, the shared chrome renders, and the navigation test asserts the exact
+  live-link set.
+* **A new image is published and the fleet was proven to boot it.** See
+  *What the fleet run actually proved* below.
 
-**Start with #99 and give it most of the lanes, then go wide with what is
-left.** Not #99 alone, and not the small tickets first.
+**#80 and #73 are still `status:review`.** #101 has not been started.
 
-**The hard part is that all of #99's remaining work is in one repository.**
-Every other session split lanes by repository, one lane each, and never
-collided. That does not work here: `speechrelay-control` holds the schema, the
-settings, the history API and the dashboard UI. Split #99's lanes **by file
-set inside `speechrelay-control`**, and write the owned paths into every spec:
+## What the fleet run actually proved, 2026-09-07 — read this before deploying
 
-* schema, migration and the retention setting — `src/db/schema.ts`, `drizzle/`,
-  `src/lib/retention*`
-* the history and download API — `src/app/api/sessions/`, its tests
-* the dashboard UI — `src/app/dashboard/`, its tests
+The owner authorised an ACR push and deploy this session. It happened. **Read
+the result narrowly.**
 
-Those three are disjoint and can run at once. **Do not put a fourth lane in that
-repo**, and note that the schema lane must land and be committed before the
-other two can run their migrations — so either sequence it first or have all
-three share one agreed migration written up front.
+* ACR Tasks run **`cub`**, 2026-09-07, built and pushed
+  `speechrelayacr.azurecr.io/dicon-serve@sha256:5507c1f7…` from `b06dc40`. All
+  seven steps green in 4m23s: amd64 architecture gate,
+  `constraint pins matched: 196/196`, in-image tier
+  **684 passed / 24 skipped / 27 deselected**, production build, push.
+* Deployment `sr99-87-image-cub` into `SPEECHRELAY-DEV`, **workers at 1,
+  ingress at 0**. ARM returned `Succeeded` in 80 seconds — which proves nothing,
+  as this repo already knew. The instance reached
+  **`HealthState/healthy` at 04:29:46Z**, about five minutes after the deploy
+  started, which is the real evidence: the image pulled, the container started,
+  and it served `/ready` on the AMD serving SKU.
+* **Capacity was returned to zero at 04:31:31Z and confirmed zero at
+  04:31:56Z**: workers 0, ingress 0, zero instances, regional quota back to
+  0/20 vCPU.
+* **Actual cost: under seven minutes of one `Standard_F16als_v6`, roughly
+  $0.08**, plus about eight minutes of ACR Tasks agent time across runs `cua`
+  and `cub`.
 
-**Also this session, decided by the owner on 2026-09-07: bring the fleet up and
-discharge #87.** Its issuance half has been blocked for several sessions on
-"worker support must be deployed first". That support landed in `speechrelay` at
-`936d4d2`; the fleet has just been at capacity 0. Deploy the current image,
-confirm entitlement and ownership behaviour on a real host, then **return
-capacity to zero and report actual hours used**. The session that starts it owns
-stopping it. This is pre-authorized — do not stop to ask.
+**What it does NOT prove.** No model was loaded, no audio sent, no WebSocket
+served, no session created and no entitlement exercised over the wire. There is
+**no capacity, RTF or accuracy claim** here, and #87's ownership and entitlement
+behaviour is still only proven by the local test tier, not on a host.
 
-**Going wide with what is left, without colliding:**
+**Why no request was sent.** The worker has no inbound public IP and sits behind
+an internal load balancer that does not hairpin; `az vmss run-command invoke` is
+blocked by the sandbox classifier; and reaching it publicly would mean raising
+the ingress tier, which is a public-exposure act (see the trap below). Proving
+entitlement behaviour on a host needs a disposable-hostname tunnel proof like
+`sr-ingress-proof`, and that needs its own authorization.
 
-* `speechrelay-play` is free — give it **#100 pass two**.
-* `dicon_serve` is free — give it **#101's ruff half**.
-* `www`, `docs`, `status` are free — give them **#101's JS half**, but
-  **`pnpm add` the tooling yourself first**; a lane has no network and cannot
-  install anything.
-* **`speechrelay-control` gets no design work this session.** #100 pass two
-  covers `play` only. Control's design pass waits until #99 is out of it.
+## The next session's plan
 
-### #99 — session storage, retention and deletion. The launch gate.
+**#99 is roughly half done and the remaining half is well defined.**
 
-Read the two 2026-09-07 comments on it before anything else. Two things are
-settled that the ticket body does not say:
+1. **The dashboard UI for #99** — `speechrelay-control/src/app/dashboard/`. A
+   session history view over `/api/sessions`, and the Off / 7 / 30 / 90 control
+   wired to `playground_settings` for the account and
+   `projects.content_retention_seconds` per project. `src/lib/retention.ts`
+   already holds the validator; do not write a second one. This is one lane and
+   it owns only `src/app/dashboard/` and its tests.
+2. **The ingestion seam, which is genuinely undecided and needs a decision
+   before it is built.** The worker writes a spool and ships blobs; the control
+   plane owns Postgres. **Nothing currently moves a session from one to the
+   other**, so `stored_sessions` has no writer. The recommendation on the table:
+   the control plane reads manifests from Blob and materialises rows, because
+   giving a fleet worker the control plane's `DATABASE_URL` would let the most
+   exposed component in the system read every account's data. That needs a blob
+   credential in Vercel, which is an infrastructure decision nobody has made.
+   **Put it to the owner before building it.**
+3. **The legal rewrite, still the FINAL commit of #99**, and still: the
+   assistant drafts, the owner edits before it ships. `docs/DECISIONS.md` lists
+   every place a duration is published. Two of them are live on sites that
+   auto-deploy on push.
+4. **#101** has not been started. See the measured ruff numbers below.
+5. **#80 and #73 are in `status:review`** and want a reviewer, not a builder.
 
-1. **The worker half already exists**, is tested and is provisioned. Recorder,
-   Azure Blob shipper on managed identity, retention reaper, `content ship|reap`
-   CLI, systemd units, blob container, role modules, 29 passing tests.
-   `DICON_CONTENT_SPOOL` is already set on the deployed worker. Turning it on is
-   **one line** — call `content_config_from_env` from `build_app_from_env` — plus
-   updating the `DELIBERATELY_UNWIRED` entry in
-   `tests/test_config_env_reachability.py`. Everything else left in #99 is
-   control-plane and UI.
-2. **Retention is fully decided** (owner, 2026-09-07). Cap 90 days:
-   `content_max_retention_seconds` becomes `7776000`. Playground defaults to
-   history ON at **30 days** for free users: `content_default_retention_seconds`
-   becomes `2592000`. API stays **OFF by default, per project**. Both surfaces
-   are user-selectable across Off / 7 / 30 / 90 and never a free-form number.
-   See `docs/DECISIONS.md` for the full list of places a duration is published —
-   **change all of them in one commit or none**, and two of them are live on
-   sites that auto-deploy. Nothing there is left for you to guess.
-
-**The storage cost is deliberately not estimated, and that is the owner's call
-(2026-09-07), not an oversight.** Recorded so it does not vanish: the retention
-decision raised retained volume roughly **30x for the playground** and **13x for
-the API**, and the blob bill has never been estimated for even the shorter
-policy. The reasoning is that the free playground is small and unused. **Estimate
-it before the playground is publicised**, not before it is built. Do not spend a
-session on it now.
-
-What remains to build: transcript storage in the existing Postgres; the fixed
-Off/7/30/90 setting per account and per project; session history and download;
-the ownership rule on every read path (**an ownership refusal stays
-byte-for-byte indistinguishable from an unknown session**); a deletion request
-that removes content and leaves billing records; and the legal rewrite as the
-**final** commit. Playground issuance still pins `store_content: false` in the
-contract, which is #87's issuance half and is correctly ordered after deploy.
+**A follow-up left deliberately undone:** `deleteSession`
+(`speechrelay-control/src/lib/sessions.ts`) sets `deletedAt` to `now()` on every
+call, so a second delete moves the recorded deletion time. It should be
+`coalesce(deleted_at, now())` so the first request's timestamp survives. Small,
+audit-relevant, not urgent.
 
 ### The rest, in the order it is worth taking
 
@@ -266,9 +271,16 @@ Nothing is deployed; the fleet is at capacity 0.
   fails closed.
 * **An ownership refusal must stay byte-for-byte indistinguishable from an
   unknown session**, with the owner check before the already-connected check.
-* **Do not enable content recording.** `content_config_from_env` is deliberately
-  called from nowhere, and `tests/test_config_env_reachability.py` declares that
-  rather than leaving it accidental. "We store no audio" is still true.
+* **Content recording is now WIRED, and this entry supersedes the old "do not
+  enable it".** `content_config_from_env` is called from `build_app_from_env`
+  (`66b0937`) and the `DELIBERATELY_UNWIRED` declaration for it is gone.
+  **"We store no audio" is still true, and what holds it is the entitlement, not
+  the wiring:** `store_content` needs the `store_content` scope, no issued key
+  carries it, and since `b06dc40` it **fails closed for an unrestricted key
+  too**. `test_configured_spool_still_writes_nothing_without_store_content` is
+  the test that pins it. Before any key is ever issued with that scope, the live
+  legal pages must be rewritten — they still carry the old 24-hour and 7-day
+  durations.
 * **The repository is `ruff format` clean and stays that way**, with two named
   exclusions (`encoder.py`, `keystore.py`) and `force-exclude = true`.
 * **The check receipt has a producer in all six repositories now** (#95 core,
@@ -322,6 +334,11 @@ Nothing is deployed; the fleet is at capacity 0.
 * **The playground does not reconnect by itself, and must not start** (#88).
   After an abnormal close, "Try again" calls `reset()` back to idle and a new
   capture needs a fresh "Start microphone" gesture. Two clicks, not one.
+* **The worker constants now hold the decided values** —
+  `content_max_retention_seconds = 7776000` and
+  `content_default_retention_seconds = 2592000` since `66b0937`. The six other
+  published places still carry the old durations and are rewritten with the
+  legal pages, as #99's final commit.
 * **Retention is fully decided (#99, owner, 2026-09-07), superseding the
   2026-08-30 "playground 24 hours, API 7 days" entry.** The cap is **90 days**
   (`content_max_retention_seconds` becomes `7776000`). The **playground defaults
@@ -401,35 +418,83 @@ Vercel paid tiers, Neon, ACR and DNS still need an explicit ask.
 
 ## Baselines to hold, measured 2026-09-07 at the SHAs named
 
-All six repositories are pushed and **green on CI at these SHAs**, with the jobs
-and steps confirmed to have actually run, not just the conclusion read.
+Every number below was run by the orchestrator in the main checkout at the SHA
+named, not reported by a lane.
 
-* `dicon_serve` at `8a941db`: fast tier **720 passed, 13 skipped**;
-  `scripts/check_deploy_assets.py` **59 checks, exit 0**;
-  `ruff check .` and `ruff format --check .` clean, 128 files;
-  `session_doctor.py` exits **0**; CI green on all three jobs, 10/10, 10/10 and
-  11/11 steps. The commit after it is documentation only and changes no code.
-* `speechrelay-control` at `1fa5f37`: `pnpm test` **18 files, 153 tests**;
-  format, lint, typecheck clean; CI green on both jobs, 15/15 and 7/7 steps.
-  `pnpm build` needs a placeholder: `DATABASE_URL=postgresql://replace-me pnpm build`,
-  **and the same placeholder is needed to produce a green check receipt** — the
-  doctor reports `build [stale]` without it, which reads like a real failure.
-* `speechrelay-play` at `56513c7`: `pnpm test` **12 files, 122 tests**;
-  `pnpm test:e2e` **13 Playwright tests passing on Chromium**; format, lint,
-  typecheck, build, hygiene clean; CI green on `build`, `hygiene` and
-  `e2e-chromium`, with `e2e-other-browsers` correctly **skipped** on push.
+* `dicon_serve` at `0226464`: fast tier **722 passed, 13 skipped**;
+  `scripts/check_deploy_assets.py` **59 checks, exit 0**; `ruff check .` and
+  `ruff format --check .` clean; `session_doctor.py` exit **0**.
+  The image selection `pytest -m "not requires_repo_checkout"` is
+  **694 passed, 13 skipped, 27 deselected**, and the marker alone selects and
+  passes exactly **27**. In-image, run `cub` reported
+  **684 passed, 24 skipped, 27 deselected** — more skips than local because
+  `test_cpuset.py` needs a whole core.
+* `speechrelay-control` at `b47b720`: `pnpm test` **20 files, 188 tests**;
+  lint, typecheck and format:check clean. `pnpm build` still needs the
+  placeholder: `DATABASE_URL=postgresql://replace-me pnpm build`, and the same
+  placeholder is needed for a green check receipt.
+* `speechrelay-play` at `093f301`: `pnpm test` **14 files, 125 tests**;
+  `pnpm test:e2e` **13 Playwright tests passing on Chromium in 44.6s**; lint,
+  typecheck, format:check and build all exit 0.
 * `speechrelay-www` `a331dd7` **9 files, 67 tests**; `speechrelay-docs`
   `b42aa2e` **9 files, 72 tests**; `speechrelay-status` `2cf9934` **7 files,
-  50 tests**. All three green on every job, and all three `pnpm build` exit 0
-  in a main checkout.
-* **All five sibling session doctors exit 0** with `overall: ok`, having been
-  given receipts at these SHAs.
+  50 tests**. **These three were NOT re-run this session** — they are carried
+  forward from the fifth session and no commit touched them. Re-measure before
+  quoting them as current.
+* The seven files of `speechrelay-www/src/design/` were confirmed **byte-
+  identical** by `cmp` against the `docs`, `status` and (new) `play` copies on
+  2026-09-07.
 
 Re-run these yourself before every commit. A lane's foreground timeout is not a
-pass, and a lane's reported test count is not evidence — in the fifth session one
-lane reported 72 tests for `www` where the real number was 67, and three lanes
-reported `pnpm build` failing where it exits 0 outside their sandbox.
+pass, and a lane's reported test count is not evidence.
+
 ## Traps this repo has already sprung — do not fall in again
+
+**Raising the INGRESS tier is a public-exposure act, and the worker tier is
+not.** `api.speechrelay.online` **resolves** to Cloudflare proxy addresses
+today, and the deployment parameters carry `enableCloudflareTunnel: true` with
+`tunnelHostname: api.speechrelay.online`. Nothing is publicly reachable only
+because both scale sets sit at capacity 0, so no `cloudflared` runs and the
+tunnel has no origin. **Any test deploy must pass `ingressInstanceCount=0`.**
+Note that `docs/DEPLOYMENT.md` section 12 still says the `api` record does not
+exist; it is wrong, and it is the document someone would read before deciding
+whether a deploy is visible.
+
+**`check_deploy_assets.py` guards the template's DEFAULT image digest, not what
+a deployment actually passes.** `KEYSTORE_CAPABLE_IMAGE_DIGESTS` is checked
+against `parameters["containerImage"]["defaultValue"]`. The 2026-09-05
+deployment overrode the parameter with a digest that was never in that set, and
+no check saw it. Adding a digest there is a claim that its build reported
+196/196 pins — do not add one without that evidence.
+
+**A "deploy the fleet" instruction can be blocked by something no ticket
+mentions: no image contains the code.** #87 sat blocked for several sessions on
+"worker support must be deployed first" while the real blocker was that the
+newest image in ACR predated the commit implementing it. **Check image build
+dates against the commit you care about before spending anything on compute.**
+
+**The in-image test tier is not the local test tier, and it rots silently.**
+The image carries no `.git`, no `contracts/`, no `docs/` and no `AGENTS.md`, so
+every governance test added since the last image build fails inside it. That
+broke the whole publication path between 2026-08-29 and 2026-09-07 and nobody
+noticed, because nothing had been published in between. New repository-reading
+tests must carry `pytestmark = pytest.mark.requires_repo_checkout`.
+
+**A lane that runs only its own test file will report a clean pass over three
+broken tests.** Measured: the `store_content` lane ran
+`pytest tests/test_playground_entitlements.py`, reported success, and had broken
+two tests in `test_content_toggle.py` and one of its own. **Always rerun the
+full suite yourself in the main checkout before committing.**
+
+**A test that reuses an open `TestClient` gets 503, not 200.** The worker test
+config admits a single session, so a second request inside the same client is
+refused for capacity. A lane added an assertion that way and read the 503 as a
+real failure of the change. One fresh `create_app` per asserted request.
+
+**Under load, vitest fails with `Timeout calling "fetch"` and a whole file
+reports as failed with zero failing tests.** Seen at load ~50 with 891 s of the
+run in `transform`. `Test Files 1 failed | 18 passed` with `Tests 178 passed` is
+the signature. Re-run before believing it.
 
 **`cmd | tail` reports `tail`'s exit status, not the command's.** This session's
 very first check of #97 read `exit=0` from five repos whose doctors were all
@@ -512,6 +577,33 @@ extended it correctly (101 insertions, 1 deletion), but `git diff --stat` is wha
 confirmed that rather than the report. Check before writing "NEW" in a spec.
 
 ## Lane lessons, measured
+
+* 2026-09-07 (sixth session): **six lane runs, all `gpt-5.6-terra`, five
+  landed** — #99 worker wiring, #99 control schema, #100 play design system,
+  the ACR gate fix, and #99's sessions API. The sixth, the fail-closed content
+  gate, **had to be re-specified and rerun** after its first attempt broke three
+  tests it never ran.
+* **Codex lanes CAN spawn `git` for read commands** in this configuration —
+  a lane ran `git diff --stat` and `git diff` successfully. The older note that
+  lanes cannot spawn git applies to the OpenCode sandbox, not this one. They
+  still cannot reach a network or bind a socket.
+* **A lane will invent a plausible-looking defeat of its own fix.** The
+  fail-closed lane's first correction added a *second*
+  `if not principal.scopes: return` **above** the check it had just moved, which
+  restored the exact hole it was closing. Its own tests then caught it and it
+  self-corrected — but only because the spec demanded a falsification run.
+  **Read the final diff; do not read the summary.**
+* **Put the measured failure INTO the re-spec.** The second attempt succeeded
+  first time because the spec quoted the actual `assert 403 == 400` and
+  `assert 503 == 200` failures and named the exact condition to use. Re-specs
+  that just say "fix it" get another guess.
+* **Lanes honour "list what you could not map, do not invent" very well.** The
+  design-system lane returned an exact list of the colour literals outside its
+  mapping table instead of inventing tokens for them.
+* **One lane per repository still avoided every collision.** Two lanes ran in
+  `speechrelay-control` this session but sequentially — the schema lane landed
+  and was committed before the API lane branched from it, which is what the
+  fifth session's note recommended.
 
 * 2026-09-07 (fifth session): **five lanes, all `gpt-5.6-terra`, all landed** —
   #88 browser gates in `speechrelay-play`, #80 shared throttle in `dicon_serve`,

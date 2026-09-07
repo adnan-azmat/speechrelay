@@ -3780,3 +3780,85 @@ not an implementation detail.
 
 **All of #99 ships, however many sessions it takes.** No partial release of the
 storage feature.
+
+## 2026-09-07, seventh session — the account segment, and what storage costs
+
+### The blob path uses `key_id`, and the control plane maps it to an account
+
+The decided layout was `content/<retention-tier>/<account>/<session>/…`, with
+the account prefix chosen so that deleting everything belonging to one person is
+a single list operation. **The worker cannot write that path**: a `KeyRecord`
+carries `key_id` and `project_id` and nothing else (`service/keystore.py:73-85`),
+and no part of a session or its manifest identifies the person.
+
+The owner chose `key_id` as the segment. The layout is
+`<prefix>/<tier>/<owner>/<session_id>/`, where `owner` is `project_id` for an API
+session, `key_id` for a playground one, and `_anonymous` when neither exists.
+`speechrelay-control` maps a playground `key_id` back to an account through
+`playground_grants`, whose primary key is exactly that column.
+
+**This carries one binding ordering rule.** Account deletion must delete the
+blobs **before** it deletes the `playground_grants` rows. The grant rows are the
+only key_id-to-account mapping there is; delete them first and the blobs are
+orphaned until a lifecycle rule expires them, which is up to 90 days of content
+belonging to someone who asked for it to be gone.
+
+Rejected: adding an account reference to `KeyRecord`, which would honour the
+one-prefix property exactly. It changes the sha-pinned keystore contract and
+forces a re-vendor of `speechrelay-control/interop/dicon_serve_keystore.py`,
+which the standing rules say not to touch, and it puts an account identifier on
+every fleet worker. The cost was judged higher than a bounded set of prefix
+deletes — a free playground account holds few grants.
+
+### Retention was enforced by nothing, and now Azure enforces it
+
+Recorded because it is the finding that most changed the build. The content
+reaper is a daily systemd timer on a worker VM
+(`deploy/azure/cloud-init.yaml`, `OnUnitActiveSec=1d`) and the fleet sits at
+capacity 0 essentially always, so a 30-day deletion promise about to be
+published on a live legal page had **nothing behind it at all**. Three Azure
+Blob lifecycle rules, keyed on the tier prefix, now delete server-side whether
+or not a VM exists (`ef80747`). They are the backstop; the control plane still
+enforces each session's exact window, because lowering a setting must apply to
+existing content and a lifecycle rule cannot shorten one blob's life.
+
+**A check written the wrong way round, kept as a lesson.** The containment check
+in `check_deploy_assets.py` first forbade prefixes beginning `content/models`
+and `content/usage` — strings that can never occur, because those blobs live in
+their own containers and their prefixes begin `models/` and `usage/`. A
+lifecycle rule aimed at the model container would have passed it. It now
+requires every prefix to resolve to a non-empty string **inside** the content
+container, and a mutation aiming a rule at `models/` was run and caught.
+
+### Storage cost — ARITHMETIC, not a measurement
+
+Twenty minutes of arithmetic, so a number exists before the playground is
+publicised. **Nothing here was measured**; no session has been stored yet.
+
+The governing fact is that `PLAYGROUND_LIFETIME_AUDIO_SECONDS` defaults to
+**3600** — one hour of audio per account, for the lifetime of the account. Audio
+is 16 kHz mono int16, so 32,000 bytes per second:
+
+* one 30-minute session: **57.6 MB**
+* one account at its lifetime cap: **115.2 MB** of audio, plus roughly
+  **0.18 MB** of transcript JSONL — call it **0.115 GB**
+
+Retention length does **not** multiply this. The cap is a lifetime one, so an
+account cannot accumulate more than its hour no matter how long each session is
+kept. Retention decides only how long the ceiling is occupied.
+
+| accounts at the cap | stored | storage/month | one full download |
+|---|---|---|---|
+| 1,000 | 115 GB | ~$2.42 | ~$10 |
+| 10,000 | 1.15 TB | ~$24 | ~$100 |
+| 100,000 | 11.5 TB | ~$242 | ~$997 |
+
+**The unit prices are list-price assumptions and have not been checked against a
+bill**: $0.021/GB/month Hot LRS and $0.0864/GB egress. Verify both before either
+number is quoted anywhere. The shape worth noticing is that **egress can exceed
+storage**: one full download of everything costs about four months of storing
+it, and audio download is now an offered feature. Transactions are negligible —
+three blobs per session.
+
+At the current free tier this is not a launch risk. It becomes one only if the
+lifetime cap is raised or paid plans store audio by default.

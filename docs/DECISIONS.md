@@ -3595,3 +3595,79 @@ The consequence is operational: deployment parameters carry
 is publicly reachable only because both scale sets sit at capacity 0. Any test
 deploy must set `ingressInstanceCount: 0`; raising it is a public-exposure act
 that needs its own authorization, separate from "bring the fleet up".
+
+## 2026-09-07, owner decisions taken at the end of the sixth session
+
+Eleven decisions, all taken by the owner in session. They supersede the matching
+open questions above wherever they conflict.
+
+**The ingestion seam: the control plane reads Blob; the worker never gets
+database access.** A sync path in `speechrelay-control` lists content manifests
+from Blob Storage and materialises `stored_sessions` rows and transcript text.
+This needs a **read-only** blob credential scoped to the content container in
+the control plane. Rejected: giving the worker the control plane's
+`DATABASE_URL`, because a fleet worker is the most exposed component in the
+system and that would let a compromised one read every account's data; and a
+worker-to-control ingestion endpoint, because it adds a new authenticated write
+path on the public control plane plus a shared secret on every worker.
+
+**The fleet stays at capacity 0 and `docs/DEPLOYMENT.md` section 12 is the bug.**
+The `api.speechrelay.online` CNAME was **created 2026-08-31**, pointing at
+`7da6b5e5-…cfargotunnel.com`, the same tunnel id the deployment parameters
+carry. It was created during that date's go-live work and the document was never
+updated. Nothing is publicly reachable because both scale sets are at 0, and
+**every test deploy passes `ingressInstanceCount=0`**.
+
+**ACR pushes and worker-tier deploys are now STANDING authorizations**, on two
+conditions: `ingressInstanceCount` stays 0, and capacity returns to 0 with
+actual hours reported. Raising the ingress tier is a separate act that still
+needs an explicit ask, because that is what makes the fleet publicly reachable.
+This replaces the previous rule that reserved ACR for an explicit ask — that
+rule cost the sixth session a stall while three weeks of worker commits sat
+unpublished.
+
+**DMARC is at `p=reject`, applied 2026-09-07 and verified from public DNS.**
+The owner confirmed no Gmail "Send mail as" is configured for `contact@` or
+`privacy@`, which was the single unknown blocking it, and chose to skip the
+`p=quarantine` ramp because the domain sends no outbound mail. The record is now
+`v=DMARC1; p=reject; rua=mailto:dmarc@speechrelay.online; fo=1`. SPF and the
+`api` CNAME were deliberately not touched. **The authorization was for the
+`_dmarc` TXT record only**; DNS writes are otherwise still not standing.
+
+The ideal end state, recorded so it is not re-derived: a domain that sends no
+mail belongs at `p=reject`; SPF keeps `include:_spf.mx.cloudflare.net` because
+that is Email Routing's forwarding include; DKIM `cf2024-1._domainkey` already
+exists. **When transactional mail is added** (password resets, receipts), use a
+real provider with its own SPF include and DKIM CNAMEs and confirm alignment
+before it matters.
+
+**The launch bar for the free playground is exactly two things** (#93, owner):
+**#99's storage working end to end, and the legal rewrite live.** Explicitly
+**not** launch-gating: cost reconciliation (#91), the subscription move (#9),
+consent (#49), regional residency (#48), and capacity evidence on the real
+fleet. Those stay open and stay labelled, but they do not hold the playground.
+
+**A consequence worth stating once:** #49 (consent for recording) is not in the
+launch bar, and the playground will record by default. **The legal rewrite is
+therefore the only place consent is addressed**, so it has to carry that
+language rather than only describing retention. Written here so the drafting
+session does not treat it as out of scope.
+
+**Playground issuance changes land with the legal rewrite, as #99's final
+commit.** Turning history on by default means `playground_entitlement_policy`
+stops pinning `store_content: false` and issued grants carry the
+`store_content` scope. That is a contract change, so the byte-identical pinned
+copies in `speechrelay-control` and `speechrelay-play` change in the same
+commit. Rejected: landing the contract change earlier, which would open a window
+where the playground records voice while live pages say storage is unavailable.
+
+**#9 and #91 stay untouched for now**, by owner decision, and are no longer
+treated as launch-gating given the bar above.
+
+**The next session finishes #99**: the dashboard UI, the ingestion seam, the
+legal rewrite draft. **The legal rewrite is drafted next session but NOT
+committed** — the owner edits it, and it still lands last. **A back-of-envelope
+storage cost estimate** (about twenty minutes, labelled as arithmetic and not a
+measurement) goes in the same session, so a number exists before the playground
+is publicised. **#80 and #73 get an adversarial review** and are closed only if
+they genuinely hold.

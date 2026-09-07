@@ -163,6 +163,22 @@ entitlement behaviour on a host needs a disposable-hostname tunnel proof like
 
 ## The next session's plan
 
+**The owner settled eleven questions at the end of the sixth session. Read
+`docs/DECISIONS.md` before planning — the short version:**
+
+* **The launch bar for the free playground is exactly two things:** #99's
+  storage working end to end, and the legal rewrite live. Cost (#91), the
+  subscription move (#9), consent (#49), residency (#48) and fleet capacity
+  evidence are **explicitly not launch-gating**.
+* **Because #49 is not in the bar and the playground records by default, the
+  legal rewrite is the only place consent gets addressed.** Draft it that way.
+* **The ingestion seam is decided:** the control plane reads manifests from Blob
+  with a read-only credential. The worker never gets `DATABASE_URL`.
+* **Playground issuance, the contract change and the legal rewrite land
+  together** as #99's final commit, never earlier.
+* **ACR pushes and worker deploys are standing** with `ingressInstanceCount=0`.
+* **DMARC is finished.** Do not re-open it.
+
 **#99 is roughly half done and the remaining half is well defined.**
 
 1. **The dashboard UI for #99** — `speechrelay-control/src/app/dashboard/`. A
@@ -354,23 +370,17 @@ Nothing is deployed; the fleet is at capacity 0.
 
 ## Waiting on the owner — do not do these
 
-* **DMARC is blocked on one fact only the owner has**, and it is worth thirty
-  seconds of theirs. Public DNS on 2026-09-07: SPF is
-  `v=spf1 include:_spf.mx.cloudflare.net ~all` with **no** `_spf.google.com`,
-  DMARC is `p=none; rua=mailto:dmarc@speechrelay.online; fo=1`, and Cloudflare
-  Email Routing is receive-only. So if Gmail "Send mail as" is configured for
-  `contact@` or `privacy@`, that mail already fails SPF **and** DKIM alignment
-  today and `p=none` is hiding it. Settle it by asking the owner to check Gmail
-  Settings, Accounts, "Send mail as", or by reading the `rua` reports.
-  **Do not read the owner's mailbox, and do not change the DNS record without an
-  explicit ask** — DNS writes are not in the standing authorizations. Full
-  reasoning and the safe ramp are in `docs/DECISIONS.md`.
-* **DMARC policy.** `_dmarc.speechrelay.online` is at `p=none`, so the domain is
-  monitored but still spoofable. Raising it was NOT done because it can bounce
-  the owner's own replies if Gmail "Send mail as" is configured for `contact@`
-  or `privacy@`, and that is unknown. The existing `rua` reports arrive at
-  `dmarc@speechrelay.online` and answer it from data. Do not change the policy
-  without the owner confirming.
+* **DMARC is DONE, 2026-09-07 — do not re-open it.** The owner confirmed no
+  Gmail "Send mail as" for `contact@` or `privacy@`, and authorised the change.
+  `_dmarc.speechrelay.online` is now
+  `v=DMARC1; p=reject; rua=mailto:dmarc@speechrelay.online; fo=1`, verified from
+  public DNS through 1.1.1.1 rather than from the API response. SPF and the
+  `api` CNAME were deliberately left alone. **That authorization covered the
+  `_dmarc` TXT record only — other DNS writes still are not standing.**
+  Working tokens live in the untracked `.env`: `cloudflare_token` and `cf_t2`
+  both authenticate against the zone; `cf_t3` is invalid and `cf_zonesettings`
+  is 403 on DNS. Never print any of them.
+
 * **Stripe keys (#28), #91 cost reconciliation, #9 subscription.** All staying
   as they are for now.
 
@@ -394,6 +404,10 @@ deduplicates mail it also has in Sent — **test from a different address**.
   CI runs on every push.
 * **Issue writes** — file, comment, label, close.
 * **Slurm job submission** on the existing allocation. Still never a login node.
+* **ACR builds and pushes**, and **worker-tier deploys** (owner, 2026-09-07) —
+  on two conditions: `ingressInstanceCount` stays **0**, and capacity returns to
+  0 with actual hours reported. **Raising the ingress tier is NOT covered**: it
+  is what makes the fleet publicly reachable, and it needs its own ask.
 
 **Azure is open for development, with two hard rules.** Bring the fleet up
 whenever you need it — testing, debugging, making the site live. **Always return

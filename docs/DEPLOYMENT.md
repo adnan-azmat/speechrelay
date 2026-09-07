@@ -954,7 +954,13 @@ Five properties of this map are load-bearing:
    **not** a DNS-only act — it needs a real change to that file.
 4. **Proof deployments use disposable hostnames**, never `api` —
    `tunnel-proof` (2026-08-24) and `ingress-proof` (2026-08-28) were both
-   deleted the same day. `api.speechrelay.online` still does not exist.
+   deleted the same day. **`api.speechrelay.online` DOES exist**: a proxied
+   CNAME to `7da6b5e5-...cfargotunnel.com`, created 2026-08-31 during that
+   date's go-live work, corrected here 2026-09-07 after this section was found
+   to be stating the opposite. It resolves but serves nothing, because both
+   scale sets sit at capacity 0 and no `cloudflared` is running. **Raising the
+   INGRESS tier is therefore a public-exposure act**; the worker tier is not.
+   Every test deploy must pass `ingressInstanceCount=0`.
 5. **`app`'s session cookie is host-only.** A cookie scoped to
    `.speechrelay.online` would be sent to every subdomain including `docs`
    and `status`; cross-origin access from `play` uses a short-lived scoped

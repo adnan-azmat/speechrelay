@@ -3506,3 +3506,92 @@ If the answer is "receive only", the safe path is `p=quarantine` first, watch th
 include and confirm alignment **before** raising anything. A `pct=` ramp
 (`p=quarantine; pct=10`) is the standard way to raise it without betting the
 whole domain on one change.
+
+## 2026-09-07, sixth session — storage, the fail-closed content gate, and the image that was never built
+
+**`store_content` fails closed for an unrestricted key, and the clause that
+narrows it to key-backed principals is load-bearing.** `_enforce_entitlements`
+(`dicon_serve/service/app.py:958`) returned early for a key with no scopes, so a
+key issued before scope support — deliberately treated as unrestricted for
+backward compatibility — skipped the content check entirely and could have had
+its audio recorded. The empty-scopes rule protects capabilities that existed when
+those keys were issued; content recording did not exist then, so no such key can
+have been intended to carry it.
+
+The check now runs **before** the early return, and only when
+`principal.key_id is not None`. `Principal` has three kinds and only `key`
+carries a key record: `static` and `anonymous` both pass `None`. Dropping that
+clause was tried and measured — an unauthenticated request then gets
+`403 token is not entitled to content retention` when there is no token at all,
+and the two `test_disabled_worker_refuses_*` tests fail with `assert 403 == 400`.
+That 400 is #83's deliberate choice; it states a fact about the **worker**, and
+blaming a caller's token there would be false. **Do not simplify the condition
+by removing the `key_id` clause.**
+
+**Retention schema: the owner's Off / 7 / 30 / 90 set is enforced twice, on
+purpose.** `src/lib/retention.ts` validates it in application code and a database
+`check` constraint validates it again on `projects.content_retention_seconds`,
+`playground_settings.retention_seconds` and `stored_sessions.retention_seconds`.
+The two are independent, and `tests/retention.test.ts` proves each rejects
+`86400` — the previously published 24-hour playground duration — on its own. A
+duration published on a live legal page is not something to guard once.
+
+**`stored_sessions` freezes `retention_seconds` and `expires_at` at write time**
+rather than deriving them from the current setting, so shortening a setting later
+still expires old sessions on their original schedule and lengthening it never
+resurrects content a user was told had gone. **Zero is not an allowed value
+there:** "Off" means no row is written at all, not a row with a zero window.
+Deletion is a **soft** delete that nulls the content columns and keeps the row,
+because billing usage records must stay reconcilable — which is what the
+published policy already promises.
+
+**The ownership refusal is one query, not two agreeing branches.** Every read
+path puts the ownership predicate in the `WHERE` clause, so each handler has
+exactly one `return` that can produce a 404 and there is nothing to drift apart.
+`tests/sessions.test.ts` asserts indistinguishability by comparing the
+someone-else's-session response to the unknown-session response — status, parsed
+body and headers — rather than each to a literal. A test comparing each to a
+literal would still pass after the two branches diverged.
+
+**Session download is transcript-only, and that is a stated limit, not an
+oversight.** The audio lives in Azure Blob Storage and the control plane has no
+blob credential. Giving it one is an infrastructure decision nobody has made, and
+it widens what a compromised control plane reaches. Deletion nulls the blob path,
+which records the intent to delete; **it does not delete the blob.** Whoever
+builds that must not read these routes as having done it.
+
+**The in-image test gate deselects `requires_repo_checkout`, and this is a
+deselection, not a weakening.** ACR run `cua` (2026-09-07) failed
+`fast-test-tier` with `23 failed, 682 passed, 24 skipped ... 5 errors`, blocking
+all publication. 27 of those read the repository checkout — no `.git`, no
+`contracts/`, no `docs/`, no `AGENTS.md` in a production image —
+across `test_session_doctor.py` (14), `test_session_prompt.py` (5),
+`test_agent_entrypoints.py` (3) and `test_contract_fixtures.py` (5). Each module
+now carries the marker; only `deploy/azure/acr-task.yaml` deselects it. CI runs
+`pytest tests -q -rs` with no `-m` flag and is unaffected, and the amd64 and
+196/196 pin gates are untouched. Measured: full run 721 passed / 13 skipped
+unchanged; image selection 694 passed / 13 skipped / 27 deselected; the marker
+alone selects and passes exactly 27.
+
+**The 28th failure was a real race**, not an environment artefact.
+`test_recorder_writes_bit_exact_pcm_transcript_and_manifest_last` signalled its
+event on the **first** transcript write and then asserted two had landed. It now
+signals on the second. That flake would have reached CI.
+
+**#87's blocker was never fleet capacity; it was that no image contained the
+work.** The newest image in `speechrelayacr/dicon-serve` was built 2026-09-05 and
+`936d4d2` is dated 2026-09-06. Deploying would have booted code from before this
+ticket's own implementation. The template default was even older (`cu5`,
+2026-08-29), though the last actual deployment overrode it with the 2026-09-05
+digest — **note that `check_deploy_assets.py` guards the template's default, not
+what a deployment passes**, so an unlisted digest can still reach a host.
+
+**`api.speechrelay.online` resolves, and `docs/DEPLOYMENT.md` section 12 is
+stale.** That document records the `api` record as not existing and names
+creating it as a go-live act. It resolves to Cloudflare proxy addresses today.
+The consequence is operational: deployment parameters carry
+`enableCloudflareTunnel: true` with `tunnelHostname: api.speechrelay.online`, so
+**the ingress tier is the public-exposure switch**, not the worker tier. Nothing
+is publicly reachable only because both scale sets sit at capacity 0. Any test
+deploy must set `ingressInstanceCount: 0`; raising it is a public-exposure act
+that needs its own authorization, separate from "bring the fleet up".

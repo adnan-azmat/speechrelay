@@ -2,6 +2,7 @@
 
 import copy
 import importlib.util
+import io
 import json
 import sys
 from pathlib import Path
@@ -128,6 +129,24 @@ def test_pairing_helper_accepts_ts_schema(tmp_path):
     del broken["sessions"][0]["independent"]["score"]
     with pytest.raises(KeyError, match="score"):
         PAIR.build_report(baseline, broken, baseline_path="a", candidate_path="b", samples=20)
+
+
+def test_slot_activity_dump_has_only_offline_sweep_inputs_and_rounds_probabilities():
+    dump = io.StringIO()
+    TS._write_slot_activity(
+        dump,
+        {"session_id": "session", "target_present": True},
+        primed_slot=1,
+        reference_slot=None,
+        probabilities=np.array([[0.1, 0.123456], [0.2, 0.99999]]),
+    )
+    assert json.loads(dump.getvalue()) == {
+        "session_id": "session",
+        "target_present": True,
+        "primed_slot": 1,
+        "reference_slot": None,
+        "activity": [0.1235, 1.0],
+    }
 
 
 def test_corpus_hash_is_sorted_and_detects_changed_trial():

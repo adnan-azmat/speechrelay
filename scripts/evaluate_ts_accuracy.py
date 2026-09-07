@@ -21,7 +21,7 @@ import time
 import traceback
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 import numpy as np
 
@@ -47,6 +47,29 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(payload, indent=2, allow_nan=False) + "\n")
     temporary.replace(path)
+
+
+def _write_slot_activity(
+    dump: TextIO,
+    trial: dict[str, Any],
+    primed_slot: int,
+    reference_slot: int | None,
+    probabilities: np.ndarray,
+) -> None:
+    # Four decimal places keep the activity dump small for offline sweeps.
+    json.dump(
+        {
+            "session_id": trial["session_id"],
+            "target_present": trial["target_present"],
+            "primed_slot": primed_slot,
+            "reference_slot": reference_slot,
+            "activity": [round(float(value), 4) for value in probabilities[:, primed_slot]],
+        },
+        dump,
+        allow_nan=False,
+    )
+    dump.write("\n")
+    dump.flush()
 
 
 def _git(*values: str) -> str | None:
@@ -401,6 +424,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--threads", type=int, default=16)
     parser.add_argument("--checkpoint-every", type=int, default=10)
     parser.add_argument("--dicone", default="/home3/adnan/repos/DiCoNe")
+    parser.add_argument(
+        "--dump-slot-activity",
+        help="write primed-slot activity traces as JSON Lines",
+    )
     return parser
 
 
@@ -423,7 +450,10 @@ def main() -> None:
         "mode": "ts_accuracy",
         "started_unix_s": time.time(),
     }
+    activity_dump = None
     try:
+        if args.dump_slot_activity is not None:
+            activity_dump = Path(args.dump_slot_activity).open("w")  # noqa: SIM115
         artifact_metadata = _artifact_metadata(artifact)
         trials = _enumerate_trials(manifest, eval_root, enroll_index)
         if not trials:
@@ -577,6 +607,10 @@ def main() -> None:
                     "independent": {"text": text, "score": score},
                 }
             )
+            if activity_dump is not None:
+                _write_slot_activity(
+                    activity_dump, trial, primed_slot, reference_slot, probabilities
+                )
             report["completed_cuts"] = number
             if number % args.checkpoint_every == 0:
                 _write_json(output, report)
@@ -602,6 +636,8 @@ def main() -> None:
         report["traceback"] = traceback.format_exc()
         raise
     finally:
+        if activity_dump is not None:
+            activity_dump.close()
         report["finished_unix_s"] = time.time()
         _write_json(output, report)
 

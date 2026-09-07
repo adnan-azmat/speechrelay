@@ -431,6 +431,130 @@ def check_bicep(results: list[tuple[str, str]]) -> None:
     )
     results.append(("PASS", "usage writer is Storage Blob Data Contributor at container scope"))
 
+    lifecycle = next(
+        (
+            item
+            for item in arm["resources"]
+            if item["type"] == "Microsoft.Resources/deployments"
+            and item["name"] == "dicon-content-lifecycle"
+        ),
+        None,
+    )
+    _check(lifecycle is not None, "content lifecycle policy module is missing")
+    lifecycle_template = lifecycle["properties"]["template"] if lifecycle else {}
+    lifecycle_policies = [
+        item
+        for item in lifecycle_template.get("resources", [])
+        if item["type"] == "Microsoft.Storage/storageAccounts/managementPolicies"
+    ]
+    _check(
+        len(lifecycle_policies) == 1,
+        "content lifecycle module must declare exactly one storage management policy",
+    )
+    policy = lifecycle_policies[0] if lifecycle_policies else {}
+    rules = policy.get("properties", {}).get("policy", {}).get("rules", [])
+    _check(
+        len(rules) == 3,
+        f"content lifecycle policy must have exactly three rules; got {len(rules)}",
+    )
+
+    lifecycle_parameters = lifecycle_template.get("parameters", {})
+    _check(
+        lifecycle_parameters.get("contentContainerName", {}).get("defaultValue") == "content"
+        and lifecycle_parameters.get("contentBlobPrefix", {}).get("defaultValue") == "content/v1",
+        "content lifecycle prefix defaults must be content and content/v1",
+    )
+
+    def lifecycle_prefix(value: object) -> str:
+        """Resolve one ARM format() expression over this module's own defaults.
+
+        The prefixes are built from two module parameters through an
+        intermediate variable, so the compiled template carries
+        `[format('{0}/7d', variables('contentPrefix'))]` rather than a literal.
+        Resolving it here is what lets the pairing and containment checks below
+        compare real strings offline, with no cloud call.
+        """
+        if not isinstance(value, str):
+            return ""
+        if not value.startswith("["):
+            return value
+        resolved = value
+        for _ in range(4):  # bounded: parameters -> variable -> prefix
+            match = re.fullmatch(r"\[?format\('([^']*)'((?:, [^,]+)+)\)\]?", resolved)
+            if match is None:
+                break
+            template, argument_text = match.group(1), match.group(2)
+            arguments = []
+            for argument in argument_text.split(", ")[1:]:
+                reference = re.fullmatch(r"(parameters|variables)\('([^']+)'\)", argument)
+                if reference is None:
+                    return ""
+                if reference.group(1) == "parameters":
+                    default = lifecycle_parameters.get(reference.group(2), {})
+                    arguments.append(str(default.get("defaultValue", "")))
+                else:
+                    inner = lifecycle_template.get("variables", {}).get(reference.group(2), "")
+                    arguments.append(lifecycle_prefix(inner))
+            if not all(arguments):
+                return ""
+            resolved = template.format(*arguments)
+        return resolved
+
+    CONTENT_CONTAINER = "content"
+    expected_lifecycle_rules = {
+        "content-expire-7d": ("content/content/v1/7d", 7),
+        "content-expire-30d": ("content/content/v1/30d", 30),
+        "content-expire-90d": ("content/content/v1/90d", 90),
+    }
+    _check(
+        {rule.get("name") for rule in rules} == set(expected_lifecycle_rules),
+        "content lifecycle rules must be named for the 7d, 30d, and 90d tiers",
+    )
+    for rule in rules:
+        name = rule.get("name")
+        expected_prefix, expected_days = expected_lifecycle_rules.get(name, ("", None))
+        definition = rule.get("definition", {})
+        filters = definition.get("filters", {})
+        prefixes = filters.get("prefixMatch")
+        resolved_prefixes = (
+            [lifecycle_prefix(prefix) for prefix in prefixes] if isinstance(prefixes, list) else []
+        )
+        delete = definition.get("actions", {}).get("baseBlob", {}).get("delete", {})
+        _check(
+            rule.get("enabled") is True
+            and rule.get("type") == "Lifecycle"
+            and filters.get("blobTypes") == ["blockBlob"],
+            f"{name} must be enabled, Lifecycle, and filtered to blockBlob",
+        )
+        # This policy is account-wide and the account also holds the immutable
+        # model artifacts and the usage journals -- in their own containers, so
+        # their blob names begin "models/" and "usage/". Requiring every rule to
+        # sit under the content container is what keeps a lifecycle rule from
+        # ever deleting a model. A missing or empty prefixMatch matches
+        # everything, so it fails here too.
+        _check(
+            isinstance(prefixes, list)
+            and prefixes
+            and all(isinstance(prefix, str) and prefix for prefix in prefixes)
+            and all(resolved_prefixes)
+            and all(prefix.startswith(f"{CONTENT_CONTAINER}/") for prefix in resolved_prefixes),
+            f"{name} must have a non-empty prefixMatch inside the content container",
+        )
+        _check(
+            resolved_prefixes == [expected_prefix]
+            and delete.get("daysAfterCreationGreaterThan") == expected_days,
+            f"{name} must pair {expected_prefix!r} with creation-time expiry "
+            f"of {expected_days} days",
+        )
+        _check(
+            "daysAfterCreationGreaterThan" in delete
+            and "daysAfterModificationGreaterThan" not in delete,
+            f"{name} must use daysAfterCreationGreaterThan, not daysAfterModificationGreaterThan",
+        )
+    results.append(
+        ("PASS", "content lifecycle policy retains only the three creation-time content tiers")
+    )
+
     # --- SR-040 ingress-tier compiled-ARM surface ------------------------
     variables = arm["variables"]
     resources = arm["resources"]

@@ -632,6 +632,15 @@ module contentBlobWriterAssignment 'modules/storage-blob-writer.bicep' = {
   }
 }
 
+module contentLifecycle 'modules/storage-lifecycle.bicep' = {
+  name: 'dicon-content-lifecycle'
+  scope: resourceGroup(storageResourceGroupName)
+  params: {
+    storageAccountName: storageAccountName
+    contentContainerName: contentContainerName
+  }
+}
+
 module tableContributorAssignment 'modules/storage-table-contributor.bicep' = {
   name: 'dicon-table-contributor-assignment'
   scope: resourceGroup(storageResourceGroupName)

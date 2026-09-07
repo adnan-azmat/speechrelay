@@ -958,11 +958,23 @@ def _enforce_scope(principal: Principal, required: str) -> None:
 def _enforce_entitlements(
     principal: Principal, request: SessionCreate, scheduler: Scheduler
 ) -> None:
-    """Refuse scoped keys beyond their grants; empty scopes remain unrestricted.
+    """Refuse keys beyond their grants; empty scopes remain unrestricted except content.
 
     Empty scopes mean records issued before entitlement support retain their
-    established unrestricted behavior, just as they do for route scopes.
+    established unrestricted behavior for pre-existing capabilities, just as
+    they do for route scopes. Content retention remains fail-closed.
     """
+    # Content retention did not exist when unscoped keys were issued, so an
+    # empty scope list cannot grant it. This follows the fail-closed direction
+    # for malformed `speakers_*` scopes below. It applies only to issued keys:
+    # anonymous and static principals have no key record to entitle.
+    if (
+        request.store_content
+        and principal.key_id is not None
+        and "store_content" not in principal.scopes
+    ):
+        scheduler.metrics.inc("entitlement_rejections")
+        raise Forbidden("token is not entitled to content retention")
     if not principal.scopes:
         return
     mode_scope = "mode_mt" if request.mode is Mode.MT else "mode_ts"
@@ -987,9 +999,6 @@ def _enforce_entitlements(
     if speaker_limits and declared_speakers > min(speaker_limits):
         scheduler.metrics.inc("entitlement_rejections")
         raise Forbidden("token is not entitled to this speaker count")
-    if request.store_content and "store_content" not in principal.scopes:
-        scheduler.metrics.inc("entitlement_rejections")
-        raise Forbidden("token is not entitled to content retention")
 
 
 def _read_wav(payload: bytes, sample_rate: int) -> np.ndarray:

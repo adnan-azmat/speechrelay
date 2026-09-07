@@ -44,19 +44,29 @@ def test_scoped_key_enforces_mode_speaker_and_retention_entitlements(tmp_path):
     app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1, drain_timeout_seconds=0.01), store)
     headers = _headers(restricted)
     with TestClient(app) as client:
-        for request in (
-            {"mode": "ts_asr"},
-            {"mode": "mt_asr", "expected_num_speakers": 4},
-            {"mode": "mt_asr", "expected_num_speakers": "auto"},
+        for request, message in (
+            ({"mode": "ts_asr"}, "token is not entitled to this mode"),
+            (
+                {"mode": "mt_asr", "expected_num_speakers": 4},
+                "token is not entitled to this speaker count",
+            ),
+            (
+                {"mode": "mt_asr", "expected_num_speakers": "auto"},
+                "token is not entitled to this speaker count",
+            ),
             # expected_num_speakers is pinned to 2 here on purpose. It defaults
             # to "auto", which counts as 4, so without the pin this case is
             # refused by the SPEAKER branch and would still pass with the
             # store_content check deleted entirely.
-            {"mode": "mt_asr", "expected_num_speakers": 2, "store_content": True},
+            (
+                {"mode": "mt_asr", "expected_num_speakers": 2, "store_content": True},
+                "token is not entitled to content retention",
+            ),
         ):
             response = client.post("/v1/sessions", json=request, headers=headers)
             assert response.status_code == 403
             assert response.json()["error"]["code"] == "forbidden"
+            assert response.json()["error"]["message"] == message
         accepted = client.post(
             "/v1/sessions",
             json={
@@ -116,6 +126,30 @@ def test_mode_and_speakerless_scopes_and_unscoped_keys_remain_unrestricted(tmp_p
             ).status_code
             == 200
         )
+
+
+def test_unscoped_key_refuses_content_retention_but_keeps_legacy_capabilities(tmp_path):
+    store, _, _, legacy, _ = _issue_keys(tmp_path)
+    config = ServiceConfig(
+        batch_wait_ms=1, drain_timeout_seconds=0.01, content_spool_path=str(tmp_path / "spool")
+    )
+    app = create_app(EchoEngine, config, store)
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/sessions",
+            json={"mode": "mt_asr", "expected_num_speakers": 2, "store_content": True},
+            headers=_headers(legacy),
+        )
+        assert response.status_code == 403
+        assert response.json()["error"]["message"] == "token is not entitled to content retention"
+    app = create_app(EchoEngine, config, store)
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/sessions",
+            json={"mode": "mt_asr", "expected_num_speakers": 2},
+            headers=_headers(legacy),
+        )
+        assert response.status_code == 200
 
 
 @pytest.mark.parametrize("configured", [False, True])

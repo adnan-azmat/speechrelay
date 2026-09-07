@@ -32,7 +32,6 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import benchmark_service
 
-
 P99_DELTA_LIMIT_S = 0.50
 SLOPE_LIMIT_S_PER_S = 0.01
 POLICY_VALUES_NOTE = (
@@ -78,7 +77,7 @@ def window_stats(samples: list[dict]) -> dict:
     if not len(values):
         return {"count": 0, "p50": None, "p99": None, "mean": None}
     return {
-        "count": int(len(values)),
+        "count": len(values),
         "p50": float(np.percentile(values, 50)),
         "p99": float(np.percentile(values, 99)),
         "mean": float(values.mean()),
@@ -232,7 +231,9 @@ async def _run_established(base: str, pcm: bytes, args) -> list[dict]:
             result["samples"] = [
                 {"timestamp_s": started_at + audio_end + lag, "lag_s": lag}
                 for audio_end, lag in zip(
-                    result.get("partial_audio_end_s", []), result.get("partial_lag_s", [])
+                    result.get("partial_audio_end_s", []),
+                    result.get("partial_lag_s", []),
+                    strict=False,
                 )
             ]
             result["completed"] = (

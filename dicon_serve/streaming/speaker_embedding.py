@@ -8,12 +8,12 @@ temporary recordings are created.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 import numpy as np
 import torch
-
 
 DEFAULT_TITANET_NEMO = Path(
     "/home3/adnan/.cache/torch/NeMo/NeMo_2.8.0rc0/titanet-l/"
@@ -62,7 +62,7 @@ class SpeakerEmbeddingAdapter:
         checkpoint_name: str = "loaded-model",
         min_audio_s: float = 0.5,
         max_audio_s: float = 60.0,
-    ) -> "SpeakerEmbeddingAdapter":
+    ) -> SpeakerEmbeddingAdapter:
         """Wrap a loaded model, primarily for worker composition and unit tests."""
         self = cls.__new__(cls)
         self._initialize(model, checkpoint_name, min_audio_s, max_audio_s)

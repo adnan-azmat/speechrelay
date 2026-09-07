@@ -120,7 +120,7 @@ def main() -> None:
         )
         fields = {
             name: None if getattr(state, name, None) is None else list(getattr(state, name).shape)
-            for name in SortformerBatchScheduler._STATE_FIELDS + ("fifo_preds", "spk_perm")
+            for name in (*SortformerBatchScheduler._STATE_FIELDS, "fifo_preds", "spk_perm")
         }
         report = {
             "status": "passed",

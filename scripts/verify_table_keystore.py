@@ -57,10 +57,10 @@ _ROOT = str(Path(__file__).resolve().parent.parent)
 
 try:
     from dicon_serve.service.keystore import (
-        TableKeyStore,
         _ALPHABET,
         _KEY_ID_LENGTH,
         _PARTITION,
+        TableKeyStore,
     )
 except ModuleNotFoundError:
     # Standalone or throwaway-venv runs: find the checkout this script lives in.
@@ -69,10 +69,10 @@ except ModuleNotFoundError:
     if _ROOT not in sys.path:
         sys.path.insert(0, _ROOT)
     from dicon_serve.service.keystore import (
-        TableKeyStore,
         _ALPHABET,
         _KEY_ID_LENGTH,
         _PARTITION,
+        TableKeyStore,
     )
 
 _TABLE_NAME_PREFIX = "apikeysverify"

@@ -14,9 +14,8 @@ import glob
 import os
 
 import torch
-from omegaconf import OmegaConf, open_dict
-
 from nemo.utils import logging
+from omegaconf import OmegaConf, open_dict
 
 from dicon_serve.model.dicon import DiCoNRNNTBPEModel, default_fddt_cfg
 

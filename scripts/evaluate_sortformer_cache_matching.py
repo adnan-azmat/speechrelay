@@ -15,16 +15,17 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from dicon_serve.streaming.diarizer_batch import BatchedSortformerStreamingStno  # noqa: E402
-from dicon_serve.service.speaker import TargetSlotMatcher  # noqa: E402
-from generate_speaker_matching_manifest import _aligner, _absent_enrollment, _speakers  # noqa: E402
-from evaluate_target_profile import (  # noqa: E402
+from evaluate_target_profile import (
     choose_enrollment,
     greedy_map,
     load_wav,
     parse_textgrid,
     tier_activity,
 )
+from generate_speaker_matching_manifest import _absent_enrollment, _aligner, _speakers
+
+from dicon_serve.service.speaker import TargetSlotMatcher
+from dicon_serve.streaming.diarizer_batch import BatchedSortformerStreamingStno
 
 
 def main() -> None:
@@ -159,7 +160,7 @@ def main() -> None:
         absent_policy = [row["policies"][key] for row in absent_rows]
         correct = [
             policy
-            for row, policy in zip(present_rows, present_policy)
+            for row, policy in zip(present_rows, present_policy, strict=False)
             if policy["locked"] and policy["final_slot"] == row["target_slot"]
         ]
         lock_times = [
@@ -171,7 +172,7 @@ def main() -> None:
             / max(len(present_rows), 1),
             "misidentification_rate": sum(
                 policy["locked"] and policy["final_slot"] != row["target_slot"]
-                for row, policy in zip(present_rows, present_policy)
+                for row, policy in zip(present_rows, present_policy, strict=False)
             )
             / max(len(present_rows), 1),
             "ever_wrong_rate": sum(policy["ever_wrong"] for policy in present_policy)

@@ -16,7 +16,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
-from make_multitalker_clip import (  # noqa: E402
+import itertools
+
+from make_multitalker_clip import (
     ENROLLMENT_SECONDS,
     PEAK_TARGET,
     Turn,
@@ -48,7 +50,7 @@ def _max_active_by_interval(turns: list[Turn]) -> int:
     """Peak turn concurrency, re-derived by probing between boundaries."""
     bounds = sorted({turn.start_s for turn in turns} | {turn.end_s for turn in turns})
     peak = 0
-    for lo, hi in zip(bounds, bounds[1:]):
+    for lo, hi in itertools.pairwise(bounds):
         mid = (lo + hi) / 2
         peak = max(peak, sum(1 for turn in turns if turn.start_s <= mid < turn.end_s))
     return peak
@@ -81,7 +83,7 @@ def test_speakers_take_turns_in_round_robin():
 
 def test_zero_overlap_ratio_leaves_no_overlap():
     turns = plan_turns(_duration_pools(), 150.0, 0.0)
-    for earlier, later in zip(turns, turns[1:]):
+    for earlier, later in itertools.pairwise(turns):
         assert earlier.end_s <= later.start_s + 1e-9
     assert measured_overlap_ratio(turns, 150.0) == 0.0
 
@@ -122,7 +124,7 @@ def test_render_mix_length_and_peak():
     turns = plan_turns([[1.0], [1.0]], 3.0, 0.0)
     tracks = [np.full(16_000, 0.1) for _ in turns]
     mix = render_mix(tracks, turns, 3.0, 16_000)
-    assert mix.shape == (int(round(3.0 * 16_000)),)
+    assert mix.shape == (round(3.0 * 16_000),)
     assert mix.dtype == np.float64
     assert abs(float(np.max(np.abs(mix))) - 0.89) <= 1e-6
 
@@ -184,14 +186,14 @@ def test_build_enrollment_length_long_input():
     # 12.0 s at 16 kHz is 192 000 samples; longer input must be truncated.
     long_tracks = [np.full(100_000, 0.3), np.full(100_000, 0.2)]
     out = build_enrollment(long_tracks, ENROLLMENT_SECONDS, 16_000)
-    assert out.shape == (int(round(12.0 * 16_000)),)
+    assert out.shape == (round(12.0 * 16_000),)
 
 
 def test_build_enrollment_length_short_input_cycles():
     # Much shorter than 12 s — must cycle, not zero-pad.
     short_track = np.full(8_000, 0.3)  # 0.5 s
     out = build_enrollment([short_track], ENROLLMENT_SECONDS, 16_000)
-    assert out.shape == (int(round(12.0 * 16_000)),)
+    assert out.shape == (round(12.0 * 16_000),)
     # Zero-padding would leave silence beyond the first piece; cycling does
     # not — the second chunk must be non-zero and equal to the first.
     assert float(np.max(np.abs(out[8_000:16_000]))) > 1e-9

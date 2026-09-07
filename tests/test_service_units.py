@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import concurrent.futures
+import contextlib
 import io
 import json
 import logging
@@ -10,11 +11,14 @@ import os
 import secrets
 import threading
 import time
-from collections import OrderedDict
-from collections import deque
+from collections import OrderedDict, deque
 from types import SimpleNamespace
 from unittest import mock
 
+# The `# noqa: SIM117` markers below are deliberate. Merging those nested
+# `with` statements would put a websocket connect on the same line as the
+# `pytest.raises` that must wrap it, which reads as one intent when it is
+# two. The rule stays enabled so new nesting is still caught.
 import numpy as np
 import pytest
 import soundfile as sf
@@ -27,7 +31,6 @@ from starlette.websockets import WebSocketDisconnect
 from dicon_serve.service import app as app_module
 from dicon_serve.service.app import create_app
 from dicon_serve.service.config import ServiceConfig, resume_config_from_env
-from dicon_serve.service.logging import JsonFormatter
 from dicon_serve.service.engine import AudioWork, EchoEngine
 from dicon_serve.service.errors import (
     InvalidRequest,
@@ -35,7 +38,8 @@ from dicon_serve.service.errors import (
     Overloaded,
     Unauthorized,
 )
-from dicon_serve.service.keystore import FileKeyStore, _StoredKey, _replace
+from dicon_serve.service.keystore import FileKeyStore, _replace, _StoredKey
+from dicon_serve.service.logging import JsonFormatter
 from dicon_serve.service.metrics import Metrics
 from dicon_serve.service.protocol import Mode, ReadyResponse, SessionCreate
 from dicon_serve.service.real_engine import (
@@ -406,7 +410,7 @@ def test_process_local_diar_features_are_bit_exact_and_preprocessed_once():
     second = engine._diar_features(states, cache)
 
     assert model.calls == 2  # reference once, then only the first cached call
-    for expected, cached, reused in zip(reference, first, second):
+    for expected, cached, reused in zip(reference, first, second, strict=False):
         torch.testing.assert_close(cached[0], expected[0], rtol=0, atol=0)
         torch.testing.assert_close(reused[0], expected[0], rtol=0, atol=0)
         assert cached[1] == reused[1] == expected[1]
@@ -454,7 +458,7 @@ def test_aligned_speaker_rows_share_bit_exact_asr_preprocessing():
     shared = [engine._prepare_asr_work(state, row, cache) for row in rows]
 
     assert preprocessor.calls == 3  # two old-path calls, one shared call
-    for expected, actual in zip(reference, shared):
+    for expected, actual in zip(reference, shared, strict=False):
         assert expected is not None and actual is not None
         torch.testing.assert_close(actual.mel, expected.mel, rtol=0, atol=0)
         torch.testing.assert_close(actual.stno, expected.stno, rtol=0, atol=0)
@@ -550,7 +554,7 @@ def test_coalescing_a_partial_concatenates_committed_words():
         assert mailbox.put(_partial("speaker_0", 0, ["alpha"], "be", revision=1)) == "accepted"
         assert mailbox.put(_partial("speaker_0", 1, ["beta"], "ga", revision=2)) == "coalesced"
         assert mailbox.put(_partial("speaker_0", 2, ["gamma"], "", revision=3)) == "coalesced"
-        merged = [item for item in mailbox._items if item["type"] == "transcript.partial"][0]
+        merged = next(item for item in mailbox._items if item["type"] == "transcript.partial")
         assert merged["stable_prefix_words"] == 0
         assert merged["appended"] == ["alpha", "beta", "gamma"]
         assert merged["open_word"] == ""
@@ -567,7 +571,7 @@ def test_a_gapped_partial_is_reported_rather_than_merged_wrongly():
         mailbox.put(_partial("speaker_0", 0, ["alpha"]))
         # stable_prefix_words 7 cannot follow a delta that ended at word 1.
         assert mailbox.put(_partial("speaker_0", 7, ["theta"])) == "dropped"
-        kept = [item for item in mailbox._items if item["type"] == "transcript.partial"][0]
+        kept = next(item for item in mailbox._items if item["type"] == "transcript.partial")
         assert kept["stable_prefix_words"] == 7
     finally:
         loop.close()
@@ -1155,21 +1159,23 @@ def test_ready_response_health_state_is_derived_from_ready():
 
 def test_single_connection_create_and_stream_needs_no_worker_affinity():
     app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1))
-    with TestClient(app) as client:
-        with client.websocket_connect("/v1/stream", subprotocols=["dicon.v1"]) as ws:
-            ws.send_json({"type": "session.create", "mode": "mt_asr", "expected_num_speakers": 1})
-            accepted = ws.receive_json()
-            assert accepted["type"] == "session.accepted"
-            assert accepted["state"] == "ready"
-            ws.send_json({"type": "stream.start"})
-            assert ws.receive_json()["state"] == "streaming"
-            ws.send_bytes(np.zeros(1600, dtype="<i2").tobytes())
-            assert ws.receive_json()["type"] == "transcript.partial"
-            ws.send_json({"type": "stream.end"})
-            events = []
-            while not events or events[-1]["type"] != "session.completed":
-                events.append(ws.receive_json())
-            assert any(event["type"] == "transcript.final" for event in events)
+    with (
+        TestClient(app) as client,
+        client.websocket_connect("/v1/stream", subprotocols=["dicon.v1"]) as ws,
+    ):
+        ws.send_json({"type": "session.create", "mode": "mt_asr", "expected_num_speakers": 1})
+        accepted = ws.receive_json()
+        assert accepted["type"] == "session.accepted"
+        assert accepted["state"] == "ready"
+        ws.send_json({"type": "stream.start"})
+        assert ws.receive_json()["state"] == "streaming"
+        ws.send_bytes(np.zeros(1600, dtype="<i2").tobytes())
+        assert ws.receive_json()["type"] == "transcript.partial"
+        ws.send_json({"type": "stream.end"})
+        events = []
+        while not events or events[-1]["type"] != "session.completed":
+            events.append(ws.receive_json())
+        assert any(event["type"] == "transcript.final" for event in events)
 
 
 def test_quota_refuses_keys_but_never_static_principals(tmp_path):
@@ -1200,11 +1206,11 @@ def test_quota_refuses_keys_but_never_static_principals(tmp_path):
             ).status_code
             == 200
         )
-        with pytest.raises(WebSocketDenialResponse) as denied:
-            with client.websocket_connect(
-                "/v1/stream", subprotocols=["dicon.v1"], headers=key_headers
-            ):
-                pass
+        with (
+            pytest.raises(WebSocketDenialResponse) as denied,
+            client.websocket_connect("/v1/stream", subprotocols=["dicon.v1"], headers=key_headers),
+        ):
+            pass
         assert denied.value.status_code == 402
         assert denied.value.json()["error"]["code"] == "quota_exhausted"
 
@@ -1395,7 +1401,7 @@ class _RejectingKeyStore:
 
     async def verify(self, authorization):
         self.verifications.append(authorization)
-        return None
+        return
 
     async def add_consumption(self, *_args):
         pass
@@ -1419,13 +1425,13 @@ def _throttle_test_app(config):
 def test_failed_authorization_logs_the_resolved_throttle_source(caplog):
     source = "203.0.113.7"
     throttle = app_module._FailedAuthThrottle(burst=2, clock=lambda: 0.0)
-    with caplog.at_level(logging.WARNING, logger="dicon_serve.auth"):
-        with pytest.raises(Unauthorized):
-            asyncio.run(
-                app_module._authorize(
-                    _AUTH, "Bearer invalid", _RejectingKeyStore(), throttle, source
-                )
-            )
+    with (
+        caplog.at_level(logging.WARNING, logger="dicon_serve.auth"),
+        pytest.raises(Unauthorized),
+    ):
+        asyncio.run(
+            app_module._authorize(_AUTH, "Bearer invalid", _RejectingKeyStore(), throttle, source)
+        )
     records = [record for record in caplog.records if record.getMessage() == "auth.failed"]
     assert len(records) == 1
     fields = records[0].fields
@@ -1442,13 +1448,13 @@ def test_exhausted_failed_authorization_logs_exhausted_bucket(caplog):
             app_module._authorize(_AUTH, "Bearer invalid", _RejectingKeyStore(), throttle, source)
         )
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="dicon_serve.auth"):
-        with pytest.raises(Unauthorized):
-            asyncio.run(
-                app_module._authorize(
-                    _AUTH, "Bearer invalid", _RejectingKeyStore(), throttle, source
-                )
-            )
+    with (
+        caplog.at_level(logging.WARNING, logger="dicon_serve.auth"),
+        pytest.raises(Unauthorized),
+    ):
+        asyncio.run(
+            app_module._authorize(_AUTH, "Bearer invalid", _RejectingKeyStore(), throttle, source)
+        )
     records = [record for record in caplog.records if record.getMessage() == "auth.failed"]
     assert len(records) == 1
     fields = records[0].fields
@@ -1460,13 +1466,10 @@ def test_exhausted_failed_authorization_logs_exhausted_bucket(caplog):
 def test_failed_authorization_logs_never_contain_the_credential(caplog):
     credential = "Bearer srk_leakcanary_value"
     throttle = app_module._FailedAuthThrottle(burst=2, clock=lambda: 0.0)
-    with caplog.at_level(logging.DEBUG):
-        with pytest.raises(Unauthorized):
-            asyncio.run(
-                app_module._authorize(
-                    _AUTH, credential, _RejectingKeyStore(), throttle, "203.0.113.9"
-                )
-            )
+    with caplog.at_level(logging.DEBUG), pytest.raises(Unauthorized):
+        asyncio.run(
+            app_module._authorize(_AUTH, credential, _RejectingKeyStore(), throttle, "203.0.113.9")
+        )
     for record in caplog.records:
         assert "leakcanary" not in record.getMessage()
         for value in getattr(record, "fields", {}).values():
@@ -1565,7 +1568,7 @@ def test_websocket_throttle_honours_forwarded_header_from_a_trusted_peer():
     )
     with TestClient(app, client=("10.0.0.5", 4242)) as client:
         for forwarded in ("203.0.113.7", "203.0.113.7", "203.0.113.8"):
-            with pytest.raises(WebSocketDenialResponse) as excinfo:
+            with pytest.raises(WebSocketDenialResponse) as excinfo:  # noqa: SIM117
                 with client.websocket_connect(
                     "/v1/stream", subprotocols=["dicon.v1"], headers={"CF-Connecting-IP": forwarded}
                 ):
@@ -1602,7 +1605,7 @@ def test_websocket_auth_failure_is_a_real_http_401_handshake(route, credential):
     app = create_app(EchoEngine, _AUTH)
     headers = {} if credential is None else {"Authorization": credential}
     with TestClient(app) as client:
-        with pytest.raises(WebSocketDenialResponse) as excinfo:
+        with pytest.raises(WebSocketDenialResponse) as excinfo:  # noqa: SIM117
             with client.websocket_connect(route, subprotocols=["dicon.v1"], headers=headers):
                 pass
         assert excinfo.value.status_code == 401
@@ -1621,7 +1624,7 @@ def test_websocket_accepts_the_configured_credential(route):
                 assert ws.receive_json()["type"] == "session.accepted"
         else:
             # An authorized but unknown session is a 4409, not an auth failure.
-            with pytest.raises(WebSocketDisconnect) as excinfo:
+            with pytest.raises(WebSocketDisconnect) as excinfo:  # noqa: SIM117
                 with client.websocket_connect(route, subprotocols=["dicon.v1"], headers=headers):
                     pass
             assert not isinstance(excinfo.value, WebSocketDenialResponse)
@@ -1635,27 +1638,31 @@ def test_websocket_accepts_keystore_token_as_bearer_subprotocol(tmp_path):
 
     store, issued = asyncio.run(prepare())
     app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1), store)
-    with TestClient(app) as client:
-        with client.websocket_connect(
+    with (
+        TestClient(app) as client,
+        client.websocket_connect(
             "/v1/stream", subprotocols=["dicon.v1", "BeArEr." + issued.token]
-        ) as ws:
-            # Only the application protocol may be selected in the response.
-            assert ws.accepted_subprotocol == "dicon.v1"
-            ws.send_json({"type": "session.create", "mode": "mt_asr"})
-            assert ws.receive_json()["type"] == "session.accepted"
+        ) as ws,
+    ):
+        # Only the application protocol may be selected in the response.
+        assert ws.accepted_subprotocol == "dicon.v1"
+        ws.send_json({"type": "session.create", "mode": "mt_asr"})
+        assert ws.receive_json()["type"] == "session.accepted"
 
 
 def test_websocket_authorization_header_still_works_and_wins_over_subprotocol():
     app = create_app(EchoEngine, _AUTH)
-    with TestClient(app) as client:
-        with client.websocket_connect(
+    with (
+        TestClient(app) as client,
+        client.websocket_connect(
             "/v1/stream",
             subprotocols=["dicon.v1", "bearer.not-a-valid-token"],
             headers={"Authorization": _CREDENTIAL},
-        ) as ws:
-            assert ws.accepted_subprotocol == "dicon.v1"
-            ws.send_json({"type": "session.create", "mode": "mt_asr"})
-            assert ws.receive_json()["type"] == "session.accepted"
+        ) as ws,
+    ):
+        assert ws.accepted_subprotocol == "dicon.v1"
+        ws.send_json({"type": "session.create", "mode": "mt_asr"})
+        assert ws.receive_json()["type"] == "session.accepted"
 
 
 @pytest.mark.parametrize(
@@ -1668,7 +1675,7 @@ def test_websocket_authorization_header_still_works_and_wins_over_subprotocol():
 def test_websocket_refuses_malformed_or_unknown_bearer_subprotocol(subprotocols):
     app = create_app(EchoEngine, _AUTH)
     with TestClient(app) as client:
-        with pytest.raises(WebSocketDenialResponse) as excinfo:
+        with pytest.raises(WebSocketDenialResponse) as excinfo:  # noqa: SIM117
             with client.websocket_connect("/v1/stream", subprotocols=subprotocols):
                 pass
         assert excinfo.value.status_code == 401
@@ -1694,7 +1701,7 @@ def test_websocket_bearer_subprotocol_enforces_expiry_and_asr_scope(tmp_path):
     app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1), store)
     with TestClient(app) as client:
         for token, status in ((expired.token, 401), (admin_only.token, 403)):
-            with pytest.raises(WebSocketDenialResponse) as excinfo:
+            with pytest.raises(WebSocketDenialResponse) as excinfo:  # noqa: SIM117
                 with client.websocket_connect(
                     "/v1/stream", subprotocols=["dicon.v1", "bearer." + token]
                 ):
@@ -1705,7 +1712,7 @@ def test_websocket_bearer_subprotocol_enforces_expiry_and_asr_scope(tmp_path):
 def test_websocket_dicon_protocol_alone_is_unauthorized_when_configured():
     app = create_app(EchoEngine, _AUTH)
     with TestClient(app) as client:
-        with pytest.raises(WebSocketDenialResponse) as excinfo:
+        with pytest.raises(WebSocketDenialResponse) as excinfo:  # noqa: SIM117
             with client.websocket_connect("/v1/stream", subprotocols=["dicon.v1"]):
                 pass
         assert excinfo.value.status_code == 401
@@ -1773,7 +1780,7 @@ def test_non_ascii_authorization_is_unauthorized_not_a_traceback(route):
         assert (
             client.post("/v1/sessions", json={"mode": "mt_asr"}, headers=headers).status_code == 401
         )
-        with pytest.raises(WebSocketDenialResponse) as excinfo:
+        with pytest.raises(WebSocketDenialResponse) as excinfo:  # noqa: SIM117
             with client.websocket_connect(route, subprotocols=["dicon.v1"], headers=headers):
                 pass
         assert excinfo.value.status_code == 401
@@ -1842,11 +1849,9 @@ def test_the_escape_hatch_logs_an_error_event_every_time(host, flag, caplog):
     ],
 )
 def test_no_hatch_event_when_the_hatch_did_not_open(env, caplog):
-    with caplog.at_level(logging.ERROR, logger="dicon_serve.server"):
-        try:
+    with caplog.at_level(logging.ERROR, logger="dicon_serve.server"):  # noqa: SIM117
+        with contextlib.suppress(RuntimeError):
             resolve_bind_host(env)
-        except RuntimeError:
-            pass
     assert not [
         record
         for record in caplog.records
@@ -2327,10 +2332,8 @@ def _end_websocket(ws):
     against the pristine tree). The portal is still torn down by then, so
     swallowing it leaves no thread behind.
     """
-    try:
+    with contextlib.suppress(asyncio.CancelledError, concurrent.futures.CancelledError):
         ws.__exit__(None, None, None)
-    except (asyncio.CancelledError, concurrent.futures.CancelledError):
-        pass
 
 
 def test_resume_defaults_off_and_off_disconnect_destroys_the_session():
@@ -2723,12 +2726,12 @@ def test_resume_authorization_is_identical_to_a_fresh_connection():
         assert _wait_until(lambda: sid not in scheduler._claimed_transports)
         # Unauthenticated reattach: refused at the handshake exactly like an
         # unauthenticated fresh connect on the same URL.
-        with pytest.raises(WebSocketDenialResponse) as denied:
-            with client.websocket_connect(
-                f"{url}?last_seq={state['seq']}", subprotocols=["dicon.v1"]
-            ):
-                pass
-        with pytest.raises(WebSocketDenialResponse) as fresh_denied:
+        with (
+            pytest.raises(WebSocketDenialResponse) as denied,
+            client.websocket_connect(f"{url}?last_seq={state['seq']}", subprotocols=["dicon.v1"]),
+        ):
+            pass
+        with pytest.raises(WebSocketDenialResponse) as fresh_denied:  # noqa: SIM117
             with client.websocket_connect(url, subprotocols=["dicon.v1"]):
                 pass
         assert denied.value.status_code == fresh_denied.value.status_code == 401
@@ -2752,7 +2755,7 @@ def test_a_resume_request_against_a_worker_with_resume_disabled_is_refused():
     with TestClient(app) as client:
         accepted = client.post("/v1/sessions", json={"mode": "mt_asr"}).json()
         url = f"{accepted['websocket_url']}?last_seq=0"
-        with pytest.raises(WebSocketDisconnect) as excinfo:
+        with pytest.raises(WebSocketDisconnect) as excinfo:  # noqa: SIM117
             with client.websocket_connect(url, subprotocols=["dicon.v1"]) as ws:
                 event = ws.receive_json()
                 assert event["type"] == "error"
@@ -2788,11 +2791,11 @@ def _read_until_close(ws, timeout: float = 5.0):
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     try:
         return pool.submit(collect).result(timeout=timeout)
-    except concurrent.futures.TimeoutError:
+    except concurrent.futures.TimeoutError as exc:
         raise AssertionError(
             "server never sent a close frame within "
             f"{timeout}s; a real client observes that as an abrupt 1006 (#79)"
-        )
+        ) from exc
     finally:
         pool.shutdown(wait=False)
 

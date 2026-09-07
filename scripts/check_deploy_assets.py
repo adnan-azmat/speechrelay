@@ -1856,7 +1856,7 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
         (
             i
             for i, entry in enumerate(runcmd_text)
-            if re.search(r"\buseradd\b[^\n]*\b%s\b" % re.escape(account), entry)
+            if re.search(rf"\buseradd\b[^\n]*\b{re.escape(account)}\b", entry)
         ),
         None,
     )

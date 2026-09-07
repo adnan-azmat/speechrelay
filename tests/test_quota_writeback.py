@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from typing import Awaitable, Callable
+from collections.abc import Awaitable, Callable
 
 import pytest
 
@@ -163,7 +163,7 @@ def test_cancelled_session_bills_processed_audio():
 def test_quota_writeback_metric_counts_periodic_and_terminal_flushes():
     async def scenario() -> None:
         metrics = Metrics()
-        records, recorded, on_usage = _recorder(2)
+        _records, recorded, on_usage = _recorder(2)
         scheduler = Scheduler(
             EchoEngine, _config(quota_writeback_seconds=1.0), metrics, on_usage=on_usage
         )

@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import os
 import shutil
-import fcntl
 import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ElementTree
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Iterator, Protocol
-from contextlib import contextmanager
-
+from typing import Protocol
 
 _IMDS_URL = (
     "http://169.254.169.254/metadata/identity/oauth2/token?"

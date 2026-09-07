@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import hashlib
 import logging
@@ -9,7 +10,6 @@ import math
 import os
 import time
 from collections.abc import Callable
-
 
 # These deliberately generous defaults are a judgement call, not measured
 # capacity figures. They protect Table lookups from one source without changing
@@ -148,10 +148,8 @@ class HostFailedAuthThrottle:
 
     @staticmethod
     def _unlink(path: str) -> None:
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.unlink(path)
-        except FileNotFoundError:
-            pass
 
     def _log_store_unavailable(self) -> None:
         if not self._store_unavailable_logged:

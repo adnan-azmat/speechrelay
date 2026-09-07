@@ -130,12 +130,12 @@ def test_batched_matches_per_speaker(model, audio):
         sequential.append(one.stream_utterance(clip, stno[i : i + 1])[0])
 
     assert len(batched) == len(sequential) == 2
-    for i, (b, s) in enumerate(zip(batched, sequential)):
+    for i, (b, s) in enumerate(zip(batched, sequential, strict=False)):
         assert b.text == s.text, (
             f"speaker {i} diverged\n batched:    {b.text!r}\n sequential: {s.text!r}"
         )
         assert [w.word for w in b.words] == [w.word for w in s.words]
-        for wb, ws in zip(b.words, s.words):
+        for wb, ws in zip(b.words, s.words, strict=False):
             assert wb.start == pytest.approx(ws.start, abs=1e-6)
             assert wb.end == pytest.approx(ws.end, abs=1e-6)
 
@@ -217,6 +217,7 @@ def test_enrollment_does_not_leak_between_requests(audio):
     into the second — the streamer is reused, so it has to be reset explicitly.
     """
     from conftest import nemo_path
+
     from dicon_serve.pipeline import Pipeline, PipelineConfig
 
     path = nemo_path()
@@ -246,10 +247,10 @@ def test_enrollment_does_not_leak_between_requests(audio):
 
 def test_int8_keeps_the_decode_loop_in_fp32():
     """Loads its own instance: quantization mutates in place."""
+    from conftest import nemo_path
+
     from dicon_serve.model.loading import load_dicon_model
     from dicon_serve.runtime import quantize_dynamic_int8
-
-    from conftest import nemo_path
 
     path = nemo_path()
     if not os.path.exists(path):
@@ -376,6 +377,7 @@ def test_live_matches_simulated_streaming(model, audio):
 def test_pipeline_transcribes_and_is_faster_than_real_time(audio):
     """The headline claim, on whatever machine the test runs on."""
     from conftest import nemo_path
+
     from dicon_serve.pipeline import Pipeline, PipelineConfig
 
     path = nemo_path()

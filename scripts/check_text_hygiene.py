@@ -42,8 +42,7 @@ def changed_files(root: Path, base: str, head: str) -> list[str]:
     result = subprocess.run(
         ["git", "diff", "--name-only", "-z", f"{base}...{head}"],
         cwd=root,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
         check=False,
     )
     if result.returncode:

@@ -15,6 +15,7 @@ sys.path.append("/home3/adnan/repos/DiCoNe")
 
 from dicon.eval.scoring import aggregate, score_session
 from dicon.txt_norm import get_text_norm
+
 from dicon_serve.model.decode_bias import apply_blank_bias, remove_blank_bias
 from dicon_serve.pipeline import Pipeline, PipelineConfig
 from dicon_serve.streaming.diarizer import (
@@ -114,7 +115,7 @@ def greedy_map(activities, slot_activity, aligner, n_samples):
 
 def hyp_segments(results, speakers, session, duration, norm):
     out = []
-    for result, spk in zip(results, speakers):
+    for result, spk in zip(results, speakers, strict=False):
         words = norm(result.text)
         if words:
             out.append(

@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from dicon_serve.service.app import Principal, _enforce_entitlements
 from dicon_serve.service.errors import Forbidden
@@ -17,7 +18,6 @@ from dicon_serve.service.protocol import (
     SessionCreate,
     StateEvent,
 )
-
 
 ROOT = Path(__file__).parents[1] / "contracts" / "v1"
 
@@ -80,6 +80,7 @@ def validate(schema, value, root=None):
     for condition in schema.get("allOf", ()):
         if _valid(condition.get("if", {}), value, root):
             validate(condition.get("then", {}), value, root)
+    return None
 
 
 def _valid(schema, value, root):
@@ -150,7 +151,7 @@ def test_contract_schema_rejects_required_field_and_incompatible_enum_regression
     bundle["examples"] = dict(example, session_events=[bad])
     with pytest.raises(AssertionError):
         validate(schema, bundle)
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         ErrorEvent.model_validate(bad)
     bundle = json.loads((ROOT / "speechrelay-contracts.json").read_text())
     invalid_policy = dict(example["playground_entitlement_policy"])

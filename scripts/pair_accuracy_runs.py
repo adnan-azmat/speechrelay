@@ -24,10 +24,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from pathlib import Path
 from typing import Any
-
-import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -130,10 +129,12 @@ def _divergence(baseline: list[dict[str, Any]], candidate: list[dict[str, Any]])
     much, which way" — the question a cross-host regression report is really
     being asked.
     """
-    differing_texts = sum(left["text"] != right["text"] for left, right in zip(baseline, candidate))
+    differing_texts = sum(
+        left["text"] != right["text"] for left, right in zip(baseline, candidate, strict=False)
+    )
     deltas = [
         (right["cp_errors"] - left["cp_errors"], left["session_id"])
-        for left, right in zip(baseline, candidate)
+        for left, right in zip(baseline, candidate, strict=False)
         if right["cp_errors"] != left["cp_errors"]
     ]
     worse = sum(delta for delta, _ in deltas if delta > 0)

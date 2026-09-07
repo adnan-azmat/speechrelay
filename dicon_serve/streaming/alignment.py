@@ -101,4 +101,4 @@ class StnoAligner:
         return padded.reshape(activity.shape[0], t_enc, spf).mean(axis=-1)
 
     def seconds_to_frames(self, seconds: float) -> int:
-        return int(round(seconds / self.frame_seconds))
+        return round(seconds / self.frame_seconds)

@@ -13,11 +13,11 @@ from dicon_serve.service.app import Principal, _authorize
 from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.errors import Unauthorized
 from dicon_serve.service.keystore import (
+    _ALPHABET,
+    _SECRET_LENGTH,
     FileKeyStore,
     KeyRecord,
     TableKeyStore,
-    _ALPHABET,
-    _SECRET_LENGTH,
 )
 from dicon_serve.service.server import build_key_store_from_env
 
@@ -149,7 +149,7 @@ def test_cache_ttl_and_table_point_read(tmp_path):
             try:
                 return self.values[(partition_key, row_key)]
             except KeyError:
-                raise Missing()
+                raise Missing() from None
 
         def upsert_entity(self, entity, mode):
             self.values[(entity["PartitionKey"], entity["RowKey"])] = dict(entity)
@@ -211,7 +211,7 @@ def test_table_consumption_etags_make_interleaved_writes_exact():
             try:
                 entity = dict(self.values[key])
             except KeyError:
-                raise Missing()
+                raise Missing() from None
             entity["odata.etag"] = str(self.etags[key])
             return entity
 
@@ -905,7 +905,7 @@ def test_table_merge_last_used_cannot_unrevoke_a_key():
             try:
                 return dict(self.values[(partition_key, row_key)])
             except KeyError:
-                raise Missing()
+                raise Missing() from None
 
         def upsert_entity(self, entity, mode):
             self.values[(entity["PartitionKey"], entity["RowKey"])] = dict(entity)

@@ -16,7 +16,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
-
 _IMDS_URL = (
     "http://169.254.169.254/metadata/identity/oauth2/token?"
     "api-version=2018-02-01&resource=https://storage.azure.com/"

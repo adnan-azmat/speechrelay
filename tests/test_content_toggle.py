@@ -1,18 +1,18 @@
-from collections import OrderedDict
 import json
 import logging
+from collections import OrderedDict
 from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from dicon_serve.service import server
 from dicon_serve.service.app import create_app
 from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.engine import EchoEngine
 from dicon_serve.service.protocol import Mode, SessionCreate
 from dicon_serve.service.scheduler import Scheduler
-from dicon_serve.service import server
 
 
 def _create(tmp_path, request, **config):
@@ -90,21 +90,23 @@ def test_disabled_worker_refuses_http_content_request_without_creating_session()
 
 def test_disabled_worker_refuses_websocket_content_request():
     app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1, drain_timeout_seconds=0.01))
-    with TestClient(app) as client:
-        with pytest.raises(WebSocketDisconnect) as excinfo:
-            with client.websocket_connect("/v1/stream", subprotocols=["dicon.v1"]) as websocket:
-                websocket.send_json(
-                    {
-                        "type": "session.create",
-                        "mode": "mt_asr",
-                        "store_content": True,
-                    }
-                )
-                error = websocket.receive_json()
-                assert error["type"] == "error"
-                assert error["code"] == "validation"
-                assert error["retryable"] is False
-                websocket.receive_json()
+    with (
+        TestClient(app) as client,
+        pytest.raises(WebSocketDisconnect) as excinfo,
+        client.websocket_connect("/v1/stream", subprotocols=["dicon.v1"]) as websocket,
+    ):
+        websocket.send_json(
+            {
+                "type": "session.create",
+                "mode": "mt_asr",
+                "store_content": True,
+            }
+        )
+        error = websocket.receive_json()
+        assert error["type"] == "error"
+        assert error["code"] == "validation"
+        assert error["retryable"] is False
+        websocket.receive_json()
     assert excinfo.value.code == 4400
 
 

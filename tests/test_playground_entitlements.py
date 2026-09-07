@@ -83,15 +83,17 @@ def test_websocket_creation_reports_forbidden_entitlement_handshake(tmp_path):
     store, restricted, _, _, _ = _issue_keys(tmp_path)
     app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1, drain_timeout_seconds=0.01), store)
     with TestClient(app) as client:
-        with pytest.raises(WebSocketDisconnect) as excinfo:
-            with client.websocket_connect(
+        with (
+            pytest.raises(WebSocketDisconnect) as excinfo,
+            client.websocket_connect(
                 "/v1/stream", subprotocols=["dicon.v1"], headers=_headers(restricted)
-            ) as websocket:
-                websocket.send_json({"type": "session.create", "mode": "ts_asr"})
-                error = websocket.receive_json()
-                assert error["code"] == "forbidden"
-                assert error["retryable"] is False
-                websocket.receive_json()
+            ) as websocket,
+        ):
+            websocket.send_json({"type": "session.create", "mode": "ts_asr"})
+            error = websocket.receive_json()
+            assert error["code"] == "forbidden"
+            assert error["retryable"] is False
+            websocket.receive_json()
         assert excinfo.value.code == 4400
 
 
@@ -252,10 +254,12 @@ def test_store_content_scope_grants_what_its_absence_refuses(tmp_path):
 
 
 def _close_for(client, url, headers):
-    with pytest.raises(WebSocketDisconnect) as excinfo:
-        with client.websocket_connect(url, subprotocols=["dicon.v1"], headers=headers) as websocket:
-            websocket.receive_json()
-            websocket.receive_json()
+    with (
+        pytest.raises(WebSocketDisconnect) as excinfo,
+        client.websocket_connect(url, subprotocols=["dicon.v1"], headers=headers) as websocket,
+    ):
+        websocket.receive_json()
+        websocket.receive_json()
     return excinfo.value.code, excinfo.value.reason
 
 

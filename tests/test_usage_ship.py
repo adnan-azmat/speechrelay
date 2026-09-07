@@ -11,7 +11,6 @@ import pytest
 from dicon_serve.cli import _usage_command
 from dicon_serve.service.usage_ship import ShipResult, ship_once
 
-
 NOW = datetime(2026, 8, 28, 23, 59, 58, tzinfo=timezone.utc)
 
 

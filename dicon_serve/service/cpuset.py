@@ -46,10 +46,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 __all__ = [
-    "CpuSelectionError",
-    "CoreSelection",
     "DEFAULT_SYSFS_ROOT",
     "MIN_WHOLE_CORES",
+    "CoreSelection",
+    "CpuSelectionError",
     "available_cores",
     "select_cores",
 ]

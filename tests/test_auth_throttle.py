@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from dicon_serve.service.app import _FailedAuthThrottle, _authorize, create_app
+from dicon_serve.service.app import _authorize, _FailedAuthThrottle, create_app
 from dicon_serve.service.auth_throttle import HostFailedAuthThrottle
 from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.errors import Unauthorized
@@ -28,12 +28,12 @@ def test_failures_from_one_source_eventually_throttle_without_affecting_another(
         )
         config, store = ServiceConfig(), MissingKeyStore()
         for _ in range(2):
-            with pytest.raises(Unauthorized, match="^authorization failed$"):
+            with pytest.raises(Unauthorized, match=r"^authorization failed$"):
                 await _authorize(config, "Bearer bad", store, throttle, "198.51.100.1")
-        with pytest.raises(Unauthorized, match="^authorization failed$"):
+        with pytest.raises(Unauthorized, match=r"^authorization failed$"):
             await _authorize(config, "Bearer another", store, throttle, "198.51.100.1")
         assert throttle.exhausted("198.51.100.1")
-        with pytest.raises(Unauthorized, match="^authorization failed$"):
+        with pytest.raises(Unauthorized, match=r"^authorization failed$"):
             await _authorize(config, "Bearer bad", store, throttle, "198.51.100.2")
         assert not throttle.exhausted("198.51.100.2")
 

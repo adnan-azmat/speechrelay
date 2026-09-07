@@ -38,7 +38,6 @@ from dicon_serve.pipeline import Pipeline, PipelineConfig
 from dicon_serve.runtime import current_rss_gb, peak_rss_gb
 from dicon_serve.streaming.diarizer import SORTFORMER_FRAME_HZ
 
-
 # The FULL LibriSpeechMix test-clean-2mix cutset: 2620 cuts, 523.2 min, every
 # cut carrying exactly 2 supervisions. Deliberately not the 26-cut
 # bakeoff_20260804 subset, which is far too small to support a non-inferiority
@@ -197,14 +196,16 @@ def _der(cut, probabilities: np.ndarray) -> dict[str, float]:
     from pyannote.core import Segment, Timeline
     from pyannote.metrics.diarization import DiarizationErrorRate
 
-    frames = int(math.ceil(float(cut.duration) * SORTFORMER_FRAME_HZ))
+    frames = math.ceil(float(cut.duration) * SORTFORMER_FRAME_HZ)
     probabilities = probabilities[:frames]
     activity = probabilities >= 0.5
     hyp_segments = []
     for slot in range(4):
         values = activity[:, slot]
         changes = np.diff(np.concatenate([[0], values.astype(np.int8), [0]]))
-        for start, end in zip(np.flatnonzero(changes == 1), np.flatnonzero(changes == -1)):
+        for start, end in zip(
+            np.flatnonzero(changes == 1), np.flatnonzero(changes == -1), strict=False
+        ):
             hyp_segments.append(
                 (f"slot_{slot}", start / SORTFORMER_FRAME_HZ, end / SORTFORMER_FRAME_HZ)
             )

@@ -15,6 +15,7 @@ sys.path.append("/home3/adnan/repos/DiCoNe")
 from dicon.eval.scoring import aggregate, score_session
 from dicon.eval.seglst import normalize_hyp_segments, reference_segments, words_to_segments
 from dicon.txt_norm import get_text_norm
+
 from dicon_serve.model.decode_bias import apply_blank_bias, remove_blank_bias
 from dicon_serve.pipeline import Pipeline, PipelineConfig
 from dicon_serve.streaming.diarizer import slot_conditioning_from_probs, stno_from_slot_activity
@@ -51,7 +52,7 @@ def greedy_map(oracle, slot_activity):
 
 def hypothesis(results, speakers, session, norm):
     segments = []
-    for result, speaker in zip(results, speakers):
+    for result, speaker in zip(results, speakers, strict=False):
         segments.extend(words_to_segments(result.words, session, speaker, 1.0))
     return normalize_hyp_segments(segments, norm)
 
@@ -133,7 +134,7 @@ def main():
             ROOT / "masks" / "sortformer_fp32" / dataset / PRESET / f"{cut.id}.npy"
         ).astype(np.float32)
         hard_activity = (probs >= 0.5).astype(np.float32)
-        speakers = sorted(set(s.speaker for s in cut.supervisions))
+        speakers = sorted({s.speaker for s in cut.supervisions})
         oracle = diar_activity(cut, speakers, len(probs))
         mapping = greedy_map(oracle, hard_activity)
         matched = [(j, speaker, mapping[j]) for j, speaker in enumerate(speakers) if j in mapping]

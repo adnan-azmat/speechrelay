@@ -10,6 +10,7 @@ worse than no table.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 from pathlib import Path
 
@@ -71,10 +72,8 @@ def _gauges(report: dict) -> dict[str, float]:
         name, _, value = line.rpartition(" ")
         for gauge in GAUGES:
             if name == f"dicon_{gauge}":
-                try:
+                with contextlib.suppress(ValueError):
                     values[gauge] = float(value)
-                except ValueError:
-                    pass
     return values
 
 

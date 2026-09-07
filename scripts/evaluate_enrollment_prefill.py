@@ -15,19 +15,20 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from dicon_serve.streaming.diarizer_batch import BatchedSortformerStreamingStno  # noqa: E402
-from evaluate_target_profile import (  # noqa: E402
+from evaluate_target_profile import (
     choose_enrollment,
     greedy_map,
     load_wav,
     parse_textgrid,
     tier_activity,
 )
-from generate_speaker_matching_manifest import (  # noqa: E402
+from generate_speaker_matching_manifest import (
     _absent_enrollment,
     _aligner,
     _speakers,
 )
+
+from dicon_serve.streaming.diarizer_batch import BatchedSortformerStreamingStno
 
 
 def main() -> None:

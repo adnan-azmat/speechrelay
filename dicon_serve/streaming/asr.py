@@ -37,7 +37,7 @@ step, which is the test used below.
 from __future__ import annotations
 
 import time
-from typing import List, Optional, Sequence
+from collections.abc import Sequence
 
 import numpy as np
 import torch
@@ -46,7 +46,7 @@ from dicon_serve.streaming.alignment import StnoAligner
 from dicon_serve.streaming.events import StreamResult, WordAssembler
 
 
-def _configure_streaming(model, att_context_size: Optional[List[int]]):
+def _configure_streaming(model, att_context_size: list[int] | None):
     """Set the encoder's attention context and rebuild greedy decoding.
 
     Several serial streamers may share one model. Reconfiguring mutates shared state
@@ -100,7 +100,7 @@ class BatchedDiCoNStreamer:
     results = st.stream_utterance(audio, stno_stack)   # stno: (N, 4, T_enc)
     """
 
-    def __init__(self, model, att_context_size: Optional[List[int]] = None, device: str = "cpu"):
+    def __init__(self, model, att_context_size: list[int] | None = None, device: str = "cpu"):
         self.model = model.to(device).eval()
         self.device = device
         _configure_streaming(model, att_context_size)
@@ -128,11 +128,11 @@ class BatchedDiCoNStreamer:
         # Per-step timings. Cache-aware streaming is supposed to cost the same
         # for step 1 and step 1000; if these drift upward the session has
         # unbounded state somewhere and long audio will degrade.
-        self.step_times: List[tuple] = []
+        self.step_times: list[tuple] = []
 
     # ------------------------------------------------------------- enrollment
 
-    def set_enrollments(self, enrollments: Sequence[Optional[np.ndarray]]):
+    def set_enrollments(self, enrollments: Sequence[np.ndarray | None]):
         """Compute every speaker's enrollment memory in one encoder pass.
 
         `None` (or an empty array) means "no enrollment" for that speaker; it is
@@ -213,7 +213,7 @@ class BatchedDiCoNStreamer:
             new_tokens = _as_list(hyp.y_sequence)[n_tok_prev[b] :]
             new_ts = _timestamps(hyp)[n_ts_prev[b] :]
             pieces = self.model.tokenizer.ids_to_tokens([int(t) for t in new_tokens])
-            for piece, ts in zip(pieces, new_ts):
+            for piece, ts in zip(pieces, new_ts, strict=False):
                 g = int(ts)
                 if g < self.emitted_frames:  # chunk-local index -> globalize
                     g += self.emitted_frames
@@ -225,7 +225,7 @@ class BatchedDiCoNStreamer:
     # ------------------------------------------------------- whole utterance
 
     @torch.inference_mode()
-    def stream_utterance(self, audio: np.ndarray, stno: np.ndarray) -> List[StreamResult]:
+    def stream_utterance(self, audio: np.ndarray, stno: np.ndarray) -> list[StreamResult]:
         """audio: (Ns,) float32 @16 kHz, shared by every speaker.
         stno: (N, 4, T_enc) — one mask per target speaker.
         Returns one StreamResult per speaker, in the same order.

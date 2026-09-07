@@ -96,7 +96,7 @@ def test_outcomes_classify_present_rows_and_ignore_absent():
 def test_instrument_guard_exits_on_named_summary_mismatch():
     report = _report([_row("one", "1", True, True)])
     report["summary"]["wrong_speaker_locks"] = 7
-    with pytest.raises(SystemExit, match="wrong_speaker_locks.*rows=0, summary=7"):
+    with pytest.raises(SystemExit, match=r"wrong_speaker_locks.*rows=0, summary=7"):
         ANALYSIS.guard_summary(report)
 
 

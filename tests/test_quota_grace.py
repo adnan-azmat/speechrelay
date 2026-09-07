@@ -185,5 +185,5 @@ def test_service_config_accepts_legal_quota_grace_multipliers(multiplier: float)
 
 
 def test_service_config_rejects_small_quota_grace_multiplier():
-    with pytest.raises(ValueError, match="quota_grace_multiplier must be at least 1.0"):
+    with pytest.raises(ValueError, match=r"quota_grace_multiplier must be at least 1\.0"):
         ServiceConfig(quota_grace_multiplier=0.5)

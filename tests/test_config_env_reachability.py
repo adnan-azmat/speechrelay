@@ -7,7 +7,6 @@ from pathlib import Path
 
 from dicon_serve.service import config
 
-
 DELIBERATELY_UNWIRED = {
     "resume_config_from_env": (
         "Issue #81 defers session resume because detached sessions use worker slots."

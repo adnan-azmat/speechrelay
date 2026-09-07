@@ -18,7 +18,6 @@ from pathlib import Path
 
 from dicon_serve.service.usage_ship import BlobUploader
 
-
 _IMDS_URL = (
     "http://169.254.169.254/metadata/identity/oauth2/token?"
     "api-version=2018-02-01&resource=https://storage.azure.com/"

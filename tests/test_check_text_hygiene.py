@@ -11,8 +11,7 @@ def test_missing_final_newline_fails(tmp_path):
         [sys.executable, str(SCRIPT), "--base", "ignored", "--paths", "bad.txt"],
         cwd=tmp_path,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     assert result.returncode == 1
     assert "bad.txt: missing final newline" in result.stderr
@@ -34,7 +33,6 @@ def test_binary_and_generated_paths_are_excluded(tmp_path):
         ],
         cwd=tmp_path,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     assert result.returncode == 0

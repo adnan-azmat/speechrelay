@@ -20,8 +20,9 @@ import sys
 import time
 import traceback
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 import numpy as np
 import soundfile as sf
@@ -29,11 +30,12 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import itertools
+
 from dicon_serve.pipeline import Pipeline, PipelineConfig
 from dicon_serve.runtime import current_rss_gb, peak_rss_gb
 from dicon_serve.streaming.asr import _cfg_value
 from dicon_serve.streaming.asr_batch import AsrBatchScheduler, AsrWork, RowRef
-
 
 DEFAULT_CUTSET = Path(
     "/home3/adnan/data/TS_ASR/librimix_dicow/manifests/librispeechmix/"
@@ -110,12 +112,10 @@ def _wav_report(args: argparse.Namespace, pipeline: Pipeline) -> dict[str, Any]:
     items = _work_items(pipeline, audio)
     independent, independent_scheduler = _run_wav_rows(pipeline.model, items, stagger=None)
     staggered, staggered_scheduler = _run_wav_rows(pipeline.model, items, stagger=3)
-    report = {
+    return {
         "mode": "wav",
         "status": (
-            "passed"
-            if len(set((independent["a"], staggered["a"], staggered["b"]))) == 1
-            else "diverged"
+            "passed" if len({independent["a"], staggered["a"], staggered["b"]}) == 1 else "diverged"
         ),
         "audio_seconds": len(audio) / rate,
         "steps": len(items),
@@ -124,7 +124,6 @@ def _wav_report(args: argparse.Namespace, pipeline: Pipeline) -> dict[str, Any]:
         "independent_batches": [n for n, _ in independent_scheduler.step_times],
         "staggered_batches": [n for n, _ in staggered_scheduler.step_times],
     }
-    return report
 
 
 # ---------------------------------------------------------------------------
@@ -187,9 +186,11 @@ def _run_cohort(
     submitted = Counter()
     admitted: set[str] = set()
     started = time.perf_counter()
-    ticks = max(offset + len(record["items"]) for record, offset in zip(records, offsets))
+    ticks = max(
+        offset + len(record["items"]) for record, offset in zip(records, offsets, strict=False)
+    )
     for tick in range(ticks):
-        for record, offset in zip(records, offsets):
+        for record, offset in zip(records, offsets, strict=False):
             session_id = str(record["cut"].id)
             index = tick - offset
             if index == 0:
@@ -241,7 +242,7 @@ def _run_cohort(
             raise AssertionError(f"{session_id}: non-finite word timestamp")
         if any(word.start < 0 or word.end < word.start for word in words):
             raise AssertionError(f"{session_id}: invalid word timestamp order")
-        if any(left.start > right.start for left, right in zip(words, words[1:])):
+        if any(left.start > right.start for left, right in itertools.pairwise(words)):
             raise AssertionError(f"{session_id}: word timestamps moved backwards")
 
     step_times = scheduler.step_times

@@ -34,7 +34,7 @@ class _FakeSpeakerModel(torch.nn.Module):
         self.last_signal = input_signal.clone()
         self.last_lengths = input_signal_length.clone()
         rows = []
-        for signal, length in zip(input_signal, input_signal_length):
+        for signal, length in zip(input_signal, input_signal_length, strict=False):
             valid = signal[: int(length)]
             rows.append(torch.stack((valid.sum(), valid.mean(), length.float())))
         embeddings = torch.stack(rows)

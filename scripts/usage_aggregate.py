@@ -76,7 +76,7 @@ _COMMON_REQUIRED = (
 )
 _REQUIRED_BY_VERSION = {
     1: _COMMON_REQUIRED,
-    2: _COMMON_REQUIRED + ("project_id",),
+    2: (*_COMMON_REQUIRED, "project_id"),
 }
 
 

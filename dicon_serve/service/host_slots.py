@@ -7,6 +7,7 @@ namespaces, so a pid-based design cannot work here.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import fcntl
 import os
@@ -39,10 +40,8 @@ class HostSlotPool:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError as exc:
-                try:
+                with contextlib.suppress(OSError):
                     os.close(fd)
-                except OSError:
-                    pass
                 if isinstance(exc, BlockingIOError) or exc.errno in (errno.EACCES, errno.EAGAIN):
                     continue
                 raise
@@ -52,10 +51,8 @@ class HostSlotPool:
 
     def release_to(self, target: int) -> None:
         while len(self._held) > max(target, 0):
-            try:
+            with contextlib.suppress(OSError):
                 os.close(self._held.pop())
-            except OSError:
-                pass
 
     def close(self) -> None:
         self.release_to(0)

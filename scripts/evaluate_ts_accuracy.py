@@ -19,8 +19,9 @@ import subprocess
 import sys
 import time
 import traceback
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 import numpy as np
 
@@ -432,9 +433,6 @@ def main() -> None:
         sys.path.extend([str(REPO), str(REPO / "scripts"), str(Path(args.dicone))])
         from dicon.eval.scoring import aggregate, score_session
         from dicon.txt_norm import get_text_norm
-        from dicon_serve.pipeline import Pipeline, PipelineConfig
-        from dicon_serve.runtime import current_rss_gb, peak_rss_gb
-        from dicon_serve.streaming.diarizer_batch import BatchedSortformerStreamingStno
         from evaluate_target_profile import (
             choose_enrollment,
             greedy_map,
@@ -444,6 +442,10 @@ def main() -> None:
             ref_segments,
             tier_activity,
         )
+
+        from dicon_serve.pipeline import Pipeline, PipelineConfig
+        from dicon_serve.runtime import current_rss_gb, peak_rss_gb
+        from dicon_serve.streaming.diarizer_batch import BatchedSortformerStreamingStno
 
         load_started = time.perf_counter()
         pipeline = Pipeline(

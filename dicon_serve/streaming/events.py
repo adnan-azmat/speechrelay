@@ -1,7 +1,6 @@
 """Streaming output events and token->word assembly for SentencePiece BPE."""
 
 from dataclasses import dataclass, field
-from typing import List
 
 
 @dataclass
@@ -18,8 +17,8 @@ class WordEvent:
 
 @dataclass
 class StreamResult:
-    words: List[WordEvent] = field(default_factory=list)
-    partial_tokens: List[str] = field(
+    words: list[WordEvent] = field(default_factory=list)
+    partial_tokens: list[str] = field(
         default_factory=list
     )  # tokens of the in-flight (unfinished) word
 
@@ -36,9 +35,9 @@ class WordAssembler:
 
     def __init__(self, frame_seconds: float):
         self.frame_seconds = frame_seconds
-        self._pieces: List[str] = []  # pieces of the currently open word
-        self._frames: List[int] = []
-        self.words: List[WordEvent] = []
+        self._pieces: list[str] = []  # pieces of the currently open word
+        self._frames: list[int] = []
+        self.words: list[WordEvent] = []
 
     def _close_word(self, emitted_at: float):
         if not self._pieces:
@@ -61,12 +60,12 @@ class WordAssembler:
         self._pieces.append(piece)
         self._frames.append(global_frame)
 
-    def finish(self, emitted_at: float) -> List[WordEvent]:
+    def finish(self, emitted_at: float) -> list[WordEvent]:
         self._close_word(emitted_at)
         return self.words
 
     @property
-    def open_pieces(self) -> List[str]:
+    def open_pieces(self) -> list[str]:
         return list(self._pieces)
 
     def fork_pending(self) -> "WordAssembler":

@@ -23,7 +23,6 @@ from __future__ import annotations
 import math
 import time
 from pathlib import Path
-from typing import Optional
 
 import numpy as np
 import torch
@@ -37,7 +36,7 @@ DEFAULT_SORTFORMER_REPO = "nvidia/diar_streaming_sortformer_4spk-v2.1"
 
 
 def resolve_sortformer_nemo(
-    repo: str = DEFAULT_SORTFORMER_REPO, hf_home: Optional[str] = None
+    repo: str = DEFAULT_SORTFORMER_REPO, hf_home: str | None = None
 ) -> Path:
     """Locate the cached diarizer `.nemo` in the HuggingFace hub cache."""
     import os
@@ -82,7 +81,7 @@ def resample_stno_to_encoder(
     intact and gives the exact frame count the encoder will produce, which a
     direct rate conversion would not.
     """
-    samples_per_diar_frame = int(round(aligner.sample_rate / frame_hz))
+    samples_per_diar_frame = round(aligner.sample_rate / frame_hz)
     per_sample = np.repeat(stno, samples_per_diar_frame, axis=1)
     if per_sample.shape[1] < n_samples:  # diarizer ran short: pad with silence
         pad = np.zeros((4, n_samples - per_sample.shape[1]), dtype=np.float32)
@@ -134,12 +133,8 @@ def slot_conditioning_from_probs(
     if min_on_s > 0 or fill_gap_s > 0:
         smoothed = raw.copy()
         for k in range(smoothed.shape[1]):
-            smoothed[:, k] = fill_short_negative_gaps(
-                smoothed[:, k], int(round(fill_gap_s * frame_hz))
-            )
-            smoothed[:, k] = remove_short_positive_runs(
-                smoothed[:, k], int(round(min_on_s * frame_hz))
-            )
+            smoothed[:, k] = fill_short_negative_gaps(smoothed[:, k], round(fill_gap_s * frame_hz))
+            smoothed[:, k] = remove_short_positive_runs(smoothed[:, k], round(min_on_s * frame_hz))
     if mask_mode == "hard":
         return smoothed
     if mask_mode not in ("soft", "sharp"):
@@ -174,7 +169,7 @@ def remove_short_positive_runs(mask: np.ndarray, min_frames: int) -> np.ndarray:
     flags = out.astype(np.int8)
     starts = np.flatnonzero(np.diff(np.r_[0, flags]) == 1)
     ends = np.flatnonzero(np.diff(np.r_[flags, 0]) == -1)
-    for start, end in zip(starts, ends):
+    for start, end in zip(starts, ends, strict=False):
         if end - start + 1 < min_frames:
             out[start : end + 1] = False
     return out.astype(np.float32)
@@ -188,8 +183,8 @@ def fill_short_negative_gaps(mask: np.ndarray, max_gap_frames: int) -> np.ndarra
     flags = (~out).astype(np.int8)
     starts = np.flatnonzero(np.diff(np.r_[0, flags]) == 1)
     ends = np.flatnonzero(np.diff(np.r_[flags, 0]) == -1)
-    for start, end in zip(starts, ends):
-        if 0 < start and end < len(out) - 1 and end - start + 1 <= max_gap_frames:
+    for start, end in zip(starts, ends, strict=False):
+        if start > 0 and end < len(out) - 1 and end - start + 1 <= max_gap_frames:
             out[start : end + 1] = True
     return out.astype(np.float32)
 
@@ -226,7 +221,7 @@ class SortformerStreamingStno:
         self,
         aligner: StnoAligner,
         device: str = "cpu",
-        nemo_path: Optional[Path] = None,
+        nemo_path: Path | None = None,
         chunk_len: int = 12,
         chunk_left_context: int = 1,
         chunk_right_context: int = 4,
@@ -288,9 +283,7 @@ class SortformerStreamingStno:
     # ------------------------------------------ whole-utterance causal run
 
     @torch.inference_mode()
-    def slot_probs_for_audio(
-        self, audio: np.ndarray, sample_rate: Optional[int] = None
-    ) -> np.ndarray:
+    def slot_probs_for_audio(self, audio: np.ndarray, sample_rate: int | None = None) -> np.ndarray:
         """Causally diarize a whole utterance -> (T_diar, n_slots) probabilities."""
         sr = sample_rate or self.aligner.sample_rate
         expected_sr = int(self.model.preprocessor._cfg.sample_rate)
@@ -455,8 +448,8 @@ class SortformerStreamingStno:
         wrong-signed, so it is exposed but not recommended.
         """
         act = (slot_probs >= self.threshold).astype(np.float32)
-        gap = int(round(self.fill_gap_s * SORTFORMER_FRAME_HZ))
-        on = int(round(self.min_on_s * SORTFORMER_FRAME_HZ))
+        gap = round(self.fill_gap_s * SORTFORMER_FRAME_HZ)
+        on = round(self.min_on_s * SORTFORMER_FRAME_HZ)
         if gap or on > 1:
             for k in range(act.shape[1]):
                 act[:, k] = fill_short_negative_gaps(act[:, k], gap)

@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from ipaddress import IPv4Network, IPv6Network, ip_network
-from typing import Mapping
-
 
 # The credential is a shared secret presented verbatim as the `Authorization`
 # header, and the worker rate-limits nothing: a rejected guess costs an attacker

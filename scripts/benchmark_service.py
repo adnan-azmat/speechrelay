@@ -147,12 +147,12 @@ async def _one_session(
 
     partial_receipts = [
         (event, received)
-        for event, received in zip(events, receipts)
+        for event, received in zip(events, receipts, strict=False)
         if event["type"] == "transcript.partial"
     ]
     ready_receipts = [
         received
-        for event, received in zip(events, receipts)
+        for event, received in zip(events, receipts, strict=False)
         if event["type"] == "session.state" and event.get("state") == "ready"
     ]
     partial_lag = [
@@ -278,7 +278,7 @@ async def _arm(
             for index in range(count)
         )
     )
-    for row, session_mode in zip(sessions, modes):
+    for row, session_mode in zip(sessions, modes, strict=False):
         row["mode"] = session_mode
     elapsed = time.perf_counter() - started
     after = _process_usage(process_pid)
@@ -367,7 +367,7 @@ def service_command(service_cpus: str | None, executable: str | None = None) -> 
     """
     argv = [executable or sys.executable, "-m", "dicon_serve.service.server"]
     if service_cpus:
-        argv = ["taskset", "-c", service_cpus] + argv
+        argv = ["taskset", "-c", service_cpus, *argv]
     return argv
 
 

@@ -251,7 +251,7 @@ def test_measured_capacity_map_matches_docs() -> None:
         ): 3,  # §25, 2026-09-05, 2x8 production path, the 3+1 split's 3-session worker was FLAT
         (8, 4): 1,  # §18, AMD 900 s, 2x8 two 4-speaker sessions, FLAT
     }
-    assert MEASURED_MAX_SESSIONS == expected, (
+    assert expected == MEASURED_MAX_SESSIONS, (
         "dicon_serve/service/config.py is wrong: MEASURED_MAX_SESSIONS must "
         "hold exactly the measured (cores, speakers) points and nothing else. "
         "Adding a key with no 900 s measurement behind it is how a capacity "

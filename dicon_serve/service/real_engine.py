@@ -6,9 +6,9 @@ import hashlib
 import math
 import time
 from collections import OrderedDict, deque
+from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Sequence
 
 import numpy as np
 import torch
@@ -534,7 +534,9 @@ class RealStreamingEngine:
         ]
         if cache is None:
             return prepared
-        cache.update((state.session_id, value) for state, value in zip(missing, prepared))
+        cache.update(
+            (state.session_id, value) for state, value in zip(missing, prepared, strict=False)
+        )
         return [cache[state.session_id] for state in states]
 
     def _on_probabilities(
@@ -712,8 +714,8 @@ class RealStreamingEngine:
 
     def _tail_below_one_encoder_frame(
         self,
-        state: "_LiveState",
-        transcript: "_Transcript",
+        state: _LiveState,
+        transcript: _Transcript,
     ) -> bool:
         """True when the audio left for this row cannot yield ONE encoder frame.
 

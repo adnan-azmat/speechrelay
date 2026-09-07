@@ -23,7 +23,7 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "scripts"))
 sys.path.append("/home3/adnan/repos/DiCoNe")
 
-from evaluate_target_profile import (  # noqa: E402
+from evaluate_target_profile import (
     choose_enrollment,
     greedy_map,
     hyp_segments,
@@ -34,7 +34,6 @@ from evaluate_target_profile import (  # noqa: E402
     summarize,
     tier_activity,
 )
-
 
 EVAL_ROOT = Path("/home3/adnan/DICOW/evaluation_ts_asr_methods")
 MANIFEST = EVAL_ROOT / "datasets/l2m/wav16k/max/test/manifest.jsonl"
@@ -172,6 +171,7 @@ def _soft_stno(binary_probs: np.ndarray) -> np.ndarray:
 def evaluate(args) -> None:
     from dicon.eval.scoring import score_session
     from dicon.txt_norm import get_text_norm
+
     from dicon_serve.pipeline import Pipeline, PipelineConfig
     from dicon_serve.streaming.diarizer import (
         resample_stno_to_encoder,

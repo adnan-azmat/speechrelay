@@ -16,19 +16,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.append("/home3/adnan/repos/DiCoNe")
 
-from dicon.eval.scoring import score_session  # noqa: E402
-from dicon.txt_norm import get_text_norm  # noqa: E402
-from dicon_serve.pipeline import Pipeline, PipelineConfig  # noqa: E402
-from dicon_serve.streaming.diarizer import stno_from_slot_activity  # noqa: E402
-from evaluate_expected_count import _der, _selection, _summarize  # noqa: E402
-from evaluate_target_profile import (  # noqa: E402
+from dicon.eval.scoring import score_session
+from dicon.txt_norm import get_text_norm
+from evaluate_expected_count import _der, _selection, _summarize
+from evaluate_target_profile import (
     hyp_segments,
     load_wav,
     parse_textgrid,
     ref_segments,
     tier_activity,
 )
-from generate_speaker_matching_manifest import _speakers  # noqa: E402
+from generate_speaker_matching_manifest import _speakers
+
+from dicon_serve.pipeline import Pipeline, PipelineConfig
+from dicon_serve.streaming.diarizer import stno_from_slot_activity
 
 
 def main() -> None:
@@ -70,7 +71,7 @@ def main() -> None:
         oracle = pipeline.aligner.pool(oracle_samples, len(audio))
         selections = {str(value): _selection(probabilities, value) for value in expected_values}
         decoded, decode_s = {}, {}
-        for slots in set(value[0] for value in selections.values()):
+        for slots in {value[0] for value in selections.values()}:
             if not slots:
                 decoded[slots], decode_s[slots] = [], 0.0
                 continue

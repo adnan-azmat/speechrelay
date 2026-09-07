@@ -36,9 +36,9 @@ import os
 import socket
 import sys
 import time
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterable, Sequence
 
 import numpy as np
 import soundfile as sf
@@ -46,7 +46,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from dicon_serve.streaming.speaker_embedding import (  # noqa: E402
+from dicon_serve.streaming.speaker_embedding import (
     DEFAULT_TITANET_NEMO,
     SpeakerEmbeddingAdapter,
 )
@@ -324,7 +324,7 @@ def _percentiles(values: Iterable[float]) -> dict[str, object]:
         return {"n": 0, "mean": None, "p50": None, "p95": None, "p99": None}
     p50, p95, p99 = np.percentile(data, [50, 95, 99])
     return {
-        "n": int(len(data)),
+        "n": len(data),
         "mean": float(data.mean()),
         "p50": float(p50),
         "p95": float(p95),
@@ -430,7 +430,7 @@ def _write_output(
         "embedding": embedder.metadata(),
         "arms": [
             {"policy": asdict(policy), "summary": summarize(rows), "sessions": rows}
-            for policy, rows in zip(policies, results)
+            for policy, rows in zip(policies, results, strict=False)
         ],
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -518,7 +518,7 @@ def main() -> None:
             masks=mask_paths if any(mask_paths) else None,
         )
         evidence = []
-        for item, path, embedding in zip(evidence_rows, paths, embeddings):
+        for item, path, embedding in zip(evidence_rows, paths, embeddings, strict=False):
             info = sf.info(path)
             evidence.append(
                 {
@@ -529,7 +529,7 @@ def main() -> None:
                 }
             )
 
-        for arm, policy in zip(results, policies):
+        for arm, policy in zip(results, policies, strict=False):
             decision = match_session(enrollment, evidence, policy)
             locked_slot = decision["locked_slot"]
             target_present = bool(row["target_present"])

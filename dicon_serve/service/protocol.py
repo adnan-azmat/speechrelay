@@ -11,7 +11,7 @@ it holds. Cross-instance resume does not exist.
 from __future__ import annotations
 
 from enum import Enum
-from typing import Annotated, Literal, Union
+from typing import Annotated, Literal
 
 from pydantic import (
     BaseModel,
@@ -20,7 +20,6 @@ from pydantic import (
     StrictBool,
     computed_field,
 )
-
 
 PROTOCOL_VERSION = "1.0"
 
@@ -126,7 +125,7 @@ class Ping(StrictModel):
 
 
 ClientMessage = Annotated[
-    Union[EnrollmentSubmit, StreamStart, AudioChunk, StreamEnd, Cancel, Ping],
+    EnrollmentSubmit | StreamStart | AudioChunk | StreamEnd | Cancel | Ping,
     Field(discriminator="type"),
 ]
 
@@ -231,18 +230,18 @@ class QuotaWarning(EventBase):
     grace_audio_seconds: float = Field(ge=0)
 
 
-ServerEvent = Union[
-    StateEvent,
-    PartialTranscript,
-    FinalTranscript,
-    SpeakerUpdate,
-    Completed,
-    ErrorEvent,
-    Pong,
-    DrainNotice,
-    SessionResumed,
-    QuotaWarning,
-]
+ServerEvent = (
+    StateEvent
+    | PartialTranscript
+    | FinalTranscript
+    | SpeakerUpdate
+    | Completed
+    | ErrorEvent
+    | Pong
+    | DrainNotice
+    | SessionResumed
+    | QuotaWarning
+)
 
 
 class MetadataResponse(StrictModel):

@@ -5,10 +5,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from dicon_serve.cli import _content_command
 import dicon_serve.service.content_reap as reap
+from dicon_serve.cli import _content_command
 from dicon_serve.service.content_reap import ReapResult, reap_once, reap_spool
-
 
 NOW = datetime(2026, 8, 2, tzinfo=timezone.utc)
 

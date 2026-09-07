@@ -30,17 +30,17 @@ after any torch upgrade.
 
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import os
 import shutil
 import tarfile
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Iterable
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterable
 
 import torch
 import torch.nn as nn

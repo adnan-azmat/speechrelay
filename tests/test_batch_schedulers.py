@@ -72,19 +72,16 @@ def test_prefill_chunk_override_is_scoped_and_restored_on_failure():
         assert diarizer.model.sortformer_modules.chunk_len == 48
     assert diarizer.model.sortformer_modules.chunk_len == 12
 
-    with pytest.raises(RuntimeError, match="injected"):
-        with diarizer._temporary_chunk_len(24):
-            assert diarizer.model.sortformer_modules.chunk_len == 24
-            raise RuntimeError("injected")
+    with pytest.raises(RuntimeError, match="injected"), diarizer._temporary_chunk_len(24):
+        assert diarizer.model.sortformer_modules.chunk_len == 24
+        raise RuntimeError("injected")
     assert diarizer.model.sortformer_modules.chunk_len == 12
 
-    with pytest.raises(ValueError, match="positive"):
-        with diarizer._temporary_chunk_len(0):
-            pass
+    with pytest.raises(ValueError, match="positive"), diarizer._temporary_chunk_len(0):
+        pass
 
-    with pytest.raises(ValueError, match="invalid chunk"):
-        with diarizer._temporary_chunk_len(13):
-            pass
+    with pytest.raises(ValueError, match="invalid chunk"), diarizer._temporary_chunk_len(13):
+        pass
     assert diarizer.model.sortformer_modules.chunk_len == 12
 
 

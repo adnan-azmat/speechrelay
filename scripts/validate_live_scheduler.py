@@ -107,7 +107,7 @@ def main() -> None:
             raise AssertionError(f"staggered sessions emitted different row counts: {texts}")
         cohort_distances = [
             word_distance(left, right)
-            for left, right in zip(texts["session-a"], texts["session-b"])
+            for left, right in zip(texts["session-a"], texts["session-b"], strict=False)
         ]
         # Dynamic-int8 activations use a batch-wide scale, so an unrelated row
         # can cause small RNNT transcript differences. This smoke catches state

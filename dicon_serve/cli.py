@@ -418,7 +418,7 @@ def main(argv=None) -> int:
         audio, enrollments=[enroll_audio] if enroll_audio is not None else None
     )
 
-    for i, speaker in enumerate(out["speakers"]):
+    for _i, speaker in enumerate(out["speakers"]):
         label = enroll_name if enroll_name is not None else f"speaker_{speaker['slot']}"
         print(f"\n[{label}]  ({speaker['speech_s']:.1f}s speech, {speaker['n_words']} words)")
         print(speaker["text"] or "(no speech recognized)")

@@ -6,7 +6,6 @@ import math
 import threading
 from collections import defaultdict
 
-
 _LATENCY_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)
 _BATCH_BUCKETS = (1, 2, 4, 8, 16, 24, 32)
 
@@ -68,7 +67,7 @@ class Metrics:
         for name, (buckets, counts, total, count) in sorted(histograms.items()):
             metric = _metric_name(name)
             lines.append(f"# TYPE {metric} histogram")
-            for bound, bucket_count in zip(buckets, counts):
+            for bound, bucket_count in zip(buckets, counts, strict=False):
                 lines.append(f'{metric}_bucket{{le="{bound:g}"}} {bucket_count}')
             lines.append(f'{metric}_bucket{{le="+Inf"}} {count}')
             lines.extend((f"{metric}_sum {total}", f"{metric}_count {count}"))

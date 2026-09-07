@@ -104,8 +104,7 @@ def strip_existing_hash(rest: str | None) -> str:
     """Drop any pre-existing --hash=... trailer so re-runs are idempotent."""
     if not rest:
         return ""
-    rest = re.sub(r"\s*--hash=sha256:[0-9a-f]{64}", "", rest)
-    return rest
+    return re.sub(r"\s*--hash=sha256:[0-9a-f]{64}", "", rest)
 
 
 def download_and_hash(

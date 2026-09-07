@@ -20,6 +20,7 @@ sys.path.append("/home3/adnan/repos/DiCoNe")
 from dicon.eval.scoring import aggregate, score_session
 from dicon.eval.seglst import normalize_hyp_segments, reference_segments, words_to_segments
 from dicon.txt_norm import get_text_norm
+
 from dicon_serve.pipeline import Pipeline, PipelineConfig
 from dicon_serve.service.speaker import SpeakerCountSelector
 from dicon_serve.streaming.diarizer import stno_from_slot_activity
@@ -88,7 +89,7 @@ def _selection(probs: np.ndarray, expected) -> tuple[tuple[int, ...], float]:
 
 def _hypothesis(results, slots: tuple[int, ...], session: str, norm):
     segments = []
-    for result, slot in zip(results, slots):
+    for result, slot in zip(results, slots, strict=False):
         segments.extend(words_to_segments(result.words, session, f"slot_{slot}", 1.0))
     return normalize_hyp_segments(segments, norm)
 
@@ -133,7 +134,7 @@ def main() -> None:
         selections = {str(value): _selection(probs, value) for value in expected_values}
         decoded = {}
         decode_s = {}
-        for slots in set(value[0] for value in selections.values()):
+        for slots in {value[0] for value in selections.values()}:
             if not slots:
                 decoded[slots], decode_s[slots] = [], 0.0
                 continue

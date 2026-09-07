@@ -220,6 +220,7 @@ def test_config_rejects_double_quantization_and_gpu():
 
 def test_blank_bias_only_shifts_the_blank_logit():
     import types
+
     import torch
     from torch import nn
 

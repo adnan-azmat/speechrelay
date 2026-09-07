@@ -10,9 +10,9 @@ import logging
 import secrets
 import time
 from collections import OrderedDict
-from contextlib import asynccontextmanager
+from collections.abc import Callable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
-from typing import Callable
 
 import numpy as np
 from fastapi import FastAPI, Header, Query, Request, Response, WebSocket
@@ -24,14 +24,21 @@ from starlette.websockets import WebSocketDisconnect
 from dicon_serve import __version__
 from dicon_serve.service.auth_throttle import (
     FAILED_AUTH_BURST as _FAILED_AUTH_BURST,
+)
+from dicon_serve.service.auth_throttle import (
     FAILED_AUTH_REFILL_PER_SECOND as _FAILED_AUTH_REFILL_PER_SECOND,
+)
+from dicon_serve.service.auth_throttle import (
     FAILED_AUTH_SOURCE_CAP as _FAILED_AUTH_SOURCE_CAP,
+)
+from dicon_serve.service.auth_throttle import (
     FAILED_AUTH_SOURCE_IDLE_SECONDS as _FAILED_AUTH_SOURCE_IDLE_SECONDS,
+)
+from dicon_serve.service.auth_throttle import (
     HostFailedAuthThrottle,
 )
 from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.engine import InferenceEngine
-from dicon_serve.service.keystore import KeyStore
 from dicon_serve.service.errors import (
     Forbidden,
     InvalidRequest,
@@ -41,6 +48,7 @@ from dicon_serve.service.errors import (
     ServiceError,
     Unauthorized,
 )
+from dicon_serve.service.keystore import KeyStore
 from dicon_serve.service.protocol import (
     AudioChunk,
     Cancel,
@@ -63,7 +71,6 @@ from dicon_serve.service.scheduler import (
     Scheduler,
     decode_audio_b64,
 )
-
 
 _CLIENT_MESSAGE = TypeAdapter(ClientMessage)
 _WS_CREATE = TypeAdapter(WebSocketSessionCreate)
@@ -436,10 +443,8 @@ def create_app(
             )
             if session_id is not None:
                 await _cancel_quietly(scheduler, session_id, "websocket disconnect")
-            try:
+            with suppress(RuntimeError):
                 await websocket.close(code=1011, reason="internal service failure")
-            except RuntimeError:
-                pass
         finally:
             if session_id is not None:
                 scheduler.release(session_id)
@@ -590,7 +595,7 @@ async def _serve_claimed_websocket(
             if sender is not None:
                 await asyncio.wait_for(sender, timeout=2.0)
         except (ServiceError, asyncio.TimeoutError, WebSocketDisconnect, RuntimeError):
-            try:
+            with suppress(RuntimeError):
                 await websocket.send_json(
                     {
                         "type": "error",
@@ -602,12 +607,8 @@ async def _serve_claimed_websocket(
                         "retryable": retryable,
                     }
                 )
-            except RuntimeError:
-                pass
-        try:
+        with suppress(RuntimeError, OSError):
             await websocket.close(code=1013 if retryable else 4400)
-        except (RuntimeError, OSError):
-            pass
     except Exception as exc:
         logging.getLogger("dicon_serve.transport").exception(
             "websocket.failed",
@@ -615,10 +616,8 @@ async def _serve_claimed_websocket(
         )
         if not terminal:
             await _cancel_quietly(scheduler, session_id, "websocket disconnect")
-        try:
+        with suppress(RuntimeError):
             await websocket.close(code=1011, reason="internal service failure")
-        except RuntimeError:
-            pass
     finally:
         for task in (receiver, sender):
             if task is not None and not task.done():
@@ -755,10 +754,8 @@ async def _handle_client_message(
 
 
 async def _cancel_quietly(scheduler: Scheduler, session_id: str, reason: str) -> None:
-    try:
+    with suppress(ServiceError):
         await scheduler.cancel(session_id, reason)
-    except ServiceError:
-        pass
 
 
 async def _deny_websocket(websocket: WebSocket, exc: ServiceError) -> None:
@@ -978,10 +975,12 @@ def _enforce_entitlements(
     if not principal.scopes:
         return
     mode_scope = "mode_mt" if request.mode is Mode.MT else "mode_ts"
-    if any(scope.startswith("mode_") for scope in principal.scopes):
-        if mode_scope not in principal.scopes:
-            scheduler.metrics.inc("entitlement_rejections")
-            raise Forbidden("token is not entitled to this mode")
+    if (
+        any(scope.startswith("mode_") for scope in principal.scopes)
+        and mode_scope not in principal.scopes
+    ):
+        scheduler.metrics.inc("entitlement_rejections")
+        raise Forbidden("token is not entitled to this mode")
     # A `speakers_*` scope that is not one of the four valid names is a
     # malformed grant, and it must fail CLOSED. Ignoring it would silently
     # leave the key unrestricted on speaker count -- an issuance typo such as

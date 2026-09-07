@@ -5,8 +5,8 @@ from __future__ import annotations
 import copy
 import time
 from collections import OrderedDict, deque
+from collections.abc import Hashable, Sequence
 from dataclasses import dataclass
-from typing import Hashable, Sequence
 
 import torch
 
@@ -288,7 +288,7 @@ class AsrBatchScheduler:
         results: list[AsrEmission] = []
         staged: list[_RowState] = []
         decode_started = time.perf_counter()
-        for index, (work, state) in enumerate(zip(items, states)):
+        for index, (work, state) in enumerate(zip(items, states, strict=False)):
             # Decode into private state. A failure on row N must not commit
             # hypotheses/words for rows 0..N-1 while their work stays queued.
             trial = _RowState(
@@ -314,7 +314,7 @@ class AsrBatchScheduler:
             trial.emitted_frames += int(encoded_lens[index])
             staged.append(trial)
             results.append(result)
-        for state, trial in zip(states, staged):
+        for state, trial in zip(states, staged, strict=False):
             state.cache_channel = trial.cache_channel
             state.cache_time = trial.cache_time
             state.cache_length = trial.cache_length
@@ -344,7 +344,7 @@ class AsrBatchScheduler:
         timestamps = _timestamps(best)[n_timestamps:]
         pieces = self.model.tokenizer.ids_to_tokens([int(token) for token in tokens])
         before = len(state.assembler.words)
-        for piece, timestamp in zip(pieces, timestamps):
+        for piece, timestamp in zip(pieces, timestamps, strict=False):
             frame = int(timestamp)
             if frame < state.emitted_frames:
                 frame += state.emitted_frames

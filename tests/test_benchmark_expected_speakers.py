@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 pytest.importorskip("soundfile")
 pytest.importorskip("websockets")
 
-from benchmark_service import _expected_speakers  # noqa: E402
+from benchmark_service import _expected_speakers
 
 
 def test_cycle_reproduces_the_historical_rotation():

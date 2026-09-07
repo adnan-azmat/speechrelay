@@ -18,12 +18,12 @@ from dicon_serve.service.config import (
     content_config_from_env,
     host_slot_config_from_env,
     resolve_max_asr_rows,
-    resolve_max_speakers,
     resolve_max_sessions,
+    resolve_max_speakers,
     validate_auth_credential,
 )
-from dicon_serve.service.logging import configure_logging
 from dicon_serve.service.keystore import FileKeyStore, KeyStore, TableKeyStore
+from dicon_serve.service.logging import configure_logging
 from dicon_serve.service.real_engine import (
     RealEngineConfig,
     RealStreamingEngine,

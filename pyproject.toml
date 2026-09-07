@@ -65,5 +65,22 @@ exclude = [
 force-exclude = true
 
 [tool.ruff.lint]
-select = ["E", "F"]
+select = ["E", "F", "I", "UP", "C4", "RET", "RUF", "B", "SIM", "C901"]
 ignore = ["E402"]
+# PTH (37): pure churn over working os.path code.
+# ARG (61): mostly methods conforming to an interface they do not choose.
+# PL: 397 PLR2004 magic values and 134 deliberate CLI lazy imports (PLC0415)
+# avoid importing the world at CLI start-up.
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI's whole parameter idiom is a call in a default argument -- Query(),
+# Header(), Depends(). B008 exists to catch a mutable default evaluated once;
+# these are the framework's declaration syntax, and rewriting them would mean
+# writing FastAPI endpoints in a way FastAPI does not support.
+extend-immutable-calls = ["fastapi.Query", "fastapi.Header", "fastapi.Depends"]
+
+[tool.ruff.lint.mccabe]
+# This ratchet records the worst function measured on 2026-09-07: it may be
+# lowered and never raised. Distribution: 35 functions over 10, 25 over 12,
+# 17 over 15, 5 over 20, and 1 over 40.
+max-complexity = 41

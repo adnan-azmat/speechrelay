@@ -33,9 +33,10 @@ import json
 import math
 import random
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NoReturn, Sequence
+from typing import NoReturn
 
 import numpy as np
 import soundfile as sf
@@ -247,16 +248,16 @@ def render_mix(
         raise ValueError("seconds must be positive")
     if sample_rate <= 0:
         raise ValueError("sample_rate must be positive")
-    n_samples = int(round(seconds * sample_rate))
+    n_samples = round(seconds * sample_rate)
     mix = np.zeros(n_samples, dtype=np.float64)
-    for track, turn in zip(tracks, turns):
+    for track, turn in zip(tracks, turns, strict=False):
         audio = np.asarray(track, dtype=np.float64).ravel()
         if audio.size == 0:
             continue
         rms = float(np.sqrt(np.mean(np.square(audio))))
         if rms == 0.0:
             continue
-        start = max(0, int(round(turn.start_s * sample_rate)))
+        start = max(0, round(turn.start_s * sample_rate))
         if start >= n_samples:
             continue
         stop = min(n_samples, start + audio.size)
@@ -288,7 +289,7 @@ def build_enrollment(
         raise ValueError("sample_rate must be positive")
     if not tracks:
         _fail("enrollment needs at least one utterance")
-    n_samples = int(round(seconds * sample_rate))
+    n_samples = round(seconds * sample_rate)
     # RMS-scale each utterance once so cycling reuses the same levels.
     scaled: list[np.ndarray] = []
     for track in tracks:

@@ -17,11 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.append("/home3/adnan/repos/DiCoNe")
 
-from dicon.eval.scoring import aggregate, score_session  # noqa: E402
-from dicon.txt_norm import get_text_norm  # noqa: E402
-from dicon_serve.pipeline import Pipeline, PipelineConfig  # noqa: E402
-from dicon_serve.streaming.diarizer_batch import BatchedSortformerStreamingStno  # noqa: E402
-from evaluate_target_profile import (  # noqa: E402
+from dicon.eval.scoring import aggregate, score_session
+from dicon.txt_norm import get_text_norm
+from evaluate_target_profile import (
     choose_enrollment,
     greedy_map,
     hyp_segments,
@@ -30,10 +28,13 @@ from evaluate_target_profile import (  # noqa: E402
     ref_segments,
     tier_activity,
 )
-from generate_speaker_matching_manifest import (  # noqa: E402
+from generate_speaker_matching_manifest import (
     _absent_enrollment,
     _speakers,
 )
+
+from dicon_serve.pipeline import Pipeline, PipelineConfig
+from dicon_serve.streaming.diarizer_batch import BatchedSortformerStreamingStno
 
 
 def main() -> None:

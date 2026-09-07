@@ -194,7 +194,7 @@ def test_short_session_gate_beats_over_admission():
 def test_one_stalled_partial_does_not_flip_a_flat_arm():
     # The median-decile cross-check uses medians precisely so one 1000 s
     # stall cannot move it, even though that stall may move the published mean.
-    pairs = _flat_pairs() + [(119.0, 1000.0)]
+    pairs = [*_flat_pairs(), (119.0, 1000.0)]
     arm = _analyze(_report([_arm(pairs)]))["arms"][0]
     assert arm["drift_median_s"] == 0.0
     assert arm["verdict"] == "diverging"

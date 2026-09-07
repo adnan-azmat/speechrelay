@@ -37,7 +37,7 @@ import time
 
 from dicon_serve.service.cpuset import CoreSelection, CpuSelectionError, select_cores
 
-__all__ = ["main", "configure_cpu_affinity"]
+__all__ = ["configure_cpu_affinity", "main"]
 
 #: Environment variables kept in lockstep with the pinned width. The rule that
 #: `threads`, `OMP_NUM_THREADS` and `MKL_NUM_THREADS` must agree is documented

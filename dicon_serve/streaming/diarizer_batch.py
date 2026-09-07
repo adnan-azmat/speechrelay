@@ -26,10 +26,10 @@ from __future__ import annotations
 
 import time
 from collections import OrderedDict, deque
+from collections.abc import Hashable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Hashable, Optional, Sequence
 
 import numpy as np
 import torch
@@ -62,7 +62,7 @@ class BatchedSortformerStreamingStno:
         self,
         aligner: StnoAligner,
         device: str = "cpu",
-        nemo_path: Optional[Path] = None,
+        nemo_path: Path | None = None,
         chunk_len: int = 12,
         chunk_left_context: int = 1,
         chunk_right_context: int = 4,
@@ -122,7 +122,7 @@ class BatchedSortformerStreamingStno:
 
     @torch.inference_mode()
     def slot_probs_for_audios(
-        self, audios: Sequence[np.ndarray], sample_rate: Optional[int] = None
+        self, audios: Sequence[np.ndarray], sample_rate: int | None = None
     ) -> list[np.ndarray]:
         """Causally diarize independent, possibly unequal-length sessions.
 
@@ -165,7 +165,7 @@ class BatchedSortformerStreamingStno:
 
     @torch.inference_mode()
     def slot_probabilities_and_profiles(
-        self, audio: np.ndarray, sample_rate: Optional[int] = None
+        self, audio: np.ndarray, sample_rate: int | None = None
     ) -> tuple[np.ndarray, dict[int, np.ndarray]]:
         """Return causal posteriors and final speaker-cache acoustic profiles.
 
@@ -181,7 +181,7 @@ class BatchedSortformerStreamingStno:
 
     @torch.inference_mode()
     def slot_probabilities_and_profile_history(
-        self, audio: np.ndarray, sample_rate: Optional[int] = None
+        self, audio: np.ndarray, sample_rate: int | None = None
     ) -> tuple[np.ndarray, list[tuple[int, dict[int, np.ndarray]]]]:
         """Return posteriors and cache profiles after every causal model step."""
         sr = sample_rate or self.aligner.sample_rate
@@ -206,7 +206,7 @@ class BatchedSortformerStreamingStno:
         self,
         prefill: np.ndarray,
         audio: np.ndarray,
-        sample_rate: Optional[int] = None,
+        sample_rate: int | None = None,
         prefill_chunk_len: int | None = None,
     ) -> tuple[np.ndarray, list[tuple[int, dict[int, np.ndarray]]]]:
         """Diarize ``audio`` from cache state built only from ``prefill``."""
@@ -234,7 +234,7 @@ class BatchedSortformerStreamingStno:
 
     @torch.inference_mode()
     def streaming_state_for_audio(
-        self, audio: np.ndarray, sample_rate: Optional[int] = None, chunk_len: int | None = None
+        self, audio: np.ndarray, sample_rate: int | None = None, chunk_len: int | None = None
     ):
         """Build a fresh streaming state from enrollment/prefill audio."""
         state, _ = self.streaming_state_and_probabilities_for_audio(
@@ -246,7 +246,7 @@ class BatchedSortformerStreamingStno:
     def streaming_state_and_probabilities_for_audio(
         self,
         audio: np.ndarray,
-        sample_rate: Optional[int] = None,
+        sample_rate: int | None = None,
         chunk_len: int | None = None,
     ):
         """Build state once and return its emitted slot probabilities."""

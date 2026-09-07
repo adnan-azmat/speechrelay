@@ -8,19 +8,19 @@ library and keeps the transport boundary injectable for offline tests.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import random
 import stat
-import importlib.util
 import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Protocol
-
+from typing import Protocol
 
 _MAX_ATTEMPTS = 3
 

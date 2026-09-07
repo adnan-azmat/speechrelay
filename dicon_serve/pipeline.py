@@ -16,8 +16,8 @@ them casually — several look free and are not (see `docs/DECISIONS.md`).
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import List, Optional, Sequence
 
 import numpy as np
 
@@ -43,24 +43,24 @@ class PipelineConfig:
     """Serving configuration. See `docs/CONFIGURATION.md` for the full guide."""
 
     # --- where the weights come from -------------------------------------- #
-    nemo_path: Optional[str] = None
+    nemo_path: str | None = None
     #: Pre-built dynamic-int8 artifact. When set, the 3 GB `.nemo` restore and
     #: boot-time quantization are skipped: 32.3 s -> 18.7 s, 7.05 -> 3.80 GB peak.
-    prequant_artifact: Optional[str] = None
+    prequant_artifact: str | None = None
     #: Torch quantized backend for the artifact. oneDNN loads 27.5% faster but
     #: runs 4.5% slower; FBGEMM (the default) is right because load happens once.
-    prequant_engine: Optional[str] = None
+    prequant_engine: str | None = None
     #: Require per-file size and SHA-256 records. The network service enables
     #: this; false exists only to reproduce legacy artifacts built before v1.1.
     require_artifact_hashes: bool = False
-    sortformer_nemo: Optional[str] = None
+    sortformer_nemo: str | None = None
 
     # --- ASR --------------------------------------------------------------- #
     #: Encoder attention context [left, right]. Right context is lookahead:
     #: 13 frames = 1.12 s. Shortening it is worse on BOTH axes — 70,6 costs
     #: +0.58 pp cpWER and 70,1 costs +1.76 pp *and* raises RTF 4.7x, because
     #: shorter chunks mean more steps per second at nearly fixed cost per step.
-    att_context: List[int] = field(default_factory=lambda: [70, 13])
+    att_context: list[int] = field(default_factory=lambda: [70, 13])
     #: Dynamic per-channel int8 for the ASR encoder. Measured accuracy-neutral
     #: (+0.04 pp cpWER end to end over 25,736 reference words) for 1.37x speed.
     quantize_asr: bool = False
@@ -111,7 +111,7 @@ class PipelineConfig:
 
     # --- process ----------------------------------------------------------- #
     #: 16 physical cores saturates this model; 32 threads measured no faster.
-    threads: Optional[int] = None
+    threads: int | None = None
     interop: int = 1
     device: str = "cpu"
 
@@ -254,7 +254,7 @@ class Pipeline:
         slots: Sequence[int],
         n_samples: int,
         *,
-        slot_probs: Optional[np.ndarray] = None,
+        slot_probs: np.ndarray | None = None,
     ) -> np.ndarray:
         """(N, 4, T_enc) STNO stack, one mask per gated slot."""
         if slot_probs is None:
@@ -274,7 +274,7 @@ class Pipeline:
     # -------------------------------------------------------------- entry point
 
     def transcribe(
-        self, audio: np.ndarray, enrollments: Optional[Sequence] = None, sample_rate: int = 16000
+        self, audio: np.ndarray, enrollments: Sequence | None = None, sample_rate: int = 16000
     ) -> dict:
         """Feed a whole file through the same bounded incremental core as the API.
 

@@ -94,7 +94,7 @@ def pooled_partials(arm: dict) -> list[tuple[float, float]]:
             continue
         ends = row.get("partial_audio_end_s") or []
         lags = row.get("partial_lag_s") or []
-        pairs.extend((float(end), float(lag)) for end, lag in zip(ends, lags))
+        pairs.extend((float(end), float(lag)) for end, lag in zip(ends, lags, strict=False))
     return pairs
 
 
@@ -315,7 +315,8 @@ def pool_reports(reports: list[dict], paths: list[str]) -> dict:
         # 1x16 91.34.
         cpu_values = [_dig(arm, "cpu.average_physical_capacity_percent") for arm in matching_arms]
         cpu = (
-            sum(value * width for value, width in zip(cpu_values, widths)) / total_cores
+            sum(value * width for value, width in zip(cpu_values, widths, strict=False))
+            / total_cores
             if all(value is not None for value in cpu_values) and total_cores
             else None
         )
@@ -432,7 +433,9 @@ def main(argv: list[str] | None = None) -> int:
         # survivors would describe a smaller layout than the label. Say so
         # instead of quietly measuring the ones that lived.
         collapsed = [
-            path for path, report in zip(args.results, raw_reports) if is_recorded_collapse(report)
+            path
+            for path, report in zip(args.results, raw_reports, strict=False)
+            if is_recorded_collapse(report)
         ]
         if collapsed:
             survivor = next((r for r in raw_reports if not is_recorded_collapse(r)), {})

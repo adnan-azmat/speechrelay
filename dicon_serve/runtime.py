@@ -5,14 +5,14 @@ Everything here is inference-only and safe to import without a GPU.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import platform
 import resource
-from typing import Sequence
+from collections.abc import Sequence
 
 import torch
 import torch.nn as nn
-
 
 # --------------------------------------------------------------------------- #
 # threads
@@ -36,11 +36,9 @@ def configure_threads(threads: int | None = None, interop: int = 1) -> dict:
     if threads is None:
         threads = int(os.environ.get("OMP_NUM_THREADS", 0)) or torch.get_num_threads()
     torch.set_num_threads(int(threads))
-    try:
+    # Already initialised (a parallel region has run). Not fatal.
+    with contextlib.suppress(RuntimeError):
         torch.set_num_interop_threads(int(interop))
-    except RuntimeError:
-        # Already initialised (a parallel region has run). Not fatal.
-        pass
     return {"threads": torch.get_num_threads(), "interop": torch.get_num_interop_threads()}
 
 

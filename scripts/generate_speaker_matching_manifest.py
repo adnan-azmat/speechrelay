@@ -14,8 +14,6 @@ import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from dicon_serve.streaming.alignment import StnoAligner
-from dicon_serve.streaming.diarizer import SortformerStreamingStno
 from evaluate_target_profile import (
     choose_enrollment,
     greedy_map,
@@ -23,6 +21,9 @@ from evaluate_target_profile import (
     parse_textgrid,
     tier_activity,
 )
+
+from dicon_serve.streaming.alignment import StnoAligner
+from dicon_serve.streaming.diarizer import SortformerStreamingStno
 
 
 def _aligner() -> StnoAligner:
@@ -116,7 +117,7 @@ def main() -> None:
             speaker, enrollment_id, enrollment = _absent_enrollment(enroll_index, set(speakers))
 
         selected: dict[int, list[np.ndarray]] = {slot: [] for slot in range(4)}
-        selected_samples = {slot: 0 for slot in range(4)}
+        selected_samples = dict.fromkeys(range(4), 0)
         evidence = []
         samples_per_frame = aligner.samples_per_frame
         for frame_end in range(13, len(probabilities) + 1, 13):

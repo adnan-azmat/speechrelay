@@ -30,13 +30,11 @@ advance how many encoder frames its mel chunk will produce.
 from __future__ import annotations
 
 import copy
-from typing import Optional
 
 import torch
-from omegaconf import DictConfig
-
 from nemo.collections.asr.models.rnnt_bpe_models import EncDecRNNTBPEModel
 from nemo.utils import logging
+from omegaconf import DictConfig
 
 from dicon_serve.model.encoder import install_explicit_conditioning
 from dicon_serve.model.fddt import FDDT, require_supported
@@ -51,14 +49,14 @@ class _EnrollmentCaptureComplete(Exception):
 
 def default_fddt_cfg() -> dict:
     """The FDDT settings SE-DiCoN-en was trained with."""
-    return dict(
-        mode="per_layer",
-        use_initial=True,
-        non_target_rate=0.5,
-        is_diagonal=True,
-        fddt_init="suppressive",
-        apply_to_n_layers=-1,
-    )
+    return {
+        "mode": "per_layer",
+        "use_initial": True,
+        "non_target_rate": 0.5,
+        "is_diagonal": True,
+        "fddt_init": "suppressive",
+        "apply_to_n_layers": -1,
+    }
 
 
 class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
@@ -92,17 +90,17 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
 
         # Mask state. `_stno` is one forward's mask; `_stno_buffer` is the whole
         # utterance with a running offset that layer 0 advances.
-        self._stno: Optional[torch.Tensor] = None
-        self._stno_buffer: Optional[torch.Tensor] = None
+        self._stno: torch.Tensor | None = None
+        self._stno_buffer: torch.Tensor | None = None
         self._stno_offset = 0
 
         # Enrollment state: per-layer static memories {layer_idx: (B, T_e, d)},
         # plus the key-padding mask and the per-batch "has enrollment" flag.
-        self._enroll_memories: Optional[dict] = None
-        self._enrollment_mask: Optional[torch.Tensor] = None
-        self._enrollment_active: Optional[torch.Tensor] = None
+        self._enroll_memories: dict | None = None
+        self._enrollment_mask: torch.Tensor | None = None
+        self._enrollment_active: torch.Tensor | None = None
         self._enroll_disabled = False  # set while encoding enrollment itself
-        self._enroll_capture: Optional[dict] = None
+        self._enroll_capture: dict | None = None
         self._stop_enroll_capture_early = False
         self._enroll_layer_set = frozenset()
         self._enroll_block_pos: dict = {}
@@ -208,7 +206,7 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
 
     # ------------------------------------------------------------- mask channel
 
-    def set_stno(self, stno: Optional[torch.Tensor]):
+    def set_stno(self, stno: torch.Tensor | None):
         """(B, 4, T_enc) mask covering exactly the next encoder forward."""
         self._stno = stno
         self._stno_buffer = None
@@ -224,7 +222,7 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
         self._stno_buffer = None
         self._stno_offset = 0
 
-    def _stno_for(self, x: torch.Tensor, stno: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def _stno_for(self, x: torch.Tensor, stno: torch.Tensor | None = None) -> torch.Tensor:
         stno = self._stno if stno is None else stno
         if stno is None:
             raise RuntimeError(
@@ -253,9 +251,9 @@ class DiCoNRNNTBPEModel(EncDecRNNTBPEModel):
 
     def set_enrollment_memories(
         self,
-        memories: Optional[dict],
-        key_padding_mask: Optional[torch.Tensor] = None,
-        active_mask: Optional[torch.Tensor] = None,
+        memories: dict | None,
+        key_padding_mask: torch.Tensor | None = None,
+        active_mask: torch.Tensor | None = None,
     ):
         self._enroll_memories = memories
         self._enrollment_mask = key_padding_mask

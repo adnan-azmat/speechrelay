@@ -181,7 +181,7 @@ def test_selection_is_a_frozen_record(tmp_path):
     sysfs = make_sysfs(tmp_path, SMT_OFF_8)
     selection = select_cores(2, allowed={0, 1}, sysfs_root=sysfs)
     assert isinstance(selection, CoreSelection)
-    with pytest.raises(Exception):
+    with pytest.raises(AttributeError):
         selection.cpus = (0,)
 
 

@@ -42,7 +42,7 @@ def test_usage_records_are_cumulative_and_replay_aggregates_by_max(tmp_path):
     session = _session()
     session.state = SessionState.STREAMING
     journal = UsageJournal(str(path), Metrics())
-    for samples in (16_000, 32_000):
+    for _samples in (16_000, 32_000):
         session.reserve_audio(16_000, max_total=10**9, max_queued=10**9)
         session.release_audio(16_000)
         journal.emit(session, sample_rate=16_000, terminal=False)

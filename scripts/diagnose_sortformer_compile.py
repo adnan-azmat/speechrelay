@@ -15,9 +15,10 @@ import statistics
 import sys
 import time
 import traceback
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import torch
 
@@ -162,7 +163,7 @@ def _new_state(model, fixed: FixedInput):
 
 
 def _tensor_fields(state) -> dict[str, torch.Tensor]:
-    names = SortformerBatchScheduler._STATE_FIELDS + ("fifo_preds", "spk_perm")
+    names = (*SortformerBatchScheduler._STATE_FIELDS, "fifo_preds", "spk_perm")
     return {
         name: value
         for name in names
@@ -204,7 +205,7 @@ def _agreement(
                 eager,
                 atol=atol,
                 rtol=rtol,
-                msg=lambda message: f"{fixed.name} {name}: {message}",
+                msg=lambda message, name=name: f"{fixed.name} {name}: {message}",
             )
     return {"passed": True, "steps": steps, "tensors_checked": checked, "max_abs": max_abs}
 

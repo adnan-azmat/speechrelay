@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import concurrent.futures
+import contextlib
 import itertools
 import logging
 import queue
@@ -13,12 +14,15 @@ import threading
 import time
 import uuid
 from collections import OrderedDict, deque
-from dataclasses import dataclass, field as dataclass_field
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from enum import Enum
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 import numpy as np
 
+from dicon_serve.runtime import current_rss_gb
 from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.content import ContentRecorder
 from dicon_serve.service.engine import AudioWork, EngineEvent, InferenceEngine
@@ -34,7 +38,6 @@ from dicon_serve.service.metrics import Metrics
 from dicon_serve.service.protocol import Mode, SessionAccepted, SessionCreate
 from dicon_serve.service.session import Session, SessionState
 from dicon_serve.service.usage import UsageJournal
-from dicon_serve.runtime import current_rss_gb
 
 
 class _Kind(str, Enum):
@@ -454,15 +457,13 @@ class Scheduler:
             replay = [event for event in buffer_ if event["seq"] > last_seq]
             self._claimed_transports.add(session_id)
             events.prepend(replay)
-        try:
-            # The worker clears the detached marker and emits the
-            # `session.resumed` ack, which lands in the mailbox after the
-            # replayed events and keeps seq order intact. A session that went
-            # terminal between claim and here still delivers its retained
-            # terminal event; the attach itself is then a no-op.
+        # The worker clears the detached marker and emits the
+        # `session.resumed` ack, which lands in the mailbox after the replayed
+        # events and keeps seq order intact. A session that went terminal
+        # between claim and here still delivers its retained terminal event;
+        # the attach itself is then a no-op.
+        with contextlib.suppress(ServiceError):
             await self._submit(_Kind.RESUME_ATTACH, session_id, len(replay))
-        except ServiceError:
-            pass
         return len(replay)
 
     async def detach_transport(self, session_id: str) -> None:
@@ -477,10 +478,8 @@ class Scheduler:
         """
         with self._event_lock:
             self._claimed_transports.discard(session_id)
-        try:
+        with contextlib.suppress(ServiceError):
             await self._submit(_Kind.DETACH, session_id, None)
-        except ServiceError:
-            pass
 
     def _claim_holds(self, session_id: str) -> bool:
         with self._event_lock:
@@ -690,10 +689,8 @@ class Scheduler:
             )
             if engine is not None:
                 for session in list(sessions.values()):
-                    try:
+                    with contextlib.suppress(Exception):
                         engine.cancel(session.session_id)
-                    except Exception:
-                        pass
                     if not session.state.terminal:
                         session.transition(SessionState.FAILED)
                         self._emit(
@@ -873,10 +870,8 @@ class Scheduler:
             # open() may have installed only part of the backend state.
             # The session is never inserted, so the next reconciliation drops
             # this claimed fd; there is deliberately no second release site.
-            try:
+            with contextlib.suppress(Exception):
                 engine.cancel(sid)
-            except Exception:
-                pass
             raise
         if self._content_recorder is not None and request.store_content is True:
             requested = request.retention_seconds
@@ -1063,10 +1058,8 @@ class Scheduler:
                 },
             )
             for item in work:
-                try:
+                with contextlib.suppress(Exception):
                     engine.cancel(item.session_id)
-                except Exception:
-                    pass
                 session = sessions.get(item.session_id)
                 if session is None:
                     for future in pending.get(item.session_id, []):

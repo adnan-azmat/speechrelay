@@ -52,7 +52,7 @@ def _report(
 ):
     sessions = []
     texts = texts or [f"hyp-{index}" for index in range(len(errors))]
-    for index, (error, length) in enumerate(zip(errors, lengths)):
+    for index, (error, length) in enumerate(zip(errors, lengths, strict=False)):
         score = _score(f"cut-{index}", error, length)
         sessions.append(
             {
@@ -205,7 +205,7 @@ def test_key_null_on_both_sides_is_refused(path):
         for key in path[:-1]:
             node = node[key]
         node[path[-1]] = None
-    with pytest.raises(ValueError, match="records .* as null"):
+    with pytest.raises(ValueError, match=r"records .* as null"):
         pair(baseline, candidate, samples=200)
 
 

@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, "/home3/adnan/repos/SpeechRelay/dicon_serve")
-from dicon_serve.service import content_ship, content_reap
+from dicon_serve.service import content_reap, content_ship
 
 ACCOUNT = os.environ.get("SR_PROOF_ACCOUNT", "speechrelayartifacts")
 CONTAINER = os.environ.get("SR_PROOF_CONTAINER", "content-proof")

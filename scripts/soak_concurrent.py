@@ -28,7 +28,6 @@ import soundfile as sf
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-
 SAMPLE_RATE = 16_000
 CHUNK_BYTES = int(0.32 * SAMPLE_RATE) * 2
 

@@ -59,10 +59,13 @@ steps:
   # This is the same fast tier command as slurm/build_container.sbatch. The
   # working directory is the image's own WORKDIR, so pytest runs against the
   # tests COPY'd into the image, exactly as the cluster build does.
+  # cua 2026-09-07 found requires_repo_checkout tests that a shipped image cannot
+  # satisfy. This is a deselection, not a weakening: they still run locally and
+  # in CI, while every product test remains in this gate.
   - id: fast-test-tier
     cmd: >-
       speechrelayacr.azurecr.io/dicon-serve:{{.Run.ID}}-development
-      -m pytest tests/ -q
+      -m pytest tests/ -q -m "not requires_repo_checkout"
     entryPoint: python
     workingDirectory: /opt/dicon_serve
     when: [constraint-pin-gate]

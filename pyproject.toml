@@ -38,6 +38,7 @@ include = ["dicon_serve*"]
 testpaths = ["tests"]
 markers = [
     "slow: needs the real 3 GB checkpoint; set DICON_RUN_SLOW=1 to enable",
+    "requires_repo_checkout: reads the git checkout; cannot run inside a shipped image",
 ]
 
 [tool.ruff]

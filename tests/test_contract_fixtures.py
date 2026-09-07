@@ -21,6 +21,9 @@ from dicon_serve.service.protocol import (
 
 ROOT = Path(__file__).parents[1] / "contracts" / "v1"
 
+# This module reads contracts/v1/, which a shipped image does not contain.
+pytestmark = pytest.mark.requires_repo_checkout
+
 
 def canonical(value):
     return (

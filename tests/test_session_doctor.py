@@ -3,9 +3,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import session_doctor  # noqa: E402
+
+# This module exercises session_doctor against a git checkout a shipped image lacks.
+pytestmark = pytest.mark.requires_repo_checkout
 
 
 def run(root, *args):

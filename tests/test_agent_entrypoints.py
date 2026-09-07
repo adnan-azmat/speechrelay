@@ -15,9 +15,14 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CLAUDE = REPO_ROOT / "CLAUDE.md"
 AGENTS = REPO_ROOT / "AGENTS.md"
+
+# This module reads AGENTS.md and its CLAUDE.md symlink, neither in a shipped image.
+pytestmark = pytest.mark.requires_repo_checkout
 
 
 def test_agents_md_is_the_real_file() -> None:

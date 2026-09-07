@@ -37,11 +37,16 @@ def test_recorder_writes_bit_exact_pcm_transcript_and_manifest_last(tmp_path):
     session.queued_audio_samples = 4
     written = threading.Event()
     original_write = recorder._write
+    transcript_writes = 0
 
     def write_and_signal(record):
+        nonlocal transcript_writes
         original_write(record)
         if record[0] == "transcript":
-            written.set()
+            transcript_writes += 1
+            # Track the last asserted record: first-record signalling flakes on loaded builders.
+            if transcript_writes == 2:
+                written.set()
 
     recorder._write = write_and_signal
     recorder.open(session, sample_rate=8)

@@ -21,6 +21,9 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROMPT = REPO_ROOT / "docs" / "SESSION_PROMPT.md"
 
+# This module reads docs/SESSION_PROMPT.md, which a shipped image does not contain.
+pytestmark = pytest.mark.requires_repo_checkout
+
 
 @pytest.fixture(scope="module")
 def text() -> str:

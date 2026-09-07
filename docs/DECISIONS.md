@@ -3671,3 +3671,112 @@ storage cost estimate** (about twenty minutes, labelled as arithmetic and not a
 measurement) goes in the same session, so a number exists before the playground
 is publicised. **#80 and #73 get an adversarial review** and are closed only if
 they genuinely hold.
+
+## 2026-09-07, the #99 build decisions — taken by the owner, in session
+
+Thirteen more, taken after the eleven above. These decide how the remaining half
+of #99 is actually built. **Two of them overturn something already shipped**, and
+both are cheap to change now because nothing has been stored yet.
+
+### Retention is enforced by Azure, not by a machine that is usually off
+
+**Blob expiry moves to Azure Blob lifecycle management rules**, three of them,
+keyed on a retention-tier blob prefix. They run server-side whether or not any
+VM exists. This matters because the reaper is a **daily systemd timer on the
+worker VM** (`deploy/azure/cloud-init.yaml`, `OnUnitActiveSec=1d`) and the fleet
+sits at capacity 0 essentially always — so **nothing was enforcing retention at
+all**, while a 30-day deletion promise was about to be published on a live page.
+The worker reaper stays as a second pass; it is no longer the mechanism.
+
+**Lifecycle rules are the backstop, not the precise control.** They guarantee
+nothing outlives its tier even if every other component stops. The **control
+plane enforces the exact per-session window**, because of the next decision.
+
+**Lowering a retention setting applies to sessions that already exist; raising
+it does not.** Someone reducing 90 days to 7 means "keep less of my data", and
+it must take effect on what is already stored. Raising the setting never
+resurrects or extends content a user was told had a shorter life. **This
+overturns the freeze-at-write-time behaviour shipped in `5b02c71`**, whose
+`why` comment must be rewritten with it.
+
+That combination is why the control plane needs **delete** and not only read:
+lifecycle rules cannot shorten an existing blob's life, and the worker reaper
+cannot be relied on to run.
+
+### The blob layout is load-bearing in two directions
+
+`content/<retention-tier>/<account>/<session>/…`
+
+The **tier prefix** is what lifecycle rules filter on. The **account prefix**
+makes "everything belonging to this person" a single list operation, which is
+what closes the deletion gap below. The worker's `content ship` step writes this
+layout.
+
+### Ingestion: sync on view, no cron
+
+When a signed-in user opens their history, the control plane syncs **that user's
+own** sessions from Blob and then renders. No cron job and no Vercel plan
+upgrade — Hobby restricts cron to roughly daily, which would mean a user who
+just finished a session sees nothing, and that reads as data loss. A session
+nobody views is never indexed, and lifecycle rules expire it regardless.
+
+**The deletion gap that follows, and how it is closed.** An unviewed session has
+no Postgres row, so an account deletion would not know it exists. Account
+deletion therefore **deletes by the account blob prefix directly**, whether or
+not a row was ever created, rather than iterating rows.
+
+### The Azure identity, and exactly how far it reaches
+
+A **new scoped service principal** in the tenant, with `Storage Blob Delegator`,
+`Storage Blob Data Reader` and `Storage Blob Data Contributor`, **scoped to the
+content container alone** — never the models or usage containers. Vercel cannot
+use Azure managed identity, so the alternative was a storage account key in an
+environment variable, which is full read/write/delete over the whole account.
+Rejected. `content_reap.py:183` already asserts the content prefix cannot
+overlap the usage prefix; **mirror that assertion on this path too.**
+
+The assistant creates the identity and the role assignments, and sets the Vercel
+environment variables. No credential value is ever printed.
+
+### Audio download is offered, and never transits Vercel
+
+`content ship` **wraps the PCM in a WAV header when uploading**, so the stored
+blob is directly playable. The control plane **mints a short-lived SAS scoped to
+that one blob and redirects**. A thirty-minute session is roughly 58 MB, which
+is not something to stream through a serverless function, and the raw
+`audio.pcm` is useless to a user without a header.
+
+**The recorder keeps writing bit-exact PCM to the spool.** The format concern
+sits at the upload boundary precisely so the existing bit-exactness test stays
+untouched.
+
+### Transcripts keep their structure
+
+**The stored transcript is the raw JSONL**, not flattened text. A
+`transcript.final` line carries `speaker`, `text`, `start_s`, `end_s` and
+`target_confidence`, and multi-talker diarization is the product's whole
+differentiator — a transcript with no speakers is a strange thing to hand a
+user. Download renders plain text by default and offers JSON. **This overturns
+the single `transcript_text` column shipped in `5b02c71`.**
+
+### History appears on both surfaces
+
+The dashboard **and** the playground. The playground panel reaches the sessions
+API through the **already-decided cross-origin path** — a short-lived scoped
+token minted by `app` (#21), never a shared cookie, because `app`'s session
+cookie is host-only by design. Do not invent a second mechanism.
+
+### Account deletion keeps the anti-abuse ledger
+
+Stored sessions, transcripts and blobs are deleted. **The `playground_ledger`
+row survives**, holding only provider, provider account id and seconds consumed.
+Deleting it would make the lifetime free-tier limit resettable by deleting and
+recreating an account, which is exactly what #74 built the ledger to prevent.
+It is a pseudonymous identifier retained on legitimate-interest grounds, so
+**the privacy policy must disclose it** — this is an input to the legal draft,
+not an implementation detail.
+
+### Scope
+
+**All of #99 ships, however many sessions it takes.** No partial release of the
+storage feature.

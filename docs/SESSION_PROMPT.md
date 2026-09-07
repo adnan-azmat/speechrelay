@@ -163,8 +163,52 @@ entitlement behaviour on a host needs a disposable-hostname tunnel proof like
 
 ## The next session's plan
 
-**The owner settled eleven questions at the end of the sixth session. Read
-`docs/DECISIONS.md` before planning — the short version:**
+**The owner settled TWENTY-FOUR questions at the end of the sixth session, in
+five rounds. Read `docs/DECISIONS.md` before planning — the short version:**
+
+**Two things already shipped are now WRONG and must be changed before anything
+is stored.** Both are cheap now and annoying later:
+
+1. `stored_sessions.transcript_text` flattens the transcript to plain text. It
+   must store the **raw JSONL**, which carries `speaker`, `start_s`, `end_s` and
+   `target_confidence`. Download renders text, and offers JSON.
+2. Retention is frozen at write time. **Lowering a setting must now apply to
+   existing sessions**; raising it still must not. Rewrite that `why` comment in
+   `src/db/schema.ts` with the behaviour.
+
+**Retention was not actually being enforced at all**, and this is the finding
+that most changes the build: the reaper is a daily systemd timer on a worker VM,
+and the fleet is at capacity 0 essentially always. Expiry moves to **Azure Blob
+lifecycle rules** keyed on a retention-tier blob prefix, with the control plane
+enforcing the exact per-session window. Blob layout becomes
+`content/<retention-tier>/<account>/<session>/…` — the tier prefix drives the
+lifecycle rules, the account prefix makes account deletion one list operation.
+
+**Ingestion is sync-on-view**, not cron: when a user opens their history, their
+own sessions are synced from Blob first. No Vercel plan upgrade. Because an
+unviewed session has no row, **account deletion deletes by the account blob
+prefix directly** rather than iterating rows.
+
+**Audio download IS offered.** `content ship` wraps the PCM as WAV on upload;
+the control plane mints a short-lived SAS for the one blob and redirects, so
+audio never transits Vercel. The recorder keeps writing bit-exact PCM to the
+spool, so that test stays untouched.
+
+**The credential is a new scoped service principal** — Blob Delegator, Data
+Reader and Data Contributor, **on the content container only**. The assistant
+creates it and sets the Vercel variables. Never a storage account key.
+
+**History appears on BOTH the dashboard and the playground**, with the playground
+reaching the API through the already-decided #21 scoped-token path, never a
+shared cookie.
+
+**Account deletion removes content but keeps the `playground_ledger` row**
+(#74's anti-abuse budget). It is a pseudonymous identifier kept on
+legitimate-interest grounds and **the privacy policy must disclose it**.
+
+**All of #99 ships, however many sessions it takes.** No partial release.
+
+**Earlier in the same session, eleven more:**
 
 * **The launch bar for the free playground is exactly two things:** #99's
   storage working end to end, and the legal rewrite live. Cost (#91), the

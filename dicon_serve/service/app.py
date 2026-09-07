@@ -886,6 +886,7 @@ async def _authorize(
             },
         )
         raise Unauthorized("authorization failed")
+    store_failed = False
     if key_store is not None:
         try:
             record = await key_store.verify(authorization)
@@ -902,19 +903,27 @@ async def _authorize(
             # Static fleet credentials were compared above and remain available
             # during key-store outages; all key-store failures fail closed.
             logging.getLogger("dicon_serve.auth").error("keystore.verify_failed")
+            store_failed = True
     # Preserve the historical no-credentials no-op only when no additive key
     # store is configured.
     if not expected and key_store is None:
         return Principal("anonymous", None)
-    if failed_throttle is not None:
-        budget_remaining = failed_throttle.record_failure(source)
+    # A store that RAISED never compared the credential, so this attempt is not
+    # evidence of guessing and must not spend the source's budget. Charging it
+    # would let a Table outage lock out legitimate clients whose SDK retries:
+    # the bucket empties during the outage and refills at one token a second
+    # after it. This opens no bypass -- an attacker who can force a raise still
+    # has nothing validated, and so learns nothing.
+    if failed_throttle is not None and not store_failed:
+        had_budget = failed_throttle.record_failure(source)
         logging.getLogger("dicon_serve.auth").warning(
             "auth.failed",
             extra={
                 "fields": {
                     "throttle_source": source or "<unknown-client>",
                     "throttle_exhausted": False,
-                    "budget_remaining": budget_remaining,
+                    # A bool: whether the source still had a token, not a count.
+                    "budget_available": had_budget,
                 }
             },
         )

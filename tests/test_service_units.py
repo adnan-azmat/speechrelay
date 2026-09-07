@@ -1437,7 +1437,7 @@ def test_failed_authorization_logs_the_resolved_throttle_source(caplog):
     fields = records[0].fields
     assert fields["throttle_source"] == source
     assert fields["throttle_exhausted"] is False
-    assert fields["budget_remaining"] is True
+    assert fields["budget_available"] is True
 
 
 def test_exhausted_failed_authorization_logs_exhausted_bucket(caplog):
@@ -1460,7 +1460,7 @@ def test_exhausted_failed_authorization_logs_exhausted_bucket(caplog):
     fields = records[0].fields
     assert fields["throttle_source"] == source
     assert fields["throttle_exhausted"] is True
-    assert "budget_remaining" not in fields
+    assert "budget_available" not in fields
 
 
 def test_failed_authorization_logs_never_contain_the_credential(caplog):

@@ -188,3 +188,47 @@ def test_create_app_selects_host_throttle_only_when_configured(tmp_path):
     local = create_app(lambda: None, ServiceConfig())
     assert isinstance(shared.state.auth_throttle, HostFailedAuthThrottle)
     assert isinstance(local.state.auth_throttle, _FailedAuthThrottle)
+
+
+class RaisingKeyStore:
+    """A key store that is down, not one that rejected a credential."""
+
+    def __init__(self):
+        self.calls = 0
+
+    async def verify(self, _authorization):
+        self.calls += 1
+        raise RuntimeError("table unavailable")
+
+
+def test_keystore_outage_does_not_spend_the_source_budget():
+    """A store that raised never compared the credential, so it is not guessing.
+
+    Charging these attempts let a Table outage lock out legitimate clients whose
+    SDK retries: the bucket emptied during the outage and refilled at one token
+    a second afterwards. Refusal is still immediate -- only the accounting is
+    different.
+    """
+
+    async def check():
+        clock = [0.0]
+        throttle = _FailedAuthThrottle(
+            burst=2, refill_per_second=1.0, source_cap=10, idle_seconds=60, clock=lambda: clock[0]
+        )
+        config, store = ServiceConfig(), RaisingKeyStore()
+        for _ in range(5):
+            with pytest.raises(Unauthorized, match=r"^authorization failed$"):
+                await _authorize(config, "Bearer good", store, throttle, "198.51.100.9")
+        # Five refusals, five verify attempts, and the bucket is untouched: a
+        # burst of 2 would otherwise have been exhausted after the second.
+        assert store.calls == 5
+        assert not throttle.exhausted("198.51.100.9")
+
+        # A store that merely returns None is a real failed credential and is
+        # still charged, so this is not a blanket exemption.
+        for _ in range(2):
+            with pytest.raises(Unauthorized, match=r"^authorization failed$"):
+                await _authorize(config, "Bearer bad", MissingKeyStore(), throttle, "198.51.100.9")
+        assert throttle.exhausted("198.51.100.9")
+
+    asyncio.run(check())

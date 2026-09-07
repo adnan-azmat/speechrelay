@@ -9,6 +9,7 @@ import os
 import shutil
 import socket
 import stat
+import struct
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -42,7 +43,7 @@ class AzureBlobUploader:
             urllib.parse.quote(part, safe="") for part in (self._container, *name.split("/"))
         )
         content_type = {
-            "audio.pcm": "application/octet-stream",
+            "audio.wav": "audio/wav",
             "transcript.jsonl": "application/x-ndjson",
             "manifest.json": "application/json",
         }.get(name.rsplit("/", 1)[-1], "application/octet-stream")
@@ -89,11 +90,19 @@ def complete_sessions(spool_path: str) -> list[Path]:
 
 
 def _blob_name(prefix: str, manifest: dict[str, object]) -> str:
-    ended = datetime.fromisoformat(str(manifest["ended_utc"]).replace("Z", "+00:00"))
+    tier = {604800: "7d", 2592000: "30d", 7776000: "90d"}.get(manifest.get("retention_seconds"))
+    # Azure lifecycle rules filter on this tier prefix and are the only server-side expiry
+    # enforcement, so an unknown tier would never expire; leave the session in the spool.
+    if tier is None:
+        raise ValueError("unknown content retention tier")
     project_id = manifest.get("project_id")
-    project = "_noproject" if project_id is None else str(project_id)
+    key_id = manifest.get("key_id")
+    # Playground key_ids map to accounts through playground_grants while API sessions use their
+    # project; this makes deleting one owner's content a prefix operation rather than a scan.
+    owner_value = project_id if project_id is not None else key_id
+    owner = str(owner_value if owner_value is not None else "_anonymous")
     session_id = str(manifest["session_id"])
-    segments = (*prefix.strip("/").split("/"), project, ended.date().isoformat(), session_id)
+    segments = (*prefix.strip("/").split("/"), tier, owner, session_id)
     return "/".join(urllib.parse.quote(segment, safe="") for segment in segments)
 
 
@@ -102,6 +111,28 @@ def _read_content(path: Path) -> bytes:
         return b""
     _tighten_content_mode(path)
     return path.read_bytes()
+
+
+def _wav_bytes(pcm: bytes, sample_rate: int) -> bytes:
+    return (
+        struct.pack(
+            "<4sI4s4sIHHIIHH4sI",
+            b"RIFF",
+            36 + len(pcm),
+            b"WAVE",
+            b"fmt ",
+            16,
+            1,
+            1,
+            sample_rate,
+            sample_rate * 2,
+            2,
+            16,
+            b"data",
+            len(pcm),
+        )
+        + pcm
+    )
 
 
 def ship_once(
@@ -133,7 +164,7 @@ def ship_once(
                 manifest = json.loads(manifest_data)
                 base_name = _blob_name(prefix, manifest)
                 files = (
-                    ("audio.pcm", "audio.pcm"),
+                    ("audio.pcm", "audio.wav"),
                     ("transcript.jsonl", "transcript.jsonl"),
                     ("manifest.json", "manifest.json"),
                 )
@@ -144,6 +175,8 @@ def ship_once(
                         if local_name == "manifest.json"
                         else _read_content(session / local_name)
                     )
+                    if local_name == "audio.pcm":
+                        data = _wav_bytes(data, int(manifest["sample_rate"]))
                     uploader.put(f"{base_name}/{blob_leaf}", data)
                     session_bytes += len(data)
             except Exception as exc:

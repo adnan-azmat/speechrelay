@@ -22,9 +22,12 @@ def _session(
     name="20260801-a",
     *,
     project_id="project a",
+    key_id="key",
     ended="2026-08-01T23:59:59Z",
     audio=b"audio",
     transcript=b'{"event":"transcript.final"}\n',
+    sample_rate=16000,
+    retention_seconds=604800,
     complete=True,
 ):
     session = spool / name
@@ -41,11 +44,11 @@ def _session(
                     "session_id": name,
                     "request_id": "request",
                     "project_id": project_id,
-                    "key_id": "key",
+                    "key_id": key_id,
                     "principal_kind": "anonymous",
                     "mode": "mt_asr",
-                    "sample_rate": 16000,
-                    "retention_seconds": 604800,
+                    "sample_rate": sample_rate,
+                    "retention_seconds": retention_seconds,
                     "audio_bytes": len(audio or b""),
                     "transcript_lines": 1,
                     "audio_seconds": 0.0,
@@ -87,7 +90,7 @@ def test_complete_session_uploads_manifest_last_then_deletes(tmp_path):
     result = _ship(tmp_path, uploader)
 
     assert [name.rsplit("/", 1)[-1] for name, _ in uploader.calls] == [
-        "audio.pcm",
+        "audio.wav",
         "transcript.jsonl",
         "manifest.json",
     ]
@@ -102,7 +105,7 @@ def test_transcript_failure_keeps_session_and_does_not_count_partial_success(tmp
     result = _ship(tmp_path, uploader)
 
     assert [name.rsplit("/", 1)[-1] for name, _ in uploader.calls] == [
-        "audio.pcm",
+        "audio.wav",
         "transcript.jsonl",
     ]
     assert result.failed == 1
@@ -121,22 +124,49 @@ def test_failing_session_does_not_stall_next_session(tmp_path):
     assert failed.exists() and not good.exists()
 
 
-def test_blob_date_comes_from_manifest_not_upload_clock(tmp_path):
-    _session(tmp_path, ended="2026-01-03T00:01:00+00:00")
+def test_blob_retention_values_select_tier_prefix(tmp_path):
+    _session(tmp_path, "seven", retention_seconds=604800)
+    _session(tmp_path, "thirty", retention_seconds=2592000)
+    _session(tmp_path, "ninety", retention_seconds=7776000)
     uploader = RecordingUploader()
 
     _ship(tmp_path, uploader)
 
-    assert all("content/v1/project%20a/2026-01-03/" in name for name, _ in uploader.calls)
+    assert {name.split("/")[2] for name, _ in uploader.calls} == {"7d", "30d", "90d"}
 
 
-def test_null_project_uses_noproject_partition(tmp_path):
-    _session(tmp_path, project_id=None)
+def test_null_project_uses_key_or_anonymous_owner_partition(tmp_path):
+    _session(tmp_path, "key-owner", project_id=None, key_id="key a")
+    _session(tmp_path, "anonymous-owner", project_id=None, key_id=None)
     uploader = RecordingUploader()
 
     _ship(tmp_path, uploader)
 
-    assert all("content/v1/_noproject/" in name for name, _ in uploader.calls)
+    assert {name.split("/")[3] for name, _ in uploader.calls} == {"key%20a", "_anonymous"}
+
+
+def test_zero_retention_keeps_session_and_uploads_nothing(tmp_path):
+    session = _session(tmp_path, "zero", retention_seconds=0)
+    uploader = RecordingUploader()
+
+    result = _ship(tmp_path, uploader)
+
+    assert result.shipped == 0 and result.failed == 1
+    assert session.exists() and uploader.calls == []
+
+
+def test_missing_retention_keeps_session_and_uploads_nothing(tmp_path):
+    session = _session(tmp_path, "missing")
+    manifest_path = session / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    del manifest["retention_seconds"]
+    manifest_path.write_text(json.dumps(manifest))
+    uploader = RecordingUploader()
+
+    result = _ship(tmp_path, uploader)
+
+    assert result.shipped == 0 and result.failed == 1
+    assert session.exists() and uploader.calls == []
 
 
 def test_missing_audio_is_uploaded_as_empty_content(tmp_path):
@@ -146,7 +176,23 @@ def test_missing_audio_is_uploaded_as_empty_content(tmp_path):
     result = _ship(tmp_path, uploader)
 
     assert result.failed == 0 and result.shipped == 1
-    assert uploader.calls[0][0].endswith("audio.pcm") and uploader.calls[0][1] == b""
+    assert uploader.calls[0][0].endswith("audio.wav") and uploader.calls[0][1][44:] == b""
+
+
+def test_audio_upload_is_wav_with_spool_pcm_and_manifest_sample_rate(tmp_path):
+    pcm = b"\x01\x02\x03\x04"
+    _session(tmp_path, audio=pcm, sample_rate=8000)
+    uploader = RecordingUploader()
+
+    _ship(tmp_path, uploader)
+
+    audio_name, wav = uploader.calls[0]
+    assert audio_name.endswith("audio.wav")
+    assert wav[:4] == b"RIFF" and wav[8:16] == b"WAVEfmt "
+    assert int.from_bytes(wav[24:28], "little") == 8000
+    assert int.from_bytes(wav[28:32], "little") == 16000
+    assert wav[44:] == pcm
+    assert all(not name.endswith("audio.pcm") for name, _ in uploader.calls)
 
 
 def test_second_shipper_returns_empty_result_while_lock_is_held(tmp_path):

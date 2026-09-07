@@ -3862,3 +3862,74 @@ three blobs per session.
 
 At the current free tier this is not a launch risk. It becomes one only if the
 lifetime cap is raised or paid plans store audio by default.
+
+## 2026-09-07, the content blob identity — created, measured, and one scope widened
+
+The scoped service principal for #99 now exists. `sr-content-control`, created
+with `az ad sp create-for-rbac`. **No credential value appears in this
+repository or in any log.** If the value is lost, `az ad app credential reset`
+issues a new one; nothing else has to change.
+
+### The role shape, and why one of them is not on the container
+
+| role | scope |
+|---|---|
+| Storage Blob Data Reader | container `content` |
+| Storage Blob Data Contributor | container `content` |
+| Storage Blob Delegator | **storage account** |
+
+The decision said "scoped to the content container alone". Two of the three are.
+**`Storage Blob Delegator` cannot be**, and this was measured rather than
+assumed. Its only action is
+`Microsoft.Storage/storageAccounts/blobServices/generateUserDelegationKey/action`,
+which is performed at the account resource — above a container — so a
+container-scoped grant does not confer it. Assigned at container scope, the
+assignment succeeds and minting a user-delegation SAS is still refused, with
+RBAC confirmed live by a successful list on the same container in the same
+second. The owner authorised account scope for this role on 2026-09-07.
+
+**The widening does not widen reach, and that was proven over the wire, not
+argued.** The role carries **no dataActions** — it mints a key and grants no
+data access. A user-delegation SAS is bounded by the intersection of the SAS
+permissions and the signer's RBAC data access, and the data roles stay on
+`content`. Measured with the identity itself:
+
+* Write a probe blob to `content`, mint a read SAS for it, fetch it: **HTTP 200**,
+  bytes byte-identical. The probe was deleted; the container is back to 0 blobs.
+* `az storage blob list` on `models` and on `usage`: **refused**.
+* A SAS string for a real `models` blob **can be produced** — signing is a local
+  HMAC operation, so producing a string proves nothing — and the service answers
+  **HTTP 403** when it is used. That 403 is the containment evidence.
+
+Recording the third bullet explicitly because it is a trap: someone checking
+this by seeing whether a SAS string comes back will conclude the identity has
+access to the models container. It does not.
+
+### Rejected
+
+A storage account key in an environment variable: full read/write/delete over
+every container, including the immutable model artifacts. A second service
+principal holding only Delegator: more moving parts and a second credential in
+Vercel for no additional isolation, since the first identity's data roles bound
+the SAS either way.
+
+### The Vercel variables are set
+
+Five variables across Production, Preview and Development on the
+**`speechrelay-app`** project — `AZURE_CONTENT_CLIENT_ID`,
+`AZURE_CONTENT_CLIENT_SECRET`, `AZURE_CONTENT_TENANT_ID`,
+`AZURE_CONTENT_ACCOUNT` (`speechrelayartifacts`) and
+`AZURE_CONTENT_CONTAINER` (`content`). Fifteen entries, confirmed by
+`vercel env ls`. All three environments point at the same, currently empty,
+`content` container, so a preview branch can exercise the ingestion path before
+it merges.
+
+**The control plane's Vercel project is named `speechrelay-app`, not
+`speechrelay-control`.** The repository and the project do not share a name;
+`vercel project ls` is how to find it. Worth knowing before someone links the
+wrong project.
+
+`vercel link` writes `.env.local` containing the pulled-down environment, so
+that file now holds the credential on this host. It is gitignored (`ff5c194`
+narrowed the rule `vercel link` added, which was broad enough to hide the
+tracked `.env.example`).

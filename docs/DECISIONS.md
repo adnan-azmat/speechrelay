@@ -3933,3 +3933,85 @@ wrong project.
 that file now holds the credential on this host. It is gitignored (`ff5c194`
 narrowed the rule `vercel link` added, which was broad enough to hide the
 tracked `.env.example`).
+
+## 2026-09-07, eighth session — the ingestion seam, and three decisions taken in session
+
+### Sync-on-view is the ingestion seam, and it reads only the caller's own prefixes
+
+`stored_sessions` had readers, a delete path and a dashboard, and no writer at
+all. `GET /api/sessions` now materialises the caller's own sessions from Blob
+storage before listing them (`speechrelay-control` `966bf36`). Sync-on-view
+rather than a cron was already the owner's decision: Vercel Hobby cron is
+roughly daily, and a user who has just finished a session and sees nothing
+reads that as data loss.
+
+Three properties are load-bearing and each was falsified rather than assumed:
+
+* **The prefix set comes only from the caller's own rows** — playground key_ids
+  granted to their account within the 90-day retention cap, and projects they
+  are a member of. Removing the account filter makes the sync request nine
+  prefixes instead of six and fails the test. The lane's first version of that
+  test seeded no second account, so it would have passed that mutation; the
+  test now asserts the **exact** prefix set, not the absence of one value.
+* **A manifest is data, not control input.** Its session id must match the
+  directory it was found under and its owner must match the prefix that
+  produced it. No blob path is ever built from a manifest field.
+* **`onConflictDoNothing`, never an upsert.** `deleteSession` leaves the row
+  with `deletedAt` set while the blob may still exist, so an overwriting insert
+  would resurrect content someone asked us to delete. Sessions already in the
+  table are also skipped before any blob is read, without which every page load
+  re-downloads the account's entire history — found by security review, and the
+  read-count test fails with 4 reads instead of 2 when the filter is removed.
+
+**Nothing in this repository has ever reached the storage account.** Every test
+drives a fake through an injected `ContentBlobClient`. Real authentication with
+`sr-content-control`, real listing and the lifecycle rules are all unverified
+over the wire.
+
+### An address-less caller is refused, rather than sharing one bucket (#73)
+
+Decided in session, and it is a behaviour change worth knowing about. The
+limiter returned `"unknown"` when `x-forwarded-for` was absent, collapsing every
+address-less caller into one bucket in front of an **unauthenticated write**.
+`x-real-ip` is now tried as a fallback and, with neither header, the request is
+refused and logged once as `rate_limit.client_address_missing` with no header
+values. The refusal is the same shape as an ordinary one, so it is not an
+oracle.
+
+The alternative — a much larger limit for the unknown bucket — was rejected
+because it keeps serving an ungated unauthenticated write. The cost if the
+assumption is ever wrong is that the waitlist and playground attempt routes
+refuse everything; on Vercel the header is always present, so its absence means
+a misconfiguration or an unexpected host. The owner has been asked to confirm.
+
+The one-hour window is now also stated in the count query, deliberately
+redundant with the retention delete so it survives that delete ever being
+moved, and `retryAfterSeconds` is computed in SQL so only the database clock is
+involved.
+
+### The TS operating-point curve is now an offline calculation (#78)
+
+The evidence gate is two numbers — a `0.5` per-frame probability threshold and
+a cumulative-active-frame count of `13` — applied to one column of the diarizer
+output, with `primed_slot` and `reference_slot` both decided before it and the
+ASR decode running only after it. So the whole false-rejection / wrong-lock
+curve is recomputable from the primed-slot trace, and costs one run instead of
+one run per operating point.
+
+`--dump-slot-activity` records the traces; `scripts/sweep_ts_operating_point.py`
+computes the curve. **No gate value moved** and `_assert_serving_defaults` is
+untouched — choosing an operating point stays the owner's decision.
+
+Two limits are recorded so they are not rediscovered: **the existing
+`result-6205.json` cannot be swept**, because its per-session rows carry no
+per-frame evidence score, so this needs one new run; and **cpWER at an alternate
+operating point is not obtainable offline**, because it needs the decode that
+happens after admission. The sweep prints that limitation itself.
+
+### The design system is vendored in all five front ends (#100)
+
+`speechrelay-control` was the last consumer. Copied with `cp`, verified with
+`cmp`, never regenerated on the consumer side, and the manifest test came with
+it. The layout owns a single `<main id="main">`; three pages that rendered their
+own `<main>` now return a fragment, because nesting the landmark is invalid and
+produces two of them.

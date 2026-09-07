@@ -4,7 +4,7 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-07** (seventh session).
+Last updated: **2026-09-07** (eighth session).
 
 ## The maintenance contract — this is the part that keeps working
 
@@ -106,35 +106,49 @@ something recorded as done whose evidence has drifted.
 
 ## Where the queue actually stands
 
-**Landed and pushed on 2026-09-07 (seventh session), every number below re-run
+**Landed and pushed on 2026-09-07 (eighth session), every number below re-run
 by the orchestrator in the main checkout, not reported by a lane:**
 
-* `dicon_serve` at **`05cb3cc`** — `ef80747` **three Azure Blob lifecycle rules**
-  keyed on the retention tier prefix, with an offline check in
-  `check_deploy_assets.py`; `c0a5031` **`content ship` writes
-  `<prefix>/<tier>/<owner>/<session_id>/` and uploads `audio.wav`**; `c4ac562`
-  the account-segment decision and the storage cost arithmetic; `774ed59`
-  **#101's ruff widening and complexity ratchet**; `b6c78ba` **#80's fix** --
-  a key-store outage no longer spends a source's failed-auth budget; `05cb3cc`
-  the blob identity record.
-* `speechrelay-control` at **`ff5c194`** — `010bf55` **`transcript_text` becomes
-  `transcript_jsonl`**, lowering a retention setting now applies to existing
-  sessions, and `deleteSession` uses `coalesce(deleted_at, now())`; `56a8bd6`
-  **the #99 dashboard**: session history, the Off / 7 / 30 / 90 control, and the
-  `/api/settings/retention` route behind it; `ff5c194` a gitignore narrowing.
+* `dicon_serve` at **`2df9a86`** — `2df9a86` **#78's offline operating-point
+  sweep**: `--dump-slot-activity` on the accuracy harness plus
+  `scripts/sweep_ts_operating_point.py`. No gate value moved.
+* `speechrelay-control` at **`c5593ca`** — `7f91311` the Azure Blob SDK on its
+  own commit so lanes branched from a settled lockfile; `5922f7d` **#100 pass
+  two**, the vendored design system in the last consumer; `966bf36`
+  **`stored_sessions` finally has a writer** — sync-on-view content ingestion;
+  `c5593ca` **#73's three review findings**, including the fail-closed change
+  for an address-less caller.
 
-**#101 is done** and wants closing once someone agrees with the rejected rule
-sets. **#80's review finding is fixed** (`b6c78ba`); its second finding, the
-misleading `budget_remaining` log field, was renamed in the same commit, so #80
-can close. **#73's review is posted** and its three findings are open, none
-blocking: the count query relies on the retention delete having just run, the
-address-less caller shares one bucket, and `retryAfterSeconds` mixes the app and
-database clocks.
+**#80 and #101 are CLOSED**, both re-verified at `61cc30a` before closing rather
+than trusted from the previous session's comment. **#73's three findings are
+fixed** and it wants closing once the owner is content with the fail-closed
+choice — that one is a real behaviour change and it is called out in the issue.
+**#100 is done** across all five front ends and wants closing.
 
-**Nothing was deployed and the fleet stayed at capacity 0 throughout, at a
-cost of $0.00.** One Azure identity was created (`sr-content-control`, above);
-it costs nothing. A probe blob was written to the `content` container and
-deleted again, leaving it at 0 blobs.
+**The critical path on #99 is closed: `stored_sessions` has a writer.** What is
+left on #99 is deletion by blob prefix, the SAS audio redirect, and the legal
+rewrite as the final commit.
+
+**Nothing was deployed, no Azure resource was created or changed, and the fleet
+stayed at capacity 0 throughout, at a cost of $0.00.** No network call reached
+Azure at all this session.
+
+## Re-triage found the prompt itself wrong twice — check it, do not trust it
+
+Re-triage has now paid for itself in **six** sessions out of six. This time both
+findings were against **this file**, which is the thing a session trusts most:
+
+* **It said #78 was "Not started".** It was not: `ae431c0` (2026-09-05) already
+  landed `scripts/analyze_ts_lock_failures.py` and the finding that wrong locks
+  concentrate ~6x by relative talk time. A lane specified from the stale claim
+  **refused to overwrite the landed work and said why**, which is exactly the
+  behaviour the spec asked for and the reason nothing was lost.
+* **It said `docs/DEPLOYMENT.md` §12 "still says the `api` record does not
+  exist".** §12 now says the opposite, correctly, and says it was corrected on
+  2026-09-07. That trap is deleted.
+
+Before specifying any lane, `git log --oneline -- <the paths you intend to own>`.
+It costs seconds and it caught a whole wasted lane here.
 
 ## The blob credential exists — start from here, do not recreate it
 
@@ -162,47 +176,55 @@ So the control plane now has everything it needs, and
 
 ## The next session's plan
 
-**Read `docs/DECISIONS.md` first.** Twenty-four owner decisions from the sixth
-session and two more from the seventh decide how #99 is built. The short version
-of what is left, in the order it is worth taking:
+**Read `docs/DECISIONS.md` first.** The owner decisions from the sixth and
+seventh sessions decide how #99 is built, and the eighth session added four more
+entries at the end. The short version of what is left, in the order it is worth
+taking:
 
-1. **The ingestion seam — this is the critical path.** Sync-on-view: when a
-   signed-in user opens their history, the control plane lists that user's own
-   content manifests from Blob and materialises `stored_sessions` rows. No cron
-   (Vercel Hobby is roughly daily, and a user who just finished a session seeing
-   nothing reads as data loss). A session nobody views is never indexed, and the
-   lifecycle rules expire it regardless. Needs the service principal above.
+1. **Prove the blob credential works over the wire.** This is now the biggest
+   unverified thing in the project. `stored_sessions` has a writer, but
+   **nothing in `speechrelay-control` has ever reached the storage account** —
+   every test drives a fake through the injected `ContentBlobClient` seam. The
+   five Vercel variables exist and `sr-content-control` has its roles. One real
+   list against the `content` container, from somewhere that can reach Azure,
+   tells you whether the seam is right. Remember the recorded trap: this
+   identity CAN mint a SAS for a `models` blob and the service answers **403** —
+   check the HTTP status, not the returned string.
 2. **Account deletion by blob prefix.** An unviewed session has no row, so
-   deletion cannot iterate rows. Delete by the account's blob prefixes directly.
-   **Binding ordering rule: delete the blobs BEFORE the `playground_grants`
-   rows.** Those rows are the only key_id-to-account mapping there is; delete
-   them first and you orphan content someone asked you to remove. Mirror
-   `content_reap.py:183`'s assertion that the content prefix cannot overlap the
-   usage prefix.
-3. **Audio download by short-lived SAS redirect.** `content ship` already
-   uploads a playable `audio.wav`; the control plane mints a SAS for that one
-   blob and redirects, so a ~58 MB file never transits Vercel.
-4. **The legal rewrite, still #99's FINAL commit.** A full draft is posted as a
-   comment on #99, keyed to exact line numbers in
-   `speechrelay-www/src/lib/legal.ts`. The owner edits it; the assistant does not
-   ship it unedited. It lands in the same commit as the contract change that
-   puts `store_content` in `issued_scopes`, and not before — otherwise live pages
-   describe storage the playground is not doing.
-5. **#100 pass two for `speechrelay-control`**, the last consumer without the
-   vendored design system. `cp` plus `cmp`, never regenerate on the consumer
-   side. The other three copies were re-confirmed byte-identical this session.
-6. **#78** — measure the false-rejection / wrong-lock curve on the existing
-   corpus and pick the operating point from data, not judgement. Needs Slurm, so
-   it goes to a Claude `general-purpose` subagent, not a codex lane. Not started.
-7. **#29, #71** remain blocked as described below.
+   deletion cannot iterate rows. **Binding ordering rule: delete the blobs
+   BEFORE the `playground_grants` rows** — those rows are the only
+   key_id-to-account mapping there is, and the sync now depends on them too.
+   Mirror `content_reap.py:183`'s assertion that the content prefix cannot
+   overlap the usage prefix.
+3. **Audio download by short-lived SAS redirect.** `content ship` uploads a
+   playable `audio.wav` and `audioBlobPath` is now recorded on every synced row,
+   so the control plane has exactly what it needs to mint a SAS for one blob and
+   redirect, keeping a ~58 MB file off Vercel.
+4. **The legal rewrite, still #99's FINAL commit.** A full draft is a comment on
+   #99, keyed to line numbers in `speechrelay-www/src/lib/legal.ts`. The owner
+   edits it; the assistant does not ship it unedited. It lands in the same commit
+   as the contract change that puts `store_content` in `issued_scopes`.
+5. **#78's curve.** The infrastructure landed this session and the measurement
+   did not. One Slurm run of the gate-eligible configuration with
+   `--dump-slot-activity`, then `scripts/sweep_ts_operating_point.py`, and the
+   operating-point decision is the owner's with data behind it. Two limits are
+   already established: `result-6205.json` **cannot** be swept (no per-frame
+   evidence score in its rows) so it needs a new run, and cpWER at an alternate
+   operating point is not obtainable offline at all.
+6. **#29, #71** remain blocked as described below.
 
-**A follow-up left deliberately undone:** `listSessions`
-(`speechrelay-control/src/lib/sessions.ts`) now filters effective expiry in JS
-and slices to 100, so it reads every non-deleted row for the account first.
-Bounded in the playground by the one-hour lifetime cap; an API project with many
-sessions wants that arithmetic pushed into SQL as
+**A follow-up left deliberately undone, still undone:** `listSessions`
+(`speechrelay-control/src/lib/sessions.ts`) filters effective expiry in JS and
+slices to 100, so it reads every non-deleted row for the account first. Bounded
+in the playground by the one-hour lifetime cap; an API project with many sessions
+wants that arithmetic pushed into SQL as
 `least(expires_at, started_at + interval)`.
 
+**A second follow-up, new:** the sync lists three tier prefixes per owner on
+every view. That is bounded by the caller's own grants and projects and costs
+nothing per already-known session, but an account with very many grants inside
+the 90-day window will make many list calls per page load. Worth revisiting if
+grant counts grow.
 
 ## What the owner is handling — do not wait on it
 
@@ -395,27 +417,27 @@ Vercel paid tiers, Neon, ACR and DNS still need an explicit ask.
 Every number below was run by the orchestrator in the main checkout at the SHA
 named, this session. None is carried forward.
 
-* `dicon_serve` at `05cb3cc`: fast tier **726 passed, 13 skipped**;
+* `dicon_serve` at `2df9a86`: fast tier **734 passed, 13 skipped**;
   `scripts/check_deploy_assets.py` **60 checks, exit 0**; `ruff check .` and
-  `ruff format --check .` clean under the widened rule set;
-  `session_doctor.py` clean with both receipts `pass`.
-* `speechrelay-control` at `ff5c194`: `pnpm test` **21 files, 203 tests**;
-  lint, typecheck and format:check clean. `pnpm build` still needs the
-  placeholder: `DATABASE_URL=postgresql://replace-me pnpm build`, and the same
-  placeholder is needed for a green check receipt.
+  `ruff format --check .` clean; `session_doctor.py` clean with both receipts
+  `pass`. (726/13 was also re-measured at `61cc30a` before any lane landed.)
+* `speechrelay-control` at `c5593ca`: `pnpm test` **23 files, 216 tests**;
+  lint, typecheck and format:check clean; `DATABASE_URL=postgresql://replace-me
+  pnpm build` exits 0. The placeholder is still needed for both the build and a
+  green check receipt.
+* `speechrelay-play` `093f301`: **re-measured this session** — `pnpm test`
+  **14 files, 125 tests**, and `pnpm test:e2e` **13 Playwright tests passed** in
+  1.5 minutes. The sixth session's carried-forward numbers were correct.
 * `speechrelay-www` `a331dd7` **9 files, 67 tests**; `speechrelay-docs`
   `b42aa2e` **9 files, 72 tests**; `speechrelay-status` `2cf9934` **7 files,
-  50 tests**. **These three WERE re-run this session** and are current; no
-  commit touched them.
-* `speechrelay-play` `093f301`: **not re-run this session.** Carried forward
-  from the sixth session as 14 files, 125 tests and 13 Playwright tests.
-  Re-measure before quoting it.
-* The seven files of `speechrelay-www/src/design/` were re-confirmed
-  **byte-identical** by `cmp` against the `docs`, `status` and `play` copies on
-  2026-09-07.
+  50 tests**. **These three were NOT re-run this session** and no commit touched
+  them; they are the seventh session's measurements. Re-measure before quoting.
+* All seven files of `speechrelay-www/src/design/` were re-confirmed
+  **byte-identical** by `cmp` against the `docs`, `status`, `play` **and now
+  `control`** copies, this session.
 
 **The in-image tier has NOT been re-measured since image `cub`** (684 passed,
-24 skipped, 27 deselected, from `b06dc40`). Four commits have landed since. The
+24 skipped, 27 deselected, from `b06dc40`). Five commits have landed since. The
 image does not contain them, and `KEYSTORE_CAPABLE_IMAGE_DIGESTS` still names
 `cub`'s digest. Nothing is deployed, so nothing is wrong — but do not describe
 the fleet as running any of this session's work.
@@ -423,8 +445,40 @@ the fleet as running any of this session's work.
 Re-run these yourself before every commit. A lane's foreground timeout is not a
 pass, and a lane's reported test count is not evidence.
 
-
 ## Traps this repo has already sprung — do not fall in again
+
+**This file has been wrong twice, and it is the thing a session trusts most.**
+It called #78 "Not started" when `ae431c0` had landed its first half four days
+earlier, and it described a `DEPLOYMENT.md` error that had already been fixed.
+**Before specifying a lane, run `git log --oneline -- <the paths it will own>`.**
+Seconds of cost; it would have saved a whole lane here.
+
+**A lane refusing a spec can be the correct outcome, and worth more than
+compliance.** The #78 lane was told to create two files, found them already
+tracked and implementing a different analysis, and stopped without writing
+anything rather than overwriting landed work — exactly as its spec's "if you
+think an existing file must change, stop and say so" clause instructed. **Put
+that clause in every spec.** The re-spec it enabled produced better work than
+the original would have.
+
+**A test can assert an ownership fence and prove nothing.** The ingestion lane's
+fence test asserted that another account's prefixes were absent — but never
+seeded that other account, so it would have passed even if the sync listed the
+whole container. Rewritten to seed the second account for real and assert the
+**exact** prefix set, it catches the mutation (9 prefixes instead of 6).
+**A negative assertion about an id nobody created is vacuous.**
+
+**`node_modules` symlinked into a JS worktree makes lanes able to run their own
+tests**, and it worked first time: `ln -s <repo>/node_modules <worktree>/node_modules`
+after `git worktree add`. Both control lanes ran vitest and typecheck this
+session, where the seventh session recorded a lane that "could not initialise
+vitest at all". Remove the symlink before `git worktree remove`. It does mean a
+lane's greps wander into `node_modules`, which is noisy but harmless.
+
+**Add a shared dependency in the main checkout and commit it BEFORE branching
+lanes.** Lanes have no outbound network and cannot install anything, and two
+lanes each running `pnpm add` would collide in the lockfile. One commit up front
+removed the whole class of problem.
 
 **Both hard-tier lane providers can be exhausted at the same time, and were.**
 On 2026-09-07 codex returned `You've hit your usage limit` mid-run on two lanes
@@ -473,9 +527,8 @@ today, and the deployment parameters carry `enableCloudflareTunnel: true` with
 `tunnelHostname: api.speechrelay.online`. Nothing is publicly reachable only
 because both scale sets sit at capacity 0, so no `cloudflared` runs and the
 tunnel has no origin. **Any test deploy must pass `ingressInstanceCount=0`.**
-Note that `docs/DEPLOYMENT.md` section 12 still says the `api` record does not
-exist; it is wrong, and it is the document someone would read before deciding
-whether a deploy is visible.
+`docs/DEPLOYMENT.md` section 12 now states this correctly — it was corrected on
+2026-09-07 and re-read on 2026-09-07 (eighth session) to confirm it.
 
 **`check_deploy_assets.py` guards the template's DEFAULT image digest, not what
 a deployment actually passes.** `KEYSTORE_CAPABLE_IMAGE_DIGESTS` is checked
@@ -594,6 +647,36 @@ extended it correctly (101 insertions, 1 deletion), but `git diff --stat` is wha
 confirmed that rather than the report. Check before writing "NEW" in a spec.
 
 ## Lane lessons, measured
+
+* 2026-09-07 (eighth session): **four lane runs over three lanes, three
+  landed.** Two `gpt-5.6-terra` lanes in `speechrelay-control` (the #99
+  ingestion seam, the #73 rate-limiter findings) and one in `dicon_serve` (the
+  #78 sweep) all produced correct working trees. The fourth was a
+  `muse-spark-1.3` lane that correctly refused a spec written from a stale
+  claim; re-specified onto real work and given to terra, it landed.
+* **Two lanes ran concurrently in the SAME repository on disjoint paths with no
+  collision** — `src/lib/content-blob.ts` + `session-sync.ts` + the sessions
+  route against `src/lib/rate-limit.ts` — integrated sequentially into the main
+  checkout and committed one at a time. The earlier rule of one lane per
+  repository is stricter than it needs to be; disjoint paths is the real
+  constraint.
+* **Every lane reported honestly what it could not verify**, and all three were
+  right to. One could not run `pnpm lint` (25-second sandbox stop), two could
+  not finish `pnpm test`, and one said its 19%-complete pytest run was not a
+  pass. **All three had defects the orchestrator's own full run found**, and one
+  of those — five broken tests in `playground-attempts.test.ts` from the
+  fail-closed change — is the second recorded instance of a lane passing its own
+  file over a suite it broke.
+* **A security review paid for itself on a change with no security finding.**
+  The `security-reviewer` agent cleared every fence on the ingestion seam and
+  found the real defect anyway: the sync re-read a manifest and a transcript for
+  every already-known session on every page load, growing without bound. Run it
+  on anything touching credentials or ownership even when you expect it to come
+  back clean.
+* **Falsify with a mutation that compiles, then run.** Four mutations this
+  session (ownership filter, already-synced filter, the `gte` window clause, the
+  sweep's `>=`) each failed the intended test and only the intended test. Each
+  was typechecked first.
 
 * 2026-09-07 (seventh session): **five lane runs, three landed clean.** Three
   `gpt-5.6-terra` lanes (content ship layout, lifecycle rules, control schema)

@@ -38,9 +38,9 @@ def test_absent_or_false_store_content_writes_nothing(tmp_path, store_content):
 def test_true_store_content_clamps_retention_and_writes_cancelled_manifest(tmp_path, caplog):
     scheduler, engine, session = _create(
         tmp_path,
-        SessionCreate(mode=Mode.MT, store_content=True, retention_seconds=999999),
+        SessionCreate(mode=Mode.MT, store_content=True, retention_seconds=99999999),
     )
-    assert session.content_retention_seconds == 604800
+    assert session.content_retention_seconds == 7776000
     assert any(record.message == "content.retention_clamped" for record in caplog.records)
     scheduler._cancel(
         OrderedDict([(session.session_id, session)]),
@@ -120,22 +120,27 @@ def test_disabled_worker_accepts_absent_or_false_content_request(store_content):
     assert response.status_code == 200
 
 
-def test_spool_configuration_without_recorder_is_visible_at_startup(monkeypatch, caplog):
+def test_configured_spool_reaches_service_config_without_logging_its_value(monkeypatch, caplog):
     monkeypatch.setenv("DICON_PREQUANT_ARTIFACT", "configured-artifact")
     monkeypatch.setenv("DICON_CONTENT_SPOOL", "configured-spool")
-    monkeypatch.setattr(server, "create_app", Mock(return_value=object()))
+    create = Mock(return_value=object())
+    monkeypatch.setattr(server, "create_app", create)
 
     with caplog.at_level(logging.WARNING, logger="dicon_serve.server"):
         server.build_app_from_env()
 
-    record = next(
-        record
+    assert create.call_args.args[1].content_spool_path == "configured-spool"
+    # An environment value must never reach a log line.
+    assert all(
+        "configured-spool" not in record.getMessage()
+        and "configured-spool" not in json.dumps(getattr(record, "fields", {}))
         for record in caplog.records
-        if record.message == "content.spool_configured_but_disabled"
     )
-    assert record.fields["spool_configured"] is True
-    assert "#46" in record.fields["detail"]
-    assert "#47" in record.fields["detail"]
-    # The warning reports THAT a spool is configured, never WHICH one. An
-    # environment value must never reach a log line.
-    assert "configured-spool" not in json.dumps(record.fields)
+
+
+def test_configured_spool_still_writes_nothing_without_store_content(tmp_path):
+    # A configured spool alone must not start recording anyone's audio.
+    scheduler, _, session = _create(tmp_path, SessionCreate(mode=Mode.MT))
+    scheduler._emit(session, "completed", {"reason": "completed"})
+    scheduler._content_recorder.shutdown()
+    assert not list(tmp_path.iterdir())

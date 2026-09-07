@@ -15,6 +15,7 @@ from dicon_serve.pipeline import PipelineConfig
 from dicon_serve.service.app import create_app
 from dicon_serve.service.config import (
     ServiceConfig,
+    content_config_from_env,
     host_slot_config_from_env,
     resolve_max_asr_rows,
     resolve_max_speakers,
@@ -80,6 +81,7 @@ def build_app_from_env():
     host_slot_overrides, host_slot_warning = host_slot_config_from_env(
         os.environ, threads, max_speakers
     )
+    content_overrides = content_config_from_env(os.environ)
     if host_slot_warning is not None:
         logging.getLogger("dicon_serve.server").warning(
             "admission.host_budget_unmeasured",
@@ -121,20 +123,8 @@ def build_app_from_env():
         # can present.
         auth_headers=resolve_auth_credentials(os.environ),
         **host_slot_overrides,
+        **content_overrides,
     )
-    if os.environ.get("DICON_CONTENT_SPOOL") and service.content_spool_path is None:
-        logging.getLogger("dicon_serve.server").warning(
-            "content.spool_configured_but_disabled",
-            extra={
-                "fields": {
-                    "spool_configured": True,
-                    "detail": (
-                        "This worker will accept no store_content request while #46 "
-                        "and #47 are open; the shipped spool will stay empty."
-                    ),
-                }
-            },
-        )
     pipeline = PipelineConfig(
         prequant_artifact=artifact,
         require_artifact_hashes=True,

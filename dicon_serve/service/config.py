@@ -246,11 +246,12 @@ class ServiceConfig:
     usage_checkpoint_seconds: float = 60.0
     quota_writeback_seconds: float = 60.0
     usage_journal_path: str | None = None
-    # Local content spooling is an explicit worker-level opt-in. Retention is
-    # capped here so a client can never exceed the published seven-day limit.
+    # Local content spooling is an explicit worker-level opt-in. The owner fixed
+    # Off / 7 / 30 / 90 on 2026-09-07: a 90-day cap and 30-day default. These
+    # numbers are published on live legal pages, so they cannot change here alone.
     content_spool_path: str | None = None
-    content_max_retention_seconds: int = 604800
-    content_default_retention_seconds: int = 86400
+    content_max_retention_seconds: int = 7776000
+    content_default_retention_seconds: int = 2592000
     # SR-098 same-instance resume. DEFAULT OFF deliberately: a session that
     # outlives its transport keeps holding its worker slot, and this repo's
     # capacity model is one session per two physical cores — a grace window
@@ -426,12 +427,7 @@ CONTENT_SPOOL_ENV = "DICON_CONTENT_SPOOL"
 
 
 def content_config_from_env(env: Mapping[str, str]) -> dict:
-    """Return the optional content-spool override without changing its default.
-
-    Content recording remains deliberately unwired while issues #46/#47 are
-    open, per #83. ``tests/test_config_env_reachability.py`` declares and
-    guards that disposition.
-    """
+    """Return the optional content-spool override, absent when unset or empty."""
     path = env.get(CONTENT_SPOOL_ENV)
     return {} if not path else {"content_spool_path": path}
 

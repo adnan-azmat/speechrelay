@@ -12,9 +12,6 @@ DELIBERATELY_UNWIRED = {
     "resume_config_from_env": (
         "Issue #81 defers session resume because detached sessions use worker slots."
     ),
-    "content_config_from_env": (
-        "Issue #83 keeps recording unwired while privacy issues #46/#47 remain open."
-    ),
 }
 
 

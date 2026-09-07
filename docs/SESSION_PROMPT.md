@@ -109,40 +109,55 @@ something recorded as done whose evidence has drifted.
 **Landed and pushed on 2026-09-07 (seventh session), every number below re-run
 by the orchestrator in the main checkout, not reported by a lane:**
 
-* `dicon_serve` at **`774ed59`** — `ef80747` **three Azure Blob lifecycle rules**
+* `dicon_serve` at **`05cb3cc`** — `ef80747` **three Azure Blob lifecycle rules**
   keyed on the retention tier prefix, with an offline check in
   `check_deploy_assets.py`; `c0a5031` **`content ship` writes
   `<prefix>/<tier>/<owner>/<session_id>/` and uploads `audio.wav`**; `c4ac562`
   the account-segment decision and the storage cost arithmetic; `774ed59`
-  **#101's ruff widening and complexity ratchet**.
-* `speechrelay-control` at **`56a8bd6`** — `010bf55` **`transcript_text` becomes
+  **#101's ruff widening and complexity ratchet**; `b6c78ba` **#80's fix** --
+  a key-store outage no longer spends a source's failed-auth budget; `05cb3cc`
+  the blob identity record.
+* `speechrelay-control` at **`ff5c194`** — `010bf55` **`transcript_text` becomes
   `transcript_jsonl`**, lowering a retention setting now applies to existing
   sessions, and `deleteSession` uses `coalesce(deleted_at, now())`; `56a8bd6`
   **the #99 dashboard**: session history, the Off / 7 / 30 / 90 control, and the
-  `/api/settings/retention` route behind it.
+  `/api/settings/retention` route behind it; `ff5c194` a gitignore narrowing.
 
 **#101 is done** and wants closing once someone agrees with the rejected rule
-sets. **#80 and #73 have had their adversarial review** — findings are comments
-on each; both designs hold, and neither finding blocks closing them.
+sets. **#80's review finding is fixed** (`b6c78ba`); its second finding, the
+misleading `budget_remaining` log field, was renamed in the same commit, so #80
+can close. **#73's review is posted** and its three findings are open, none
+blocking: the count query relies on the retention delete having just run, the
+address-less caller shares one bucket, and `retryAfterSeconds` mixes the app and
+database clocks.
 
-**Nothing was deployed and no Azure resource was created or changed this
-session.** The fleet stayed at capacity 0 throughout. Cost: **$0.00**.
+**Nothing was deployed and the fleet stayed at capacity 0 throughout, at a
+cost of $0.00.** One Azure identity was created (`sr-content-control`, above);
+it costs nothing. A probe blob was written to the `content` container and
+deleted again, leaving it at 0 blobs.
 
-## The blocker to know about before touching #99 again
+## The blob credential exists — start from here, do not recreate it
 
-**The scoped service principal does not exist.** The owner authorised creating
-it, and the sandbox classifier blocked `az ad sp create-for-rbac`. A ready-to-run
-script was prepared but is in a scratch directory that is now gone — rewrite it
-from the recipe in `docs/DECISIONS.md`: one service principal `sr-content-control`
-with **Storage Blob Data Reader, Storage Blob Data Contributor and Storage Blob
-Delegator**, scoped to
-`…/storageAccounts/speechrelayartifacts/blobServices/default/containers/content`
-and nothing wider, then five Vercel variables. **Either ask the owner to run it,
-or ask for the Bash permission first** — do not rediscover the block.
+`sr-content-control` is created and **the five Vercel variables are set** across
+Production, Preview and Development on the **`speechrelay-app`** project (the
+control plane's project is not called `speechrelay-control`; `vercel project ls`
+is how to find it). Names: `AZURE_CONTENT_CLIENT_ID`,
+`AZURE_CONTENT_CLIENT_SECRET`, `AZURE_CONTENT_TENANT_ID`,
+`AZURE_CONTENT_ACCOUNT`, `AZURE_CONTENT_CONTAINER`.
 
-Because of that, the control plane still has **no blob client**, so
-`stored_sessions` still **has no writer**. Everything else for #99's storage
-half is in place.
+Roles: **Data Reader and Data Contributor on the `content` container, Delegator
+at the storage account.** That last scope is a deliberate, owner-authorised
+widening — `generateUserDelegationKey` is an account-level action and a
+container-scoped grant does not confer it. It does not widen reach, and that was
+proven over the wire, not argued: see `docs/DECISIONS.md`.
+
+**The trap to know:** this identity CAN produce a SAS string for a `models`
+blob, because signing is a local operation. The service answers **403** when it
+is used. Do not conclude from a returned SAS string that the identity has
+access — check the HTTP status.
+
+So the control plane now has everything it needs, and
+**`stored_sessions` still has no writer.** That is the critical path.
 
 
 ## The next session's plan
@@ -380,11 +395,11 @@ Vercel paid tiers, Neon, ACR and DNS still need an explicit ask.
 Every number below was run by the orchestrator in the main checkout at the SHA
 named, this session. None is carried forward.
 
-* `dicon_serve` at `774ed59`: fast tier **725 passed, 13 skipped**;
+* `dicon_serve` at `05cb3cc`: fast tier **726 passed, 13 skipped**;
   `scripts/check_deploy_assets.py` **60 checks, exit 0**; `ruff check .` and
   `ruff format --check .` clean under the widened rule set;
   `session_doctor.py` clean with both receipts `pass`.
-* `speechrelay-control` at `56a8bd6`: `pnpm test` **21 files, 203 tests**;
+* `speechrelay-control` at `ff5c194`: `pnpm test` **21 files, 203 tests**;
   lint, typecheck and format:check clean. `pnpm build` still needs the
   placeholder: `DATABASE_URL=postgresql://replace-me pnpm build`, and the same
   placeholder is needed for a green check receipt.

@@ -1,0 +1,63 @@
+# Local merged branches deleted 2026-08-31. All were fully merged into the
+# repo's default branch, so every commit remains reachable from it.
+# Recreate any of them with: git branch <name> <sha>
+
+## dicon_serve (default: perf/engine-efficiency)
+fix/barrier-deadlock 6233725f77c40b4640b3ac9cab82b0bcbb5c7870
+lane-a/content-recorder ecd68c3aca63252b4d32284bafb20a10d8a34cc4
+lane-a/fleet-shape 93f95361535546c7af68ada9b8214768881f4bf4
+lane-a/sr102 7509283505ac50bb702a9b72a890640664e5b491
+lane-b/content-ship 40170645359174878aa410957b45cfad25f4b9bc
+lane-b/ingress c618b82688e019f8d737d9a09546cd81ace98079
+lane-b/sr102 bdf3127a80885fd62bcb93bc6dec692f88f8914b
+lane-c/keystore-throttle 18a7bfd433afe4f01e7e42d7f65f55f10dd5022f
+lane-c/overload-arm fbc3b9b545372945f13fe72ab0b8635a621c0eb6
+lane-c/sr102 8d15076ead9ef0b49952ec0210de4a5ce184da66
+lane-d/driver-isolation 4351405892070bec47954febce249d92b99f02da
+lane-d/keystore-wiring 88810c1ad8bee7fab2c8831320cea95afa1ead4a
+lane-d/session-resume 6673247ea48dd43b3eea9388c7a863573ce2beac
+lane-d/sr102 1bafabae5684e5dc88c1f2e2dbb06949aa3c5f6f
+lane-e/docs 22a4105d2a9e12986c9babf42de5a53d999cca64
+lane-e/table-pins 5aa71b184f31c9e77eae097d780743c0e2786f2a
+lane-f/ingress-tier 3764fe648947147be8ff80ba94febff3ce725700
+lane-f/keystore-docstring 1d778e3328d85e5fd6cc488d5dbf02c37a4e8ac5
+lane-g/stale-refs ce6d40d9896072c7f0bd029c98494fd8944d710f
+lane-h/smoke-shipped-image 1fab3d2f2db9eeb7939ac580138454c6cdc56b3c
+lane1/admission-model 2996a70070882a484f17530778c258c4a91353b1
+lane1/overload-boundary ba0b0712b98b583a8364b5bcc406f423d66a18d5
+lane2/bicep-4x4 ddd8c08f6a852e1ab2268ddb9a9589d5733d0599
+lane2/content-deletion 7a987fdf920b499efee4a5d0b2c5efcb319104e5
+lane2/throttle 51708d250e999d471d77f77c0a31802e1f7863db
+lane5/acr-run 9111aeb16b1efc183d4a0c6fcc54bcd5e82f4388
+lane6/quota-grace 990f0d22c6ae6b07e06d182924c12e2e5c13ec21
+lane7/acr-docs 8f6dc7c1c7553d872d00f54b6a18a1ddd1ce1e78
+se_dicon_en 0f5ee8d541cb53e091d10801677f9cbc7a8deba9
+spike/cow-lanes 0f5ee8d541cb53e091d10801677f9cbc7a8deba9
+spike/per-token-quant 0f5ee8d541cb53e091d10801677f9cbc7a8deba9
+
+## speechrelay-control (default: main)
+lane-a/revendor 76fbed88adb61e67ffc2b3d997aa572608345675
+lane-b/fleet-status eeb1c7c594501742c49d3fad2c2b9192d8f16ebb
+lane-c/waitlist a7a9e6327df9d5c3ca7cbcbb4e48b9aed5d43125
+lane-e/keystore-config 6c3da7cf100942fb9245100dbb2e99f932789ff0
+lane-f/revendor 932345406b35cf1741dc16796b691dd79f629878
+lane3/usage-pages 97ad8c3f94f9e973a578d25a3107d7f96a3dd615
+lane5/stripe a43c0098bb190a4a06b20520f75bc1bb13bb2c6f
+
+## speechrelay-play (default: main)
+lane-c/playground-states 1f7f2b10e8848d4a58fcc62780f435619894de3a
+lane-p/speakers 602969b2311292b20b61461eb9dcfac75b7bcba5
+lane7/playground-ui d0cc7d25f230fe755ad04011baac4d6d1d5edae9
+
+## speechrelay-www (default: main)
+lane-r1/retention 8e8bea15aefe2e7214acbdc98b328ca88dfc5f14
+lane-w/waitlist 18868bb2f32aa393daaf8203f0437dec41bf0c61
+lane3/pricing 83c67da7bea160be8679f6914905baaee3949054
+
+## speechrelay-docs (default: main)
+lane-d/waitlist edf91c370f306ed55abda8e393e424244176d562
+lane-r2/retention d1d9292b93d874ce201b90dff1acfb4cc90a3650
+lane4/auth-docs b93c016728e76788f6ca69b84c1cb3b383c343cd
+lane4/pricing-retention 9ba88677335e83b8b66c049d28a2e9becbe1b549
+lane6/home-copy 639c624abd436b3aef25a87f73055110e6f3f4d5
+

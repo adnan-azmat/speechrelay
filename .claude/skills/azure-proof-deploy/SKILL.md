@@ -74,6 +74,19 @@ Other measured traps:
   configuration through the deployment path instead; do not fight it.
 - Azure internal Standard LB **does not hairpin** — a backend VM cannot reach
   the LB frontend and be routed back to itself.
+- Never put a credential in an `az vmss run-command --scripts` body: that
+  ships it to Azure's run-command service. Have the script read
+  `/etc/dicon/credential` on the host instead.
+- Update the scale-set model at capacity 0 (`instanceCount=0
+  ingressInstanceCount=0`), then scale up deliberately, and back to 0 the
+  moment the arm finishes. Measured 2026-09-05: fresh instances answered
+  `/ready` 200 within 95 seconds.
+- The worker logs `session.created` and `session.cancelled` but never
+  `session.completed` (`service/scheduler.py`). A missing completion line in a
+  worker log is not evidence that a session failed.
+- `~/.ssh/config` on the login node forces `IdentityFile ~/.ssh/cluster` for
+  every host, so SSH to a throwaway Azure VM needs
+  `-i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes`.
 
 ## Report the result narrowly
 

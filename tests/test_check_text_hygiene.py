@@ -36,3 +36,26 @@ def test_binary_and_generated_paths_are_excluded(tmp_path):
         capture_output=True,
     )
     assert result.returncode == 0
+
+
+def test_only_the_archive_directory_is_exempt(tmp_path):
+    for directory in ("docs/archive", "docs"):
+        (tmp_path / directory).mkdir(parents=True, exist_ok=True)
+        (tmp_path / directory / "record.md").write_bytes(b"hard break  \n")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "--base",
+            "ignored",
+            "--paths",
+            "docs/archive/record.md",
+            "docs/record.md",
+        ],
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 1
+    assert "docs/record.md:1: trailing whitespace" in result.stderr
+    assert "docs/archive/" not in result.stderr

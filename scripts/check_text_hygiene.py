@@ -18,6 +18,9 @@ EXCLUDED_PREFIXES = (
     "generated/",
     "build/",
     "dist/",
+    # Archived records are kept byte-for-byte; one carries Markdown hard line
+    # breaks (trailing spaces), and rewriting them would alter the record.
+    "docs/archive/",
 )
 EXCLUDED_SUFFIXES = (
     ".pyc",

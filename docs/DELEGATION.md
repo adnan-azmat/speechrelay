@@ -137,12 +137,13 @@ nohup timeout 21600 opencode run -m opencode/muse-spark-1.3-contributor-free \
   `pgrep -f 'codex exec'` matches the waiter's own command line, so a loop
   written that way never exits. On this shared login node scope any process
   check with `-U $(id -u)` or
-  `ps -eo pid,etime,pcpu,comm | awk '$4=="opencode"'`.
+  `ps -u "$(id -u)" -o pid,etime,pcpu,comm | awk '$4=="opencode"'`.
 - **Never `pkill -f`**: it has matched and killed the orchestrator's own shell.
   Kill by PID.
 - Always check the exit status. `124` (or `143` through a pipe) means the run
-  was cut off and produced nothing, which looks identical to success if you
-  only read the tail. `cmd | tail` reports `tail`'s status; use `PIPESTATUS`.
+  was cut off, not that it produced nothing. Inspect the working tree and
+  verify any partial result before accepting it; a log tail cannot prove success.
+  `cmd | tail` reports `tail`'s status; use `PIPESTATUS`.
 
 ## Writing a spec that decides
 

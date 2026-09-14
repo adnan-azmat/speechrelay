@@ -274,7 +274,7 @@ scripts write logs and machine-readable JSON to persistent result directories.
 | [`docs/ACCURACY.md`](docs/ACCURACY.md) | cpWER and DER numbers, the evaluation protocol, and its caveats |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | how the code is arranged and why |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | **what was tried and rejected, with the evidence** — read before changing a default |
-| [`docs/OPEN_ITEMS.md`](docs/OPEN_ITEMS.md) | known limits and what to do next |
+| [`docs/OPEN_ITEMS.md`](docs/OPEN_ITEMS.md) | measured limits and proof scope; live work is in the issue queue |
 | [`docs/LICENSING.md`](docs/LICENSING.md) | what the model and code licences permit |
 | [`docs/SESSION_PROMPT.md`](docs/SESSION_PROMPT.md) | the bootstrap prompt for a new working session |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | sequencing and durable rationale; live status is the issue queue |

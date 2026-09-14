@@ -2,8 +2,8 @@
 
 Files here are historical records, kept byte-for-byte so their evidence and
 recovery information survive. None of them describes current state or gives a
-current instruction. Relative links inside them resolve against the directory
-they were written in, not this one.
+current instruction. Relative links inside them were written for their original
+directories and may no longer resolve here. Use the current links below or git history.
 
 Where things live now: work status is the
 [issue queue](https://github.com/adnan-azmat/speechrelay/issues); sequencing is

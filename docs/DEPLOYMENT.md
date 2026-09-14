@@ -421,7 +421,7 @@ rootful Docker, uid 1000 is a genuine host uid with no mapping involved:
 `/etc/dicon/credential` (`0640 root:dicon`), and the read succeeded — since the
 process is not the file's owner, it could only have gone through supplementary
 group 2000. `cloud-init.yaml` also ran end to end for the first time (43.91 s,
-0 module failures). Full account: `docs/JOURNAL.md`, 2026-08-22 entry.
+0 module failures). Full account: `docs/archive/JOURNAL.md`, 2026-08-22 entry.
 
 **What that proof did NOT cover, and what closed the gap two days later.** The
 deployment never once succeeded as a single `az deployment group create` — an
@@ -443,7 +443,7 @@ to end, exit 0, with no manual role assignment** —
 17:54:26–30, the VMSS 17:54:46. Full account and the two-part lesson (Bicep's
 implicit `dependsOn` on any `.id` reference; a user-assigned identity alone
 only makes roles-first deployment *possible*, the explicit `dependsOn` is what
-makes it *scheduled*): `docs/DECISIONS.md`, `docs/JOURNAL.md` 2026-08-22/23.
+makes it *scheduled*): `docs/DECISIONS.md`, `docs/archive/JOURNAL.md` 2026-08-22/23.
 
 **A hard caveat from that same proof: ARM's `Succeeded` came back in 62
 seconds, before instance health was ever waited on.** The template's own
@@ -865,7 +865,7 @@ identity's AcrPull role, never a stored pull secret.
 ### What is still open
 
 **The digest-pinned deploy has now been exercised twice.** RG `sr-deploy-proof`
-(2026-08-22, deployed and deleted the same day, see `docs/JOURNAL.md`) pulled
+(2026-08-22, deployed and deleted the same day, see `docs/archive/JOURNAL.md`) pulled
 this exact digest from `speechrelayacr.azurecr.io` via the VMSS managed
 identity's `AcrPull` role, and `deploy/azure/cloud-init.yaml` ran end to end
 for the first time. That same deployment found an RBAC ordering deadlock — the
@@ -907,7 +907,7 @@ to SR-094/#62. Three root causes (pip's HTTP cache reaching the image through
 PEP 517 subprocesses, `.pyc` mtime headers, ASLR-affected marshalled
 frozensets) were found and fixed via `PIP_NO_CACHE_DIR=1`, `SOURCE_DATE_EPOCH`
 and `PYTHONHASHSEED=0` build `ARG`s — full forensic account in
-`docs/JOURNAL.md` (2026-08-23) and `docs/DECISIONS.md`. Three cold builds at
+`docs/archive/JOURNAL.md` (2026-08-23) and `docs/DECISIONS.md`. Three cold builds at
 that fix (`3025`/`3026` node08, `3028` node02) produced the identical archive
 `614b973d…3d8072f1`, confirmed with `cmp` over the full bytes. After SR-099's
 8 new pins, two more cold builds (`3346`/`3347`, node01, 2026-08-24) repeated

@@ -39,7 +39,7 @@ change — not later.
 - Add model loads, network calls, sleeps, or nondeterminism to the fast tier.
 - Refactor beyond the ticket, rename things "while here", or reformat untouched
   code.
-- Edit `docs/BACKLOG.md` ticket status — report status changes for the owner.
+- Change issue labels or status — report status changes for the owner.
 - Commit, push, or create branches unless explicitly asked.
 - Create billable cloud resources, expose a port, or print secrets.
 - Claim a number you did not measure. Performance claims need a real run, and a
@@ -48,4 +48,4 @@ change — not later.
 ## Authoritative files
 
 `CLAUDE.md` · `docs/DECISIONS.md` · `docs/CONFIGURATION.md` · `docs/API.md` ·
-`docs/DESIGN.md` · the ticket in `docs/BACKLOG.md`.
+`docs/DESIGN.md` · the issue in <https://github.com/adnan-azmat/speechrelay/issues>.

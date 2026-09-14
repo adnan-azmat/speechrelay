@@ -276,8 +276,11 @@ scripts write logs and machine-readable JSON to persistent result directories.
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | **what was tried and rejected, with the evidence** — read before changing a default |
 | [`docs/OPEN_ITEMS.md`](docs/OPEN_ITEMS.md) | known limits and what to do next |
 | [`docs/LICENSING.md`](docs/LICENSING.md) | what the model and code licences permit |
-| [`docs/HANDOFF.md`](docs/HANDOFF.md) | paste-ready context prompt for a new working session |
+| [`docs/SESSION_PROMPT.md`](docs/SESSION_PROMPT.md) | the bootstrap prompt for a new working session |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | sequencing and durable rationale; live status is the issue queue |
+| [`docs/DELEGATION.md`](docs/DELEGATION.md) | routing and rules for delegating work to other CLI models |
 | [`docs/HISTORY.md`](docs/HISTORY.md) | how these numbers were arrived at, including the mistakes |
+| [`docs/archive/`](docs/archive/README.md) | superseded journals, handoffs and session prompts, kept as history |
 
 If you are about to change a configuration default, `DECISIONS.md` probably
 already has the measurement. Several knobs that look free are not.

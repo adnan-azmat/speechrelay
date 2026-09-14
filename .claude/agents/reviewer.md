@@ -43,6 +43,6 @@ Work through the diff (`git diff`, `git diff --stat`, `git status`) and answer:
 
 ## Authoritative files
 
-`CLAUDE.md` · `docs/DECISIONS.md` · the ticket's "Done when" in
-`docs/BACKLOG.md` · `docs/API.md` for protocol compatibility · `tests/` for what
+`CLAUDE.md` · `docs/DECISIONS.md` · the issue's acceptance criteria
+(`gh issue view <n>`) · `docs/API.md` for protocol compatibility · `tests/` for what
 was already pinned.

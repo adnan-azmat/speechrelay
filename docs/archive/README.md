@@ -25,6 +25,17 @@ These sat untracked at `~/repos/SpeechRelay/`, outside every repository, until
 | `foundation-implementation-prompt.md` | 2026-09-06 | The brief for implementing phase 1 (N01–N04). | Done under #84–#86. Its lane working model became the agreements and now lives in `DELEGATION.md`. |
 | `continue-phase1-prompt.md` | 2026-09-06 | The resume prompt after that session was cut off. | Its remaining steps (commit sibling work, rename the default branch to `main`, close out the tracker) are done. |
 
+## Superseded files from `docs/`
+
+Moved here on 2026-09-14 with `git mv`, so `git log --follow` still shows their
+full history. The date is the file's last change before the move.
+
+| file | last changed | what it was | why it is archived |
+| --- | --- | --- | --- |
+| `JOURNAL.md` | 2026-08-25 | The append-only working journal, 2026-08-19 to 2026-08-24. | Sessions stopped writing it; `SESSION_PROMPT.md` (traps and lane lessons) and `DECISIONS.md` replaced it. Its entries remain the full account that `DECISIONS.md`, `DEPLOYMENT.md` and `OPEN_ITEMS.md` cite. |
+| `HANDOFF.md` | 2026-09-06 | Session start and end steps. Earlier versions were a current-state snapshot. | The steps are in `AGENTS.md` and `SESSION_PROMPT.md`, and the handoff fields are in `ROADMAP.md` §4. Older snapshots that `OPEN_ITEMS.md` cites are in git history. |
+| `BACKLOG.md` | 2026-09-06 | Navigation to the issue queue. Earlier versions were the SR-number ticket index. | The label rules are in `ROADMAP.md`; the queue itself is the issues. The SR-number index that `DECISIONS.md` and `AZURE_VALIDATION.md` cite is in git history (`git log --follow -- docs/archive/BACKLOG.md`). |
+
 ## Recovery record
 
 `pruned-branches-20260831.txt` lists the local branches deleted on 2026-08-31

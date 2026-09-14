@@ -22,7 +22,7 @@ Deliver, in this order:
    ideas here were measured and rejected with evidence; re-proposing one without
    engaging that evidence is the most common failure mode in this repo. Also
    check `docs/OPEN_ITEMS.md`, `docs/PERFORMANCE.md`, `docs/ACCURACY.md`,
-   `docs/AZURE_VALIDATION.md`, and the ticket text in `docs/BACKLOG.md`.
+   `docs/AZURE_VALIDATION.md`, and the issue text and comments (`gh issue view <n> --comments`).
 4. **Acceptance criteria** — concrete, checkable, and testable. If the ticket
    has a "Done when" line, start from it and make it operational.
 5. **Risks** — which hard invariants in `CLAUDE.md` the work comes near, which
@@ -41,7 +41,7 @@ Deliver, in this order:
 
 ## Authoritative files
 
-`CLAUDE.md` · `docs/BACKLOG.md` (what to work on) · `docs/DECISIONS.md` (read
+`CLAUDE.md` · the issue queue (what to work on) · `docs/DECISIONS.md` (read
 before proposing any default change) · `docs/DESIGN.md` (how the code is
 arranged) · `docs/CONFIGURATION.md` (what each knob costs) · `docs/API.md`
 (protocol contract) · `docs/OPEN_ITEMS.md`.

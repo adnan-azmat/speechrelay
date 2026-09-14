@@ -2,6 +2,15 @@
 
 These are the honest edges of what has been measured, ordered roughly by value.
 
+**What this file is, and is not.** It records measured limits, what each proof
+did and did not establish, and the evidence behind them. It is not a task list
+and not a status board: work status is the
+[issue queue](https://github.com/adnan-azmat/speechrelay/issues), sequencing is
+[`ROADMAP.md`](ROADMAP.md), and settled trade-offs are
+[`DECISIONS.md`](DECISIONS.md). Entries are corrected by marking them
+superseded, not by deleting them, so an entry marked SUPERSEDED or CLOSED is
+history. Check the issue before treating any "worth doing next" item as open.
+
 ---
 
 ## Known limits
@@ -511,7 +520,7 @@ replaced it.
   2000, and it did. This is the property the Slurm cluster's rootless single
   UID mapping could never exercise (every host file there appears owned by the
   container's own uid, so a Slurm arm can only ever read through owner bits).
-  Full account: `docs/JOURNAL.md`, 2026-08-22 entry.
+  Full account: `docs/archive/JOURNAL.md`, 2026-08-22 entry.
   Still unproven for a different reason — the arm's own server reads the file
   once at startup, before any model load, so credential ROTATION at runtime
   was not observed in this proof either.
@@ -556,7 +565,7 @@ still open (not mine to close in a docs pass), but its own Done-when criterion
 is met. Full account and the two-part lesson (Bicep's implicit `dependsOn` on
 any `.id` reference; a user-assigned identity alone only makes roles-first
 *possible*, the explicit `dependsOn` is what makes it *scheduled*):
-`docs/DECISIONS.md`, `docs/JOURNAL.md` 2026-08-22/23. Like the RG-split and
+`docs/DECISIONS.md`, `docs/archive/JOURNAL.md` 2026-08-22/23. Like the RG-split and
 health-extension defects found the same day, the original deadlock was
 invisible to `scripts/check_deploy_assets.py`, `az bicep build` and
 `az bicep lint`, all of which passed on every attempt including the two that
@@ -714,7 +723,7 @@ Three honest limits, two of them closed 2026-08-22:
   involved: `uid=1000(serve) gid=1000(serve) groups=1000(serve),2000` against
   `/etc/dicon/credential` (`0640 root:dicon`), and the read succeeded through
   group 2000, since the process is not the file's owner. Full account:
-  `docs/JOURNAL.md`, 2026-08-22.
+  `docs/archive/JOURNAL.md`, 2026-08-22.
 * **One SHARED credential per fleet, in addition to any issued keys.**
   SR-021 (#21) landed 2026-08-24 (`728afb6`): issuance, revocation, hashed
   storage and last-used now exist behind a `KeyStore`, purely **additive** to

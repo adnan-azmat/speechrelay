@@ -489,7 +489,7 @@ deployment, RG `sr-deploy-proof2` (2026-08-22, `centralindia`,
 group create` into a clean RG succeeded end to end, exit 0, with no manual
 role assignment — `provisioningState: Succeeded` in `PT1M1.936451S`, roles
 observably deployed (17:54:26–30) before the VMSS (17:54:46). Full account:
-`docs/JOURNAL.md`, 2026-08-22/23.
+`docs/archive/JOURNAL.md`, 2026-08-22/23.
 
 **The lesson, and it generalises past this ticket: Bicep adds an implicit
 `dependsOn` for ANY reference to a resource symbol, including `.id` used
@@ -1101,7 +1101,7 @@ structurally incapable of proving (every host file appears owned by the
 container's own uid there, so a Slurm arm can only ever read through owner
 bits) — closed now by a real Azure host running rootful Docker, where uid 1000
 is a genuine host uid with no mapping involved. Full account:
-`docs/JOURNAL.md`, 2026-08-22.
+`docs/archive/JOURNAL.md`, 2026-08-22.
 
 **A new defect emerged that the estimate above did not anticipate — an RBAC
 ordering deadlock.** The three role assignments depend on
@@ -1212,7 +1212,7 @@ host running rootful Docker, where uid 1000 is a genuine host uid with no
 mapping involved: `uid=1000(serve) gid=1000(serve) groups=1000(serve),2000`
 against `/etc/dicon/credential` (`0640 root:dicon`), and the read succeeded —
 the process is not the file's owner, so it can only have gone through
-supplementary group 2000. Full account: `docs/JOURNAL.md`, 2026-08-22.
+supplementary group 2000. Full account: `docs/archive/JOURNAL.md`, 2026-08-22.
 
 **The file holds MANY credentials, one per line, and all are accepted.** With a
 single static value behind an L4 load balancer, a rotation is guaranteed to
@@ -1628,7 +1628,7 @@ the health-gate fix too. Read narrowly: 30 s clip, one client,
 claim; the bandwidth funnel through a single `cloudflared` replica remains
 unmeasured; `enableCloudflareTunnel` still defaults to false.
 Full defect list and the diagnostic that isolated the LB (not the NSG) as the
-cause: issue #31 (`gh issue view 31 --comments`), `docs/JOURNAL.md`
+cause: issue #31 (`gh issue view 31 --comments`), `docs/archive/JOURNAL.md`
 2026-08-24/28.
 
 ### Control plane: a separate repo coupled by the key-record format, not a call (SR-100, #68, 2026-08-25)

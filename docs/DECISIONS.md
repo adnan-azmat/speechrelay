@@ -46,6 +46,43 @@ exact wording), issuing `store_content`, raising the ingress tier or other
 public exposure, creating or changing cloud resources, or spending. Pushing
 unrelated or unreviewed work is not covered.
 
+### Session size and question timing (owner, 2026-09-15, during #103)
+
+Each handoff names **2 to 5 tasks** for the next session, fewer when they are
+complex and more when they are small. Once the session's work is done, and
+before the final handoff, the agent asks the questions, clarifications and
+decisions that would block those tasks, each with a recommended option. The
+existing rules still apply: an unanswered question stays pending, and routine
+engineering choices are not questions.
+
+### Account-content erasure covers playground history only (owner, 2026-09-15, for #104)
+
+When a user erases their account content, every playground grant key prefix
+for their OAuth account is erased, including sessions never viewed. API project
+content stays with the organization, even when the user is its only member, and
+is removed by project deletion or retention.
+
+### Tests and code style (owner, 2026-09-15, during #103)
+
+Add tests where they are necessary: for real behaviour and real failure modes,
+not for every line. Tests should be neither verbose nor too narrow; do not add a
+test that only restates what another test or a framework guarantee already
+covers. Code and tests are concise, correct, clean and easy to read, following
+good practice, with no bloat.
+
+### Storage ownership follows a surface scope, not project_id (#103, 2026-09-15)
+
+Engineering decision within #103's constraints. Playground keys keep their
+organization's Playground `project_id` for usage attribution, so project_id
+cannot decide storage ownership. The control plane issues
+`surface_playground` in playground key scopes. The worker reads it from the
+verified key record, writes `surface` into the manifest (schema 2), and ships
+playground content under the key id. The control sync requires the manifest
+surface to match the prefix it listed and stores playground rows without a
+project. A manifest with no surface is never materialised. This supersedes, for
+playground content, the older note below that blobs partition by `project_id`
+first.
+
 Read this before changing a default. Several settings that look free are not,
 and several obvious ideas were measured and rejected. Each entry says what was
 tried, what it measured, and the verdict.

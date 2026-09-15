@@ -4,7 +4,8 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-15** (#102 closed out; push permission recorded).
+Last updated: **2026-09-15** (#110 and #103 closed; session size, erasure scope
+and testing rule recorded).
 
 ## Paste this same prompt every time
 
@@ -49,16 +50,18 @@ unavailable. Missing access is reported honestly, never treated as verification.
    priority ready child in the current plan. A parent waiting on children is
    not a second implementation task. Verify readiness against code and latest
    comments. Do not take an issue another active session owns.
-4. Claim the task with exactly one status label, status:in-progress. Record the
-   acceptance criteria, owned paths, invariants, tests and evidence required
-   before editing. Tell the owner the intended user-visible outcome. Complete
-   one coherent task, or a tightly related set that can be fully reviewed and
-   verified; do not turn a session into an unbounded backlog sweep.
+4. Take the 2 to 5 tasks the handoff names (owner, 2026-09-15), in order. Claim
+   each with exactly one status label, status:in-progress, when you start it.
+   Record the acceptance criteria, owned paths, invariants, tests and evidence
+   required before editing. Tell the owner the intended user-visible outcome.
+   Finish, verify and record each task before starting the next; do not turn a
+   session into an unbounded backlog sweep.
 
 ### Implement and verify
 
 Make routine implementation choices autonomously within the accepted scope.
-Use focused negative tests for actual failure modes and run the repository's
+Test real behaviour and real failure modes, not every line; keep code and tests
+concise and readable, with no bloat (owner, 2026-09-15). Run the repository's
 required checks. Review the final files and diff, including security review
 where required. Never label a fake-store test as a live integration proof.
 Keep GitHub progress sufficient to recover if the session is interrupted.
@@ -69,11 +72,12 @@ and spending retain their existing authorization boundaries.
 
 ### Resolve next-session questions before final handoff
 
-Inspect the next useful task before closing out: is it ready, or will the next
-agent immediately need a product choice, access or approval? Check existing
-decisions and authorization first, so the owner is not asked the same thing
-twice. Ask at discovery if current work depends on the answer; otherwise bundle
-the necessary questions near the end, before the final ready handoff.
+Choose the next session's 2 to 5 tasks before closing out: fewer when they are
+large, more when they are small. For each, check whether it is ready or will
+immediately need a product choice, access or approval. Check existing decisions
+and authorization first, so the owner is not asked the same thing twice. Ask at
+discovery if current work depends on the answer; otherwise ask once this
+session's work is done, before the final handoff.
 
 Each question states the linked issue, the concrete decision/action needed,
 the **recommended option**, a short reason and the effect on the next task.
@@ -128,26 +132,40 @@ a background scheduler; the owner still starts each session.
 
 ### Current next-session navigation
 
-Last session (2026-09-15, #102) is done; see the closing comment on
-[#102](https://github.com/adnan-azmat/speechrelay/issues/102).
-**Next session scope, two tasks, both required (owner, 2026-09-15):**
+Last session (2026-09-15) closed
+[#110](https://github.com/adnan-azmat/speechrelay/issues/110) (core CI green)
+and [#103](https://github.com/adnan-azmat/speechrelay/issues/103) (playground
+storage ownership); see their closing comments.
 
-1. **First, [#110](https://github.com/adnan-azmat/speechrelay/issues/110):** fix
-   core CI. The deploy-asset job fails on a Bicep upgrade notice (already red at
-   `85e3122`). It is small and makes CI trustworthy for the rest of the session.
-   The fix is done only when core CI is green on `main` after a push, with every
-   job passing, and a real lint warning still fails the check.
-2. **Then [#103](https://github.com/adnan-azmat/speechrelay/issues/103)**
-   (playground storage ownership), after rechecking its live status. It must
-   write its internal interface into the issue before editing, and it needs a
-   security review. Safe alternate if #103 is taken:
-   [#104](https://github.com/adnan-azmat/speechrelay/issues/104), which touches
-   the control blob client and must not run alongside #105.
-**No owner input needed for the next task.** Launch-time owner inputs remain
-listed below and in #93; do not block ready engineering on them.
+**Next session: three tasks, in this order.**
 
-Owner answer recorded this session: pushing reviewed commits to `main` is a
-standing permission, with the exclusions in DECISIONS.md (2026-09-15).
+1. **[#104](https://github.com/adnan-azmat/speechrelay/issues/104) (P0):** delete
+   stored session blobs and add retryable playground-content erasure in
+   `speechrelay-control`. The owner decided the erasure scope (see below). Read
+   the #104 comment about `content_reap.py`: its blob layout does not match what
+   `content_ship.py` uploads, so build deletion on the shipper's layout
+   (`<prefix>/<tier>/<owner>/<session>/`). Security review required.
+2. **[#105](https://github.com/adnan-azmat/speechrelay/issues/105) (P1):** audio
+   download through a short-lived read-only SAS redirect. It edits the same blob
+   client as #104, so start it only after #104 is committed.
+3. **[#100](https://github.com/adnan-azmat/speechrelay/issues/100) (review):**
+   rerun the design-system and navigation checks at current HEADs in all five
+   front ends, check the remaining accessibility criteria, then close it or
+   record exactly what is missing. Small; a good first task if #104 is blocked.
+
+Safe alternate if one is taken:
+[#108](https://github.com/adnan-azmat/speechrelay/issues/108) (history UI
+polish); coordinate with #105's audio link.
+
+**No owner input needed for the next tasks.** Launch-time owner inputs remain
+listed below and in #93; do not block ready engineering on them. Owner answers
+recorded this session (docs/DECISIONS.md, 2026-09-15):
+- Account-content erasure removes the user's playground history only; API
+  project content stays with the organization, even for a sole member (#104).
+- Each handoff names 2 to 5 tasks; questions are asked after the session's
+  work and before the handoff.
+- Tests cover real behaviour and failure modes, not every line; concise code
+  and tests with no bloat. Added to AGENTS.md in all six repositories.
 
 ## Start here: current plan and evidence
 
@@ -164,14 +182,15 @@ Do not infer permission to expose public ingress from development-test authority
 
 Pick up the following bounded work, using the live status labels:
 
-1. **#102 — done 2026-09-15.** The worker now records full wire events and
-   `contracts/v1` pins recorder-derived `stored_transcript_lines`, read by the
-   control plane's download tests. Future stored-format changes must regenerate
-   that example through `tests/test_contract_fixtures.py` and copy it to both
-   consumers.
-2. **#103:** playground-issued records carry a project ID, while playground
-   history expects key-owned manifests with no project ID. Preserve usage
-   attribution and prove the storage ownership path across repositories.
+1. **#102 and #103 — done 2026-09-15.** The worker records full wire events and
+   a manifest `surface` (schema 2) taken from the key's `surface_playground`
+   scope; playground content ships under the key id. `contracts/v1` pins
+   recorder-derived `stored_transcript_lines` and `stored_playground_manifest`.
+   Regenerate those through `tests/test_contract_fixtures.py` and copy the two
+   vendored files (`metadata.json`, `speechrelay-contracts.json`) to control and
+   play; the consumers do not vendor the schema.
+2. **Before #107 activation:** confirm `stored_sessions` has no API rows pointing
+   at a Playground-slug project (read-only; expected empty).
 3. **#104 / #105:** physical content deletion and authorized audio download.
    Both touch the control blob client and session helpers: serialize those
    edits, or explicitly partition them before delegating.
@@ -189,23 +208,21 @@ implemented, but current acceptance checks must be rerun before closure.
 Do not recreate closed #83/#84/#85/#86/#88/#89/#90 or #97/#98/#101 from
 historical descriptions. #87 remains open for rollout and issuance work.
 
-### Baseline measured on 2026-09-15 (#102 session)
+### Baseline measured on 2026-09-15 (#110 and #103 session)
 
 All six checkouts were on `main`. Commands run by the orchestrator in the main
-checkouts, at the revisions named. Nothing was deployed; no cloud call was made.
+checkouts. Nothing was deployed; no cloud call was made.
 
 | Repository | Revision | Checks run |
 |---|---|---|
-| dicon_serve | `63c4f03` (+ handoff commit) | `pytest tests -q`: 737 passed, 13 skipped; ruff check/format on changed files; text hygiene from `a33b715` |
-| speechrelay-control | `845b733` | `pnpm test` 24 files / 246 tests, lint, typecheck, format:check; `pnpm build` with placeholder exit 0 at `b03d17e` (only a test file changed after) |
-| speechrelay-play | `6d84f45` | `pnpm test` 15 files / 154 tests, format:check |
-| speechrelay-www | `484f18d` | not run this session |
-| speechrelay-docs | `57d407d` | not run this session |
-| speechrelay-status | `4740935` | not run this session |
+| dicon_serve | `7efcc9a` (+ handoff commit) | `pytest tests -q`: 746 passed, 13 skipped at `7efcc9a` content before removing one redundant test; ruff check/format; text hygiene; `check_deploy_assets.py` exit 0 at `a4f4688`; CI all three jobs green at `7efcc9a` |
+| speechrelay-control | `72b0d00` (+ `d2cfbfe` AGENTS.md) | `pnpm test` 24 files / 248 tests (one load timeout in `integration.test.ts`, passed twice alone), lint, typecheck, format:check, build with placeholder; CI green |
+| speechrelay-play | `56370c9` (+ `11c3bb4` AGENTS.md) | `pnpm test` 15 files / 154 tests, format:check; CI green incl. e2e-chromium |
+| speechrelay-www | `070d6c4` | AGENTS.md only; prettier check on it |
+| speechrelay-docs | `55768e3` | AGENTS.md only; prettier check on it |
+| speechrelay-status | `d7456e0` | AGENTS.md only; prettier check on it |
 
-Check receipts were not refreshed and remain stale. All three changed
-repositories were pushed; CI passed for control and play, and core's fast tier
-and governance jobs passed (deploy-asset job red for #110).
+Check receipts were not refreshed and remain stale.
 
 Run each doctor **from its own repository directory**; running a sibling's
 script from the workspace parent reports a missing manifest for that parent.
@@ -687,6 +704,23 @@ Re-run these yourself before every commit. A lane's foreground timeout is not a
 pass, and a lane's reported test count is not evidence.
 
 ## Traps this repo has already sprung — do not fall in again
+
+**A pinned tool can print its own upgrade notice (#110, 2026-09-15).** CI pins
+Bicep, so `az` prints "a new Bicep release is available", and the lint check
+treated that as a finding. The checker now removes that exact line only. If a
+new tool notice appears, filter its exact text; never ignore all WARNING lines.
+
+**`project_id` is not an owner (#103, 2026-09-15).** Playground keys carry the
+organization's Playground project for usage, so any storage or visibility rule
+keyed on project_id alone exposes one member's playground history to the whole
+organization. Use the manifest `surface`.
+
+**The consumers vendor two contract files, not three.** `speechrelay-control`
+and `speechrelay-play` track `metadata.json` and `speechrelay-contracts.json`;
+copying the schema too leaves an untracked file.
+
+**The worker content reaper does not match the shipper's blob layout** (noted on
+#104). Do not reuse `content_reap._blob_base` for deletion.
 
 **An issue's diagnosis can be half right (#102, 2026-09-15).** It said the
 worker writes `type` and the control plane reads `event`. The worker actually

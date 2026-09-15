@@ -13,12 +13,14 @@ specific model or product. Read the Markdown explicitly if the tool does not
 automatically load AGENTS.md. No prior chat, private memory, provider-specific
 skill, subagent tool or model is required; use the portability rules in
 docs/DELEGATION.md when a named tool or lane is unavailable.
-Read the current handoff and live issues, complete a bounded ready task, then
-check what would block the next session. Ask only necessary owner questions,
-each with a recommended option, rationale and the issue it unblocks, before
-calling the handoff ready. Record answers in docs/DECISIONS.md and the affected
-issue, then refresh and commit the handoff. An unanswered question stays pending;
-a recommendation is not consent. Save progress even if the owner cannot answer.
+Read the current handoff and live issues, complete the session's scoped tasks,
+then check what would block the next session. The handoff names 2 to 5 tasks
+for the next session, depending on their size (owner, 2026-09-15). Once the
+work is done, and before the final handoff, ask only necessary owner questions,
+each with a recommended option, rationale and the issue it unblocks. Record
+answers in docs/DECISIONS.md and the affected issue, then refresh and commit the
+handoff. An unanswered question stays pending; a recommendation is not consent.
+Save progress even if the owner cannot answer.
 
 The owner has assigned the orchestrator local review, verification and commit
 of completed scoped work and its handoff, and (owner, 2026-09-15) pushing
@@ -75,3 +77,8 @@ Routing, launch commands, worktree isolation, and the wait/kill and review rules
   valuable text in this project and several actively prevent regressions.
 - Prefer reuse and small modules over repetition. Do not add a second way to do
   something that already has one.
+- **Test what matters** (owner, 2026-09-15). Add tests for real behaviour and
+  real failure modes, not for every line. Keep them neither verbose nor too
+  narrow, and do not restate what another test or a framework guarantee already
+  covers. Code and tests are concise, correct, clean and easy to read, with no
+  bloat.

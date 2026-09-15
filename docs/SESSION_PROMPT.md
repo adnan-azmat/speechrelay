@@ -4,8 +4,8 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-15** (fourth session: the #106 retention sweep landed
-in speechrelay-control `9af8aa0` and moved to review; #108 still in review).
+Last updated: **2026-09-15** (fifth session: #109 landed in speechrelay-control
+`aa6b3d2` and moved to review; the next task is #78's TS operating-point run).
 
 ## Paste this same prompt every time
 
@@ -132,40 +132,36 @@ a background scheduler; the owner still starts each session.
 
 ### Current next-session navigation
 
-The fourth 2026-09-15 session moved
-[#106](https://github.com/adnan-azmat/speechrelay/issues/106) to review: the
-daily retention sweep landed in speechrelay-control `9af8aa0` (CI green, checked
-offline; not deployed). #108 remains in review; its browser review is deferred to
-#107 by owner decision. [#105](https://github.com/adnan-azmat/speechrelay/issues/105)
-and [#100](https://github.com/adnan-azmat/speechrelay/issues/100) stay closed.
+The fifth 2026-09-15 session moved
+[#109](https://github.com/adnan-azmat/speechrelay/issues/109) to review: bounded
+session-history SQL with an opaque cursor and bounded blob sync landed in
+speechrelay-control `aa6b3d2` (CI green, checked offline; nothing deployed).
+[#106](https://github.com/adnan-azmat/speechrelay/issues/106),
+[#108](https://github.com/adnan-azmat/speechrelay/issues/108) and
+[#73](https://github.com/adnan-azmat/speechrelay/issues/73) remain in review.
 
-**Next session: three tasks, in this order.** Only the first two are unblocked.
+**Next session: three tasks, in this order.** Only the first is fully unblocked.
 
-1. **[#109](https://github.com/adnan-azmat/speechrelay/issues/109) (P2, control):**
-   move visibility filtering and ordering into SQL with an opaque cursor, and bound
-   per-request blob enumeration and inserted rows in sync. It touches
-   `sessions.ts` and `session-sync.ts`; #106 also reads `parseManifest` from
-   `session-sync.ts`, so start from `9af8aa0`. Sizeable.
-2. **[#78](https://github.com/adnan-azmat/speechrelay/issues/78) (P1, core):** the
+1. **[#78](https://github.com/adnan-azmat/speechrelay/issues/78) (P1, core):** the
    TS operating-point curve. One gate-eligible Slurm run with
    `--dump-slot-activity` (the 3 GB checkpoint; Slurm is pre-authorized), then
-   `scripts/sweep_ts_operating_point.py`. Scope item 1 is already done by
-   `ae431c0`; the operating-point choice stays the owner's. The existing
-   `result-6205.json` cannot be swept — it has no per-frame evidence score.
-   Measurement only: no gate value moves.
-3. **[#107](https://github.com/adnan-azmat/speechrelay/issues/107) (release):**
+   `scripts/sweep_ts_operating_point.py`. Scope item 1 is done by `ae431c0`; the
+   operating-point choice stays the owner's. `result-6205.json` cannot be swept —
+   it has no per-frame evidence score. Measurement only: no gate value moves.
+2. **[#107](https://github.com/adnan-azmat/speechrelay/issues/107) (release):**
    owner-gated, so prepare only what is reviewable. It needs the owner's edit of
    the legal draft, #87 rollout, and applying migrations `0007`–`0012` to
    production Neon (manual; needs authorization). Do not start the activation or
    the migration without that authorization.
+3. **[#35](https://github.com/adnan-azmat/speechrelay/issues/35) documentation
+   parity** or **[#43](https://github.com/adnan-azmat/speechrelay/issues/43)**
+   the build-and-publish pipeline: small, independent, safe alternates.
 
-Safe alternate if either of the first two is taken:
-[#35](https://github.com/adnan-azmat/speechrelay/issues/35) documentation parity,
-[#43](https://github.com/adnan-azmat/speechrelay/issues/43) the build-and-publish
-pipeline, or [#32](https://github.com/adnan-azmat/speechrelay/issues/32) marketing
-clarity. #108 is in review awaiting #107's browser review.
+Safe alternate if #78 is taken:
+[#32](https://github.com/adnan-azmat/speechrelay/issues/32) marketing clarity.
+#106, #108 and #109 are in review awaiting owner review.
 
-**No owner input needed for the next task.** Owner answers recorded on
+**No owner input needed for the next task (#78).** Owner answers recorded on
 2026-09-15 that still apply:
 - Retention is enforced by a daily Vercel Cron (#106); the owner sets
   `CRON_SECRET` in the `speechrelay-app` Vercel project, and its value is never
@@ -178,7 +174,7 @@ clarity. #108 is in review awaiting #107's browser review.
 - Tests cover real behaviour and failure modes, not every line; concise code
   and tests with no bloat.
 
-### Traps learned in the #104–#106 sessions
+### Traps learned in the #104–#109 sessions
 
 - **Production Neon migrations are manual.** GO_LIVE.md last records migration
   `0006` as applied; `0007`–`0011` exist in `drizzle/`. A push to control `main`
@@ -222,6 +218,22 @@ clarity. #108 is in review awaiting #107's browser review.
 - **`pnpm format` can leave a file that `format:check` still flags.** Run
   `pnpm exec prettier --write <file>` on that file directly before believing the
   formatter finished.
+- **Keep history visibility and the #106 sweep on one expression.** Both compute
+  `least(stored_retention, coalesce(current_setting, default))`, treat `0` as its
+  own clause, and compare `started_at + make_interval(...)`. If only one changes,
+  a row can be hidden without ever being swept, or swept while still visible.
+  The clock is passed as a bound JS `Date`, never SQL `now()`, so fake timers
+  stay exact.
+- **`BlobClient.exists()` swallows only a 404; do not replace it with
+  `.catch(() => null)`.** The #109 size check reads `getProperties()` for
+  `contentLength`, and a blanket catch would turn an auth or network outage into
+  "no stored sessions" silently. Catch `statusCode === 404` and rethrow the rest.
+- **The `integration.test.ts` 5s timeout is load, not the change.** It recurred
+  at load ~18.7 and passed 12/12 on the second rerun alone; the first rerun alone
+  also timed out. Rerun more than once before reporting it as a failure.
+- **Give batch tests a typed row helper.** A `Record<string, unknown>` factory
+  for `stored_sessions` inserts loses the required columns to TypeScript even
+  though the rows are complete; type the helper's input fields.
 
 ## Start here: current plan and evidence
 
@@ -253,25 +265,29 @@ Pick up the following bounded work, using the live status labels:
    intents for them and for unsynced blobs, and deletes through the #104 path,
    with a batch, a time budget and an owner cursor. Not deployed; migration
    `0012` is unapplied like `0007`–`0011`.
-5. **#109:** move history visibility/ordering into SQL with an opaque cursor
-   and bound sync's blob enumeration, downloaded size and inserted rows. The
-   next task; start from `9af8aa0`.
+5. **#109 — done 2026-09-15, in review** (control `aa6b3d2`). History visibility
+   and ordering run in SQL before `LIMIT` with an opaque `(started_at,
+   session_id)` cursor; `GET /api/sessions` returns `next_cursor` and the
+   dashboard loads older pages instead of cutting at 100. Sync caps per-owner
+   directory enumeration, manifest/transcript size and inserted rows per
+   request, and resumes on the next request because known sessions are skipped
+   before download. Not deployed.
 6. **#78:** the TS operating-point curve. One gate-eligible Slurm run with
    `--dump-slot-activity`, then `scripts/sweep_ts_operating_point.py`; the
-   operating-point decision is the owner's. No gate value moves without it.
+   operating-point decision is the owner's. No gate value moves without it. The
+   next task.
 7. **#107:** coordinated feature activation, actual adapter/storage/browser
    proof and a revision-linked release receipt, after #102–#106 and #87 rollout.
    The owner edits the existing legal draft in #99/#46; #93 is final acceptance.
    Owner-gated: do not activate publicly or migrate production without approval.
 
 Independent useful work: #32 marketing clarity, #35 documentation parity,
-#43 the existing build-and-publish pipeline. #108 is in review awaiting #107's
-browser review.
+#43 the existing build-and-publish pipeline. #106, #108 and #109 are in review.
 These do not expand the owner's launch bar. Do not recreate closed
 #83/#84/#85/#86/#88/#89/#90, #97/#98/#100/#101 or #105 from historical
 descriptions. #87 remains open for rollout and issuance work.
 
-### Baseline measured on 2026-09-15 (fourth session, #106)
+### Baseline measured on 2026-09-15 (fifth session, #109)
 
 All six checkouts were on `main` at start; dicon_serve and speechrelay-control
 were clean when measured. Commands were run by the orchestrator in the main
@@ -280,18 +296,18 @@ production migration was made.
 
 | Repository | Revision | Checks run |
 |---|---|---|
-| dicon_serve | `2e8ed48` (+ handoff commit) | doctor (`--probe-github`) clean at start (receipts stale); fast tier 747 passed / 13 skipped; governance tests 22 passed on the handoff commit |
-| speechrelay-control | `9af8aa0` | format:check, lint, typecheck, text hygiene; `pnpm test` 28 files / 265 tests (one 5s timeout in `integration.test.ts` under load, passed 12/12 alone twice); `DATABASE_URL=postgresql://replace-me pnpm build` exit 0 with the cron route dynamic; check receipt written for `9af8aa0`; CI green |
+| dicon_serve | `2bc678d` (+ handoff commit) | doctor (`--probe-github`) clean at start (receipts stale); `ruff check .` and `ruff format --check .` clean; fast tier 747 passed / 13 skipped; governance tests 22 passed |
+| speechrelay-control | `aa6b3d2` | format:check, lint, typecheck, text hygiene; `pnpm test` 28 files / 272 tests (one 5s timeout in `integration.test.ts` under load, passed 12/12 alone at load 18.7); `DATABASE_URL=postgresql://replace-me pnpm build` exit 0; CI green |
 | speechrelay-play | `11c3bb4` | not re-measured this session; third-session numbers below |
 | speechrelay-www | `070d6c4` | not re-measured this session |
 | speechrelay-docs | `55768e3` | not re-measured this session |
 | speechrelay-status | `d7456e0` | not re-measured this session |
 
-The five JavaScript checkouts were unchanged since the third session and none
-was touched by this session's one commit, so its numbers are not carried
-forward as current: treat them as third-session measurements to re-run before
-quoting. Check receipts for dicon_serve remain stale; control's receipt was
-refreshed for `9af8aa0`.
+The five JavaScript checkouts were unchanged since the third session and only
+speechrelay-control moved this session, so the other four numbers are not
+carried forward as current: treat them as third-session measurements to re-run
+before quoting. Check receipts for dicon_serve remain stale; control's receipt
+was last refreshed for `9af8aa0` and not regenerated for `aa6b3d2`.
 
 Run each doctor **from its own repository directory**; running a sibling's
 script from the workspace parent reports a missing manifest for that parent.
@@ -307,6 +323,9 @@ Never reuse historical counts as current evidence.
   downloads through a 60-second SAS redirect (#105), unproven against real
   storage. Settings change visibility; physical retention is now enforced by
   the #106 daily sweep, which is offline-tested only until #107.
+- History is cursor-paginated in SQL (#109, control `aa6b3d2`), which supersedes
+  the old "`listSessions` filters in JS and slices to 100" follow-up. Sync work
+  is capped per request. Both are offline-only until deployed.
 - All five front ends contain the shared design system and pin tooling.
   Status remains an explicitly labelled placeholder, not an operational monitor.
 - A single git commit cannot span separate repositories. #107 must coordinate

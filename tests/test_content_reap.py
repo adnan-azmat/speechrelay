@@ -8,6 +8,7 @@ import pytest
 import dicon_serve.service.content_reap as reap
 from dicon_serve.cli import _content_command
 from dicon_serve.service.content_reap import ReapResult, reap_once, reap_spool
+from dicon_serve.service.content_ship import ship_once
 
 NOW = datetime(2026, 8, 2, tzinfo=timezone.utc)
 
@@ -16,12 +17,13 @@ def _manifest(
     session_id="session-a",
     *,
     project_id="project-a",
-    ended="2026-08-01T00:00:00Z",
-    retention_seconds=86400,
+    ended="2026-07-26T00:00:00Z",
+    retention_seconds=604800,
 ):
     return {
         "session_id": session_id,
         "project_id": project_id,
+        "surface": "api",
         "ended_utc": ended,
         "retention_seconds": retention_seconds,
         "key_id": "not-for-output",
@@ -51,14 +53,18 @@ class FakeBlobStore:
             raise OSError("fixture failure")
 
 
-def _name(manifest):
-    project = manifest["project_id"] if manifest["project_id"] is not None else "_noproject"
-    date = manifest["ended_utc"][:10]
-    return f"content/v1/{project}/{date}/{manifest['session_id']}/manifest.json"
+TIER = {604800: "7d", 2592000: "30d", 7776000: "90d"}
+
+
+def _name(manifest, owner=None):
+    """Where content_ship puts an API session's manifest."""
+    tier = TIER[manifest["retention_seconds"]]
+    owner = owner or manifest["project_id"]
+    return f"content/v1/{tier}/{owner}/{manifest['session_id']}/manifest.json"
 
 
 def test_expiry_boundary_and_manifest_retention(monkeypatch):
-    manifest = _manifest(ended="2026-08-01T00:00:00Z", retention_seconds=86400)
+    manifest = _manifest()
     store = FakeBlobStore({_name(manifest): manifest})
     monkeypatch.setenv("DICON_USAGE_BLOB_PREFIX", "usage/v1")
 
@@ -70,7 +76,7 @@ def test_expiry_boundary_and_manifest_retention(monkeypatch):
     assert [name.rsplit("/", 1)[-1] for name in store.deleted] == [
         "manifest.json",
         "transcript.jsonl",
-        "audio.pcm",
+        "audio.wav",
     ]
     monkeypatch.setenv("DICON_CONTENT_MAX_RETENTION_SECONDS", "604800")
     assert (
@@ -86,6 +92,7 @@ def test_expiry_boundary_and_manifest_retention(monkeypatch):
 
 def test_pagination_and_404_are_idempotent(monkeypatch):
     first, second = _manifest("first", ended="2026-08-02T00:00:00Z"), _manifest("second")
+    later = NOW + timedelta(days=8)
     names = {_name(first): first, _name(second): second}
     store = FakeBlobStore(names, pages=[[_name(first)], [_name(second)]])
     original_delete = store.delete
@@ -98,17 +105,17 @@ def test_pagination_and_404_are_idempotent(monkeypatch):
     store.delete = absent_once
     monkeypatch.setenv("DICON_USAGE_BLOB_PREFIX", "usage/v1")
 
-    result = reap_once(store, store, prefix="content/v1", now=NOW + timedelta(days=2))
+    result = reap_once(store, store, prefix="content/v1", now=later)
 
     assert result.deleted_sessions == 2 and result.failed == 0
-    assert store.list_calls == [("content/v1", None), ("content/v1", "1")]
+    assert store.list_calls == [("content/v1/", None), ("content/v1/", "1")]
     assert any("/second/" in name for name in store.deleted)
 
 
 def test_targeted_project_delete_leaves_other_project(monkeypatch):
     wanted, other = (
-        _manifest("wanted", project_id="wanted", retention_seconds=999999),
-        _manifest("other", project_id="other", retention_seconds=999999),
+        _manifest("wanted", project_id="wanted", retention_seconds=7776000),
+        _manifest("other", project_id="other", retention_seconds=7776000),
     )
     store = FakeBlobStore({_name(wanted): wanted, _name(other): other})
     monkeypatch.setenv("DICON_USAGE_BLOB_PREFIX", "usage/v1")
@@ -117,7 +124,22 @@ def test_targeted_project_delete_leaves_other_project(monkeypatch):
 
     assert result.deleted_sessions == 1
     assert all("/wanted/" in name for name in store.deleted)
-    assert store.list_calls[0][0] == "content/v1/wanted"
+    assert [prefix for prefix, _ in store.list_calls] == [
+        "content/v1/7d/wanted/",
+        "content/v1/30d/wanted/",
+        "content/v1/90d/wanted/",
+    ]
+
+
+def test_manifest_outside_its_own_location_is_not_deleted(monkeypatch):
+    # A manifest must not be able to steer deletion at another owner's prefix.
+    manifest = _manifest()
+    store = FakeBlobStore({_name(manifest, owner="someone-else"): manifest})
+    monkeypatch.setenv("DICON_USAGE_BLOB_PREFIX", "usage/v1")
+
+    result = reap_once(store, store, prefix="content/v1", now=NOW)
+
+    assert result.failed == 1 and store.deleted == []
 
 
 def test_overlap_refuses_and_failure_does_not_stop_tick(monkeypatch):
@@ -125,10 +147,10 @@ def test_overlap_refuses_and_failure_does_not_stop_tick(monkeypatch):
     store = FakeBlobStore({_name(one): one, _name(two): two}, fail_session="bad")
     monkeypatch.setenv("DICON_USAGE_BLOB_PREFIX", "content/v1/usage")
     with pytest.raises(ValueError):
-        reap_once(store, store, prefix="content/v1", now=NOW + timedelta(days=2))
+        reap_once(store, store, prefix="content/v1", now=NOW)
     monkeypatch.setenv("DICON_USAGE_BLOB_PREFIX", "usage/v1")
 
-    result = reap_once(store, store, prefix="content/v1", now=NOW + timedelta(days=2))
+    result = reap_once(store, store, prefix="content/v1", now=NOW)
     assert result.failed == 1 and result.deleted_sessions == 1
     assert any("/good/" in name for name in store.deleted)
 
@@ -173,8 +195,8 @@ _LIST_XML_PAGE1 = b"""<?xml version="1.0" encoding="utf-8"?>
 <EnumerationResults ServiceEndpoint="https://a.blob.core.windows.net/" ContainerName="content">
   <Prefix>content/v1/</Prefix>
   <Blobs>
-    <Blob><Name>content/v1/p1/2026-08-30/s1/manifest.json</Name></Blob>
-    <Blob><Name>content/v1/p1/2026-08-30/s1/audio.pcm</Name></Blob>
+    <Blob><Name>content/v1/7d/p1/s1/manifest.json</Name></Blob>
+    <Blob><Name>content/v1/7d/p1/s1/audio.wav</Name></Blob>
   </Blobs>
   <NextMarker>2!MTAy!MDAwMQ--</NextMarker>
 </EnumerationResults>"""
@@ -183,7 +205,7 @@ _LIST_XML_LAST = b"""<?xml version="1.0" encoding="utf-8"?>
 <EnumerationResults ServiceEndpoint="https://a.blob.core.windows.net/" ContainerName="content">
   <Prefix>content/v1/</Prefix>
   <Blobs>
-    <Blob><Name>content/v1/p1/2026-08-30/s2/manifest.json</Name></Blob>
+    <Blob><Name>content/v1/7d/p1/s2/manifest.json</Name></Blob>
   </Blobs>
   <NextMarker />
 </EnumerationResults>"""
@@ -227,13 +249,55 @@ def test_azure_lister_parses_names_and_next_marker(monkeypatch):
 
     names, marker = lister.list("content/v1/")
     assert names == [
-        "content/v1/p1/2026-08-30/s1/manifest.json",
-        "content/v1/p1/2026-08-30/s1/audio.pcm",
+        "content/v1/7d/p1/s1/manifest.json",
+        "content/v1/7d/p1/s1/audio.wav",
     ]
     assert marker == "2!MTAy!MDAwMQ--"
 
     names2, marker2 = lister.list("content/v1/", marker)
-    assert names2 == ["content/v1/p1/2026-08-30/s2/manifest.json"]
+    assert names2 == ["content/v1/7d/p1/s2/manifest.json"]
     # An empty <NextMarker /> is the end of the listing, not a marker of "".
     assert marker2 is None
     assert "marker=" in seen[1]
+
+
+class MemoryBlobStore:
+    def __init__(self):
+        self.blobs = {}
+
+    def put(self, name, data):
+        self.blobs[name] = data
+
+    def list(self, prefix, marker=None):
+        return sorted(name for name in self.blobs if name.startswith(prefix)), None
+
+    def get(self, name):
+        return self.blobs[name]
+
+    def delete(self, name):
+        if self.blobs.pop(name, None) is None:
+            raise urllib.error.HTTPError("https://example.invalid", 404, "gone", {}, None)
+
+
+def test_reaper_deletes_exactly_what_the_shipper_uploaded(monkeypatch, tmp_path):
+    # The reaper once built a different layout from the shipper and deleted
+    # nothing real; only a round trip through both catches that.
+    monkeypatch.setenv("DICON_USAGE_BLOB_PREFIX", "usage/v1")
+    for session_id, surface in (("api-session", "api"), ("playground-session", "playground")):
+        session = tmp_path / session_id
+        session.mkdir()
+        (session / "audio.pcm").write_bytes(b"\x00\x00")
+        (session / "transcript.jsonl").write_bytes(b"{}\n")
+        (session / "manifest.json").write_text(
+            json.dumps(
+                dict(_manifest(session_id), surface=surface, key_id="key-a", sample_rate=16000)
+            )
+        )
+    store = MemoryBlobStore()
+    shipped = ship_once(str(tmp_path), store, prefix="content/v1", now=NOW, hostname="h", pid=1)
+    assert shipped.shipped == 2 and len(store.blobs) == 6
+
+    result = reap_once(store, store, prefix="content/v1", now=NOW)
+
+    assert result.deleted_sessions == 2 and result.failed == 0
+    assert store.blobs == {}

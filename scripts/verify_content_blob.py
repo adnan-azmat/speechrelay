@@ -116,12 +116,13 @@ def spool_session(root: Path, sid: str, ended: datetime, retention: int, project
     (d / "manifest.json").write_text(
         json.dumps(
             {
-                "schema": 1,
+                "schema": 2,
                 "session_id": sid,
                 "request_id": "r-" + sid,
                 "project_id": project,
                 "key_id": None,
                 "principal_kind": "key",
+                "surface": "api",
                 "mode": "mt_asr",
                 "sample_rate": 16000,
                 "retention_seconds": retention,
@@ -140,10 +141,11 @@ def main():
     now = datetime.now(timezone.utc)
     spool = Path(os.environ["SR_PROOF_SPOOL"])
     spool.mkdir(parents=True, exist_ok=True)
-    # expired: ended 3 days ago, 24 h retention.  live: ended now, 7 d retention.
-    spool_session(spool, "sess-expired-a", now - timedelta(days=3), 86400, "projA")
-    spool_session(spool, "sess-expired-b", now - timedelta(days=3), 86400, "projA")
-    spool_session(spool, "sess-live", now, 604800, "projB")
+    # expired: ended 8 days ago, 7 d retention.  live: ended now, 30 d retention.
+    # Retention must be a shipped tier (7/30/90 days) or the shipper keeps it.
+    spool_session(spool, "sess-expired-a", now - timedelta(days=8), 604800, "projA")
+    spool_session(spool, "sess-expired-b", now - timedelta(days=8), 604800, "projA")
+    spool_session(spool, "sess-live", now, 2592000, "projB")
     # an orphan: content, no manifest -- the shipper must ignore it
     orphan = spool / "sess-orphan"
     orphan.mkdir()

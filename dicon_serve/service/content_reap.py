@@ -18,6 +18,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Protocol
 
+from dicon_serve.service.content_ship import TIERS, UPLOADS, session_blob_prefix
+
 _IMDS_URL = (
     "http://169.254.169.254/metadata/identity/oauth2/token?"
     "api-version=2018-02-01&resource=https://storage.azure.com/"
@@ -141,18 +143,6 @@ def expired(manifest: dict, now: datetime) -> bool:
     )
 
 
-def _blob_base(prefix: str, manifest: dict) -> str:
-    ended = _as_utc(manifest["ended_utc"])
-    project = "_noproject" if manifest.get("project_id") is None else str(manifest["project_id"])
-    segments = (
-        *prefix.strip("/").split("/"),
-        project,
-        ended.date().isoformat(),
-        str(manifest["session_id"]),
-    )
-    return "/".join(urllib.parse.quote(segment, safe="") for segment in segments)
-
-
 def _prefixes_overlap(left: str, right: str) -> bool:
     left_parts, right_parts = (
         tuple(part for part in left.strip("/").split("/") if part),
@@ -192,10 +182,16 @@ def reap_once(
     """Delete expired content, or selected content regardless of its retention age."""
     _assert_usage_isolation(prefix)
     scanned = deleted_sessions = deleted_blobs = skipped_live = failed = 0
-    list_prefix = prefix.strip("/")
-    if project_id is not None:
-        list_prefix += "/" + urllib.parse.quote(project_id, safe="")
-    for manifest_name in _manifest_names(lister, list_prefix):
+    root = prefix.strip("/")
+    # Content is laid out <prefix>/<tier>/<owner>/<session>/ by the shipper. A
+    # project's content sits under its id in each tier; anything else is a scan.
+    list_prefixes = (
+        [f"{root}/{tier}/{urllib.parse.quote(project_id, safe='')}/" for tier in TIERS.values()]
+        if project_id is not None
+        else [f"{root}/"]
+    )
+    manifest_names = [name for p in list_prefixes for name in _manifest_names(lister, p)]
+    for manifest_name in manifest_names:
         scanned += 1
         try:
             manifest = json.loads(lister.get(manifest_name))
@@ -207,10 +203,14 @@ def reap_once(
             ):
                 skipped_live += 1
                 continue
-            base = _blob_base(prefix, manifest)
-            # Delete reverse upload order: manifest first makes a partial delete
-            # look incomplete, never like intact content promised by a manifest.
-            for leaf in ("manifest.json", "transcript.jsonl", "audio.pcm"):
+            base = manifest_name.removesuffix("/manifest.json")
+            # Delete only where this manifest's own fields place it. A manifest
+            # anywhere else is not trusted to name what may be deleted.
+            if base != session_blob_prefix(prefix, manifest):
+                raise ValueError("manifest is not at its own blob location")
+            # Reverse upload order: manifest first makes a partial delete look
+            # incomplete, never like intact content promised by a manifest.
+            for _, leaf in reversed(UPLOADS):
                 try:
                     deleter.delete(f"{base}/{leaf}")
                 except urllib.error.HTTPError as exc:

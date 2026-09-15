@@ -62,6 +62,16 @@ class AzureBlobUploader:
                 raise OSError(f"Blob upload returned HTTP {response.status}")
 
 
+TIERS = {604800: "7d", 2592000: "30d", 7776000: "90d"}
+# (spool file, blob leaf) in upload order. The manifest goes last, so its presence
+# means the session is complete.
+UPLOADS = (
+    ("audio.pcm", "audio.wav"),
+    ("transcript.jsonl", "transcript.jsonl"),
+    ("manifest.json", "manifest.json"),
+)
+
+
 @dataclass(frozen=True)
 class ContentShipResult:
     shipped: int = 0
@@ -88,8 +98,9 @@ def complete_sessions(spool_path: str) -> list[Path]:
     )
 
 
-def _blob_name(prefix: str, manifest: dict[str, object]) -> str:
-    tier = {604800: "7d", 2592000: "30d", 7776000: "90d"}.get(manifest.get("retention_seconds"))
+# The reaper deletes by these names, so this function is the one definition of the layout.
+def session_blob_prefix(prefix: str, manifest: dict[str, object]) -> str:
+    tier = TIERS.get(manifest.get("retention_seconds"))
     # Azure lifecycle rules filter on this tier prefix and are the only server-side expiry
     # enforcement, so an unknown tier would never expire; leave the session in the spool.
     if tier is None:
@@ -168,14 +179,9 @@ def ship_once(
                 _tighten_content_mode(manifest_path)
                 manifest_data = manifest_path.read_bytes()
                 manifest = json.loads(manifest_data)
-                base_name = _blob_name(prefix, manifest)
-                files = (
-                    ("audio.pcm", "audio.wav"),
-                    ("transcript.jsonl", "transcript.jsonl"),
-                    ("manifest.json", "manifest.json"),
-                )
+                base_name = session_blob_prefix(prefix, manifest)
                 session_bytes = 0
-                for local_name, blob_leaf in files:
+                for local_name, blob_leaf in UPLOADS:
                     data = (
                         manifest_data
                         if local_name == "manifest.json"

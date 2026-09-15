@@ -4169,3 +4169,39 @@ happens after admission. The sweep prints that limitation itself.
 it. The layout owns a single `<main id="main">`; three pages that rendered their
 own `<main>` now return a fragment, because nesting the landmark is invalid and
 produces two of them.
+
+## 2026-09-15 — the TS admission curve and a conditional operating point (#78)
+
+### The gate operating point is recorded, but not adopted
+
+Slurm `11247` (gate-eligible, `--dump-slot-activity`) reproduced job `6205`
+exactly — 1902 correct / 261 false rejections / 237 wrong locks (9.875%) / 2
+absent accepts, mean correct lock `1.550241850683491 s` — and the sweep at
+`0.5 / 13` reproduced those counts, so the offline curve and the harness agree
+on real data. The curve is in `docs/ACCURACY.md` §9f.
+
+**Owner decision (2026-09-15): record `0.8 / 13` as the target operating point,
+but do not adopt it.** It removes 40 of 237 wrong locks (9.875% -> 8.21%) for 16
+correct locks (79.25% -> 78.58%) and +0.14 s mean lock. It is chosen from data,
+and the threshold is the efficient knob — the same wrong-lock reduction by
+raising the frame count costs more correct locks and much more latency.
+
+**The condition:** Libri2Mix-max `mix_clean` is two speakers, fully overlapping
+and clean, with close-mic enrollment; it is not far-field meeting audio. The
+service runs at 24.83% DER (AMI-SDM) and 19.73% DER (NOTSOFAR ≤4-speaker), where
+wrong output is dominated by diarization rather than the evidence gate. **No TS
+admission curve exists on real or meeting audio.** Adoption requires a
+real/meeting-domain admission curve; until then **no production default moves**,
+and the harness stays at `0.5` / `13` with the engine's
+`target_min_evidence_seconds` unchanged.
+
+### The TS evidence gate has three formulations, and that is now its own issue
+
+The harness admission is `probability >= 0.5` accumulated to 13 frames; the live
+engine requires `int(target_min_evidence_seconds * 12.5)` active frames in a
+rolling double window (12 in 24 at the default `1.0`); `docs/API.md` and this
+file describe 13 active frames in a rolling 26-frame window (1.04 s). On the
+3000 recorded traces they give 1902/237, 1902/236 and 1900/224 respectively.
+**Owner decision (2026-09-15): file it as its own issue rather than bundle it
+into #78.** Filed as #111; it must be resolved before the conditional operating
+point is implemented so the service matches the measurement.

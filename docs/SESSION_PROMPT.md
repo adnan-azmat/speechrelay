@@ -4,8 +4,10 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-15** (fifth session: #109 landed in speechrelay-control
-`aa6b3d2` and moved to review; the next task is #78's TS operating-point run).
+Last updated: **2026-09-15** (#78's TS operating-point curve measured by
+gate-eligible Slurm `11247` and recorded in `docs/ACCURACY.md` §9f; the owner
+recorded `0.8 / 13` as a conditional target. Next task: #111, the
+gate-formulation mismatch).
 
 ## Paste this same prompt every time
 
@@ -132,37 +134,65 @@ a background scheduler; the owner still starts each session.
 
 ### Current next-session navigation
 
-The fifth 2026-09-15 session moved
-[#109](https://github.com/adnan-azmat/speechrelay/issues/109) to review: bounded
-session-history SQL with an opaque cursor and bounded blob sync landed in
-speechrelay-control `aa6b3d2` (CI green, checked offline; nothing deployed).
+The 2026-09-15 session completed [#78](https://github.com/adnan-azmat/speechrelay/issues/78)'s
+operating-point measurement. Gate-eligible Slurm `11247` with
+`--dump-slot-activity` reproduced job `6205` exactly (1902 correct / 261
+rejections / 237 wrong / 2 absent; mean lock `1.550241850683491 s`), and
+`scripts/sweep_ts_operating_point.py` produced the curve recorded in
+`docs/ACCURACY.md` §9f. **No gate value moved.**
+
+**The owner recorded `0.8 / 13` as a conditional target, not an adopted value.**
+The curve is `mix_clean` Libri2Mix-max — two speakers, fully overlapping, clean,
+close-mic enrollment — not far-field meeting audio, where the service runs at
+24.83% DER (AMI-sdm) and 19.73% DER (NOTSOFAR ≤4-speaker) and wrong output is
+dominated by diarization. Adoption is gated on a **real/meeting-domain TS
+admission curve**; until then the harness stays `0.5` / `13` and the engine's
+`target_min_evidence_seconds` is unchanged.
+
+While measuring, the session found the TS evidence gate has **three
+formulations** — harness cumulative-13, engine `12 in 24`, docs `13 in 26` — and
+the owner filed that separately as
+[#111](https://github.com/adnan-azmat/speechrelay/issues/111).
+
 [#106](https://github.com/adnan-azmat/speechrelay/issues/106),
-[#108](https://github.com/adnan-azmat/speechrelay/issues/108) and
+[#108](https://github.com/adnan-azmat/speechrelay/issues/108),
+[#109](https://github.com/adnan-azmat/speechrelay/issues/109) and
 [#73](https://github.com/adnan-azmat/speechrelay/issues/73) remain in review.
+[#78](https://github.com/adnan-azmat/speechrelay/issues/78) is now `blocked`, on
+a real-domain admission curve and on #111.
 
-**Next session: three tasks, in this order.** Only the first is fully unblocked.
+**Next session: four tasks, in this order.**
 
-1. **[#78](https://github.com/adnan-azmat/speechrelay/issues/78) (P1, core):** the
-   TS operating-point curve. One gate-eligible Slurm run with
-   `--dump-slot-activity` (the 3 GB checkpoint; Slurm is pre-authorized), then
-   `scripts/sweep_ts_operating_point.py`. Scope item 1 is done by `ae431c0`; the
-   operating-point choice stays the owner's. `result-6205.json` cannot be swept —
-   it has no per-frame evidence score. Measurement only: no gate value moves.
-2. **[#107](https://github.com/adnan-azmat/speechrelay/issues/107) (release):**
+1. **[#111](https://github.com/adnan-azmat/speechrelay/issues/111) (P3, core,
+   ready):** reconcile the three TS evidence-gate formulations. Pick the
+   canonical production gate, make the harness, `sweep_ts_operating_point.py`
+   and `real_engine.py` share one definition, and re-verify against the 3000
+   recorded traces so `0.5 / 13` reproduces the engine exactly. Small and fully
+   unblocked; blocks #78's adoption.
+2. **[#78](https://github.com/adnan-azmat/speechrelay/issues/78) (P1, core,
+   blocked):** design the real/meeting-domain TS admission measurement and run
+   it. This is the prerequisite for adopting `0.8 / 13`; no such measurement
+   exists and the harness is Libri2Mix-specific. The corpora already in use are
+   AMI-sdm and NOTSOFAR ≤4-speaker. If a product choice about corpus or target
+   definition is unavoidable, ask with a recommendation first.
+3. **[#107](https://github.com/adnan-azmat/speechrelay/issues/107) (release):**
    owner-gated, so prepare only what is reviewable. It needs the owner's edit of
    the legal draft, #87 rollout, and applying migrations `0007`–`0012` to
    production Neon (manual; needs authorization). Do not start the activation or
    the migration without that authorization.
-3. **[#35](https://github.com/adnan-azmat/speechrelay/issues/35) documentation
+4. **[#35](https://github.com/adnan-azmat/speechrelay/issues/35) documentation
    parity** or **[#43](https://github.com/adnan-azmat/speechrelay/issues/43)**
    the build-and-publish pipeline: small, independent, safe alternates.
 
-Safe alternate if #78 is taken:
+Safe alternate if #111 is taken:
 [#32](https://github.com/adnan-azmat/speechrelay/issues/32) marketing clarity.
-#106, #108 and #109 are in review awaiting owner review.
 
-**No owner input needed for the next task (#78).** Owner answers recorded on
+**No owner input needed for the next task (#111).** Owner decisions recorded on
 2026-09-15 that still apply:
+- #78's operating point is a **conditional target `0.8 / 13`**; no production
+  default changes until a real/meeting-domain admission curve exists
+  (`docs/DECISIONS.md`, 2026-09-15).
+- The three gate formulations are tracked as #111, not bundled into #78.
 - Retention is enforced by a daily Vercel Cron (#106); the owner sets
   `CRON_SECRET` in the `speechrelay-app` Vercel project, and its value is never
   asked for or printed.
@@ -174,8 +204,35 @@ Safe alternate if #78 is taken:
 - Tests cover real behaviour and failure modes, not every line; concise code
   and tests with no bloat.
 
-### Traps learned in the #104–#109 sessions
+### Traps learned in the #104–#111 sessions
 
+- **The TS evidence gate has three formulations, not one (#111, 2026-09-15).**
+  The accuracy harness admits on `probability >= 0.5` accumulated to **13
+  frames** (`scripts/evaluate_ts_accuracy.py`); the live engine requires
+  `int(target_min_evidence_seconds * 12.5)` active frames in a rolling double
+  window, which at the default `1.0` is **12 in 24**
+  (`dicon_serve/service/real_engine.py`); `docs/API.md` and `docs/DECISIONS.md`
+  describe **13 in a rolling 26-frame window (1.04 s)**. On the 3000 recorded
+  traces they give 1902/237, 1902/236 and 1900/224 wrong locks. Do not assume
+  "the gate" is one thing; #111 must reconcile them before a new operating
+  point is implemented.
+- **Libri2Mix-max is not real audio, and the gate curve is a property of that
+  corpus (#78, 2026-09-15).** It is two speakers, fully overlapping, clean,
+  close-mic enrollment; the service's real domain is far-field meetings
+  (AMI-sdm 24.83% DER, NOTSOFAR ≤4-speaker 19.73% DER) where wrong output is
+  dominated by diarization. No TS admission curve exists on real or meeting
+  audio. A curve from this corpus is a direction, never a validated production
+  value — the owner recorded `0.8 / 13` as conditional for exactly this reason.
+- **Verify the sweep against the run, not just its own unit test.** The
+  model-free test only pins the solver's arithmetic; it cannot say the recorded
+  traces are real. On job `11247`, `sweep_ts_operating_point.py` at
+  `0.5 / 13` reproduced the harness's own 1902/261/237/2 exactly. Do that check
+  on every future activity dump before quoting any point.
+- **Record the smoke run before the long one.** A `--limit 8` Slurm job
+  (`11246`, ~2 min) wrote the JSON-Lines activity file and the sweep read it,
+  proving the `--dump-slot-activity` path end to end before the gate-eligible
+  run. The full 3000-cut run took **04:19:00** on `node08`; submit it with
+  `sbatch` and poll, never load the checkpoint on a login node.
 - **Production Neon migrations are manual.** GO_LIVE.md last records migration
   `0006` as applied; `0007`–`0011` exist in `drizzle/`. A push to control `main`
   deploys to Vercel without migrating. Applying them is part of #107's release
@@ -272,11 +329,18 @@ Pick up the following bounded work, using the live status labels:
    directory enumeration, manifest/transcript size and inserted rows per
    request, and resumes on the next request because known sessions are skipped
    before download. Not deployed.
-6. **#78:** the TS operating-point curve. One gate-eligible Slurm run with
-   `--dump-slot-activity`, then `scripts/sweep_ts_operating_point.py`; the
-   operating-point decision is the owner's. No gate value moves without it. The
-   next task.
-7. **#107:** coordinated feature activation, actual adapter/storage/browser
+6. **#78 — measurement done 2026-09-15, blocked on a real-domain curve.** Slurm
+   `11247` (gate-eligible, `--dump-slot-activity`) reproduced job `6205`
+   exactly, and `scripts/sweep_ts_operating_point.py` produced the curve in
+   `docs/ACCURACY.md` §9f. The owner recorded `0.8 / 13` as a **conditional
+   target**, not an adopted value: adoption waits on a real/meeting-domain TS
+   admission curve, because the measured corpus is clean 2-speaker Libri2Mix.
+   No gate value moved. Depends on #111.
+7. **#111 — opened 2026-09-15, ready.** The TS evidence gate has three
+   formulations — harness cumulative-13, live engine `12 in 24`, docs
+   `13 in 26` (1.04 s). Pick the canonical gate and make the harness, the sweep
+   and `real_engine.py` agree, then re-verify on the 3000 recorded traces.
+8. **#107:** coordinated feature activation, actual adapter/storage/browser
    proof and a revision-linked release receipt, after #102–#106 and #87 rollout.
    The owner edits the existing legal draft in #99/#46; #93 is final acceptance.
    Owner-gated: do not activate publicly or migrate production without approval.
@@ -287,27 +351,25 @@ These do not expand the owner's launch bar. Do not recreate closed
 #83/#84/#85/#86/#88/#89/#90, #97/#98/#100/#101 or #105 from historical
 descriptions. #87 remains open for rollout and issuance work.
 
-### Baseline measured on 2026-09-15 (fifth session, #109)
+### Baseline measured on 2026-09-15 (#78 session)
 
-All six checkouts were on `main` at start; dicon_serve and speechrelay-control
-were clean when measured. Commands were run by the orchestrator in the main
-checkouts on the shared login node. Nothing was deployed; no cloud call or
-production migration was made.
+dicon_serve was on `main` and clean. Commands were run by the orchestrator in
+the main checkout; the heavy TS run went through Slurm (`11247` on `node08`),
+never the login node. Nothing was deployed; no cloud call or production
+migration was made.
 
 | Repository | Revision | Checks run |
 |---|---|---|
-| dicon_serve | `2bc678d` (+ handoff commit) | doctor (`--probe-github`) clean at start (receipts stale); `ruff check .` and `ruff format --check .` clean; fast tier 747 passed / 13 skipped; governance tests 22 passed |
-| speechrelay-control | `aa6b3d2` | format:check, lint, typecheck, text hygiene; `pnpm test` 28 files / 272 tests (one 5s timeout in `integration.test.ts` under load, passed 12/12 alone at load 18.7); `DATABASE_URL=postgresql://replace-me pnpm build` exit 0; CI green |
-| speechrelay-play | `11c3bb4` | not re-measured this session; third-session numbers below |
-| speechrelay-www | `070d6c4` | not re-measured this session |
-| speechrelay-docs | `55768e3` | not re-measured this session |
-| speechrelay-status | `d7456e0` | not re-measured this session |
+| dicon_serve | `3557709` (+ handoff commit) | doctor (`--probe-github`) clean at start (receipts stale); `ruff check .` and `ruff format --check .` clean; fast tier 747 passed / 13 skipped; governance tests 22 passed; gate-eligible Slurm `11247` 04:19:00, exit `0:0` |
+| speechrelay-control | `aa6b3d2` | not opened this session; carried forward |
+| speechrelay-play | `11c3bb4` | not opened this session |
+| speechrelay-www | `070d6c4` | not opened this session |
+| speechrelay-docs | `55768e3` | not opened this session |
+| speechrelay-status | `d7456e0` | not opened this session |
 
-The five JavaScript checkouts were unchanged since the third session and only
-speechrelay-control moved this session, so the other four numbers are not
-carried forward as current: treat them as third-session measurements to re-run
-before quoting. Check receipts for dicon_serve remain stale; control's receipt
-was last refreshed for `9af8aa0` and not regenerated for `aa6b3d2`.
+The five JavaScript checkouts were not opened this session, so their rows are
+not current evidence: re-run before quoting. dicon_serve's check receipts remain
+stale.
 
 Run each doctor **from its own repository directory**; running a sibling's
 script from the workspace parent reports a missing manifest for that parent.
@@ -326,6 +388,11 @@ Never reuse historical counts as current evidence.
 - History is cursor-paginated in SQL (#109, control `aa6b3d2`), which supersedes
   the old "`listSessions` filters in JS and slices to 100" follow-up. Sync work
   is capped per request. Both are offline-only until deployed.
+- **#78's TS admission curve exists now.** The gate-eligible activity dump and
+  sweep are under `/home3/adnan/data/TS_ASR/sr091_ts_accuracy_20260915/`
+  (`slot-activity.jsonl`, `result-11247.json`, `sweep-11247.json`), and
+  `docs/ACCURACY.md` §9f carries the numbers. Do not re-run the 4h corpus job to
+  answer a question this dump already answers.
 - All five front ends contain the shared design system and pin tooling.
   Status remains an explicitly labelled placeholder, not an operational monitor.
 - A single git commit cannot span separate repositories. #107 must coordinate

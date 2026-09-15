@@ -860,6 +860,148 @@ was not recomputed there.
 This does not block launch: TS is not exposed by the playground, which
 hard-codes `mode: "mt_asr"`.
 
+## 9f. The TS admission curve from one run (#78, 2026-09-15)
+
+§9e could not be swept: its per-session rows carry no per-frame evidence score,
+so the false-rejection / wrong-lock curve needed one new gate-eligible run with
+`--dump-slot-activity`. `scripts/sweep_ts_operating_point.py` then computes
+admission at any (threshold, frames) pair from the recorded primed-slot trace,
+with no model and no decode.
+
+**Run.** Slurm `11247` on `node08` (Intel Xeon Gold 6132, 16 cores, torch
+`2.6.0+cu124`), the `slurm/ts_accuracy.sbatch` gate-eligible configuration:
+`gate_eligible` true, `limit` null, `requested_cuts` = `completed_cuts` =
+3000, `enrollment_excluded_cuts` 0. Artifact `state_file_sha256` `32e7ef59…`,
+`cutset_sha256` `6b213f69…` and `source_manifest_sha256` `f7e1ecde…` are all
+identical to §9c's job `6205`. Elapsed `04:19:00`, exit `0:0`; model load
+35.4 s, decode 2,411.1 s over 25,244.7 s of audio, peak RSS 8.67 GB. The trace
+and the run JSON are under
+`/home3/adnan/data/TS_ASR/sr091_ts_accuracy_20260915/` (`slot-activity.jsonl`,
+`result-11247.json`, `sweep-11247.json`).
+
+**It reproduced the baseline exactly.** Correct locks 1902/2400, false
+rejections 261, wrong-speaker locks 237 (9.875%), target-absent false accepts
+2/600, and mean correct lock `1.550241850683491 s` — the last digit-for-digit
+identical to §9d's paired Intel figure. The sweep at the production gate
+`0.5 / 13` returns those same four counts, so the offline computation and the
+harness agree on real data, not only in the model-free unit test.
+
+```bash
+python scripts/sweep_ts_operating_point.py \
+  --activity .../slot-activity.jsonl \
+  --thresholds 0.3,0.4,0.5,0.6,0.7,0.8,0.9 \
+  --frames 8,13,20,25,30,40 --json .../sweep-11247.json
+```
+
+The full 42-point grid is in `sweep-11247.json`. The tables below give the
+Pareto frontier (no other sampled point has both more correct locks and fewer
+wrong locks) and each knob moved alone.
+
+### The frontier, loosest to tightest
+
+| gate (threshold/frames) | correct locks | false rejections | wrong-speaker locks | absent false accepts | mean correct lock |
+|---|---:|---:|---:|---:|---:|
+| `0.5 / 13` **(production)** | 79.25% (1902) | 10.88% (261) | 9.88% (237) | 2/600 | 1.550 s |
+| `0.6 / 13` | 79.17% (1900) | 11.54% (277) | 9.29% (223) | 1/600 | 1.600 s |
+| `0.7 / 13` | 78.96% (1895) | 12.38% (297) | 8.67% (208) | 1/600 | 1.645 s |
+| `0.8 / 13` | 78.58% (1886) | 13.21% (317) | 8.21% (197) | 1/600 | 1.686 s |
+| `0.6 / 20` | 78.33% (1880) | 13.92% (334) | 7.75% (186) | 1/600 | 2.213 s |
+| `0.9 / 13` | 78.25% (1878) | 14.29% (343) | 7.46% (179) | 0/600 | 1.796 s |
+| `0.7 / 20` | 77.96% (1871) | 14.67% (352) | 7.38% (177) | 1/600 | 2.265 s |
+| `0.5 / 25` | 77.54% (1861) | 15.17% (364) | 7.29% (175) | 1/600 | 2.580 s |
+| `0.8 / 20` | 77.29% (1855) | 15.62% (375) | 7.08% (170) | 0/600 | 2.318 s |
+| `0.6 / 25` | 77.04% (1849) | 16.12% (387) | 6.83% (164) | 1/600 | 2.633 s |
+| `0.7 / 25` | 76.17% (1828) | 17.08% (410) | 6.75% (162) | 1/600 | 2.688 s |
+| `0.9 / 20` | 76.04% (1825) | 17.38% (417) | 6.58% (158) | 0/600 | 2.448 s |
+| `0.8 / 25` | 75.67% (1816) | 17.88% (429) | 6.46% (155) | 0/600 | 2.757 s |
+| `0.9 / 25` | 73.42% (1762) | 20.83% (500) | 5.75% (138) | 0/600 | 2.885 s |
+| `0.8 / 30` | 71.62% (1719) | 22.71% (545) | 5.67% (136) | 0/600 | 3.197 s |
+| `0.9 / 30` | 69.62% (1671) | 25.29% (607) | 5.08% (122) | 0/600 | 3.338 s |
+| `0.6 / 40` | 63.46% (1523) | 31.67% (760) | 4.88% (117) | 0/600 | 3.936 s |
+| `0.7 / 40` | 62.38% (1497) | 33.00% (792) | 4.62% (111) | 0/600 | 4.011 s |
+| `0.8 / 40` | 61.00% (1464) | 34.67% (832) | 4.33% (104) | 0/600 | 4.093 s |
+| `0.9 / 40` | 58.67% (1408) | 37.42% (898) | 3.92% (94) | 0/600 | 4.251 s |
+
+### Threshold alone, `frames=13`
+
+| threshold | correct | false rejections | wrong locks | absent accepts | mean lock |
+|---|---:|---:|---:|---:|---:|
+| `0.3` | 79.25% (1902) | 9.21% (221) | 11.54% (277) | 6/600 | 1.436 s |
+| `0.4` | 79.25% (1902) | 10.12% (243) | 10.62% (255) | 3/600 | 1.498 s |
+| `0.5` | 79.25% (1902) | 10.88% (261) | 9.88% (237) | 2/600 | 1.550 s |
+| `0.6` | 79.17% (1900) | 11.54% (277) | 9.29% (223) | 1/600 | 1.600 s |
+| `0.7` | 78.96% (1895) | 12.38% (297) | 8.67% (208) | 1/600 | 1.645 s |
+| `0.8` | 78.58% (1886) | 13.21% (317) | 8.21% (197) | 1/600 | 1.686 s |
+| `0.9` | 78.25% (1878) | 14.29% (343) | 7.46% (179) | 0/600 | 1.796 s |
+
+### Frame count alone, `threshold=0.5`
+
+| frames | correct | false rejections | wrong locks | absent accepts | mean lock |
+|---|---:|---:|---:|---:|---:|
+| `8` | 79.25% (1902) | 9.17% (220) | 11.58% (278) | 6/600 | 1.094 s |
+| `13` | 79.25% (1902) | 10.88% (261) | 9.88% (237) | 2/600 | 1.550 s |
+| `20` | 78.46% (1883) | 13.21% (317) | 8.33% (200) | 1/600 | 2.154 s |
+| `25` | 77.54% (1861) | 15.17% (364) | 7.29% (175) | 1/600 | 2.580 s |
+| `30` | 74.42% (1786) | 19.04% (457) | 6.54% (157) | 1/600 | 3.003 s |
+| `40` | 64.67% (1552) | 30.21% (725) | 5.12% (123) | 0/600 | 3.858 s |
+
+### Reading
+
+**The threshold is the efficient knob; the frame count mostly buys lock
+latency.** At `frames=13`, moving the threshold `0.5 -> 0.8` removes 40 of the
+237 wrong locks (9.875% -> 8.21%) at a cost of 16 correct locks (79.25% ->
+78.58%) and 0.14 s on the mean correct lock. Removing a similar number of
+wrong locks by raising the frame count to 20 at `threshold=0.5` removes 37 but
+costs 19 correct locks and 0.60 s. `0.8 / 13` therefore beats `0.5 / 20` on
+correct locks, wrong locks and latency at once.
+
+**Every point that removes wrong locks also gives up correct locks.** No
+sampled operating point keeps the 79.25% correct-lock rate and reduces the
+wrong-lock rate. The production gate already sits on the cheap end of that
+trade: the 0.3 threshold adds 40 wrong locks for no extra correct locks, and
+the frame count of 13 is a free improvement over 8.
+
+**The curve describes the harness gate; the live engine applies a slightly
+different one, and the documents a third.** The sweep recomputes the harness's
+admission — `probability >= 0.5` accumulated to 13 frames. The live engine in
+`dicon_serve/service/real_engine.py` instead requires
+`int(target_min_evidence_seconds * 12.5)` active frames inside a rolling
+double-length window (`_update_activity_window`); with the default
+`target_min_evidence_seconds = 1.0` that is **12 active frames in a rolling
+24-frame window**. On the 3000 recorded traces the harness gate admits 1902
+correct / 237 wrong, the engine gate 1902 / 236, and they disagree on 15 trials
+(0.5%). `docs/API.md` and `docs/DECISIONS.md`, however, describe **13 active
+frames in a rolling 26-frame window (1.04 s)**, which matches neither and would
+give 1900 correct / 224 wrong here. This curve is the harness gate — the one
+that produced the 9.875% baseline — so it is the right basis for the trade, but
+the service code and the two documents must be reconciled before a chosen point
+is implemented.
+
+**This is admission only.** cpWER at any other operating point is not
+obtainable offline, because it needs the decode that runs after admission; the
+sweep prints that limitation itself. The wrong locks removed are not attributed
+here to §9e's talk-time quartiles — that needs a per-session join and is not
+claimed.
+
+**Libri2Mix-max is not real audio, and this curve is a property of that
+corpus.** It is two speakers, fully overlapping, clean 16 kHz, with close-mic
+LibriSpeech enrollment and utterance-level references; the model's four slots
+are never stressed by more than two identities. The serving domain is far-field
+meetings — AMI-SDM at 24.83% DER and NOTSOFAR ≤4-speaker at 19.73% — where the
+error budget is dominated by diarization failures (missed speakers, slot
+confusion, the four-slot cap), not by the evidence gate (§9, §10). **No
+operating-point curve exists on real or meeting audio, and the gate has not
+been tuned on either.** The direction of the trade (a higher threshold removes
+wrong locks and adds rejections) is expected to carry, but the point does not
+transfer and must not be adopted for production on this evidence alone. TS is
+not exposed by the playground, so nothing regresses by waiting.
+
+Intel, Libri2Mix-max 2-speaker, one run. §9d established that every TS locking
+metric is bit-identical across Intel and AMD, so this is expected to hold on
+AMD, but it was not recomputed there. **No gate value moved:** the harness still
+uses `0.5` / `13`, `target_min_evidence_seconds` is unchanged, and choosing
+another point stays the owner's decision.
+
 ## 10. What the model is, in accuracy terms
 
 For context on why the enrollment path exists at all — from the training

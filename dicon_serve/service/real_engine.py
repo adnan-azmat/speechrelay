@@ -18,6 +18,12 @@ from dicon_serve.service.engine import AudioWork, EngineEvent
 from dicon_serve.service.protocol import Mode
 from dicon_serve.service.session import Session
 from dicon_serve.service.speaker import SpeakerCountSelector
+from dicon_serve.service.target_evidence import (
+    DEFAULT_MIN_EVIDENCE_SECONDS,
+    THRESHOLD,
+    required_frames,
+    update_activity_window,
+)
 from dicon_serve.streaming.asr import _cfg_value
 from dicon_serve.streaming.asr_batch import AsrBatchScheduler, AsrWork, RowRef
 from dicon_serve.streaming.diarizer import (
@@ -40,7 +46,7 @@ class RealEngineConfig:
     max_asr_batch_rows: int = 2
     slot_min_evidence_frames: int = 13
     slot_preroll_frames: int = 25
-    target_min_evidence_seconds: float = 1.0
+    target_min_evidence_seconds: float = DEFAULT_MIN_EVIDENCE_SECONDS
     target_prefill_seconds: float = 12.0
     target_prefill_gap_seconds: float = 1.0
     # Clean, full-length enrollment is processed in one wide step. Live
@@ -600,12 +606,12 @@ class RealStreamingEngine:
     ) -> None:
         if state.target_slot is None or state.target_confirmed:
             return
-        minimum = int(self.config.target_min_evidence_seconds * SORTFORMER_FRAME_HZ)
+        minimum = required_frames(self.config.target_min_evidence_seconds)
         # Require evidence within a bounded two-second window. This retains
         # ordinary short pauses but cannot accumulate sparse leakage forever in
         # a long target-absent stream.
-        if not _update_activity_window(
-            state.target_activity, probabilities[:, state.target_slot] >= 0.5, minimum
+        if not update_activity_window(
+            state.target_activity, probabilities[:, state.target_slot] >= THRESHOLD, minimum
         ):
             return
         state.target_confirmed = True
@@ -921,12 +927,3 @@ def _state_nbytes(value) -> int:
     if isinstance(value, (tuple, list)):
         return sum(_state_nbytes(item) for item in value)
     return 0
-
-
-def _update_activity_window(activity: deque[bool], values: np.ndarray, required: int) -> bool:
-    """Return whether enough activity exists in a bounded 2x-evidence window."""
-    window = max(required, 2 * required)
-    activity.extend(bool(value) for value in values)
-    while len(activity) > window:
-        activity.popleft()
-    return sum(activity) >= required

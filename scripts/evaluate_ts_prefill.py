@@ -34,6 +34,7 @@ from generate_speaker_matching_manifest import (
 )
 
 from dicon_serve.pipeline import Pipeline, PipelineConfig
+from dicon_serve.service import target_evidence
 from dicon_serve.streaming.diarizer_batch import BatchedSortformerStreamingStno
 
 
@@ -100,11 +101,10 @@ def main() -> None:
         )
         mapping = greedy_map(activities, probabilities >= 0.5, pipeline.aligner, len(audio))
         reference_slot = None if speaker_index is None else mapping.get(speaker_index)
-        active = (probabilities[:, primed_slot] >= 0.5).astype(np.int32)
-        active_cumulative = np.cumsum(active)
-        lock_indices = np.flatnonzero(active_cumulative >= 13)
-        admitted = bool(len(lock_indices))
-        lock_s = float((lock_indices[0] + 1) / 12.5) if admitted else None
+        active = probabilities[:, primed_slot] >= target_evidence.THRESHOLD
+        lock_frame = target_evidence.first_active_frame(active, target_evidence.required_frames())
+        admitted = lock_frame is not None
+        lock_s = None if lock_frame is None else (lock_frame + 1) / target_evidence.FRAME_HZ
         production_result = None
         oracle_result = None
         pipeline.streamer.set_enrollments([enrollment])
@@ -133,7 +133,7 @@ def main() -> None:
             "admitted": admitted,
             "correct_slot": present and admitted and primed_slot == reference_slot,
             "lock_s": lock_s,
-            "target_slot_speech_s": float(active.sum() / 12.5),
+            "target_slot_speech_s": float(active.sum() / target_evidence.FRAME_HZ),
             "production_text": None if production_result is None else production_result.text,
             "oracle_text": None if oracle_result is None else oracle_result.text,
         }
@@ -181,7 +181,7 @@ def main() -> None:
             "prefill_enrollment_s": args.prefill_seconds,
             "prefill_gap_s": args.prefill_gap_seconds,
             "prefill_chunk_len": args.prefill_chunk_len,
-            "minimum_target_evidence_frames": 13,
+            "minimum_target_evidence_frames": target_evidence.required_frames(),
             "mask_mode": "soft",
             "blank_bias": 0.5,
             "asr_context": [70, 13],

@@ -709,6 +709,17 @@ The decode/audio ratio, 2144.1 / 25244.7 = **0.085**, is an offline
 batch-of-one scoring figure on 16 cores. It is not a serving RTF and supports
 no capacity claim.
 
+**These counts are the pre-reconciliation gate.** Job `6205` (and its
+reproduction `11247`) ran the accuracy harness's cumulative-13 gate. The
+canonical production gate is a rolling 13-in-26 (#111,
+`dicon_serve/service/target_evidence.py`); on the same 3000 recorded traces it
+admits **1900 correct / 224 wrong**, i.e. **9.33%** wrong locks, against the
+table's 237 / 9.875%. §9d and §9e quote those same cumulative-gate numbers
+because they are the recorded Intel/AMD paired run; §9f carries the recomputed
+canonical curve. The cpWER in this table was measured with the cumulative gate;
+cpWER under the canonical gate is not re-measured and needs a new gate-eligible
+run.
+
 ## 9d. TS on AMD is NOT gated — the paired run FAILED non-inferiority (SR-091, #59, 2026-09-05)
 
 **Do not publish a TS accuracy claim for AMD hosts.** The paired AMD arm exists,
@@ -767,6 +778,8 @@ last digit of the mean lock time. As in §9b, where DER was bit-identical on all
 2620 MT sessions, the fp32 streaming Sortformer agrees exactly across hosts;
 only the quantized int8 ASR moves. The 9.875% wrong-speaker lock rate is
 therefore a property of the MODEL, not of the host — a real finding for #78.
+Both arms ran the pre-reconciliation cumulative-13 gate; §9c and §9f give the
+canonical rolling gate's counts on the same traces.
 
 **Verdict: `failed_noninferiority`.** Δ = **+0.2738 pp**, 95% CI
 **[−0.080, +0.637] pp** against the predeclared **+0.10 pp** margin; in prose,
@@ -811,7 +824,10 @@ This is a descriptive breakdown of the Intel full-corpus TS baseline, Slurm job
 sessions contain 237 wrong-speaker locks (9.875%) and 261 false rejections. The
 source, `scripts/analyze_ts_lock_failures.py` (added 2026-09-05), recomputes
 all three counts from the rows and refuses to run if they disagree with the
-run's own `summary`.
+run's own `summary`. These are the run's cumulative-13 counts; §9c and §9f note
+that the canonical rolling gate would admit 224 wrong locks (9.33%) on the same
+recorded traces. The concentration finding is about *which* sessions lock wrong,
+not the gate that admits them.
 
 The covariates are from the Libri2Mix TextGrids, not from the model.
 `target_active_s` and `other_active_s` are each speaker's total non-empty
@@ -879,12 +895,23 @@ and the run JSON are under
 `/home3/adnan/data/TS_ASR/sr091_ts_accuracy_20260915/` (`slot-activity.jsonl`,
 `result-11247.json`, `sweep-11247.json`).
 
-**It reproduced the baseline exactly.** Correct locks 1902/2400, false
-rejections 261, wrong-speaker locks 237 (9.875%), target-absent false accepts
-2/600, and mean correct lock `1.550241850683491 s` — the last digit-for-digit
-identical to §9d's paired Intel figure. The sweep at the production gate
-`0.5 / 13` returns those same four counts, so the offline computation and the
-harness agree on real data, not only in the model-free unit test.
+**It ran the pre-reconciliation harness.** `result-11247.json` reports correct
+locks 1902/2400, false rejections 261, wrong-speaker locks 237 (9.875%),
+target-absent false accepts 2/600, and mean correct lock `1.550241850683491 s` —
+digit-for-digit identical to §9d's paired Intel figure. Those are the
+**cumulative-13** harness counts. The canonical production gate is a rolling
+13-in-26, shared by the engine, the harness and this sweep since #111
+(`dicon_serve/service/target_evidence.py`); recomputing it on this run's
+`slot-activity.jsonl` dump gives:
+
+| gate | correct locks | false rejections | wrong-speaker locks | absent accepts | mean correct lock |
+|---|---:|---:|---:|---:|---:|
+| `0.5 / 13` (production) | 79.17% (1900) | 11.50% (276) | **9.33% (224)** | 2/600 | 1.564 s |
+
+The harness decoded only under the cumulative gate, so **cpWER under the
+canonical gate is not re-measured** — admission is all a recorded dump can
+answer. Every number below is recomputed offline from that dump with the gate
+the service actually applies.
 
 ```bash
 python scripts/sweep_ts_operating_point.py \
@@ -901,81 +928,81 @@ wrong locks) and each knob moved alone.
 
 | gate (threshold/frames) | correct locks | false rejections | wrong-speaker locks | absent false accepts | mean correct lock |
 |---|---:|---:|---:|---:|---:|
-| `0.5 / 13` **(production)** | 79.25% (1902) | 10.88% (261) | 9.88% (237) | 2/600 | 1.550 s |
-| `0.6 / 13` | 79.17% (1900) | 11.54% (277) | 9.29% (223) | 1/600 | 1.600 s |
-| `0.7 / 13` | 78.96% (1895) | 12.38% (297) | 8.67% (208) | 1/600 | 1.645 s |
-| `0.8 / 13` | 78.58% (1886) | 13.21% (317) | 8.21% (197) | 1/600 | 1.686 s |
-| `0.6 / 20` | 78.33% (1880) | 13.92% (334) | 7.75% (186) | 1/600 | 2.213 s |
-| `0.9 / 13` | 78.25% (1878) | 14.29% (343) | 7.46% (179) | 0/600 | 1.796 s |
-| `0.7 / 20` | 77.96% (1871) | 14.67% (352) | 7.38% (177) | 1/600 | 2.265 s |
-| `0.5 / 25` | 77.54% (1861) | 15.17% (364) | 7.29% (175) | 1/600 | 2.580 s |
-| `0.8 / 20` | 77.29% (1855) | 15.62% (375) | 7.08% (170) | 0/600 | 2.318 s |
-| `0.6 / 25` | 77.04% (1849) | 16.12% (387) | 6.83% (164) | 1/600 | 2.633 s |
-| `0.7 / 25` | 76.17% (1828) | 17.08% (410) | 6.75% (162) | 1/600 | 2.688 s |
-| `0.9 / 20` | 76.04% (1825) | 17.38% (417) | 6.58% (158) | 0/600 | 2.448 s |
-| `0.8 / 25` | 75.67% (1816) | 17.88% (429) | 6.46% (155) | 0/600 | 2.757 s |
-| `0.9 / 25` | 73.42% (1762) | 20.83% (500) | 5.75% (138) | 0/600 | 2.885 s |
-| `0.8 / 30` | 71.62% (1719) | 22.71% (545) | 5.67% (136) | 0/600 | 3.197 s |
-| `0.9 / 30` | 69.62% (1671) | 25.29% (607) | 5.08% (122) | 0/600 | 3.338 s |
-| `0.6 / 40` | 63.46% (1523) | 31.67% (760) | 4.88% (117) | 0/600 | 3.936 s |
-| `0.7 / 40` | 62.38% (1497) | 33.00% (792) | 4.62% (111) | 0/600 | 4.011 s |
-| `0.8 / 40` | 61.00% (1464) | 34.67% (832) | 4.33% (104) | 0/600 | 4.093 s |
-| `0.9 / 40` | 58.67% (1408) | 37.42% (898) | 3.92% (94) | 0/600 | 4.251 s |
+| `0.4 / 13` | 79.21% (1901) | 10.58% (254) | 10.21% (245) | 3/600 | 1.512 s |
+| `0.4 / 25` | 78.00% (1872) | 14.75% (354) | 7.25% (174) | 0/600 | 2.530 s |
+| `0.5 / 13` **(production)** | 79.17% (1900) | 11.50% (276) | 9.33% (224) | 2/600 | 1.564 s |
+| `0.5 / 20` | 78.29% (1879) | 13.88% (333) | 7.83% (188) | 0/600 | 2.166 s |
+| `0.6 / 8` | 79.25% (1902) | 9.92% (238) | 10.83% (260) | 3/600 | 1.170 s |
+| `0.6 / 13` | 78.96% (1895) | 12.38% (297) | 8.67% (208) | 1/600 | 1.612 s |
+| `0.6 / 20` | 78.12% (1875) | 14.58% (350) | 7.29% (175) | 0/600 | 2.223 s |
+| `0.6 / 25` | 76.92% (1846) | 16.54% (397) | 6.54% (157) | 0/600 | 2.637 s |
+| `0.6 / 30` | 73.33% (1760) | 20.96% (503) | 5.71% (137) | 0/600 | 3.071 s |
+| `0.6 / 40` | 63.38% (1521) | 32.00% (768) | 4.62% (111) | 0/600 | 3.939 s |
+| `0.7 / 13` | 78.79% (1891) | 12.92% (310) | 8.29% (199) | 1/600 | 1.660 s |
+| `0.7 / 20` | 77.71% (1865) | 15.29% (367) | 7.00% (168) | 0/600 | 2.278 s |
+| `0.7 / 25` | 76.00% (1824) | 17.58% (422) | 6.42% (154) | 0/600 | 2.693 s |
+| `0.7 / 40` | 62.25% (1494) | 33.42% (802) | 4.33% (104) | 0/600 | 4.013 s |
+| `0.8 / 13` | 78.42% (1882) | 13.58% (326) | 8.00% (192) | 0/600 | 1.705 s |
+| `0.8 / 20` | 77.08% (1850) | 16.08% (386) | 6.83% (164) | 0/600 | 2.334 s |
+| `0.8 / 25` | 75.42% (1810) | 18.54% (445) | 6.04% (145) | 0/600 | 2.763 s |
+| `0.8 / 30` | 71.42% (1714) | 23.17% (556) | 5.42% (130) | 0/600 | 3.204 s |
+| `0.8 / 40` | 60.83% (1460) | 35.12% (843) | 4.04% (97) | 0/600 | 4.094 s |
+| `0.9 / 20` | 75.50% (1812) | 18.38% (441) | 6.12% (147) | 0/600 | 2.458 s |
+| `0.9 / 25` | 73.08% (1754) | 21.46% (515) | 5.46% (131) | 0/600 | 2.897 s |
+| `0.9 / 30` | 69.46% (1667) | 25.71% (617) | 4.83% (116) | 0/600 | 3.349 s |
+| `0.9 / 40` | 58.54% (1405) | 37.79% (907) | 3.67% (88) | 0/600 | 4.254 s |
 
 ### Threshold alone, `frames=13`
 
 | threshold | correct | false rejections | wrong locks | absent accepts | mean lock |
 |---|---:|---:|---:|---:|---:|
-| `0.3` | 79.25% (1902) | 9.21% (221) | 11.54% (277) | 6/600 | 1.436 s |
-| `0.4` | 79.25% (1902) | 10.12% (243) | 10.62% (255) | 3/600 | 1.498 s |
-| `0.5` | 79.25% (1902) | 10.88% (261) | 9.88% (237) | 2/600 | 1.550 s |
-| `0.6` | 79.17% (1900) | 11.54% (277) | 9.29% (223) | 1/600 | 1.600 s |
-| `0.7` | 78.96% (1895) | 12.38% (297) | 8.67% (208) | 1/600 | 1.645 s |
-| `0.8` | 78.58% (1886) | 13.21% (317) | 8.21% (197) | 1/600 | 1.686 s |
-| `0.9` | 78.25% (1878) | 14.29% (343) | 7.46% (179) | 0/600 | 1.796 s |
+| `0.3` | 79.25% (1902) | 9.46% (227) | 11.29% (271) | 6/600 | 1.449 s |
+| `0.4` | 79.21% (1901) | 10.58% (254) | 10.21% (245) | 3/600 | 1.512 s |
+| `0.5` | 79.17% (1900) | 11.50% (276) | 9.33% (224) | 2/600 | 1.564 s |
+| `0.6` | 78.96% (1895) | 12.38% (297) | 8.67% (208) | 1/600 | 1.612 s |
+| `0.7` | 78.79% (1891) | 12.92% (310) | 8.29% (199) | 1/600 | 1.660 s |
+| `0.8` | 78.42% (1882) | 13.58% (326) | 8.00% (192) | 0/600 | 1.705 s |
+| `0.9` | 77.67% (1864) | 15.08% (362) | 7.25% (174) | 0/600 | 1.821 s |
 
 ### Frame count alone, `threshold=0.5`
 
 | frames | correct | false rejections | wrong locks | absent accepts | mean lock |
 |---|---:|---:|---:|---:|---:|
-| `8` | 79.25% (1902) | 9.17% (220) | 11.58% (278) | 6/600 | 1.094 s |
-| `13` | 79.25% (1902) | 10.88% (261) | 9.88% (237) | 2/600 | 1.550 s |
-| `20` | 78.46% (1883) | 13.21% (317) | 8.33% (200) | 1/600 | 2.154 s |
-| `25` | 77.54% (1861) | 15.17% (364) | 7.29% (175) | 1/600 | 2.580 s |
-| `30` | 74.42% (1786) | 19.04% (457) | 6.54% (157) | 1/600 | 3.003 s |
-| `40` | 64.67% (1552) | 30.21% (725) | 5.12% (123) | 0/600 | 3.858 s |
+| `8` | 79.25% (1902) | 9.33% (224) | 11.42% (274) | 6/600 | 1.110 s |
+| `13` | 79.17% (1900) | 11.50% (276) | 9.33% (224) | 2/600 | 1.564 s |
+| `20` | 78.29% (1879) | 13.88% (333) | 7.83% (188) | 0/600 | 2.166 s |
+| `25` | 77.42% (1858) | 15.58% (374) | 7.00% (168) | 0/600 | 2.587 s |
+| `30` | 74.38% (1785) | 19.50% (468) | 6.12% (147) | 0/600 | 3.013 s |
+| `40` | 64.67% (1552) | 30.42% (730) | 4.92% (118) | 0/600 | 3.869 s |
 
 ### Reading
 
 **The threshold is the efficient knob; the frame count mostly buys lock
-latency.** At `frames=13`, moving the threshold `0.5 -> 0.8` removes 40 of the
-237 wrong locks (9.875% -> 8.21%) at a cost of 16 correct locks (79.25% ->
-78.58%) and 0.14 s on the mean correct lock. Removing a similar number of
-wrong locks by raising the frame count to 20 at `threshold=0.5` removes 37 but
-costs 19 correct locks and 0.60 s. `0.8 / 13` therefore beats `0.5 / 20` on
-correct locks, wrong locks and latency at once.
+latency.** At `frames=13`, moving the threshold `0.5 -> 0.8` removes 32 of the
+224 wrong locks (9.33% -> 8.00%) at a cost of 18 correct locks (79.17% ->
+78.42%) and 0.14 s on the mean correct lock. Removing a similar number of
+wrong locks by raising the frame count to 20 at `threshold=0.5` removes 36 but
+costs 21 correct locks and 0.46 s. The two points trade within a few locks of
+each other; the threshold is the cheaper knob.
 
 **Every point that removes wrong locks also gives up correct locks.** No
-sampled operating point keeps the 79.25% correct-lock rate and reduces the
-wrong-lock rate. The production gate already sits on the cheap end of that
-trade: the 0.3 threshold adds 40 wrong locks for no extra correct locks, and
-the frame count of 13 is a free improvement over 8.
+sampled operating point keeps the 79.17% correct-lock rate and reduces the
+wrong-lock rate. The production gate sits on the cheap end of that trade: the
+`0.3` threshold adds 47 wrong locks for 2 extra correct locks, and the frame
+count of 13 removes 50 wrong locks for 2 correct ones against 8.
 
-**The curve describes the harness gate; the live engine applies a slightly
-different one, and the documents a third.** The sweep recomputes the harness's
-admission — `probability >= 0.5` accumulated to 13 frames. The live engine in
-`dicon_serve/service/real_engine.py` instead requires
-`int(target_min_evidence_seconds * 12.5)` active frames inside a rolling
-double-length window (`_update_activity_window`); with the default
-`target_min_evidence_seconds = 1.0` that is **12 active frames in a rolling
-24-frame window**. On the 3000 recorded traces the harness gate admits 1902
-correct / 237 wrong, the engine gate 1902 / 236, and they disagree on 15 trials
-(0.5%). `docs/API.md` and `docs/DECISIONS.md`, however, describe **13 active
-frames in a rolling 26-frame window (1.04 s)**, which matches neither and would
-give 1900 correct / 224 wrong here. This curve is the harness gate — the one
-that produced the 9.875% baseline — so it is the right basis for the trade, but
-the service code and the two documents must be reconciled before a chosen point
-is implemented.
+**One gate, one definition (#111).** The sweep, `scripts/evaluate_ts_accuracy.py`
+and `dicon_serve/service/real_engine.py` all call
+`dicon_serve/service/target_evidence.py`: a hard `0.5` threshold and
+`ceil(min_seconds * 12.5)` active frames in a rolling double-length window.
+With the default `target_min_evidence_seconds = 1.0` that is **13 active frames
+in a rolling 26-frame window (1.04 s)** — what `docs/API.md` and §9 already
+described. Before the reconciliation the engine truncated `12.5` to 12 frames
+and the harness counted cumulatively with no window. On the 3000 recorded traces
+the canonical gate admits 1900 correct / 224 wrong; the engine's old 12-in-24
+gave 1902 / 236 and the harness's cumulative-13 gave 1902 / 237. That
+reconciliation is why the tables above differ from the first version of this
+section.
 
 **This is admission only.** cpWER at any other operating point is not
 obtainable offline, because it needs the decode that runs after admission; the
@@ -996,11 +1023,12 @@ wrong locks and adds rejections) is expected to carry, but the point does not
 transfer and must not be adopted for production on this evidence alone. TS is
 not exposed by the playground, so nothing regresses by waiting.
 
-Intel, Libri2Mix-max 2-speaker, one run. §9d established that every TS locking
-metric is bit-identical across Intel and AMD, so this is expected to hold on
-AMD, but it was not recomputed there. **No gate value moved:** the harness still
-uses `0.5` / `13`, `target_min_evidence_seconds` is unchanged, and choosing
-another point stays the owner's decision.
+Intel, Libri2Mix-max 2-speaker, one run, recomputed offline with the canonical
+rolling gate. §9d established that every TS locking metric is bit-identical
+across Intel and AMD, so this is expected to hold on AMD, but it was not
+recomputed there. **No gate value moved:** the shared gate is `0.5` / `13` with
+`target_min_evidence_seconds = 1.0`, and choosing another point stays the
+owner's decision.
 
 ## 10. What the model is, in accuracy terms
 

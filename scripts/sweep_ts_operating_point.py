@@ -11,14 +11,19 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from pathlib import Path
 from typing import Any
 
-# These mirror scripts/evaluate_ts_accuracy.py's current production gate.
-DEFAULT_THRESHOLD = 0.5
-DEFAULT_FRAMES = 13
-# This mirrors scripts/evaluate_ts_accuracy.py's diarizer frame rate.
-FRAMES_PER_SECOND = 12.5
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from dicon_serve.service import target_evidence
+
+# The gate is defined once in dicon_serve.service.target_evidence; the harness
+# and the live engine import the same module.
+DEFAULT_THRESHOLD = target_evidence.THRESHOLD
+DEFAULT_FRAMES = target_evidence.required_frames()
+FRAMES_PER_SECOND = target_evidence.FRAME_HZ
 DEFAULT_THRESHOLDS = (0.3, 0.4, DEFAULT_THRESHOLD, 0.6, 0.7)
 DEFAULT_FRAME_COUNTS = (8, DEFAULT_FRAMES, 20, 25)
 LIMITATION = (
@@ -89,13 +94,12 @@ def _load_trials(path: Path) -> list[dict[str, Any]]:
 
 
 def _admission(activity: list[float], threshold: float, frames: int) -> tuple[bool, float | None]:
-    active_frames = 0
-    for index, probability in enumerate(activity):
-        if probability >= threshold:
-            active_frames += 1
-            if active_frames >= frames:
-                return True, (index + 1) / FRAMES_PER_SECOND
-    return False, None
+    lock_frame = target_evidence.first_active_frame(
+        (probability >= threshold for probability in activity), frames
+    )
+    if lock_frame is None:
+        return False, None
+    return True, (lock_frame + 1) / FRAMES_PER_SECOND
 
 
 def _rate(count: int, denominator: int) -> dict[str, int | float]:

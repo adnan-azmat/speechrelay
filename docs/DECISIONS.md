@@ -154,6 +154,28 @@ does not depend on visits is #106. The live Azure client path
 (`listBlobsFlat`, `deleteIfExists`) is untested against real storage until the
 release proof.
 
+### The TS evidence gate is one definition: rolling 13-in-26 (#111, 2026-09-15)
+
+The canonical production target-speaker admission gate is a hard `0.5`
+threshold and `ceil(min_seconds * 12.5)` active frames in a rolling
+double-length window, defined once in `dicon_serve/service/target_evidence.py`.
+At the default `target_min_evidence_seconds = 1.0` that is **13 active frames
+in a rolling 26-frame window (1.04 s)**, which is what `docs/API.md` and
+`docs/ACCURACY.md` §9 already described. The live engine had truncated `12.5`
+to 12 frames and the accuracy harness counted cumulatively with no window; both
+now call the shared module, as does `scripts/sweep_ts_operating_point.py` and
+the §9 prefill screen.
+
+Recomputed on the 3000 recorded traces from job `11247`, the canonical gate
+admits 1900 correct / 224 wrong / 276 rejected / 2 absent false accepts, versus
+the harness's cumulative-13 (1902 / 237 / 261 / 2) and the engine's old
+12-in-24 (1902 / 236 / 262 / 2). The canonical gate's wrong-speaker lock rate
+is **9.33%**, not the published 9.875%; the 9.875% in §§9c–9e is the recorded
+cumulative-gate run. cpWER under the canonical gate is not re-measured and
+needs a new gate-eligible run. No production gate value moved:
+`target_min_evidence_seconds` stays `1.0`; choosing another operating point
+remains the owner's decision.
+
 Read this before changing a default. Several settings that look free are not,
 and several obvious ideas were measured and rejected. Each entry says what was
 tried, what it measured, and the verdict.

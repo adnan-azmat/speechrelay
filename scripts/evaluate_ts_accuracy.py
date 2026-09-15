@@ -26,6 +26,10 @@ from typing import Any, TextIO
 import numpy as np
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+from dicon_serve.service import target_evidence
+
 DEFAULT_EVAL_ROOT = Path("/home3/adnan/DICOW/evaluation_ts_asr_methods")
 DEFAULT_MANIFEST = DEFAULT_EVAL_ROOT / "datasets/l2m/wav16k/max/test/manifest.jsonl"
 DEFAULT_ENROLL_INDEX = Path(
@@ -552,12 +556,12 @@ def main() -> None:
                 speakers.index(trial["target_speaker"]) if trial["target_present"] else None
             )
             reference_slot = None if target_index is None else mapping.get(target_index)
-            active = (probabilities[:, primed_slot] >= 0.5).astype(np.int32)
-            locks = np.flatnonzero(np.cumsum(active) >= 13)
-            admitted, lock_s = (
-                bool(len(locks)),
-                (float((locks[0] + 1) / 12.5) if len(locks) else None),
+            active = probabilities[:, primed_slot] >= target_evidence.THRESHOLD
+            lock_frame = target_evidence.first_active_frame(
+                active, target_evidence.required_frames()
             )
+            admitted = lock_frame is not None
+            lock_s = None if lock_frame is None else (lock_frame + 1) / target_evidence.FRAME_HZ
             result = None
             pipeline.streamer.set_enrollments([enrollment])
             if admitted:
@@ -602,7 +606,7 @@ def main() -> None:
                         trial["target_present"] and admitted and primed_slot == reference_slot
                     ),
                     "lock_s": lock_s,
-                    "target_slot_speech_s": float(active.sum() / 12.5),
+                    "target_slot_speech_s": float(active.sum() / target_evidence.FRAME_HZ),
                     "production_text": None if result is None else result.text,
                     "independent": {"text": text, "score": score},
                 }

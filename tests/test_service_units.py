@@ -45,7 +45,6 @@ from dicon_serve.service.protocol import Mode, ReadyResponse, SessionCreate
 from dicon_serve.service.real_engine import (
     RealStreamingEngine,
     _Transcript,
-    _update_activity_window,
 )
 from dicon_serve.service.scheduler import (
     ResumeUnavailable,
@@ -62,6 +61,7 @@ from dicon_serve.service.server import (
 )
 from dicon_serve.service.session import Session, SessionState
 from dicon_serve.service.speaker import SpeakerCountSelector, TargetSlotMatcher
+from dicon_serve.service.target_evidence import update_activity_window as _update_activity_window
 from dicon_serve.streaming.asr_batch import AsrEmission, RowRef
 from dicon_serve.streaming.timeline import FloatAudioRing, ProbabilityRing
 

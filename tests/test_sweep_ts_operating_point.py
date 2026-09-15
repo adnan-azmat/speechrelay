@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from dicon_serve.service import target_evidence
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     "sweep_ts_operating_point", ROOT / "scripts/sweep_ts_operating_point.py"
@@ -122,20 +124,40 @@ def test_load_trials_rejects_wrong_keys(tmp_path):
         SWEEP._load_trials(path)
 
 
-def test_admission_matches_the_harness_numpy_formulation():
-    # The sweep is only worth anything if it reproduces the gate that
-    # scripts/evaluate_ts_accuracy.py actually applies. That gate is written
-    # there as a numpy expression over the primed-slot column; this pins the
-    # two formulations together on traces neither was written against, so a
-    # future edit to either one cannot drift silently.
-    import numpy as np
+def test_sweep_defaults_come_from_the_shared_gate():
+    assert SWEEP.DEFAULT_THRESHOLD == target_evidence.THRESHOLD
+    assert target_evidence.required_frames() == SWEEP.DEFAULT_FRAMES
+    assert SWEEP.FRAMES_PER_SECOND == target_evidence.FRAME_HZ
 
-    generator = np.random.default_rng(20260907)
+
+def test_gate_is_rolling_and_never_accumulates_across_the_window():
+    # 13 active frames spread over more than the 26-frame window never
+    # co-occur; a cumulative gate would admit this trace, the production gate
+    # must not.  This is the #111 difference on real traces.
+    activity = [0.9 if index % 3 == 0 else 0.1 for index in range(40)]
+    assert SWEEP._admission(activity, 0.5, 13) == (False, None)
+
+
+def test_admission_matches_a_naive_rolling_reference():
+    # The sweep, the harness and the live engine share one gate through
+    # dicon_serve.service.target_evidence.  Pin that gate's rolling semantics
+    # against an independent O(n*window) reference so an off-by-one or a
+    # dropped eviction cannot pass unobserved.
+    import random
+
+    def naive(activity, threshold, frames):
+        window = max(frames, 2 * frames)
+        for index in range(len(activity)):
+            recent = activity[max(0, index - window + 1) : index + 1]
+            if sum(value >= threshold for value in recent) >= frames:
+                return True, (index + 1) / SWEEP.FRAMES_PER_SECOND
+        return False, None
+
+    random.seed(20260907)
     for _ in range(200):
-        activity = generator.random(generator.integers(1, 60)).round(4)
+        activity = [round(random.random(), 4) for _ in range(random.randint(1, 60))]
         for threshold in (0.0, 0.3, SWEEP.DEFAULT_THRESHOLD, 0.9, 1.0):
             for frames in (1, 8, SWEEP.DEFAULT_FRAMES, 25, 60):
-                active = (activity >= threshold).astype(np.int32)
-                locks = np.flatnonzero(np.cumsum(active) >= frames)
-                expected = (True, float((locks[0] + 1) / 12.5)) if len(locks) else (False, None)
-                assert SWEEP._admission(list(activity), threshold, frames) == expected
+                assert SWEEP._admission(activity, threshold, frames) == naive(
+                    activity, threshold, frames
+                )

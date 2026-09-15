@@ -83,6 +83,27 @@ project. A manifest with no surface is never materialised. This supersedes, for
 playground content, the older note below that blobs partition by `project_id`
 first.
 
+### Physical content deletion is a durable, retried intent (#104, 2026-09-15)
+
+Engineering decision within #104's constraints; it supersedes the older note
+below that deletion only clears the blob path. `speechrelay-control` writes a
+`content_deletions` row (owner = playground key id or project id, plus a session
+id, or `''` for a whole key prefix) in the same transaction that tombstones the
+`stored_sessions` rows, before any Azure call. Each pass deletes every blob
+under that owner/session in all three tiers, manifest first. A row completes
+only when a pass at or after `settle_after` (later of request time and the
+latest grant expiry, plus 24 hours for late worker uploads) finds nothing left.
+Migration `0011` backfills intents for sessions soft-deleted earlier.
+
+Account-content erasure keeps `playground_grants`: they are the per-grant
+allowance accounting behind the durable free-allowance ledger and the ownership
+record that late-upload cleanup needs. Sync never lists an erased key again and
+re-checks the erasure under the grant row lock before inserting. Passes run on
+the delete/erasure request and on each history sync for that user; cleanup that
+does not depend on visits is #106. The live Azure client path
+(`listBlobsFlat`, `deleteIfExists`) is untested against real storage until the
+release proof.
+
 Read this before changing a default. Several settings that look free are not,
 and several obvious ideas were measured and rejected. Each entry says what was
 tried, what it measured, and the verdict.

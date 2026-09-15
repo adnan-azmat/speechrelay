@@ -71,6 +71,22 @@ the reviewed cron entry to `main` is covered by the push permission above. This
 supersedes, for retention enforcement only, the older "sync on view, no cron"
 note, which was about ingestion.
 
+### Retention sweep bounds and timing (#106, 2026-09-15)
+
+Engineering decision within the owner-approved cron. `runRetentionSweep`
+(speechrelay-control `9af8aa0`) hides and records intents for every expired
+`stored_sessions` row and for unsynced blob directories in tiers longer than an
+owner's current retention, then deletes through the #104 intent path. Each run
+is bounded to 200 expired rows, 200 owners, 100 intents and a 50-second budget;
+a single-row cursor (`content_sweep_state`) rotates owners so the cap cannot
+starve them, and a scan error resumes at the failed owner. Off is expired even
+when `started_at` is ahead of the clock. Content is hidden immediately and
+physically deleted on the next daily run (about 24 hours); an intent completes
+only after the 24-hour late-upload settle window, so completion is about 24–48
+hours. The Azure lifecycle rules remain the tier backstop, not exact-time
+evidence. Migration `0012` adds the cursor; the live store path is unproven
+until #107.
+
 ### #108 browser review happens during #107 (owner, 2026-09-15)
 
 The browser review of the history and retention UI (narrow viewport, keyboard

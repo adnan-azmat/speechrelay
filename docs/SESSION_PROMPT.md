@@ -4,8 +4,8 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-15** (third session: #105 audio download and #108
-history polish landed in speechrelay-control; #100 closed).
+Last updated: **2026-09-15** (fourth session: the #106 retention sweep landed
+in speechrelay-control `9af8aa0` and moved to review; #108 still in review).
 
 ## Paste this same prompt every time
 
@@ -132,39 +132,34 @@ a background scheduler; the owner still starts each session.
 
 ### Current next-session navigation
 
-The third 2026-09-15 session closed
-[#105](https://github.com/adnan-azmat/speechrelay/issues/105) (60-second read-only
-SAS redirect for audio, control `0f1d628`) and
-[#100](https://github.com/adnan-azmat/speechrelay/issues/100) (re-verified at
-current HEADs; control lacked a navigation test, added in `56b39f2`), and moved
-[#108](https://github.com/adnan-azmat/speechrelay/issues/108) to review (control
-`102ca29`). #108's browser review is deferred to #107 by owner decision.
+The fourth 2026-09-15 session moved
+[#106](https://github.com/adnan-azmat/speechrelay/issues/106) to review: the
+daily retention sweep landed in speechrelay-control `9af8aa0` (CI green, checked
+offline; not deployed). #108 remains in review; its browser review is deferred to
+#107 by owner decision. [#105](https://github.com/adnan-azmat/speechrelay/issues/105)
+and [#100](https://github.com/adnan-azmat/speechrelay/issues/100) stay closed.
 
-**Next session: two tasks, in this order.** Both are sizeable.
+**Next session: one task, then #107 when its owner inputs exist.**
 
-1. **[#106](https://github.com/adnan-azmat/speechrelay/issues/106) (P0):** retention
-   enforcement without page visits or inference. The owner approved one daily
-   Vercel Cron in `speechrelay-app` (DECISIONS.md, "Retention is enforced by one
-   daily Vercel Cron"; design in the #106 proposal comment). Build the
-   `CRON_SECRET`-guarded route and `vercel.json` entry, generalise
-   `retryContentDeletions` from one user to all owners with a batch and time
-   budget, and record intents for expired, Off-retention and unsynced content.
-   Tests must distinguish hidden from physically removed, with a fake clock and
-   fake blob store. The owner sets `CRON_SECRET`; never ask for its value.
-2. **[#109](https://github.com/adnan-azmat/speechrelay/issues/109) (P2):** move
+1. **[#109](https://github.com/adnan-azmat/speechrelay/issues/109) (P2):** move
    visibility filtering and ordering into SQL with an opaque cursor, and bound
-   per-request blob enumeration in sync. It touches `sessions.ts` and
-   `session-sync.ts`, so do it after #106 lands, not in parallel with it.
+   per-request blob enumeration and inserted rows in sync. It touches
+   `sessions.ts` and `session-sync.ts`; #106 also reads `parseManifest` from
+   `session-sync.ts`, so start from `9af8aa0`.
+2. **[#107](https://github.com/adnan-azmat/speechrelay/issues/107)** is the
+   coordinated activation and release receipt, after #102–#106 and #87 rollout.
+   It now also carries applying migrations `0007`–`0012` to production Neon
+   (manual; needs authorization) and the owner's edit of the legal draft.
 
-Safe alternate if one is taken: [#35](https://github.com/adnan-azmat/speechrelay/issues/35)
+Safe alternate if #109 is taken: [#35](https://github.com/adnan-azmat/speechrelay/issues/35)
 documentation parity (docs repo), or [#43](https://github.com/adnan-azmat/speechrelay/issues/43)
-the build-and-publish pipeline.
+the build-and-publish pipeline. #108 is in review awaiting #107's browser review.
 
-**No owner input needed for the next tasks.** The two answers from this session
-are recorded in docs/DECISIONS.md and on #106/#107/#108. Launch-time owner inputs
-remain listed below and in #93. Owner answers recorded on 2026-09-15 that still
-apply:
-- Retention is enforced by a daily Vercel Cron (#106); the owner sets `CRON_SECRET`.
+**No owner input needed for the next task.** Owner answers recorded on
+2026-09-15 that still apply:
+- Retention is enforced by a daily Vercel Cron (#106); the owner sets
+  `CRON_SECRET` in the `speechrelay-app` Vercel project, and its value is never
+  asked for or printed.
 - #108's browser review happens during #107's signed-in verification.
 - Account-content erasure removes the user's playground history only; API
   project content stays with the organization, even for a sole member (#104).
@@ -173,7 +168,7 @@ apply:
 - Tests cover real behaviour and failure modes, not every line; concise code
   and tests with no bloat.
 
-### Traps learned in the #104 and #105/#108 sessions
+### Traps learned in the #104–#106 sessions
 
 - **Production Neon migrations are manual.** GO_LIVE.md last records migration
   `0006` as applied; `0007`–`0011` exist in `drizzle/`. A push to control `main`
@@ -198,6 +193,25 @@ apply:
   changed (docs' multi-line `<SiteHeader>` needed a line-range edit).
 - `pnpm build` on this host prints SWC glibc warnings and falls back; judge it
   by the exit code and route table.
+- **A schema edit only reaches the tests through `pnpm db:generate`.**
+  `tests/helpers/db.ts` replays `drizzle/meta/_journal.json` and each
+  `drizzle/00NN_*.sql`, so a new table without the committed migration, journal
+  entry and snapshot is invisible to PGlite. Adding the #106 cursor meant
+  generating `0012_loud_darkstar` and committing all four.
+- **The cron refuses everything until `CRON_SECRET` is set.** The route returns
+  401 without it, which is the safe pre-activation state. Never ask for or print
+  the value; the owner sets it in Vercel.
+- **A batch cap alone starves owners.** The #106 sweep rotates owners through
+  the `content_sweep_state` cursor and resumes at the first owner whose scan
+  failed; ordering owners and taking a fixed prefix would rescan the same ones
+  forever.
+- **Express the retention rule in SQL as `least(stored_retention, current_setting)`.**
+  `make_interval(secs => ...)` and `least(...)` both work in PGlite, which is
+  real Postgres in-process. Off is a separate `= 0` clause so a future-dated
+  `started_at` is still expired.
+- **`pnpm format` can leave a file that `format:check` still flags.** Run
+  `pnpm exec prettier --write <file>` on that file directly before believing the
+  formatter finished.
 
 ## Start here: current plan and evidence
 
@@ -224,35 +238,46 @@ Pick up the following bounded work, using the live status labels:
 2. **Before #107 activation:** confirm `stored_sessions` has no API rows pointing
    at a Playground-slug project (read-only; expected empty).
 3. **#104 and #105 — done 2026-09-15** (control `ed7b699`, `0f1d628`).
-4. **#106:** enforce shortened retention and expiry in physical stores even
-   with inference stopped, through the owner-approved daily Vercel Cron.
-5. **#107:** coordinated feature activation, actual adapter/storage/browser
+4. **#106 — done 2026-09-15, in review** (control `9af8aa0`). The daily
+   `CRON_SECRET`-guarded sweep hides expired `stored_sessions` rows, records
+   intents for them and for unsynced blobs, and deletes through the #104 path,
+   with a batch, a time budget and an owner cursor. Not deployed; migration
+   `0012` is unapplied like `0007`–`0011`.
+5. **#109:** move history visibility/ordering into SQL with an opaque cursor
+   and bound sync's blob enumeration, downloaded size and inserted rows. The
+   next task; start from `9af8aa0`.
+6. **#107:** coordinated feature activation, actual adapter/storage/browser
    proof and a revision-linked release receipt, after #102–#106 and #87 rollout.
    The owner edits the existing legal draft in #99/#46; #93 is final acceptance.
 
 Independent useful work: #32 marketing clarity, #35 documentation parity,
-#43 the existing build-and-publish pipeline, and #109, which bounds history
-queries/sync work for growth. #108 is in review awaiting #107's browser review.
+#43 the existing build-and-publish pipeline. #108 is in review awaiting #107's
+browser review.
 These do not expand the owner's launch bar. Do not recreate closed
 #83/#84/#85/#86/#88/#89/#90, #97/#98/#100/#101 or #105 from historical
 descriptions. #87 remains open for rollout and issuance work.
 
-### Baseline measured on 2026-09-15 (third session, #105/#100/#108)
+### Baseline measured on 2026-09-15 (fourth session, #106)
 
-All six checkouts were on `main` and clean at start. Commands run by the
-orchestrator in the main checkouts at load ~18. Nothing was deployed; no cloud
-call or database migration was made against a real service.
+All six checkouts were on `main` at start; dicon_serve and speechrelay-control
+were clean when measured. Commands were run by the orchestrator in the main
+checkouts on the shared login node. Nothing was deployed; no cloud call or
+production migration was made.
 
 | Repository | Revision | Checks run |
 |---|---|---|
-| dicon_serve | `ad45fac` (+ handoff commit) | doctor (`--probe-github`) clean at start; governance tests on the handoff commit |
-| speechrelay-control | `102ca29` | format:check, lint, typecheck, build with placeholder, text hygiene; `pnpm test` 27 files / 258 tests with one load timeout in `integration.test.ts`, which passed 12/12 alone twice; CI green on `0f1d628`, `56b39f2`, `102ca29` |
-| speechrelay-play | `11c3bb4` | `pnpm build` exit 0; `e2e/accessibility.spec.ts` 1 passed (Chromium); vendor pin ok; header-removal mutation fails 2 tests |
-| speechrelay-www | `070d6c4` | `pnpm build` exit 0; header-removal mutation fails 1 test (96 tests otherwise pass) |
-| speechrelay-docs | `55768e3` | `pnpm build` exit 0; vendor pin ok; header-removal mutation fails 2 tests (101 total) |
-| speechrelay-status | `d7456e0` | `pnpm build` exit 0; vendor pin ok; header-removal mutation fails 1 test (79 total) |
+| dicon_serve | `2e8ed48` (+ handoff commit) | doctor (`--probe-github`) clean at start (receipts stale); fast tier 747 passed / 13 skipped; governance tests 22 passed on the handoff commit |
+| speechrelay-control | `9af8aa0` | format:check, lint, typecheck, text hygiene; `pnpm test` 28 files / 265 tests (one 5s timeout in `integration.test.ts` under load, passed 12/12 alone twice); `DATABASE_URL=postgresql://replace-me pnpm build` exit 0 with the cron route dynamic; check receipt written for `9af8aa0`; CI green |
+| speechrelay-play | `11c3bb4` | not re-measured this session; third-session numbers below |
+| speechrelay-www | `070d6c4` | not re-measured this session |
+| speechrelay-docs | `55768e3` | not re-measured this session |
+| speechrelay-status | `d7456e0` | not re-measured this session |
 
-Check receipts were not refreshed and remain stale.
+The five JavaScript checkouts were unchanged since the third session and none
+was touched by this session's one commit, so its numbers are not carried
+forward as current: treat them as third-session measurements to re-run before
+quoting. Check receipts for dicon_serve remain stale; control's receipt was
+refreshed for `9af8aa0`.
 
 Run each doctor **from its own repository directory**; running a sibling's
 script from the workspace parent reports a missing manifest for that parent.
@@ -266,8 +291,8 @@ Never reuse historical counts as current evidence.
   integration is still distinct from the historical credential containment proof.
 - Deletion removes blobs through `content_deletions` intents (#104). Audio
   downloads through a 60-second SAS redirect (#105), unproven against real
-  storage. Settings change visibility, but physical retention enforcement
-  waits for #106.
+  storage. Settings change visibility; physical retention is now enforced by
+  the #106 daily sweep, which is offline-tested only until #107.
 - All five front ends contain the shared design system and pin tooling.
   Status remains an explicitly labelled placeholder, not an operational monitor.
 - A single git commit cannot span separate repositories. #107 must coordinate
@@ -276,11 +301,13 @@ Never reuse historical counts as current evidence.
 
 ### What the owner must eventually supply
 
-Edits/approval of the existing legal draft; confirmation that the published
-privacy/contact mailboxes receive mail and are monitored; an independently
-signed-in OAuth account driven by the owner for final verification; approval
-of the concrete release receipt and public exposure. Do not request credentials
-in chat or issues. Ask only when the relevant task has a reviewable result.
+Edits/approval of the existing legal draft; `CRON_SECRET` in the
+`speechrelay-app` Vercel project before the #106 cron activates; confirmation
+that the published privacy/contact mailboxes receive mail and are monitored; an
+independently signed-in OAuth account driven by the owner for final
+verification; approval of the concrete release receipt and public exposure. Do
+not request credentials in chat or issues. Ask only when the relevant task has
+a reviewable result.
 
 Claim one ready issue with `status:in-progress`, record owned paths and
 dependencies, implement and verify, then move to review or record the precise

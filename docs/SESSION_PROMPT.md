@@ -135,6 +135,9 @@ Next recommended task: [#103](https://github.com/adnan-azmat/speechrelay/issues/
 its internal interface into the issue before editing, and it needs a security
 review. Safe alternate if #103 is taken: [#104](https://github.com/adnan-azmat/speechrelay/issues/104),
 which touches the control blob client and must not run alongside #105.
+Small independent fix: [#110](https://github.com/adnan-azmat/speechrelay/issues/110),
+core CI's deploy-asset job fails on a Bicep upgrade notice (already red at
+`85e3122`). Until it lands, read which CI *jobs* failed rather than the badge.
 **No owner input needed for the next task.** Launch-time owner inputs remain
 listed below and in #93; do not block ready engineering on them.
 
@@ -195,7 +198,9 @@ checkouts, at the revisions named. Nothing was deployed; no cloud call was made.
 | speechrelay-docs | `57d407d` | not run this session |
 | speechrelay-status | `4740935` | not run this session |
 
-Check receipts were not refreshed and remain stale.
+Check receipts were not refreshed and remain stale. All three changed
+repositories were pushed; CI passed for control and play, and core's fast tier
+and governance jobs passed (deploy-asset job red for #110).
 
 Run each doctor **from its own repository directory**; running a sibling's
 script from the workspace parent reports a missing manifest for that parent.

@@ -4,8 +4,8 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-15** (second session: #104 control-side blob deletion
-and playground erasure landed in speechrelay-control `ed7b699`).
+Last updated: **2026-09-15** (third session: #105 audio download and #108
+history polish landed in speechrelay-control; #100 closed).
 
 ## Paste this same prompt every time
 
@@ -132,37 +132,40 @@ a background scheduler; the owner still starts each session.
 
 ### Current next-session navigation
 
-The second 2026-09-15 session closed
-[#104](https://github.com/adnan-azmat/speechrelay/issues/104): session deletion
-and account-content erasure now delete blobs through a durable, retried
-`content_deletions` intent (speechrelay-control `ed7b699`; design in
-docs/DECISIONS.md, "Physical content deletion is a durable, retried intent").
-The previous session closed #110 and #103 and fixed the worker reaper layout.
+The third 2026-09-15 session closed
+[#105](https://github.com/adnan-azmat/speechrelay/issues/105) (60-second read-only
+SAS redirect for audio, control `0f1d628`) and
+[#100](https://github.com/adnan-azmat/speechrelay/issues/100) (re-verified at
+current HEADs; control lacked a navigation test, added in `56b39f2`), and moved
+[#108](https://github.com/adnan-azmat/speechrelay/issues/108) to review (control
+`102ca29`). #108's browser review is deferred to #107 by owner decision.
 
-**Next session: three tasks, in this order.**
+**Next session: two tasks, in this order.** Both are sizeable.
 
-1. **[#105](https://github.com/adnan-azmat/speechrelay/issues/105) (P1):** audio
-   download through a short-lived read-only SAS redirect. #104 is committed, so
-   the blob client is free. Add the signing method to `src/lib/content-blob.ts`
-   next to `listBlobNames`/`deleteBlob`; check `content_deletions` and the
-   tombstone before signing. Security review required.
-2. **[#100](https://github.com/adnan-azmat/speechrelay/issues/100) (review):**
-   rerun the design-system and navigation checks at current HEADs in all five
-   front ends, check the remaining accessibility criteria, then close it or
-   record exactly what is missing. Small.
-3. **[#108](https://github.com/adnan-azmat/speechrelay/issues/108) (P1):** history
-   UI polish. Include the missing account-erasure control: `POST/GET
-   /api/account/content-erasure` exists with no dashboard button (see the #108
-   comment). Coordinate with #105's audio link.
+1. **[#106](https://github.com/adnan-azmat/speechrelay/issues/106) (P0):** retention
+   enforcement without page visits or inference. The owner approved one daily
+   Vercel Cron in `speechrelay-app` (DECISIONS.md, "Retention is enforced by one
+   daily Vercel Cron"; design in the #106 proposal comment). Build the
+   `CRON_SECRET`-guarded route and `vercel.json` entry, generalise
+   `retryContentDeletions` from one user to all owners with a batch and time
+   budget, and record intents for expired, Off-retention and unsynced content.
+   Tests must distinguish hidden from physically removed, with a fake clock and
+   fake blob store. The owner sets `CRON_SECRET`; never ask for its value.
+2. **[#109](https://github.com/adnan-azmat/speechrelay/issues/109) (P2):** move
+   visibility filtering and ordering into SQL with an opaque cursor, and bound
+   per-request blob enumeration in sync. It touches `sessions.ts` and
+   `session-sync.ts`, so do it after #106 lands, not in parallel with it.
 
-Safe alternate if one is taken: [#106](https://github.com/adnan-azmat/speechrelay/issues/106)
-design only (retention enforcement without page visits); it now has #104's
-primitives (`retryContentDeletions` in `src/lib/content-deletion.ts`), but any
-new scheduled service or cost needs owner approval with a concrete proposal.
+Safe alternate if one is taken: [#35](https://github.com/adnan-azmat/speechrelay/issues/35)
+documentation parity (docs repo), or [#43](https://github.com/adnan-azmat/speechrelay/issues/43)
+the build-and-publish pipeline.
 
-**No owner input needed for the next tasks.** Launch-time owner inputs remain
-listed below and in #93; do not block ready engineering on them. Owner answers
-recorded on 2026-09-15 (docs/DECISIONS.md) still apply:
+**No owner input needed for the next tasks.** The two answers from this session
+are recorded in docs/DECISIONS.md and on #106/#107/#108. Launch-time owner inputs
+remain listed below and in #93. Owner answers recorded on 2026-09-15 that still
+apply:
+- Retention is enforced by a daily Vercel Cron (#106); the owner sets `CRON_SECRET`.
+- #108's browser review happens during #107's signed-in verification.
 - Account-content erasure removes the user's playground history only; API
   project content stays with the organization, even for a sole member (#104).
 - Each handoff names 2 to 5 tasks; questions are asked after the session's
@@ -170,20 +173,31 @@ recorded on 2026-09-15 (docs/DECISIONS.md) still apply:
 - Tests cover real behaviour and failure modes, not every line; concise code
   and tests with no bloat.
 
-### Traps learned in the #104 session
+### Traps learned in the #104 and #105/#108 sessions
 
 - **Production Neon migrations are manual.** GO_LIVE.md last records migration
   `0006` as applied; `0007`–`0011` exist in `drizzle/`. A push to control `main`
   deploys to Vercel without migrating. Applying them is part of #107's release
   matrix and needs authorization; do not run `pnpm db:migrate` against
   production on your own.
-- **Deletion passes only run when the user acts** (delete, erasure, history
-  view). An intent can stay pending indefinitely without visits; #106 owns
-  visit-independent cleanup. The erasure route reports `pending` honestly.
-- **`integration.test.ts` times out at 5s under login-node load** (seen again
-  at load 18). Rerun it alone before believing it.
+- **Deletion passes only run when the user acts** until #106's cron lands.
+- **`integration.test.ts` times out at 5s under login-node load** (load ~18,
+  three times this session, including once when run alone). Rerun it alone,
+  more than once if needed, before believing it.
 - Test fakes implementing `ContentBlobClient` must gain any new method; the
   type check, not the test run, reports it first.
+- **Control has no DOM test library** (vitest `environment: "node"`). Put
+  client request and guard logic in a plain module (`src/app/dashboard/requests.ts`)
+  and test that; `renderToStaticMarkup` covers only the initial render.
+- **ESLint's `react-hooks/set-state-in-effect` rejects a synchronous setState
+  reached from an effect,** including through a helper. Start loading state as
+  the initial value and set state only after an `await`.
+- **The Write tool can turn a `\u0000` escape into a real NUL byte.** Do not use
+  sentinel control characters in source.
+- A `sed` mutation that does not match silently proves nothing: check the file
+  changed (docs' multi-line `<SiteHeader>` needed a line-range edit).
+- `pnpm build` on this host prints SWC glibc warnings and falls back; judge it
+  by the exit code and route table.
 
 ## Start here: current plan and evidence
 
@@ -209,36 +223,34 @@ Pick up the following bounded work, using the live status labels:
    play; the consumers do not vendor the schema.
 2. **Before #107 activation:** confirm `stored_sessions` has no API rows pointing
    at a Playground-slug project (read-only; expected empty).
-3. **#104 — done 2026-09-15** (control `ed7b699`). **#105:** authorized audio
-   download through the same blob client.
+3. **#104 and #105 — done 2026-09-15** (control `ed7b699`, `0f1d628`).
 4. **#106:** enforce shortened retention and expiry in physical stores even
-   with inference stopped; depends on #104's deletion primitives.
+   with inference stopped, through the owner-approved daily Vercel Cron.
 5. **#107:** coordinated feature activation, actual adapter/storage/browser
    proof and a revision-linked release receipt, after #102–#106 and #87 rollout.
    The owner edits the existing legal draft in #99/#46; #93 is final acceptance.
 
 Independent useful work: #32 marketing clarity, #35 documentation parity,
-#43 the existing build-and-publish pipeline, and #108 history interaction
-quality. #109 bounds history queries/sync work for growth. These do not expand
-the owner's launch bar. #100 has moved to review: the shared design system is
-implemented, but current acceptance checks must be rerun before closure.
-Do not recreate closed #83/#84/#85/#86/#88/#89/#90 or #97/#98/#101 from
-historical descriptions. #87 remains open for rollout and issuance work.
+#43 the existing build-and-publish pipeline, and #109, which bounds history
+queries/sync work for growth. #108 is in review awaiting #107's browser review.
+These do not expand the owner's launch bar. Do not recreate closed
+#83/#84/#85/#86/#88/#89/#90, #97/#98/#100/#101 or #105 from historical
+descriptions. #87 remains open for rollout and issuance work.
 
-### Baseline measured on 2026-09-15 (second session, #104)
+### Baseline measured on 2026-09-15 (third session, #105/#100/#108)
 
 All six checkouts were on `main` and clean at start. Commands run by the
-orchestrator in the main checkouts. Nothing was deployed; no cloud call or
-database migration was made against a real service.
+orchestrator in the main checkouts at load ~18. Nothing was deployed; no cloud
+call or database migration was made against a real service.
 
 | Repository | Revision | Checks run |
 |---|---|---|
-| dicon_serve | `b93d569` (+ handoff commit) | doctor (`--probe-github`) clean; governance tests on the handoff commit; earlier session: `pytest tests -q` 747 passed, 13 skipped at `1685d10` |
-| speechrelay-control | `ed7b699` | format:check, lint, typecheck, build with placeholder, text hygiene; `pnpm test` 25 files / 250 tests with one load timeout in `integration.test.ts`, which passed 12/12 alone; CI green on `ed7b699` (test, hygiene) |
-| speechrelay-play | `11c3bb4` | not rerun this session |
-| speechrelay-www | `070d6c4` | not rerun this session |
-| speechrelay-docs | `55768e3` | not rerun this session |
-| speechrelay-status | `d7456e0` | not rerun this session |
+| dicon_serve | `ad45fac` (+ handoff commit) | doctor (`--probe-github`) clean at start; governance tests on the handoff commit |
+| speechrelay-control | `102ca29` | format:check, lint, typecheck, build with placeholder, text hygiene; `pnpm test` 27 files / 258 tests with one load timeout in `integration.test.ts`, which passed 12/12 alone twice; CI green on `0f1d628`, `56b39f2`, `102ca29` |
+| speechrelay-play | `11c3bb4` | `pnpm build` exit 0; `e2e/accessibility.spec.ts` 1 passed (Chromium); vendor pin ok; header-removal mutation fails 2 tests |
+| speechrelay-www | `070d6c4` | `pnpm build` exit 0; header-removal mutation fails 1 test (96 tests otherwise pass) |
+| speechrelay-docs | `55768e3` | `pnpm build` exit 0; vendor pin ok; header-removal mutation fails 2 tests (101 total) |
+| speechrelay-status | `d7456e0` | `pnpm build` exit 0; vendor pin ok; header-removal mutation fails 1 test (79 total) |
 
 Check receipts were not refreshed and remain stale.
 
@@ -253,8 +265,9 @@ Never reuse historical counts as current evidence.
 - `stored_sessions` already has a sync-on-view writer. Real TypeScript adapter
   integration is still distinct from the historical credential containment proof.
 - Deletion removes blobs through `content_deletions` intents (#104). Audio
-  download is still a placeholder. Settings change visibility, but that alone
-  does not prove physical retention enforcement.
+  downloads through a 60-second SAS redirect (#105), unproven against real
+  storage. Settings change visibility, but physical retention enforcement
+  waits for #106.
 - All five front ends contain the shared design system and pin tooling.
   Status remains an explicitly labelled placeholder, not an operational monitor.
 - A single git commit cannot span separate repositories. #107 must coordinate

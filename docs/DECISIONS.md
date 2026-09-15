@@ -55,6 +55,40 @@ decisions that would block those tasks, each with a recommended option. The
 existing rules still apply: an unanswered question stays pending, and routine
 engineering choices are not questions.
 
+### Retention is enforced by one daily Vercel Cron (owner, 2026-09-15, for #106)
+
+The owner approved the proposal on #106: one cron entry in the existing
+`speechrelay-app` Vercel project (Hobby, once a day, no plan change and no new
+cloud resource) calls a control-plane route that refuses requests without
+`Authorization: Bearer $CRON_SECRET`. Each run retries pending
+`content_deletions` for all owners and records deletion intents and tombstones
+for content past its current effective expiry, including unsynced blobs and
+content under an Off setting, then deletes through the #104 intent path. It is
+at-least-once and idempotent; physical deletion lands within about 24–48 hours
+of expiry, with the Azure lifecycle rules as the tier backstop. The owner sets
+`CRON_SECRET` in Vercel; the value is never shared in chat or issues. Pushing
+the reviewed cron entry to `main` is covered by the push permission above. This
+supersedes, for retention enforcement only, the older "sync on view, no cron"
+note, which was about ingestion.
+
+### #108 browser review happens during #107 (owner, 2026-09-15)
+
+The browser review of the history and retention UI (narrow viewport, keyboard
+focus, long transcripts) is done during #107's signed-in release verification,
+not with new local tooling. #108 stays in review until then.
+
+### Audio download is a 60-second user delegation SAS redirect (#105, 2026-09-15)
+
+Engineering decision within #105's constraints (speechrelay-control
+`0f1d628`). After authorization, visibility, tombstone and `content_deletions`
+checks, and after rebuilding the expected blob path from the row's owner, the
+control plane signs a user delegation SAS (its service principal has
+`Storage Blob Delegator`) for that single blob: read only, HTTPS only, 60-second
+expiry, attachment disposition. The route answers 303 with `no-store` and
+`no-referrer`; audio is never proxied and the URL is never logged. **An issued
+URL stays valid until it expires, unless the blob is deleted first.** The live
+Azure signing path is unproven until #107.
+
 ### Account-content erasure covers playground history only (owner, 2026-09-15, for #104)
 
 When a user erases their account content, every playground grant key prefix

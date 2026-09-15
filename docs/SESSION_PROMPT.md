@@ -4,7 +4,93 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-07** (eighth session).
+Last updated: **2026-09-15** (repository audit and task planning).
+
+## Start here: current plan and evidence
+
+The central [execution plan in #99](https://github.com/adnan-azmat/speechrelay/issues/99)
+owns the current queue. Its original inventory is explicitly historical.
+Read the current issue body and latest comments before choosing work.
+
+The owner's latest recorded launch decision remains binding: the free,
+sign-in-gated playground launches after storage works end to end and the
+owner-reviewed legal rewrite is live. Playground history defaults to 30 days;
+API history defaults Off; choices remain Off / 7 / 30 / 90 days. Paid API
+opening, #9/#91, #48/#49 and capacity research are not additional launch gates.
+Do not infer permission to expose public ingress from development-test authority.
+
+Pick up the following bounded work, using the live status labels:
+
+1. **#102:** stored transcript export reads `event`, while the worker writes
+   `type`. Use producer-derived fixtures, not another hand-written mock.
+2. **#103:** playground-issued records carry a project ID, while playground
+   history expects key-owned manifests with no project ID. Preserve usage
+   attribution and prove the storage ownership path across repositories.
+3. **#104 / #105:** physical content deletion and authorized audio download.
+   Both touch the control blob client and session helpers: serialize those
+   edits, or explicitly partition them before delegating.
+4. **#106:** enforce shortened retention and expiry in physical stores even
+   with inference stopped; depends on #104's deletion primitives.
+5. **#107:** coordinated feature activation, actual adapter/storage/browser
+   proof and a revision-linked release receipt, after #102–#106 and #87 rollout.
+   The owner edits the existing legal draft in #99/#46; #93 is final acceptance.
+
+Independent useful work: #32 marketing clarity, #35 documentation parity,
+#43 the existing build-and-publish pipeline, and #108 history interaction
+quality. #109 bounds history queries/sync work for growth. These do not expand
+the owner's launch bar. #100 has moved to review: the shared design system is
+implemented, but current acceptance checks must be rerun before closure.
+Do not recreate closed #83/#84/#85/#86/#88/#89/#90 or #97/#98/#101 from
+historical descriptions. #87 remains open for rollout and issuance work.
+
+### Baseline inspected on 2026-09-15
+
+All six checkouts were clean on `main`; their manifests validated. All six
+local check receipts were stale. This is not a test failure or a fresh pass.
+The planning session ran the doctors, read source and GitHub issues/comments,
+and checked history. It did not rerun application suites, perform inference,
+probe live storage, change cloud resources or publish product changes.
+
+| Repository | Inspected revision |
+|---|---|
+| dicon_serve | `85e3122` |
+| speechrelay-control | `28f9a87` |
+| speechrelay-play | `ad6943b` |
+| speechrelay-www | `484f18d` |
+| speechrelay-docs | `57d407d` |
+| speechrelay-status | `4740935` |
+
+Run each doctor **from its own repository directory**; running a sibling's
+script from the workspace parent reports a missing manifest for that parent.
+Refresh check receipts only with the existing producer on a clean checkout.
+Never reuse historical counts as current evidence.
+
+### Corrections that prevent repeated work
+
+- `service/server.py` already calls `content_config_from_env`; #83 is closed.
+- `stored_sessions` already has a sync-on-view writer. Real TypeScript adapter
+  integration is still distinct from the historical credential containment proof.
+- Deletion currently clears database fields without removing blobs. Audio
+  download is still a placeholder. Settings change visibility, but that alone
+  does not prove physical retention enforcement.
+- All five front ends contain the shared design system and pin tooling.
+  Status remains an explicitly labelled placeholder, not an operational monitor.
+- A single git commit cannot span separate repositories. #107 must coordinate
+  worker/consumer/policy revisions and activation while keeping legal publication
+  last; a green fixture alone cannot prove a deployed feature.
+
+### What the owner must eventually supply
+
+Edits/approval of the existing legal draft; confirmation that the published
+privacy/contact mailboxes receive mail and are monitored; an independently
+signed-in OAuth account driven by the owner for final verification; approval
+of the concrete release receipt and public exposure. Do not request credentials
+in chat or issues. Ask only when the relevant task has a reviewable result.
+
+Claim one ready issue with `status:in-progress`, record owned paths and
+dependencies, implement and verify, then move to review or record the precise
+blocker. Leave actual revisions/checks and the next safe action on the issue.
+The queue remains the only status tracker; this file is navigation and context.
 
 ## The maintenance contract — this is the part that keeps working
 
@@ -37,6 +123,13 @@ still true. That part is judgement, and it is the job.
 **If this file and reality disagree, reality wins and this file is the bug.**
 
 ---
+
+## Historical session notes — 2026-09-07
+
+Everything below this heading is a dated record, not the current queue or a
+grant of authority. The current plan above and latest issue decisions supersede
+old next-step lists, claims of missing code, deployment state and test counts.
+Retain the operational lessons where still applicable; recheck them in source.
 
 You are the SpeechRelay engineering orchestrator. Start by reading `AGENTS.md`
 in this repo — it owns the working agreement and the safety invariants — and

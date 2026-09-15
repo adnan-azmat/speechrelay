@@ -6,7 +6,40 @@
 > durable rationale — not live checkboxes. Do not add status checkboxes here;
 > change an issue label or comment instead.
 
-## 1. Where the product actually stands
+## Current sequencing — reconciled 2026-09-15
+
+The owner's 2026-09-07 decision on #93 supersedes the original phase plan:
+**storage works end to end (#99), then the owner-reviewed legal rewrite is
+published, then the free sign-in playground can launch.** Retention is part
+of launch, not an optional later phase. Paid API opening remains later.
+#9/#91, #48/#49 and new capacity measurements were explicitly left outside
+that launch bar. Preserve the restriction on unmeasured public claims.
+
+The [current #99 execution plan](https://github.com/adnan-azmat/speechrelay/issues/99)
+links the implementation slices: #102 transcript event compatibility;
+#103 storage ownership; #104 physical deletion; #105 audio download;
+#106 retention with inference stopped; #107 integration proof and coordinated
+activation. #106 depends on #104; #107 follows #102–#106 and #87 rollout.
+Legal review remains #46/#99 and final acceptance remains #93.
+
+#32/#35 improve the public explanation; #108 improves history interaction;
+#109 bounds growing history queries. #43 retains the owner-decided build and
+publish scope with manual deployment. They are useful agent work without
+introducing another launch gate or tracker. Existing design, doctor, contract,
+configuration and browser-test foundations must not be rebuilt from old prose.
+
+Each issue has evidence, owned paths, acceptance, negative proof, verification,
+dependencies and owner actions. Future sessions claim ready issues, coordinate
+shared paths and attach actual revision-specific results. Product deployment
+and legal publication require their existing approvals, not just green tests.
+
+## Historical assessment and original phase proposal
+
+The remainder is the earlier assessment and rationale. Its missing-feature
+claims, "new" ticket descriptions and phase ordering are historical, not live
+status. Later owner decisions and the current sequencing above take precedence.
+
+## 1. Where the product stood at the original assessment
 
 SpeechRelay has a working speech engine, deployed authentication, and a browser playground that has produced real transcripts. The current production-path evidence supports **four concurrent two-speaker MT sessions on one host**, not six; the shared host admission budget is implemented and verified (`AZURE_VALIDATION.md` §26). That evidence does not establish continuous availability, broad workload performance, or accuracy. The latest recorded deployment was subsequently shut down; historical deployment evidence is not a live health check. The four deployed Vercel applications are control, playground, marketing, and documentation—not the status application. Registration and lifetime accounting exist, but concurrent grants and token reuse need stronger enforcement before “one hour, once” is reliable. The browser experience also needs correctness work around audio resampling, connection lifecycle, error handling, and retaining the final transcript. The engineering foundation contains substantial useful evidence, but competing handoffs, checklists, and issue descriptions obscure which facts remain current. The biggest launch obstacle is now **making the limited free playground trustworthy**, not adding more product surfaces.
 

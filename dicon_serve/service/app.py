@@ -344,6 +344,7 @@ def create_app(
             project_id=principal.project_id,
             quota_audio_seconds=principal.quota_audio_seconds,
             quota_consumed_at_admission=principal.consumed_audio_seconds,
+            storage_surface=_storage_surface(principal),
         )
 
     @app.websocket("/v1/sessions/{session_id}/stream")
@@ -415,6 +416,7 @@ def create_app(
                 project_id=principal.project_id,
                 quota_audio_seconds=principal.quota_audio_seconds,
                 quota_consumed_at_admission=principal.consumed_audio_seconds,
+                storage_surface=_storage_surface(principal),
             )
             session_id = accepted.session_id
             if not scheduler.claim(session_id):
@@ -482,6 +484,7 @@ def create_app(
             project_id=principal.project_id,
             quota_audio_seconds=principal.quota_audio_seconds,
             quota_consumed_at_admission=principal.consumed_audio_seconds,
+            storage_surface=_storage_surface(principal),
         )
         completed = False
         try:
@@ -949,6 +952,18 @@ def _enforce_quota(principal: Principal) -> None:
         and principal.consumed_audio_seconds >= principal.quota_audio_seconds
     ):
         raise QuotaExhausted("audio quota exhausted")
+
+
+def _storage_surface(principal: Principal) -> str:
+    """Return where this principal's recorded content is owned.
+
+    Only the control plane issues ``surface_playground``, on playground grants,
+    and it is read from the verified key record. Nothing the client sends can
+    select it (#103).
+    """
+    if principal.kind == "key" and "surface_playground" in principal.scopes:
+        return "playground"
+    return "api"
 
 
 def _enforce_scope(principal: Principal, required: str) -> None:

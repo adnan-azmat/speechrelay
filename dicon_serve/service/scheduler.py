@@ -306,6 +306,7 @@ class Scheduler:
         project_id: str | None = None,
         quota_audio_seconds: float | None = None,
         quota_consumed_at_admission: float = 0.0,
+        storage_surface: str = "api",
     ) -> SessionAccepted:
         accepted = await self._submit(
             _Kind.CREATE,
@@ -317,6 +318,7 @@ class Scheduler:
                 project_id,
                 quota_audio_seconds,
                 quota_consumed_at_admission,
+                storage_surface,
             ),
         )
         with self._event_lock:
@@ -781,6 +783,7 @@ class Scheduler:
         project_id: str | None = None,
         quota_audio_seconds: float | None = None,
         quota_consumed_at_admission: float = 0.0,
+        storage_surface: str = "api",
     ) -> SessionAccepted:
         if self._draining:
             raise NotReady("worker is draining")
@@ -860,6 +863,7 @@ class Scheduler:
             project_id=project_id,
             quota_audio_seconds=quota_audio_seconds,
             quota_consumed_at_admission=quota_consumed_at_admission,
+            storage_surface=storage_surface,
         )
         session.transition(
             SessionState.ENROLLING if request.mode is Mode.TS else SessionState.READY

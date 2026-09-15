@@ -96,6 +96,7 @@ class ContentRecorder:
             "project_id": session.project_id,
             "key_id": session.key_id,
             "principal_kind": session.principal_kind,
+            "surface": session.storage_surface,
             "mode": session.mode.value,
             "sample_rate": sample_rate,
             "retention_seconds": session.content_retention_seconds,
@@ -150,12 +151,13 @@ class ContentRecorder:
             with open(transcript, "rb") as handle:
                 transcript_lines = sum(1 for _ in handle)
         manifest = {
-            "schema": 1,
+            "schema": 2,
             "session_id": snapshot["session_id"],
             "request_id": snapshot["request_id"],
             "project_id": snapshot["project_id"],
             "key_id": snapshot["key_id"],
             "principal_kind": snapshot["principal_kind"],
+            "surface": snapshot["surface"],
             "mode": snapshot["mode"],
             "sample_rate": snapshot["sample_rate"],
             "retention_seconds": snapshot["retention_seconds"],

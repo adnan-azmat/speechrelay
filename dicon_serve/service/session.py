@@ -69,6 +69,10 @@ class Session:
     key_id: str | None = None
     project_id: str | None = None
     principal_kind: str = "anonymous"
+    # "playground" or "api". Decides whose storage prefix recorded content
+    # lands in; project_id cannot, because playground keys carry the
+    # organization's Playground project for usage attribution (#103).
+    storage_surface: str = "api"
     quota_audio_seconds: float | None = None
     quota_consumed_at_admission: float = 0.0
     quota_warned: bool = False

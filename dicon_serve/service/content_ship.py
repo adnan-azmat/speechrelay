@@ -98,7 +98,14 @@ def _blob_name(prefix: str, manifest: dict[str, object]) -> str:
     key_id = manifest.get("key_id")
     # Playground key_ids map to accounts through playground_grants while API sessions use their
     # project; this makes deleting one owner's content a prefix operation rather than a scan.
-    owner_value = project_id if project_id is not None else key_id
+    # A playground key also carries its organization's Playground project for usage, so the
+    # surface decides, not project_id: otherwise every organization member would list it (#103).
+    if manifest.get("surface") == "playground":
+        if not isinstance(key_id, str) or not key_id:
+            raise ValueError("playground content has no key owner")
+        owner_value = key_id
+    else:
+        owner_value = project_id if project_id is not None else key_id
     owner = str(owner_value if owner_value is not None else "_anonymous")
     session_id = str(manifest["session_id"])
     segments = (*prefix.strip("/").split("/"), tier, owner, session_id)

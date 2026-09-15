@@ -23,6 +23,7 @@ def _session(
     *,
     project_id="project a",
     key_id="key",
+    surface=None,
     ended="2026-08-01T23:59:59Z",
     audio=b"audio",
     transcript=b'{"event":"transcript.final"}\n',
@@ -55,6 +56,7 @@ def _session(
                     "started_utc": "2026-08-01T23:00:00Z",
                     "ended_utc": ended,
                     "reason": "completed",
+                    **({} if surface is None else {"surface": surface}),
                 }
             )
         )
@@ -143,6 +145,37 @@ def test_null_project_uses_key_or_anonymous_owner_partition(tmp_path):
     _ship(tmp_path, uploader)
 
     assert {name.split("/")[3] for name, _ in uploader.calls} == {"key%20a", "_anonymous"}
+
+
+def test_playground_surface_uses_key_owner_even_with_a_project(tmp_path):
+    # Playground keys carry their organization's Playground project for usage
+    # attribution. Partitioning by it would put one member's history under a
+    # prefix every member of the organization lists (#103).
+    _session(
+        tmp_path,
+        "playground",
+        project_id="playground-project",
+        key_id="key-a",
+        surface="playground",
+    )
+    _session(tmp_path, "api", project_id="api-project", key_id="key-b", surface="api")
+    uploader = RecordingUploader()
+
+    _ship(tmp_path, uploader)
+
+    owners = {name.split("/")[4]: name.split("/")[3] for name, _ in uploader.calls}
+    assert owners == {"playground": "key-a", "api": "api-project"}
+
+
+def test_playground_surface_without_key_is_not_shipped(tmp_path):
+    session = _session(tmp_path, "keyless", project_id="project", key_id=None, surface="playground")
+    uploader = RecordingUploader()
+
+    result = _ship(tmp_path, uploader)
+
+    assert uploader.calls == []
+    assert result.failed == 1
+    assert (session / "manifest.json").exists()
 
 
 def test_zero_retention_keeps_session_and_uploads_nothing(tmp_path):

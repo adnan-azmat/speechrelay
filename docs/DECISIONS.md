@@ -176,6 +176,26 @@ needs a new gate-eligible run. No production gate value moved:
 `target_min_evidence_seconds` stays `1.0`; choosing another operating point
 remains the owner's decision.
 
+### The real-domain TS admission measurement uses both corpora (#78, owner, 2026-09-15)
+
+The owner chose one harness that measures the target-speaker admission curve on
+**both** AMI-SDM and NOTSOFAR ≤4-speaker and reports the curve per corpus,
+rather than nominating one corpus as the real-domain reference. Enrollment must
+be non-leaky (a different recording by the same target speaker) and
+target-absent trials use a speaker absent from the meeting. This is the
+measurement #78 needs before any adoption of `0.8 / 13`; the Libri2Mix-max curve
+does not transfer.
+
+### Re-measure the canonical-gate Libri2Mix cpWER (owner, 2026-09-15, for #111/#78)
+
+#111 changed the accuracy harness's gate from cumulative-13 to the canonical
+rolling 13-in-26, so the published Libri2Mix cpWER was measured under the old
+gate. The owner chose to re-run the gate-eligible Slurm job on the canonical
+harness now, rather than defer to the #78 meeting run, so the production-gate
+cpWER and admission counts are recorded for the historical corpus too. This is
+a standing-permission Slurm submission; it neither deploys nor spends cloud
+money.
+
 Read this before changing a default. Several settings that look free are not,
 and several obvious ideas were measured and rejected. Each entry says what was
 tried, what it measured, and the verdict.

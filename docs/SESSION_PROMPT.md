@@ -4,10 +4,12 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-15** (#78's TS operating-point curve measured by
-gate-eligible Slurm `11247` and recorded in `docs/ACCURACY.md` §9f; the owner
-recorded `0.8 / 13` as a conditional target. Next task: #111, the
-gate-formulation mismatch).
+Last updated: **2026-09-15** (#111 reconciled the three TS evidence gates into
+one shared rolling 13-in-26 definition; recomputed on the job-11247 traces the
+production gate admits 1900 correct / 224 wrong, and `docs/ACCURACY.md` §9f
+carries the canonical curve. The owner chose a both-corpora real-domain
+measurement and an immediate canonical-gate Libri2Mix re-run. Next tasks: #78,
+then #35 or #43).
 
 ## Paste this same prompt every time
 
@@ -134,65 +136,64 @@ a background scheduler; the owner still starts each session.
 
 ### Current next-session navigation
 
-The 2026-09-15 session completed [#78](https://github.com/adnan-azmat/speechrelay/issues/78)'s
-operating-point measurement. Gate-eligible Slurm `11247` with
-`--dump-slot-activity` reproduced job `6205` exactly (1902 correct / 261
-rejections / 237 wrong / 2 absent; mean lock `1.550241850683491 s`), and
-`scripts/sweep_ts_operating_point.py` produced the curve recorded in
-`docs/ACCURACY.md` §9f. **No gate value moved.**
+The 2026-09-15 session completed [#111](https://github.com/adnan-azmat/speechrelay/issues/111):
+the live engine, `scripts/evaluate_ts_accuracy.py`, `scripts/evaluate_ts_prefill.py`
+and `scripts/sweep_ts_operating_point.py` now all call one module,
+`dicon_serve/service/target_evidence.py`. The canonical gate is a hard `0.5`
+threshold and `ceil(min_seconds * 12.5)` active frames in a rolling
+double-length window; at the default `target_min_evidence_seconds = 1.0` that is
+**13 active frames in a rolling 26-frame window (1.04 s)** — what `docs/API.md`
+and §9 already described. The engine had truncated `12.5` to 12 frames; the
+accuracy harness counted cumulatively with no window.
 
-**The owner recorded `0.8 / 13` as a conditional target, not an adopted value.**
-The curve is `mix_clean` Libri2Mix-max — two speakers, fully overlapping, clean,
-close-mic enrollment — not far-field meeting audio, where the service runs at
-24.83% DER (AMI-sdm) and 19.73% DER (NOTSOFAR ≤4-speaker) and wrong output is
-dominated by diarization. Adoption is gated on a **real/meeting-domain TS
-admission curve**; until then the harness stays `0.5` / `13` and the engine's
-`target_min_evidence_seconds` is unchanged.
+**Recomputed on the 3000 recorded job-11247 traces:** the canonical gate admits
+1900 correct / 224 wrong / 276 rejected / 2 absent false accepts (9.33% wrong
+locks), against the harness's cumulative-13 (1902 / 237 / 261 / 2) and the old
+engine 12-in-24 (1902 / 236 / 262 / 2). `docs/ACCURACY.md` §9f carries the
+recomputed curve; §§9c–9e are marked as the pre-reconciliation cumulative-gate
+records. **The canonical-gate cpWER is not measured** — a recorded dump answers
+admission only — so the owner asked for a new gate-eligible Libri2Mix run.
+No gate value moved: `target_min_evidence_seconds` stays `1.0`.
 
-While measuring, the session found the TS evidence gate has **three
-formulations** — harness cumulative-13, engine `12 in 24`, docs `13 in 26` — and
-the owner filed that separately as
-[#111](https://github.com/adnan-azmat/speechrelay/issues/111).
+[#78](https://github.com/adnan-azmat/speechrelay/issues/78) is now unblocked:
+#111 is resolved and the owner has chosen the corpus design. #106, #108, #109
+and #73 remain in review.
 
-[#106](https://github.com/adnan-azmat/speechrelay/issues/106),
-[#108](https://github.com/adnan-azmat/speechrelay/issues/108),
-[#109](https://github.com/adnan-azmat/speechrelay/issues/109) and
-[#73](https://github.com/adnan-azmat/speechrelay/issues/73) remain in review.
-[#78](https://github.com/adnan-azmat/speechrelay/issues/78) is now `blocked`, on
-a real-domain admission curve and on #111.
+**Next session: three tasks, in this order.**
 
-**Next session: four tasks, in this order.**
-
-1. **[#111](https://github.com/adnan-azmat/speechrelay/issues/111) (P3, core,
-   ready):** reconcile the three TS evidence-gate formulations. Pick the
-   canonical production gate, make the harness, `sweep_ts_operating_point.py`
-   and `real_engine.py` share one definition, and re-verify against the 3000
-   recorded traces so `0.5 / 13` reproduces the engine exactly. Small and fully
-   unblocked; blocks #78's adoption.
-2. **[#78](https://github.com/adnan-azmat/speechrelay/issues/78) (P1, core,
-   blocked):** design the real/meeting-domain TS admission measurement and run
-   it. This is the prerequisite for adopting `0.8 / 13`; no such measurement
-   exists and the harness is Libri2Mix-specific. The corpora already in use are
-   AMI-sdm and NOTSOFAR ≤4-speaker. If a product choice about corpus or target
-   definition is unavoidable, ask with a recommendation first.
-3. **[#107](https://github.com/adnan-azmat/speechrelay/issues/107) (release):**
-   owner-gated, so prepare only what is reviewable. It needs the owner's edit of
-   the legal draft, #87 rollout, and applying migrations `0007`–`0012` to
-   production Neon (manual; needs authorization). Do not start the activation or
-   the migration without that authorization.
-4. **[#35](https://github.com/adnan-azmat/speechrelay/issues/35) documentation
+1. **[#78](https://github.com/adnan-azmat/speechrelay/issues/78) (P1, core,
+   ready):** build one target-speaker admission harness and run it on **both**
+   AMI-SDM and NOTSOFAR ≤4-speaker, reporting the admission curve per corpus
+   (owner, 2026-09-15). Enrollment must be non-leaky — a different recording by
+   the same target speaker — and target-absent trials need a speaker absent from
+   the meeting. Then decide whether `0.8 / 13` transfers; adoption stays the
+   owner's. This is the prerequisite for #78's acceptance.
+2. **Canonical-gate Libri2Mix re-run (#111/#78, owner, 2026-09-15):** submit the
+   gate-eligible `slurm/ts_accuracy.sbatch` job on the reconciled harness to
+   record the production-gate cpWER and admission counts for the historical
+   corpus. Slurm submission is a standing permission; report elapsed time and
+   actual node use. Never load the checkpoint on a login node.
+3. **[#35](https://github.com/adnan-azmat/speechrelay/issues/35) documentation
    parity** or **[#43](https://github.com/adnan-azmat/speechrelay/issues/43)**
    the build-and-publish pipeline: small, independent, safe alternates.
 
-Safe alternate if #111 is taken:
+**[#107](https://github.com/adnan-azmat/speechrelay/issues/107) (release) is
+owner-gated** and stays so: it needs the owner's edit of the legal draft, #87
+rollout, and migrations `0007`–`0012` applied to production Neon (manual; needs
+authorization). Do not start the activation or the migration without that
+authorization. Safe alternate:
 [#32](https://github.com/adnan-azmat/speechrelay/issues/32) marketing clarity.
 
-**No owner input needed for the next task (#111).** Owner decisions recorded on
+**No owner input needed for the next tasks.** Owner decisions recorded on
 2026-09-15 that still apply:
 - #78's operating point is a **conditional target `0.8 / 13`**; no production
-  default changes until a real/meeting-domain admission curve exists
+  default changes until the real/meeting-domain admission curve exists
   (`docs/DECISIONS.md`, 2026-09-15).
-- The three gate formulations are tracked as #111, not bundled into #78.
+- #78's real-domain measurement uses **one harness on both AMI-SDM and
+  NOTSOFAR ≤4-speaker**, reported per corpus (owner, 2026-09-15).
+- The canonical-gate Libri2Mix cpWER is **re-run now**, not deferred (owner,
+  2026-09-15).
+- The TS evidence gate is one shared rolling 13-in-26 definition (#111).
 - Retention is enforced by a daily Vercel Cron (#106); the owner sets
   `CRON_SECRET` in the `speechrelay-app` Vercel project, and its value is never
   asked for or printed.
@@ -206,16 +207,32 @@ Safe alternate if #111 is taken:
 
 ### Traps learned in the #104–#111 sessions
 
-- **The TS evidence gate has three formulations, not one (#111, 2026-09-15).**
-  The accuracy harness admits on `probability >= 0.5` accumulated to **13
-  frames** (`scripts/evaluate_ts_accuracy.py`); the live engine requires
-  `int(target_min_evidence_seconds * 12.5)` active frames in a rolling double
-  window, which at the default `1.0` is **12 in 24**
-  (`dicon_serve/service/real_engine.py`); `docs/API.md` and `docs/DECISIONS.md`
-  describe **13 in a rolling 26-frame window (1.04 s)**. On the 3000 recorded
-  traces they give 1902/237, 1902/236 and 1900/224 wrong locks. Do not assume
-  "the gate" is one thing; #111 must reconcile them before a new operating
-  point is implemented.
+- **The TS evidence gate is one shared rolling 13-in-26 now (#111, resolved
+  2026-09-15), and the old three-way split is what to remember.** The gate lives
+  in `dicon_serve/service/target_evidence.py`; engine, harness, prefill screen
+  and sweep all call it. Before reconciliation the harness admitted on
+  cumulative-13, the engine on 12-in-24 (it truncated `12.5` to 12 with `int`),
+  and the docs already said 13-in-26. Never reintroduce a local gate: use
+  `required_frames` / `first_active_frame` / `update_activity_window`.
+- **`ceil` is the correct second-to-frames conversion, not `int` or `round`.**
+  At 12.5 frames/s, `1.0 s` is 12.5 frames; `int` gives 12 (0.96 s, below the
+  configured minimum) and Python's `round` gives 12 (half-to-even). `ceil`
+  gives the documented 13.
+- **A streaming gate must evaluate after every frame, not once per chunk
+  (#111, 2026-09-15).** The engine feeds a diarizer chunk (up to 12 frames) to
+  `update_activity_window`; checking only at chunk end can miss a 13-in-26
+  window that exists transiently inside the chunk. `first_active_frame`
+  (batch) and `update_activity_window` (streaming) must agree on a whole trace;
+  a model-free test pins them frame-by-frame and chunked.
+- **`docs/ACCURACY.md` §9f's tables are derived from the sweep, not
+  hand-written.** When the gate changes, regenerate `sweep-11247.json` and
+  rewrite all three tables (frontier, threshold, frames), not just the
+  production row; the Reading numbers move with them.
+- **Changing the harness gate changes the meaning of every recorded harness
+  result.** Jobs `6205`/`11247` produced their `admitted`/`correct_slot` rows
+  and cpWER under cumulative-13. A recorded `slot-activity.jsonl` can be
+  re-swept for admission, but cpWER needs a new decode; say "not re-measured"
+  rather than extrapolating.
 - **Libri2Mix-max is not real audio, and the gate curve is a property of that
   corpus (#78, 2026-09-15).** It is two speakers, fully overlapping, clean,
   close-mic enrollment; the service's real domain is far-field meetings
@@ -223,11 +240,12 @@ Safe alternate if #111 is taken:
   dominated by diarization. No TS admission curve exists on real or meeting
   audio. A curve from this corpus is a direction, never a validated production
   value — the owner recorded `0.8 / 13` as conditional for exactly this reason.
-- **Verify the sweep against the run, not just its own unit test.** The
-  model-free test only pins the solver's arithmetic; it cannot say the recorded
-  traces are real. On job `11247`, `sweep_ts_operating_point.py` at
-  `0.5 / 13` reproduced the harness's own 1902/261/237/2 exactly. Do that check
-  on every future activity dump before quoting any point.
+- **Verify the sweep against the run only when both use the same gate.** The
+  model-free test pins the solver's arithmetic; it cannot say the recorded
+  traces are real. Job `11247`'s `result-11247.json` summary was cumulative-13
+  (1902 correct / 237 wrong), so the canonical sweep deliberately differs
+  (1900 / 224). Re-derive the run's admission under the canonical gate from its
+  `slot-activity.jsonl` and compare that, not the old summary.
 - **Record the smoke run before the long one.** A `--limit 8` Slurm job
   (`11246`, ~2 min) wrote the JSON-Lines activity file and the sweep read it,
   proving the `--dump-slot-activity` path end to end before the gate-eligible
@@ -329,17 +347,21 @@ Pick up the following bounded work, using the live status labels:
    directory enumeration, manifest/transcript size and inserted rows per
    request, and resumes on the next request because known sessions are skipped
    before download. Not deployed.
-6. **#78 — measurement done 2026-09-15, blocked on a real-domain curve.** Slurm
-   `11247` (gate-eligible, `--dump-slot-activity`) reproduced job `6205`
-   exactly, and `scripts/sweep_ts_operating_point.py` produced the curve in
-   `docs/ACCURACY.md` §9f. The owner recorded `0.8 / 13` as a **conditional
-   target**, not an adopted value: adoption waits on a real/meeting-domain TS
-   admission curve, because the measured corpus is clean 2-speaker Libri2Mix.
-   No gate value moved. Depends on #111.
-7. **#111 — opened 2026-09-15, ready.** The TS evidence gate has three
-   formulations — harness cumulative-13, live engine `12 in 24`, docs
-   `13 in 26` (1.04 s). Pick the canonical gate and make the harness, the sweep
-   and `real_engine.py` agree, then re-verify on the 3000 recorded traces.
+6. **#78 — measurement done 2026-09-15, now ready (owner chose the design).**
+   Slurm `11247` (gate-eligible, `--dump-slot-activity`) reproduced job `6205`,
+   and `scripts/sweep_ts_operating_point.py` produced the curve in
+   `docs/ACCURACY.md` §9f, now recomputed with the canonical rolling gate. The
+   owner recorded `0.8 / 13` as a **conditional target**, not an adopted value;
+   the next session builds **one harness on both AMI-SDM and NOTSOFAR ≤4-speaker**
+   (non-leaky enrollment, absent-speaker trials) and reports the curve per
+   corpus. No gate value moved.
+7. **#111 — done 2026-09-15.** One gate definition,
+   `dicon_serve/service/target_evidence.py`: hard `0.5`, `ceil(min_seconds *
+   12.5)` active frames in a rolling double-length window (13-in-26 at the
+   default). Engine, harness, prefill screen and sweep all call it. On the 3000
+   recorded traces the canonical gate admits 1900 correct / 224 wrong / 276
+   rejected / 2 absent (9.33% wrong locks). Canonical-gate cpWER is pending a
+   fresh gate-eligible run the owner requested.
 8. **#107:** coordinated feature activation, actual adapter/storage/browser
    proof and a revision-linked release receipt, after #102–#106 and #87 rollout.
    The owner edits the existing legal draft in #99/#46; #93 is final acceptance.
@@ -351,16 +373,16 @@ These do not expand the owner's launch bar. Do not recreate closed
 #83/#84/#85/#86/#88/#89/#90, #97/#98/#100/#101 or #105 from historical
 descriptions. #87 remains open for rollout and issuance work.
 
-### Baseline measured on 2026-09-15 (#78 session)
+### Baseline measured on 2026-09-15 (#111 session)
 
 dicon_serve was on `main` and clean. Commands were run by the orchestrator in
-the main checkout; the heavy TS run went through Slurm (`11247` on `node08`),
-never the login node. Nothing was deployed; no cloud call or production
-migration was made.
+the main checkout. Nothing was deployed; no cloud call or production migration
+was made. The gate-eligible Libri2Mix re-run the owner asked for is **not done
+yet**.
 
 | Repository | Revision | Checks run |
 |---|---|---|
-| dicon_serve | `3557709` (+ handoff commit) | doctor (`--probe-github`) clean at start (receipts stale); `ruff check .` and `ruff format --check .` clean; fast tier 747 passed / 13 skipped; governance tests 22 passed; gate-eligible Slurm `11247` 04:19:00, exit `0:0` |
+| dicon_serve | `e145ccb` (+ handoff commit) | doctor (`--probe-github`) clean at start; `ruff check .` and `ruff format --check .` clean; fast tier 756 passed / 13 skipped; governance tests 22 passed; text hygiene passed for 10 changed paths; canonical sweep on the 3000 recorded traces = 1900 correct / 224 wrong / 276 rejected / 2 absent; check receipt written at `e145ccb`, both pass |
 | speechrelay-control | `aa6b3d2` | not opened this session; carried forward |
 | speechrelay-play | `11c3bb4` | not opened this session |
 | speechrelay-www | `070d6c4` | not opened this session |
@@ -368,13 +390,11 @@ migration was made.
 | speechrelay-status | `d7456e0` | not opened this session |
 
 The five JavaScript checkouts were not opened this session, so their rows are
-not current evidence: re-run before quoting. dicon_serve's check receipts remain
-stale.
-
-Run each doctor **from its own repository directory**; running a sibling's
-script from the workspace parent reports a missing manifest for that parent.
-Refresh check receipts only with the existing producer on a clean checkout.
-Never reuse historical counts as current evidence.
+not current evidence: re-run before quoting. Run each doctor **from its own
+repository directory**; running a sibling's script from the workspace parent
+reports a missing manifest for that parent. Refresh check receipts only with the
+existing producer on a clean checkout. Never reuse historical counts as current
+evidence.
 
 ### Corrections that prevent repeated work
 
@@ -388,11 +408,15 @@ Never reuse historical counts as current evidence.
 - History is cursor-paginated in SQL (#109, control `aa6b3d2`), which supersedes
   the old "`listSessions` filters in JS and slices to 100" follow-up. Sync work
   is capped per request. Both are offline-only until deployed.
-- **#78's TS admission curve exists now.** The gate-eligible activity dump and
-  sweep are under `/home3/adnan/data/TS_ASR/sr091_ts_accuracy_20260915/`
-  (`slot-activity.jsonl`, `result-11247.json`, `sweep-11247.json`), and
-  `docs/ACCURACY.md` §9f carries the numbers. Do not re-run the 4h corpus job to
-  answer a question this dump already answers.
+- **#78's TS admission curve exists, but its recorded summary is the old gate.**
+  The activity dump is under
+  `/home3/adnan/data/TS_ASR/sr091_ts_accuracy_20260915/` (`slot-activity.jsonl`,
+  `result-11247.json`); `sweep-11247.json` was regenerated with the canonical
+  rolling gate. On that dump the canonical gate gives 1900 correct / 224 wrong /
+  276 rejected / 2 absent; `result-11247.json` still carries the cumulative-13
+  summary (1902 / 237 / 261 / 2). `docs/ACCURACY.md` §9f has the curve. The
+  owner has now asked for a fresh gate-eligible Libri2Mix run to record
+  canonical-gate cpWER.
 - All five front ends contain the shared design system and pin tooling.
   Status remains an explicitly labelled placeholder, not an operational monitor.
 - A single git commit cannot span separate repositories. #107 must coordinate

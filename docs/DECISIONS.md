@@ -4247,3 +4247,8 @@ file describe 13 active frames in a rolling 26-frame window (1.04 s). On the
 **Owner decision (2026-09-15): file it as its own issue rather than bundle it
 into #78.** Filed as #111; it must be resolved before the conditional operating
 point is implemented so the service matches the measurement.
+
+**Resolved 2026-09-15 (#111).** The gate is now one shared rolling 13-in-26 in
+`dicon_serve/service/target_evidence.py`; see the entry near the top of this
+file. On the 3000 recorded traces the canonical gate admits 1900 correct / 224
+wrong / 276 rejected / 2 absent.

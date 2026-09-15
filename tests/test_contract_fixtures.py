@@ -1,23 +1,28 @@
 import hashlib
 import json
 import re
+from collections import OrderedDict
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from pydantic import ValidationError
 
 from dicon_serve.service.app import Principal, _enforce_entitlements
+from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.errors import Forbidden
 from dicon_serve.service.keystore import KeyRecord
 from dicon_serve.service.protocol import (
     Completed,
     ErrorEvent,
+    FinalTranscript,
     Mode,
     PartialTranscript,
     QuotaWarning,
     SessionCreate,
     StateEvent,
 )
+from dicon_serve.service.scheduler import Scheduler
 
 ROOT = Path(__file__).parents[1] / "contracts" / "v1"
 
@@ -95,7 +100,7 @@ def test_fixture_is_canonical_and_versioned_to_this_supplier_revision():
     fixture = ROOT / "speechrelay-contracts.json"
     value = json.loads(fixture.read_text())
     assert fixture.read_bytes() == canonical(value)
-    assert value["supplier_revision"] == "7e82f0c7a63caa5c3ac2df9abe5ed736a766bfe9"
+    assert value["supplier_revision"] == "01fbf814913fc0d47944a290c5648aa45592fc85"
     metadata_path = ROOT / "metadata.json"
     metadata = json.loads(metadata_path.read_text())
     assert metadata["supplier_git_revision"] == value["supplier_revision"]
@@ -227,3 +232,42 @@ def test_playground_issued_scopes_are_enforced_by_worker():
             ),
             scheduler,
         )
+
+
+def _recorded_transcript_lines(tmp_path):
+    """Produce stored transcript lines through the real scheduler and recorder."""
+    scheduler = Scheduler(Mock, ServiceConfig(content_spool_path=str(tmp_path)))
+    engine = Mock()
+    engine.open.return_value = None
+    engine.metrics.return_value = {}
+    sessions = OrderedDict()
+    accepted = scheduler._create(sessions, engine, SessionCreate(mode=Mode.MT, store_content=True))
+    session = sessions[accepted.session_id]
+    for speaker, text, start_s, end_s in (
+        ("speaker_0", "Hello there.", 0.0, 1.25),
+        ("speaker_1", "Hi, how are you?", 1.5, 2.75),
+    ):
+        scheduler._emit(
+            session,
+            "final",
+            {"speaker": speaker, "text": text, "start_s": start_s, "end_s": end_s},
+        )
+    scheduler._content_recorder.shutdown()
+    text = (tmp_path / session.session_id / "transcript.jsonl").read_text(encoding="utf-8")
+    # Identifiers are random per session; the fixture uses the session_events placeholders.
+    return (
+        text.replace(session.session_id, "session-1")
+        .replace(session.request_id, "request-1")
+        .splitlines()
+    )
+
+
+def test_stored_transcript_lines_are_what_the_recorder_writes(tmp_path):
+    # Consumers parse these exact lines, so a producer change must fail here
+    # before the stored format can drift from the download readers (#102).
+    pinned = json.loads((ROOT / "speechrelay-contracts.json").read_text())["examples"][
+        "stored_transcript_lines"
+    ]
+    assert _recorded_transcript_lines(tmp_path) == pinned
+    for line in pinned:
+        assert FinalTranscript.model_validate_json(line).type == "transcript.final"

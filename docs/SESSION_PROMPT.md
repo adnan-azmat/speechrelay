@@ -139,21 +139,31 @@ offline; not deployed). #108 remains in review; its browser review is deferred t
 #107 by owner decision. [#105](https://github.com/adnan-azmat/speechrelay/issues/105)
 and [#100](https://github.com/adnan-azmat/speechrelay/issues/100) stay closed.
 
-**Next session: one task, then #107 when its owner inputs exist.**
+**Next session: three tasks, in this order.** Only the first two are unblocked.
 
-1. **[#109](https://github.com/adnan-azmat/speechrelay/issues/109) (P2):** move
-   visibility filtering and ordering into SQL with an opaque cursor, and bound
+1. **[#109](https://github.com/adnan-azmat/speechrelay/issues/109) (P2, control):**
+   move visibility filtering and ordering into SQL with an opaque cursor, and bound
    per-request blob enumeration and inserted rows in sync. It touches
    `sessions.ts` and `session-sync.ts`; #106 also reads `parseManifest` from
-   `session-sync.ts`, so start from `9af8aa0`.
-2. **[#107](https://github.com/adnan-azmat/speechrelay/issues/107)** is the
-   coordinated activation and release receipt, after #102–#106 and #87 rollout.
-   It now also carries applying migrations `0007`–`0012` to production Neon
-   (manual; needs authorization) and the owner's edit of the legal draft.
+   `session-sync.ts`, so start from `9af8aa0`. Sizeable.
+2. **[#78](https://github.com/adnan-azmat/speechrelay/issues/78) (P1, core):** the
+   TS operating-point curve. One gate-eligible Slurm run with
+   `--dump-slot-activity` (the 3 GB checkpoint; Slurm is pre-authorized), then
+   `scripts/sweep_ts_operating_point.py`. Scope item 1 is already done by
+   `ae431c0`; the operating-point choice stays the owner's. The existing
+   `result-6205.json` cannot be swept — it has no per-frame evidence score.
+   Measurement only: no gate value moves.
+3. **[#107](https://github.com/adnan-azmat/speechrelay/issues/107) (release):**
+   owner-gated, so prepare only what is reviewable. It needs the owner's edit of
+   the legal draft, #87 rollout, and applying migrations `0007`–`0012` to
+   production Neon (manual; needs authorization). Do not start the activation or
+   the migration without that authorization.
 
-Safe alternate if #109 is taken: [#35](https://github.com/adnan-azmat/speechrelay/issues/35)
-documentation parity (docs repo), or [#43](https://github.com/adnan-azmat/speechrelay/issues/43)
-the build-and-publish pipeline. #108 is in review awaiting #107's browser review.
+Safe alternate if either of the first two is taken:
+[#35](https://github.com/adnan-azmat/speechrelay/issues/35) documentation parity,
+[#43](https://github.com/adnan-azmat/speechrelay/issues/43) the build-and-publish
+pipeline, or [#32](https://github.com/adnan-azmat/speechrelay/issues/32) marketing
+clarity. #108 is in review awaiting #107's browser review.
 
 **No owner input needed for the next task.** Owner answers recorded on
 2026-09-15 that still apply:
@@ -246,9 +256,13 @@ Pick up the following bounded work, using the live status labels:
 5. **#109:** move history visibility/ordering into SQL with an opaque cursor
    and bound sync's blob enumeration, downloaded size and inserted rows. The
    next task; start from `9af8aa0`.
-6. **#107:** coordinated feature activation, actual adapter/storage/browser
+6. **#78:** the TS operating-point curve. One gate-eligible Slurm run with
+   `--dump-slot-activity`, then `scripts/sweep_ts_operating_point.py`; the
+   operating-point decision is the owner's. No gate value moves without it.
+7. **#107:** coordinated feature activation, actual adapter/storage/browser
    proof and a revision-linked release receipt, after #102–#106 and #87 rollout.
    The owner edits the existing legal draft in #99/#46; #93 is final acceptance.
+   Owner-gated: do not activate publicly or migrate production without approval.
 
 Independent useful work: #32 marketing clarity, #35 documentation parity,
 #43 the existing build-and-publish pipeline. #108 is in review awaiting #107's

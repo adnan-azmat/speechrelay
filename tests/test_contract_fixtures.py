@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 from pydantic import ValidationError
 
-from dicon_serve.service.app import Principal, _enforce_entitlements
+from dicon_serve.service.app import Principal, _enforce_entitlements, _storage_surface
 from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.errors import Forbidden
 from dicon_serve.service.keystore import KeyRecord
@@ -100,7 +100,7 @@ def test_fixture_is_canonical_and_versioned_to_this_supplier_revision():
     fixture = ROOT / "speechrelay-contracts.json"
     value = json.loads(fixture.read_text())
     assert fixture.read_bytes() == canonical(value)
-    assert value["supplier_revision"] == "01fbf814913fc0d47944a290c5648aa45592fc85"
+    assert value["supplier_revision"] == "62594584f3abfb76f82dda644cbf0d6e0d3a4254"
     metadata_path = ROOT / "metadata.json"
     metadata = json.loads(metadata_path.read_text())
     assert metadata["supplier_git_revision"] == value["supplier_revision"]
@@ -184,6 +184,8 @@ def test_playground_issued_scopes_are_derived_from_policy():
         scopes.append(f"speakers_{value['max_expected_speakers']}")
         if value["store_content"]:
             scopes.append("store_content")
+        # Every grant this policy issues is a playground grant (#103).
+        scopes.append("surface_playground")
         return scopes
 
     assert policy["issued_scopes"][0] == policy["scope"]
@@ -271,3 +273,53 @@ def test_stored_transcript_lines_are_what_the_recorder_writes(tmp_path):
     assert _recorded_transcript_lines(tmp_path) == pinned
     for line in pinned:
         assert FinalTranscript.model_validate_json(line).type == "transcript.final"
+
+
+def _recorded_playground_manifest(tmp_path):
+    """Produce a playground manifest through the real scheduler and recorder."""
+    record = json.loads((ROOT / "speechrelay-contracts.json").read_text())["examples"][
+        "token_record"
+    ]
+    principal = Principal(
+        kind="key",
+        key_id=record["key_id"],
+        scopes=tuple(record["scopes"].split(",")),
+        project_id=record["project_id"],
+    )
+    scheduler = Scheduler(Mock, ServiceConfig(content_spool_path=str(tmp_path)))
+    engine = Mock()
+    engine.open.return_value = None
+    engine.metrics.return_value = {}
+    sessions = OrderedDict()
+    accepted = scheduler._create(
+        sessions,
+        engine,
+        SessionCreate(mode=Mode.MT, store_content=True),
+        key_id=principal.key_id,
+        principal_kind=principal.kind,
+        project_id=principal.project_id,
+        storage_surface=_storage_surface(principal),
+    )
+    session = sessions[accepted.session_id]
+    scheduler._content_recorder.close(session, sample_rate=16000, reason="completed")
+    scheduler._content_recorder.shutdown()
+    manifest = json.loads((tmp_path / session.session_id / "manifest.json").read_text())
+    # Identifiers and clocks vary per run; the fixture uses fixed placeholders.
+    return dict(
+        manifest,
+        session_id="session-1",
+        request_id="request-1",
+        started_utc="2026-09-07T00:00:00.000Z",
+        ended_utc="2026-09-07T00:00:01.000Z",
+    )
+
+
+def test_stored_playground_manifest_is_what_the_recorder_writes(tmp_path):
+    # The control plane decides history ownership from these fields. A non-null
+    # project_id is deliberate: playground keys carry one for usage (#103).
+    pinned = json.loads((ROOT / "speechrelay-contracts.json").read_text())["examples"][
+        "stored_playground_manifest"
+    ]
+    assert _recorded_playground_manifest(tmp_path) == pinned
+    assert pinned["surface"] == "playground"
+    assert pinned["project_id"] is not None

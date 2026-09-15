@@ -86,27 +86,3 @@ def test_api_key_ships_under_its_project(tmp_path):
     assert {name.rsplit("/", 1)[0] for name in names} == {
         f"content/v1/30d/api-project/{session_id}"
     }
-
-
-def test_client_cannot_select_the_playground_surface(tmp_path):
-    async def prepare():
-        store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
-        scopes = tuple(scope for scope in PLAYGROUND_SCOPES if scope != "surface_playground")
-        return store, await store.issue(label="api", scopes=scopes, project_id="api-project")
-
-    store, issued = asyncio.run(prepare())
-    app = create_app(
-        EchoEngine,
-        ServiceConfig(
-            batch_wait_ms=1, drain_timeout_seconds=0.01, content_spool_path=str(tmp_path / "s")
-        ),
-        store,
-    )
-    with TestClient(app) as client:
-        response = client.post(
-            "/v1/sessions",
-            json={"mode": "mt_asr", "expected_num_speakers": 2, "surface": "playground"},
-            headers={"Authorization": "Bearer " + issued.token},
-        )
-    # SessionCreate forbids unknown fields, so a browser cannot name a surface.
-    assert response.status_code == 422

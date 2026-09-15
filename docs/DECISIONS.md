@@ -31,6 +31,21 @@ is optional; a single agent may implement and then review/verify in a separate
 pass, without representing self-review as independent review. Tool-specific
 routing remains optional guidance in docs/DELEGATION.md.
 
+### Pushing reviewed commits (owner, 2026-09-15, asked during #102)
+
+The owner chose to make pushing a standing permission. After the orchestrator
+has reviewed and verified completed scoped work and committed it with explicit
+paths, it may push those commits to `main` in the six SpeechRelay repositories
+and must then confirm the remote result and CI. The owner was told a push to a
+front end can trigger a Vercel production deploy of that reviewed code, and
+accepted that.
+
+This does not cover: publishing legal or policy wording (`speechrelay-www`
+auto-deploys, so a legal-page change still needs the owner's approval of the
+exact wording), issuing `store_content`, raising the ingress tier or other
+public exposure, creating or changing cloud resources, or spending. Pushing
+unrelated or unreviewed work is not covered.
+
 Read this before changing a default. Several settings that look free are not,
 and several obvious ideas were measured and rejected. Each entry says what was
 tried, what it measured, and the verdict.

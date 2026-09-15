@@ -4,7 +4,7 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-15** (reusable kickoff and session closeout workflow).
+Last updated: **2026-09-15** (#102 closed out; push permission recorded).
 
 ## Paste this same prompt every time
 
@@ -63,8 +63,9 @@ required checks. Review the final files and diff, including security review
 where required. Never label a fake-store test as a live integration proof.
 Keep GitHub progress sufficient to recover if the session is interrupted.
 Commit completed work and the handoff with explicit paths; leave unrelated
-user changes alone. Public deployment, legal publication, spending and pushes
-retain their existing authorization boundaries.
+user changes alone. Pushing reviewed commits is a standing permission (owner,
+2026-09-15, DECISIONS.md); cloud deployment, public exposure, legal publication
+and spending retain their existing authorization boundaries.
 
 ### Resolve next-session questions before final handoff
 
@@ -127,18 +128,18 @@ a background scheduler; the owner still starts each session.
 
 ### Current next-session navigation
 
-Owner reconfirmed the existing free-playground launch scope on 2026-09-15.
-Next recommended task: [#102](https://github.com/adnan-azmat/speechrelay/issues/102),
-after rechecking its live status. Independent alternate:
-[#35](https://github.com/adnan-azmat/speechrelay/issues/35).
-No owner input needed to begin either task. Launch-time owner inputs remain
-listed below and in #93; do not block ready engineering on those future actions.
+Last session (2026-09-15, #102) is done; see the closing comment on
+[#102](https://github.com/adnan-azmat/speechrelay/issues/102).
+Next recommended task: [#103](https://github.com/adnan-azmat/speechrelay/issues/103)
+(playground storage ownership), after rechecking its live status. It must write
+its internal interface into the issue before editing, and it needs a security
+review. Safe alternate if #103 is taken: [#104](https://github.com/adnan-azmat/speechrelay/issues/104),
+which touches the control blob client and must not run alongside #105.
+**No owner input needed for the next task.** Launch-time owner inputs remain
+listed below and in #93; do not block ready engineering on them.
 
-Workflow setup verification on 2026-09-15, in the working tree based on core
-`0f21d8c`: `python -m pytest tests/test_session_prompt.py
-tests/test_agent_entrypoints.py -q` passed all eight tests; `git diff --check`
-passed. Changes are instructions and decision records only. No application
-test or deployment result is implied. This setup did not start #102.
+Owner answer recorded this session: pushing reviewed commits to `main` is a
+standing permission, with the exclusions in DECISIONS.md (2026-09-15).
 
 ## Start here: current plan and evidence
 
@@ -155,8 +156,11 @@ Do not infer permission to expose public ingress from development-test authority
 
 Pick up the following bounded work, using the live status labels:
 
-1. **#102:** stored transcript export reads `event`, while the worker writes
-   `type`. Use producer-derived fixtures, not another hand-written mock.
+1. **#102 — done 2026-09-15.** The worker now records full wire events and
+   `contracts/v1` pins recorder-derived `stored_transcript_lines`, read by the
+   control plane's download tests. Future stored-format changes must regenerate
+   that example through `tests/test_contract_fixtures.py` and copy it to both
+   consumers.
 2. **#103:** playground-issued records carry a project ID, while playground
    history expects key-owned manifests with no project ID. Preserve usage
    attribution and prove the storage ownership path across repositories.
@@ -177,22 +181,21 @@ implemented, but current acceptance checks must be rerun before closure.
 Do not recreate closed #83/#84/#85/#86/#88/#89/#90 or #97/#98/#101 from
 historical descriptions. #87 remains open for rollout and issuance work.
 
-### Baseline inspected on 2026-09-15
+### Baseline measured on 2026-09-15 (#102 session)
 
-All six checkouts were clean on `main`; their manifests validated. All six
-local check receipts were stale. This is not a test failure or a fresh pass.
-The planning session ran the doctors, read source and GitHub issues/comments,
-and checked history. It did not rerun application suites, perform inference,
-probe live storage, change cloud resources or publish product changes.
+All six checkouts were on `main`. Commands run by the orchestrator in the main
+checkouts, at the revisions named. Nothing was deployed; no cloud call was made.
 
-| Repository | Inspected revision |
-|---|---|
-| dicon_serve | `85e3122` |
-| speechrelay-control | `28f9a87` |
-| speechrelay-play | `ad6943b` |
-| speechrelay-www | `484f18d` |
-| speechrelay-docs | `57d407d` |
-| speechrelay-status | `4740935` |
+| Repository | Revision | Checks run |
+|---|---|---|
+| dicon_serve | `63c4f03` (+ handoff commit) | `pytest tests -q`: 737 passed, 13 skipped; ruff check/format on changed files; text hygiene from `a33b715` |
+| speechrelay-control | `845b733` | `pnpm test` 24 files / 246 tests, lint, typecheck, format:check; `pnpm build` with placeholder exit 0 at `b03d17e` (only a test file changed after) |
+| speechrelay-play | `6d84f45` | `pnpm test` 15 files / 154 tests, format:check |
+| speechrelay-www | `484f18d` | not run this session |
+| speechrelay-docs | `57d407d` | not run this session |
+| speechrelay-status | `4740935` | not run this session |
+
+Check receipts were not refreshed and remain stale.
 
 Run each doctor **from its own repository directory**; running a sibling's
 script from the workspace parent reports a missing manifest for that parent.
@@ -674,6 +677,13 @@ Re-run these yourself before every commit. A lane's foreground timeout is not a
 pass, and a lane's reported test count is not evidence.
 
 ## Traps this repo has already sprung — do not fall in again
+
+**An issue's diagnosis can be half right (#102, 2026-09-15).** It said the
+worker writes `type` and the control plane reads `event`. The worker actually
+wrote neither: `Scheduler._emit` passed the bare payload to the recorder before
+building the event envelope. Checking what the producer really writes, by
+running it into a temp spool, found this in minutes. Pin a stored format with a
+fixture produced by the real producer, never a hand-written line.
 
 **This file has been wrong twice, and it is the thing a session trusts most.**
 It called #78 "Not started" when `ae431c0` had landed its first half four days

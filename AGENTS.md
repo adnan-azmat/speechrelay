@@ -21,8 +21,10 @@ issue, then refresh and commit the handoff. An unanswered question stays pending
 a recommendation is not consent. Save progress even if the owner cannot answer.
 
 The owner has assigned the orchestrator local review, verification and commit
-of completed scoped work and its handoff. This does not grant blanket push,
-deployment, public exposure, legal publication or spending authority. Respect
+of completed scoped work and its handoff, and (owner, 2026-09-15) pushing
+those reviewed commits to `main` in the six repositories, then confirming CI;
+see docs/DECISIONS.md. This does not grant deployment of cloud resources,
+public exposure, legal publication or spending authority. Respect
 existing specific approvals and platform permissions; report any persistence
 failure instead of claiming the next session can see unavailable work.
 

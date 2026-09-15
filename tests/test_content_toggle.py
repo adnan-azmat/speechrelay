@@ -11,7 +11,7 @@ from dicon_serve.service import server
 from dicon_serve.service.app import create_app
 from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.engine import EchoEngine
-from dicon_serve.service.protocol import Mode, SessionCreate
+from dicon_serve.service.protocol import FinalTranscript, Mode, SessionCreate
 from dicon_serve.service.scheduler import Scheduler
 
 
@@ -146,3 +146,17 @@ def test_configured_spool_still_writes_nothing_without_store_content(tmp_path):
     scheduler._emit(session, "completed", {"reason": "completed"})
     scheduler._content_recorder.shutdown()
     assert not list(tmp_path.iterdir())
+
+
+def test_stored_transcript_lines_are_complete_wire_events(tmp_path):
+    # The control plane's download reads the stored line's `type`; recording the
+    # bare payload left it with no discriminator and exported empty text (#102).
+    scheduler, _, session = _create(tmp_path, SessionCreate(mode=Mode.MT, store_content=True))
+    payload = {"speaker": "speaker_0", "text": "hello", "start_s": 0.0, "end_s": 0.5}
+    scheduler._emit(session, "final", payload)
+    scheduler._content_recorder.shutdown()
+    lines = (tmp_path / session.session_id / "transcript.jsonl").read_text().splitlines()
+    event = FinalTranscript.model_validate_json(lines[0])
+    assert event.type == "transcript.final"
+    assert (event.session_id, event.request_id) == (session.session_id, session.request_id)
+    assert (event.speaker, event.text) == ("speaker_0", "hello")

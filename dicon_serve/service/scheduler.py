@@ -1273,8 +1273,6 @@ class Scheduler:
         )
 
     def _emit(self, session: Session, kind: str, payload: dict) -> None:
-        if kind == "final" and session.store_content and self._content_recorder is not None:
-            self._content_recorder.transcript(session, payload)
         if kind == "completed" and session.store_content and self._content_recorder is not None:
             self._content_recorder.close(
                 session, sample_rate=self.config.sample_rate, reason=payload.get("reason")
@@ -1307,6 +1305,10 @@ class Scheduler:
             "seq": session.next_event_seq(),
             **payload,
         }
+        if kind == "final" and session.store_content and self._content_recorder is not None:
+            # Store the wire event, not the payload: stored transcript readers
+            # depend on `type` and the contracts/v1 stored_transcript_lines pin (#102).
+            self._content_recorder.transcript(session, event)
         if self.config.resume_enabled:
             # The ring records every emitted event with its seq, whether or not
             # the mailbox later coalesces or drops it — a client that missed a

@@ -193,12 +193,12 @@ jobs:
         run: |
           command -v az >/dev/null 2>&1 || { echo "error: the Azure CLI (az) is required but was not found on PATH" >&2; exit 1; }
 
-      # This pin is load-bearing. check_deploy_assets.py:81-82 computes
-      # noise = (lint.stdout + lint.stderr).strip() and fails on ANY output, so
-      # a newer Bicep's "a new release is available" nag or a newly-enabled
-      # default lint rule produces a FALSE RED. There is no bicepconfig.json to
-      # pin the rule set. v0.46.1 is the version the checker was verified
-      # against.
+      # This pin is load-bearing. check_deploy_assets.py fails on ANY lint
+      # output, so a newly-enabled default lint rule in a newer Bicep would
+      # produce a FALSE RED. There is no bicepconfig.json to pin the rule set.
+      # v0.46.1 is the version the checker was verified against. Pinning makes
+      # az print "a new Bicep release is available"; the checker removes that
+      # exact line and nothing else (#110).
       - name: Pin Bicep
         run: |
           az bicep install --version v0.46.1

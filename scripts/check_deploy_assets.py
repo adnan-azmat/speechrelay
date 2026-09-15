@@ -210,6 +210,24 @@ def _check(condition: bool, message: str) -> None:
         raise Failure(message)
 
 
+# CI pins Bicep, so every newer upstream release makes `az` print this notice
+# alongside the lint output. It is about the tool, not the template, and it
+# turned core CI red on 2026-09-14 (#110). Match the whole line exactly: a
+# looser WARNING filter would also hide real lint findings.
+BICEP_UPGRADE_NOTICE_RE = re.compile(
+    r"WARNING: A new Bicep release is available: v\d+\.\d+\.\d+\. "
+    r'Upgrade now by running "az bicep upgrade"\.'
+)
+
+
+def lint_findings(output: str) -> str:
+    """Return ``az bicep lint`` output with only the Bicep upgrade notice removed."""
+    lines = [
+        line for line in output.splitlines() if not BICEP_UPGRADE_NOTICE_RE.fullmatch(line.strip())
+    ]
+    return "\n".join(lines).strip()
+
+
 def _copy_block(properties: dict, name: str) -> dict | None:
     """Return the ARM `copy` entry building ``properties[name]``, if any.
 
@@ -315,7 +333,7 @@ def check_bicep(results: list[tuple[str, str]]) -> None:
     lint = subprocess.run(
         ["az", "bicep", "lint", "--file", str(BICEP)], capture_output=True, text=True
     )
-    noise = (lint.stdout + lint.stderr).strip()
+    noise = lint_findings(lint.stdout + lint.stderr)
     _check(lint.returncode == 0 and not noise, f"az bicep lint reported:\n{noise}")
     results.append(("PASS", "az bicep lint reports nothing"))
 

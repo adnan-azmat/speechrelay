@@ -4,8 +4,8 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-15** (#110 and #103 closed; session size, erasure scope
-and testing rule recorded).
+Last updated: **2026-09-15** (#110 and #103 closed; worker reaper layout fixed
+for #104; session size, erasure scope and testing rule recorded).
 
 ## Paste this same prompt every time
 
@@ -135,16 +135,17 @@ a background scheduler; the owner still starts each session.
 Last session (2026-09-15) closed
 [#110](https://github.com/adnan-azmat/speechrelay/issues/110) (core CI green)
 and [#103](https://github.com/adnan-azmat/speechrelay/issues/103) (playground
-storage ownership); see their closing comments.
+storage ownership); see their closing comments. At the owner's request it
+also fixed the worker reaper's blob layout (`1685d10`, #104 comment).
 
 **Next session: three tasks, in this order.**
 
 1. **[#104](https://github.com/adnan-azmat/speechrelay/issues/104) (P0):** delete
    stored session blobs and add retryable playground-content erasure in
-   `speechrelay-control`. The owner decided the erasure scope (see below). Read
-   the #104 comment about `content_reap.py`: its blob layout does not match what
-   `content_ship.py` uploads, so build deletion on the shipper's layout
-   (`<prefix>/<tier>/<owner>/<session>/`). Security review required.
+   `speechrelay-control`. The owner decided the erasure scope (see below). The
+   worker side is done: the reaper now deletes the shipper's real layout
+   (`<prefix>/<tier>/<owner>/<session>/`, owner = key id for playground). Build
+   control-side deletion on that layout. Security review required.
 2. **[#105](https://github.com/adnan-azmat/speechrelay/issues/105) (P1):** audio
    download through a short-lived read-only SAS redirect. It edits the same blob
    client as #104, so start it only after #104 is committed.
@@ -215,7 +216,7 @@ checkouts. Nothing was deployed; no cloud call was made.
 
 | Repository | Revision | Checks run |
 |---|---|---|
-| dicon_serve | `7efcc9a` (+ handoff commit) | `pytest tests -q`: 746 passed, 13 skipped at `7efcc9a` content before removing one redundant test; ruff check/format; text hygiene; `check_deploy_assets.py` exit 0 at `a4f4688`; CI all three jobs green at `7efcc9a` |
+| dicon_serve | `1685d10` (+ handoff commit) | `pytest tests -q`: 747 passed, 13 skipped at `1685d10`; ruff check/format; text hygiene; `check_deploy_assets.py` exit 0 at `a4f4688`; CI all three jobs green at `7efcc9a` |
 | speechrelay-control | `72b0d00` (+ `d2cfbfe` AGENTS.md) | `pnpm test` 24 files / 248 tests (one load timeout in `integration.test.ts`, passed twice alone), lint, typecheck, format:check, build with placeholder; CI green |
 | speechrelay-play | `56370c9` (+ `11c3bb4` AGENTS.md) | `pnpm test` 15 files / 154 tests, format:check; CI green incl. e2e-chromium |
 | speechrelay-www | `070d6c4` | AGENTS.md only; prettier check on it |
@@ -719,8 +720,11 @@ organization. Use the manifest `surface`.
 and `speechrelay-play` track `metadata.json` and `speechrelay-contracts.json`;
 copying the schema too leaves an untracked file.
 
-**The worker content reaper does not match the shipper's blob layout** (noted on
-#104). Do not reuse `content_reap._blob_base` for deletion.
+**Two modules can agree with their own fakes and not with each other (fixed
+2026-09-15, `1685d10`).** The reaper's tests used a hand-written layout, so they
+passed for weeks while it deleted nothing the shipper had uploaded. The layout
+now lives only in `content_ship.session_blob_prefix`, and a ship→reap round trip
+pins it. Test producer and consumer together when they share a format.
 
 **An issue's diagnosis can be half right (#102, 2026-09-15).** It said the
 worker writes `type` and the control plane reads `event`. The worker actually

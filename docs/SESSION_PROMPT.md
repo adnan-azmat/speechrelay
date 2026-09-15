@@ -130,14 +130,19 @@ a background scheduler; the owner still starts each session.
 
 Last session (2026-09-15, #102) is done; see the closing comment on
 [#102](https://github.com/adnan-azmat/speechrelay/issues/102).
-Next recommended task: [#103](https://github.com/adnan-azmat/speechrelay/issues/103)
-(playground storage ownership), after rechecking its live status. It must write
-its internal interface into the issue before editing, and it needs a security
-review. Safe alternate if #103 is taken: [#104](https://github.com/adnan-azmat/speechrelay/issues/104),
-which touches the control blob client and must not run alongside #105.
-Small independent fix: [#110](https://github.com/adnan-azmat/speechrelay/issues/110),
-core CI's deploy-asset job fails on a Bicep upgrade notice (already red at
-`85e3122`). Until it lands, read which CI *jobs* failed rather than the badge.
+**Next session scope, two tasks, both required (owner, 2026-09-15):**
+
+1. **First, [#110](https://github.com/adnan-azmat/speechrelay/issues/110):** fix
+   core CI. The deploy-asset job fails on a Bicep upgrade notice (already red at
+   `85e3122`). It is small and makes CI trustworthy for the rest of the session.
+   The fix is done only when core CI is green on `main` after a push, with every
+   job passing, and a real lint warning still fails the check.
+2. **Then [#103](https://github.com/adnan-azmat/speechrelay/issues/103)**
+   (playground storage ownership), after rechecking its live status. It must
+   write its internal interface into the issue before editing, and it needs a
+   security review. Safe alternate if #103 is taken:
+   [#104](https://github.com/adnan-azmat/speechrelay/issues/104), which touches
+   the control blob client and must not run alongside #105.
 **No owner input needed for the next task.** Launch-time owner inputs remain
 listed below and in #93; do not block ready engineering on them.
 

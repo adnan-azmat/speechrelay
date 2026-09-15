@@ -2,6 +2,30 @@
 
 This repository is the core service. Read `docs/DECISIONS.md` before changing a default and use the central queue: <https://github.com/adnan-azmat/speechrelay/issues>, where this repository's work carries the `repo:speechrelay` label (`gh issue list -R adnan-azmat/speechrelay --label repo:speechrelay --label status:ready`). The five sibling repositories file their work in the same queue under their own `repo:*` labels. At start, run `PATH=/home3/adnan/conda-envs/dicon-cpu/bin:$PATH python scripts/session_doctor.py --json --probe-github`, identify the `status:ready` issue and its owned paths, and announce it. On another host, activate any README-supported Python >=3.10 environment instead. At end, update the issue and any machine-readable state/check receipt required by that issue; do not invent completed measurements. The issues and receipts carry machine-readable state — what landed and what was verified. `docs/SESSION_PROMPT.md` is the one human bootstrap (`~/repos/SpeechRelay/session-kickoff.md` symlinks to it) and carries what an issue cannot: what is worth doing next, what the owner has decided, and the traps this repo has sprung. **Every session leaves it true and commits it** — rewrite its queue and baseline sections from what you measured yourself, add what you learned to its traps and lane lessons, and update its date. `tests/test_session_prompt.py` enforces only the mechanical half.
 
+## Reusable session workflow
+
+Every session started with the reusable kickoff follows the
+[session cycle in docs/SESSION_PROMPT.md](docs/SESSION_PROMPT.md#repeatable-session-cycle),
+including sessions whose implementation is entirely in a sibling repository.
+The owner reuses one prompt; the orchestrator maintains the handoff itself.
+"Orchestrator" means whichever coding agent is running the session, not a
+specific model or product. Read the Markdown explicitly if the tool does not
+automatically load AGENTS.md. No prior chat, private memory, provider-specific
+skill, subagent tool or model is required; use the portability rules in
+docs/DELEGATION.md when a named tool or lane is unavailable.
+Read the current handoff and live issues, complete a bounded ready task, then
+check what would block the next session. Ask only necessary owner questions,
+each with a recommended option, rationale and the issue it unblocks, before
+calling the handoff ready. Record answers in docs/DECISIONS.md and the affected
+issue, then refresh and commit the handoff. An unanswered question stays pending;
+a recommendation is not consent. Save progress even if the owner cannot answer.
+
+The owner has assigned the orchestrator local review, verification and commit
+of completed scoped work and its handoff. This does not grant blanket push,
+deployment, public exposure, legal publication or spending authority. Respect
+existing specific approvals and platform permissions; report any persistence
+failure instead of claiming the next session can see unavailable work.
+
 ## Non-negotiable evidence and safety rules
 
 - Preserve measured defaults: exactly four Sortformer speaker slots; `max_asr_batch_rows = 2`; per-channel int8 for ASR only; diarizer, RNNT decoder, and joint stay fp32; `att_context=[70, 13]`; full 12-second TS enrollment; architecture-specific x86 FBGEMM artifacts; no arm64 artifact; diarizer cadence `12:4`, `fifo_len=188`, right context 4, `min_active_s=1.0`, and FDDT fusion on.
@@ -12,9 +36,9 @@ This repository is the core service. Read `docs/DECISIONS.md` before changing a 
 
 ## Roles and the review standard
 
-The orchestrator investigates, judges evidence, decides, reviews, verifies, commits, and integrates. Implementation may be delegated; whoever types it does not commit it. One agent commits at a time, and nobody commits or pushes unless the owner assigned that role.
+The orchestrator investigates, judges evidence, decides, reviews, verifies, commits, and integrates. Implementation may be delegated; delegated implementers do not commit. In a single-agent session the orchestrator may implement, then perform a separate review and verification pass before committing. One agent commits at a time, and nobody commits or pushes unless the owner assigned that role.
 
-- Before typing, write the decided-spec checklist (issue/acceptance and falsification, owned paths, invariants, interfaces, tests, evidence required, owner action). If an item is undecided, stop for the owner. Make the smallest complete change; no drive-by formatting or refactors.
+- Before typing, write the decided-spec checklist (issue/acceptance and falsification, owned paths, invariants, interfaces, tests, evidence required, owner action). Resolve routine implementation choices within the accepted scope yourself. If a material product decision or required authority is missing, stop only the dependent work, prepare a recommendation and continue independent work. Make the smallest complete change; no drive-by formatting or refactors.
 - Review asks: in owned paths, every invariant preserved, no cloud/network/secret behavior, acceptance and falsification met, focused negative test where relevant, exactly what was run stated. Review reads the final file, never a summary, and reruns the verification itself. Reject mutable HEAD/test-count/deployment-status prose and claims without dated evidence.
 
 ## Delegating to other CLI models

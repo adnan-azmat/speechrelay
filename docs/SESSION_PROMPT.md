@@ -1,10 +1,144 @@
 # Session bootstrap prompt
 
-**This file is the prompt pasted at the start of every orchestrator session.**
+**This file is the maintained handoff read at the start of every session.**
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-15** (repository audit and task planning).
+Last updated: **2026-09-15** (reusable kickoff and session closeout workflow).
+
+## Paste this same prompt every time
+
+```text
+Continue SpeechRelay in /home3/adnan/repos/SpeechRelay.
+Read dicon_serve/AGENTS.md and dicon_serve/docs/SESSION_PROMPT.md,
+then follow the repeatable session cycle there. Check the live GitHub
+queue, complete the next ready task, and verify your work. Before
+finishing, ask any necessary questions with your recommended option
+to unblock the next session. Record my answers and update the existing
+handoff yourself so I can reuse this exact prompt next time.
+```
+
+This prompt deliberately names no issue, revision, or model that could become
+stale. On another machine, change only the workspace path. The agent must have
+access to the six checkouts and central queue; a chat without repository/tool
+access cannot carry out this workflow. No new handoff document or manual copy
+of the last chat is needed.
+
+This workflow is agent-agnostic: any coding agent with the necessary file,
+command and repository access can run a session, and a different agent can run
+the next one. Read the Markdown explicitly if automatic instruction loading is
+unavailable. No named model, provider plugin, chat memory or subagent feature
+is required. Delegation is optional; see DELEGATION.md's portability rules.
+Keep durable instructions and results out of agent-private memory and temporary
+scratch paths. Use ordinary text questions when interactive question tools are
+unavailable. Missing access is reported honestly, never treated as verification.
+
+## Repeatable session cycle
+
+### Start and choose
+
+1. Read this current section, core AGENTS.md, the applicable sibling AGENTS.md,
+   and the latest central issue bodies/comments. Read DECISIONS.md for relevant
+   decisions and DELEGATION.md before using implementation lanes. Historical
+   notes below are evidence to check, not current instructions.
+2. Check actual branches, dirty files, active worktrees and each affected
+   repository's doctor from that repository's directory. Preserve other work.
+   Do not reset or overwrite a local checkout to make it match the handoff.
+3. Inspect the previous session's issue and any pending owner question first.
+   Prefer finishing its remaining unblocked work; otherwise select the highest
+   priority ready child in the current plan. A parent waiting on children is
+   not a second implementation task. Verify readiness against code and latest
+   comments. Do not take an issue another active session owns.
+4. Claim the task with exactly one status label, status:in-progress. Record the
+   acceptance criteria, owned paths, invariants, tests and evidence required
+   before editing. Tell the owner the intended user-visible outcome. Complete
+   one coherent task, or a tightly related set that can be fully reviewed and
+   verified; do not turn a session into an unbounded backlog sweep.
+
+### Implement and verify
+
+Make routine implementation choices autonomously within the accepted scope.
+Use focused negative tests for actual failure modes and run the repository's
+required checks. Review the final files and diff, including security review
+where required. Never label a fake-store test as a live integration proof.
+Keep GitHub progress sufficient to recover if the session is interrupted.
+Commit completed work and the handoff with explicit paths; leave unrelated
+user changes alone. Public deployment, legal publication, spending and pushes
+retain their existing authorization boundaries.
+
+### Resolve next-session questions before final handoff
+
+Inspect the next useful task before closing out: is it ready, or will the next
+agent immediately need a product choice, access or approval? Check existing
+decisions and authorization first, so the owner is not asked the same thing
+twice. Ask at discovery if current work depends on the answer; otherwise bundle
+the necessary questions near the end, before the final ready handoff.
+
+Each question states the linked issue, the concrete decision/action needed,
+the **recommended option**, a short reason and the effect on the next task.
+Give a reviewable proposal before asking for approval. Ask in plain language;
+never ask for credentials in chat. Do not ask the owner to choose internal
+function names, routine test cases or other ordinary engineering details.
+
+When the owner replies, record the decision and date in docs/DECISIONS.md,
+update the affected issue's criteria/dependencies, remove needs-owner only if
+the owner blocker is resolved, and set status:ready only when all blockers are
+gone. Refresh the handoff after incorporating the answer. A reply received
+after a summary still requires updating the durable records, not merely saying
+"confirmed" in chat.
+
+If there are no questions, say **"No owner input needed for the next task."**
+Do not manufacture a confirmation step. If there is no answer, keep the
+question pending: silence and a recommended option are not approval. Save an
+interim handoff with the exact unresolved question and a safe alternate ready
+task. Do not call the dependent task unblocked or postpone saving progress
+while waiting for the owner.
+
+### Persist the handoff and finish
+
+Update the existing records, not a new dated handoff file or second tracker:
+
+- **Affected GitHub issue:** outcome, acceptance still unmet, repository and
+  branch/worktree, base/result revisions, actual check commands/results,
+  deployed versus local state, linked decisions, and next safe action. Use
+  status:review for implementation awaiting review, status:blocked plus the
+  precise blocker when needed; close only after acceptance is verified.
+- **This file:** refresh current navigation, dated baseline, remaining traps,
+  next recommended issue and safe alternate, and links to pending questions.
+  Remove or clearly mark superseded current instructions. Keep detailed task
+  status in GitHub. Never replace the stable kickoff with a task-specific one.
+- **docs/DECISIONS.md:** accepted owner decisions, not unanswered proposals.
+- **Check receipts:** use the existing producer where required on a clean
+  checkout, tied to the actual commit. Old receipts remain stale until rerun.
+
+Run the handoff checks, commit the handoff, and verify the final git state.
+Record local commit IDs and whether they were pushed. With authorized pushes,
+publish only the reviewed explicit commits and confirm the remote result.
+Without push authority, keep the local commit and put the operational summary
+in GitHub; say that another machine needs the unpublished commit before using
+its changed files. If GitHub is unavailable, preserve the handoff locally,
+report that queue synchronization is pending and do not claim it succeeded.
+
+The final message should be short: what improved, verification, any unresolved
+owner question, and what the next session should take. Link this existing
+handoff and say **"Reuse the same kickoff prompt."** Do not require the owner
+to assemble or paste a new recap. This is a workflow for agent sessions, not
+a background scheduler; the owner still starts each session.
+
+### Current next-session navigation
+
+Owner reconfirmed the existing free-playground launch scope on 2026-09-15.
+Next recommended task: [#102](https://github.com/adnan-azmat/speechrelay/issues/102),
+after rechecking its live status. Independent alternate:
+[#35](https://github.com/adnan-azmat/speechrelay/issues/35).
+No owner input needed to begin either task. Launch-time owner inputs remain
+listed below and in #93; do not block ready engineering on those future actions.
+
+Workflow setup verification on 2026-09-15, in the working tree based on core
+`0f21d8c`: `python -m pytest tests/test_session_prompt.py
+tests/test_agent_entrypoints.py -q` passed all eight tests; `git diff --check`
+passed. Changes are instructions and decision records only. No application
+test or deployment result is implied. This setup did not start #102.
 
 ## Start here: current plan and evidence
 

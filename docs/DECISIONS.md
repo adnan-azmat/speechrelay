@@ -1,5 +1,36 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-15 — reusable kickoff and owner decisions at session closeout
+
+The owner confirmed the existing launch scope: free sign-in playground with
+audio/transcript history and reviewed legal pages; paid API opens later.
+
+The owner wants to paste the same kickoff in each new coding-agent chat.
+Each session reads and maintains docs/SESSION_PROMPT.md and the central GitHub
+queue, completes a bounded task, and prepares the next session's starting point.
+Before the final handoff it checks the next task for blockers and asks any
+necessary owner questions with a recommended option and reason. Once answered,
+the session records the decision here and in the affected issue and updates the
+handoff. No unanswered recommendation is treated as an accepted decision.
+
+Routine engineering choices stay with the agent. No questions are required
+when the next task is already ready. Pending answers must not prevent saving
+an honest interim handoff and identifying independent work. Local commits of
+completed scoped work and the handoff are part of this workflow; public
+exposure, deployment, legal publication, spending and pushes keep their existing
+approval boundaries. This does not schedule or automatically start agents.
+
+The stable kickoff and full procedure live in docs/SESSION_PROMPT.md; do not
+create another backlog or require the owner to transfer changing summaries.
+
+The owner additionally requires agent independence: any coding agent may run
+this session and a different agent the next. The durable state is plain
+Markdown, GitHub issues, git and verification records. No specific model,
+provider-specific memory, plugin, or subagent mechanism is required. Delegation
+is optional; a single agent may implement and then review/verify in a separate
+pass, without representing self-review as independent review. Tool-specific
+routing remains optional guidance in docs/DELEGATION.md.
+
 Read this before changing a default. Several settings that look free are not,
 and several obvious ideas were measured and rejected. Each entry says what was
 tried, what it measured, and the verdict.

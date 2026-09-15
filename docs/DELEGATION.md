@@ -27,10 +27,37 @@ Last routing change: 2026-09-04 (`muse-spark` 1.2 → 1.3). Current as of
 
 ## Roles
 
-The orchestrator (Claude Code, Opus) **investigates, judges evidence, decides,
-reviews, verifies, commits and integrates**. It does not type implementation.
-Lanes type implementation from a decided spec and hand back a working tree;
-they never commit. One agent commits at a time.
+### Agent portability — owner direction, 2026-09-15
+
+The session workflow is agent-agnostic. "Orchestrator" is a role held by the
+current coding agent, not a requirement to use Claude Code, Opus, Codex or any
+particular provider. Plain repository Markdown, GitHub issues, git revisions
+and check results are the handoff. A successor must not need the previous
+agent's chat history, memory, session ID or private scratch directory.
+
+Delegation is optional. The routing table below is guidance when those tools
+are available and authorized; do not install or buy a tool just to satisfy it,
+invent a model name, or block a ready task because a listed model is missing.
+With no suitable lane available, the current agent implements locally, then
+performs an explicit separate review of final files and reruns verification.
+Report self-review honestly; do not claim an independent reviewer ran. If an
+issue explicitly requires independent approval, that gate still applies.
+Delegated implementers never commit; the current orchestrator commits after
+review. Existing lane isolation rules apply whenever delegation is used.
+
+Use equivalent available tools for git, shell and GitHub operations. If the
+agent does not load AGENTS.md automatically, read it explicitly. If it cannot
+write GitHub, save the exact pending update in the existing local handoff and
+report synchronization as pending. It must not claim the queue was updated.
+Task work that needs an inaccessible system stays blocked; independent local
+work may proceed from a verified specification. Credentials never go in the
+handoff. These portability rules supersede provider-specific role assumptions
+and mandatory lane counts elsewhere in this file and historical session notes.
+
+The orchestrator **investigates, judges evidence, decides, reviews, verifies,
+commits and integrates**. When delegation is used, lanes type implementation
+from a decided spec and hand back a working tree; they never commit. One agent
+commits at a time. Single-agent operation follows the portability rules above.
 
 ## Which model gets the work
 

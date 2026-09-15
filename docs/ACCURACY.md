@@ -1030,6 +1030,117 @@ recomputed there. **No gate value moved:** the shared gate is `0.5` / `13` with
 `target_min_evidence_seconds = 1.0`, and choosing another point stays the
 owner's decision.
 
+### The canonical-gate cpWER, measured (job 11359, 2026-09-16)
+
+The offline sweep above answers admission only. The owner asked for the
+canonical gate's cpWER, and a fresh gate-eligible run of
+`slurm/ts_accuracy.sbatch` on the reconciled harness supplied it: Slurm `11359`
+on `node01`, Intel, the published artifact `32e7ef59…`, `gate_eligible` true,
+3000/3000 cuts, `COMPLETED` in `03:48:29`, from a clean checkout at `c87ac34`.
+
+At the canonical gate `0.5 / 13` it admits **1900 correct / 224 wrong /
+276 rejected / 2 absent false accepts** — bit-for-bit the offline sweep's
+counts — and the decoded target **cpWER is 25.20% micro / 27.29% macro**
+(`cp_errors` 11412 / `cp_length` 45282) over the 2400 target-present sessions.
+The old cumulative-13 harness reported 25.11%; the canonical gate rejects 15
+sessions the old harness admitted, which is the whole of the difference. This
+supersedes the old summary as the canonical-gate number. Rejected sessions
+still contribute their references, so this is the gate's real cost, not a
+corrected-only rate.
+
+## 9g. Target-speaker admission on real meeting audio (#78, 2026-09-16)
+
+§9f's curve is Libri2Mix-max — two speakers, clean, close-mic enrollment — and
+it could not speak for the serving domain. This section is the real-domain
+measurement the owner asked for: **one harness,
+`scripts/evaluate_ts_admission_meetings.py`, run on AMI-SDM and NOTSOFAR
+≤4-speaker**, reported per corpus, using the canonical gate and the same
+`scripts/sweep_ts_operating_point.py` as §9f.
+
+**Protocol, and why it is non-leaky.** A target-present trial enrolls the target
+speaker from a **different recording** that contains them (AMI: a sibling
+meeting of the same scenario; NOTSOFAR: another ≤4-speaker eval recording). A
+target-absent trial enrolls a speaker who does not appear in the meeting at
+all. Enrollment is 12.0 s concatenated from **solo** intervals only, so it never
+contains a second voice. Both mixture and enrollment are far-field array audio,
+which is harder than Libri2Mix's close-mic LibriSpeech enrollment. The harness
+emits the same slot-activity JSON Lines as the Libri2Mix harness, so the one
+shared gate defines admission. It never loads the ASR decoder: **there is no
+meeting cpWER here** and none may be inferred.
+
+Intel, CPU, fp32 diarizer + the published x86 int8 artifact
+(`state_file_sha256 32e7ef59…`); one gate-eligible run per corpus
+(`slot-activity-*.jsonl` under
+`/home3/adnan/data/TS_ASR/sr091_ts_admission_20260916/`).
+
+| corpus | meetings | audio | present trials | absent trials |
+|---|---:|---:|---:|---:|
+| AMI-SDM test (4 scenarios × 4) | 16 | 9.06 h | 63 | 16 |
+| NOTSOFAR ≤4 spk (70 of 80 eval recordings) | 70 | 7.07 h | 262 | 70 |
+
+AMI-SDM, `frames=13`:
+
+| gate | correct | false reject | wrong lock | absent false accept |
+|---|---:|---:|---:|---:|
+| `0.5 / 13` (production) | 82.5% (52/63) | 0.0% (0/63) | 17.5% (11/63) | 87.5% (14/16) |
+| `0.6 / 13` | 82.5% (52/63) | 0.0% (0/63) | 17.5% (11/63) | 81.2% (13/16) |
+| `0.7 / 13` | 82.5% (52/63) | 0.0% (0/63) | 17.5% (11/63) | 75.0% (12/16) |
+| `0.8 / 13` | 82.5% (52/63) | 0.0% (0/63) | 17.5% (11/63) | 62.5% (10/16) |
+| `0.9 / 13` | 82.5% (52/63) | 1.6% (1/63) | 15.9% (10/63) | 56.2% (9/16) |
+
+NOTSOFAR ≤4-speaker, `frames=13`:
+
+| gate | correct | false reject | wrong lock | absent false accept |
+|---|---:|---:|---:|---:|
+| `0.5 / 13` (production) | 68.3% (179/262) | 3.1% (8/262) | 28.6% (75/262) | 90.0% (63/70) |
+| `0.6 / 13` | 68.3% (179/262) | 3.4% (9/262) | 28.2% (74/262) | 84.3% (59/70) |
+| `0.7 / 13` | 67.9% (178/262) | 6.1% (16/262) | 26.0% (68/262) | 82.9% (58/70) |
+| `0.8 / 13` | 67.9% (178/262) | 7.6% (20/262) | 24.4% (64/262) | 71.4% (50/70) |
+| `0.9 / 13` | 67.6% (177/262) | 11.8% (31/262) | 20.6% (54/262) | 64.3% (45/70) |
+
+The tightest sampled point, `0.7 / 25`, still leaves absent false accepts at
+62.5% (AMI) and 62.9% (NOTSOFAR). The full grids are re-derivable from the
+recorded `slot-activity-*.jsonl`.
+
+### Reading
+
+**`0.8 / 13` does not transfer, and neither does §9f's direction.** On AMI the
+gate is inert: from `0.3 / 8` to `0.7 / 25` the correct and wrong counts never
+move (52 / 11) and the false-rejection count is **zero at every point**; only
+the absent false-accept rate falls, from 87.5% to 62.5%, and no further. On
+NOTSOFAR, `0.5 -> 0.9` at `frames=13` removes 21 of 75 wrong locks for 2 correct
+locks and 24 extra rejections.
+
+**The failure is slot assignment, not low evidence.** A wrong lock here means
+the primed slot was confidently active — it reached 13-in-26 frames easily — but
+it was the wrong speaker's slot. No threshold separates that, because the
+evidence is real; it is evidence for the wrong identity. The same mechanism
+admits absent speakers at 62–90%: the enrolled stranger's prefill still lights
+one slot, and the meeting keeps that slot active.
+
+**This is materially worse than Libri2Mix, and the corpus is why.** Wrong locks
+are 17.5% (AMI) / 28.6% (NOTSOFAR) against 9.33%, and absent false accepts are
+87.5% / 90.0% against 0.33%. §9 and §10 predicted that the meeting error budget
+is dominated by diarization — missed speakers, slot confusion, the four-slot
+cap — and the admission curve confirms it and shows the gate cannot fix it.
+
+**Effect on the deferred `0.8 / 13`.** It was conditional on a meeting-domain
+curve that supported it. It does not: on NOTSOFAR it removes 11 wrong locks for
+1 correct lock and 12 extra rejections, on AMI it removes none, and it leaves
+absent false accepts above 60% on both. **No gate value moved** — the shared
+gate is `0.5` / `13` with `target_min_evidence_seconds = 1.0` — and this
+evidence argues against moving it. The wrong-lock and absent problems need
+better slot assignment or a speaker-verification stage, not a threshold.
+
+**Limits.** Intel CPU, one run per corpus, not AMD. Admission only, no cpWER.
+The samples are small: AMI is 63 present / 16 absent over four four-person
+scenarios, so its rates carry wide intervals; NOTSOFAR is 70 of 80 eval
+recordings, all ≤4 speakers. The reference slot is the harness's greedy oracle
+mapping, identical to the Libri2Mix harness; a "wrong lock" is admitted with the
+primed slot not equal to the mapped target slot. Enrollment recordings are
+themselves test-set meetings in the same corpus (a different recording, by
+design), not held-out train audio.
+
 ## 10. What the model is, in accuracy terms
 
 For context on why the enrollment path exists at all — from the training

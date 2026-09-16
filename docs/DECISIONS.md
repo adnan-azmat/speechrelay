@@ -11,10 +11,12 @@ and +5 s separate on NOTSOFAR but keep **0/3** correct on AMI at the same
 threshold. The §9j reduction depends on accumulated meeting audio and does not
 carry to a causal gate.
 
-**Outcome (owner, 2026-09-16): stop the build.** No serving default moved; TS
-stays unexposed. The wrong-lock and absent-accept rates remain as measured in
-§9g (17.5% / 28.6% and 87.5% / 90.0%). A future attempt would be a different
-mechanism and a new measurement.
+**Outcome (owner, 2026-09-16): stop the build, and close #112 as
+measured/no-build.** No serving default moved; TS stays unexposed. The
+wrong-lock and absent-accept rates remain as measured in §9g (17.5% / 28.6% and
+87.5% / 90.0%). A future attempt (accumulate audio longer before locking, a
+different embedding, or slot assignment) is a new issue with fresh acceptance
+criteria.
 
 ## 2026-09-16 — #112: test the early-decision voice check offline before building
 

@@ -4,13 +4,13 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-16** (#112 is measured out: the whole-meeting TitaNet
-enrollment-to-primed-slot cosine separates correct locks (~0.52) from wrong
-locks and absent accepts (~0.20), but the causal lock-time form a live gate needs
-is flat and often unavailable, and +3/+5 s fails on AMI, so **the build is
-stopped**. Reject-on-ambiguity is inverted and cache-profile matching is flat.
-No gate value moved, TS stays unexposed, nothing wired into serving. Next tasks:
-#112 owner close/reframe, then #35 or #43, then the review queue).
+Last updated: **2026-09-16** (#112 is measured out and **closed**: the
+whole-meeting TitaNet cosine separates correct locks (~0.52) from wrong locks and
+absent accepts (~0.20), but the causal lock-time form a live gate needs is flat
+and often unavailable, and +3/+5 s fails on AMI, so no build was made.
+Reject-on-ambiguity is inverted and cache-profile matching is flat. No gate value
+moved, TS stays unexposed, nothing wired into serving. Next tasks: #35 or #43,
+then the review queue).
 
 ## Paste this same prompt every time
 
@@ -162,38 +162,29 @@ stopped.**
 
 **Next session: three tasks.**
 
-1. **[#112](https://github.com/adnan-azmat/speechrelay/issues/112) (P2, core,
-   blocked):** the measurement is complete and every candidate mechanism is now
-   refuted or non-causal, so **there is no build**. The only open item is the
-   owner's close/reframe call (below). Do not rebuild the causal voice check,
-   reject-on-ambiguity, or cache-profile matching.
-2. **[#35](https://github.com/adnan-azmat/speechrelay/issues/35) documentation
+1. **[#35](https://github.com/adnan-azmat/speechrelay/issues/35) documentation
    parity** or **[#43](https://github.com/adnan-azmat/speechrelay/issues/43)**
    the build-and-publish pipeline: small, independent, safe alternates. #43's own
    handoff is to inspect `.github/workflows/ci.yml` and `scripts/acr_build.sh`
    and add only the missing image build / publish-by-digest steps; deployment
    stays manual.
-3. **Review queue:** #106, #108, #109 and #73 sit in `status:review`; verifying
+2. **Review queue:** #106, #108, #109 and #73 sit in `status:review`; verifying
    and closing them is independent, safe work.
+3. **[#32](https://github.com/adnan-azmat/speechrelay/issues/32) marketing
+   clarity**: small and independent, and it does not expand the launch bar.
 
 **[#107](https://github.com/adnan-azmat/speechrelay/issues/107) (release) is
 owner-gated** and stays so: it needs the owner's edit of the legal draft, #87
 rollout, and migrations `0007`–`0012` applied to production Neon (manual; needs
 authorization). Do not start the activation or the migration without that
-authorization. Safe alternate:
-[#32](https://github.com/adnan-azmat/speechrelay/issues/32) marketing clarity.
+authorization.
 
-**One owner question is pending for the next session (#112).** The measurement
-and both build forms are done, and the causal gate fails. Recommendation:
-**close #112 as measured/no-build**, and file any future attempt (accumulate
-longer before locking, a different embedding, or slot assignment) as a new issue.
-Alternative: keep it open and blocked.
-
+**No owner question is pending; #112's build is decided and closed.**
 **Owner decisions 2026-09-16 (#112, `docs/DECISIONS.md`):** measure **both**
 speaker verification and reject-on-ambiguity on a small pooled probe, then the
 full corpora, then test the early-decision form before building. All three are
 done (§9i, §9j, §9k): the whole-meeting voice check works, the causal one does
-not, and the other two are refuted.
+not, and the other two are refuted. #112 was then closed as measured/no-build.
 
 **Everything else below is decided.**
 - #112's diagnosis (2026-09-16): wrong locks are ~40% shared-slot ambiguity and
@@ -209,7 +200,7 @@ not, and the other two are refuted.
 - The conditional `0.8 / 13` target is **dropped** (owner, 2026-09-16). The
   meeting-domain curve does not support it; the gate stays `0.5` / `13` and no
   production default changed (`docs/ACCURACY.md` §9g, `docs/DECISIONS.md`). The
-  fix path is #112.
+  fix path was #112, which is now closed as measured/no-build.
 - #78's real-domain measurement used **one harness on both AMI-SDM and
   NOTSOFAR ≤4-speaker**, reported per corpus (owner, 2026-09-15).
 - The canonical-gate Libri2Mix cpWER is **measured** (25.20% micro) as of
@@ -425,7 +416,8 @@ Pick up the following bounded work, using the live status labels:
    directory enumeration, manifest/transcript size and inserted rows per
    request, and resumes on the next request because known sessions are skipped
    before download. Not deployed.
-6. **#78 — measured 2026-09-16, closed; follow-up is #112.** The one harness
+6. **#78 — measured 2026-09-16, closed; its follow-up #112 is also closed as
+   measured/no-build (§9h–§9k).** The one harness
    `scripts/evaluate_ts_admission_meetings.py` (`dicon_serve` `ded35b6`) ran on
    both corpora; `docs/ACCURACY.md` §9g has the curve. The gate is nearly inert
    on meetings: production-gate wrong locks are 17.5% (AMI, 11/63) and 28.6%

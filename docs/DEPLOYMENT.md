@@ -1007,9 +1007,30 @@ flags under `DOCKER_BUILDKIT=1`.
 The CI publish job (#43) runs the same wrapper, logging in with a GitHub OIDC
 federated credential rather than a local `az login`. `scripts/create_publish_identity.sh`
 creates that identity — the Entra app, the main-branch federated credential and
-AcrPush on the registry — and sets the three repository variables the workflow
-reads. The owner runs it once; publishing stays manual (`workflow_dispatch` with
-`publish=true`) and a human still deploys the resulting digest (#87/#107).
+the registry roles — and sets the three repository variables the workflow
+reads. Publishing stays manual (`workflow_dispatch` with `publish=true`) and a
+human still deploys the resulting digest (#87/#107).
+
+**The pipeline is proven: the first real digest was recorded 2026-09-17**
+(run `35129930875`, source revision `c2dc37e`):
+`speechrelayacr.azurecr.io/dicon-serve@sha256:35eec6f6eaa19e585916a4f4566f440b1cd61690e6083acbb8b1ceae9f3d171b`
+(tag `cud`), matching the workflow's `image-receipt-<sha>` artifact. Nothing was
+deployed, and no capacity, RTF or accuracy claim comes from the run. The first
+live attempts exposed three gaps, all fixed in `c2dc37e`:
+
+- **GitHub now issues an immutable OIDC subject** that embeds the numeric owner
+  and repository ids (`repo:<owner>@<owner_id>/<repo>@<repo_id>:ref:refs/heads/main`,
+  changelog 2026-04-23). A name-only credential failed `azure/login` with
+  AADSTS700213. The script derives the ids from the GitHub API and migrates a
+  name-only credential in place instead of refusing it.
+- **AcrPush alone cannot schedule an ACR task.** `az acr run` resolves the
+  registry through the control plane, where AcrPush has no `registries/read` or
+  `scheduleRun`; the script also assigns **Container Registry Tasks Contributor**
+  at the registry scope.
+- **The interface test must not read the workflow at import time.**
+  `.github/workflows/ci.yml` is absent from a shipped image, so the reads are
+  fixtures that the `requires_repo_checkout` deselection skips.
+
 
 The deployment template defaults to `eb5a67e7…` because it is the only
 published image that can run `DICON_KEYSTORE=table`. **It has now served a

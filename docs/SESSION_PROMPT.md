@@ -4,21 +4,20 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-17** (no-ready-work session. The live queue has **no
-`status:ready` issue**: #43 is the owner's chosen path but still
-`status:blocked` + `needs-owner` because the GitHub-OIDC Azure identity does not
-exist — the three repository variables are unset — and #35/#108 are
-`status:review` with only dependent items left. On the owner's choice this
-session added one artifact to unblock #43: `scripts/create_publish_identity.sh`
-creates the Entra app (no stored secret), the
-`repo:adnan-azmat/speechrelay:ref:refs/heads/main` federated credential and
-AcrPush on `speechrelayacr`, then sets `AZURE_ACR_CLIENT_ID`, `AZURE_TENANT_ID`
-and `AZURE_SUBSCRIPTION_ID`; it is idempotent and refuses a drifted subject. It
-was verified offline against a mock `az`/`gh`, never against Azure, so the owner
-still has to run it once. Nothing was deployed and no cloud resource changed;
-all six repos' latest CI is green at their current HEADs. Next tasks: the owner
-runs the script, then the orchestrator dispatches the drafted publish job
-(`dicon_serve` `740dd0a`) and records the first digest; then #108 via #107).
+Last updated: **2026-09-17** (second session, #43 activation. The live queue
+still had **no `status:ready` issue**, and the host was found to have a working
+`az` login that could see `speechrelayacr`, so the earlier "the sandbox blocks
+identity creation" premise was false. On the owner's authorization the
+orchestrator created the #43 Azure identity and proved the CI publish-by-digest
+path: run `35129930875` pushed
+`speechrelayacr.azurecr.io/dicon-serve@sha256:35eec6f6…` at source `c2dc37e`. The
+first live runs exposed and fixed three real gaps — GitHub's immutable OIDC
+subject (`AADSTS700213`), AcrPush being insufficient to schedule an ACR task,
+and an interface test that read the workflow at import time and broke the
+in-image fast tier. Nothing was deployed. #43 is now `status:review` (the
+publish half is proven; manual deploy/promote is #107's). Next tasks: #107's
+release matrix once the owner authorizes production changes, and #35/#108 stay
+in review on their dependent items).
 
 ## Paste this same prompt every time
 
@@ -145,32 +144,41 @@ a background scheduler; the owner still starts each session.
 
 ### Current next-session navigation
 
-**2026-09-17 no-ready-work session.** The live queue has **no `status:ready`
-issue**: #43 is the owner's chosen path but still `status:blocked` +
-`needs-owner` because the GitHub-OIDC Azure identity does not exist (the three
-repository variables are unset), and #35/#108 are `status:review` with only
-dependent items left. This session did not invent a task; it re-verified the
-queue and CI, re-measured the core baseline, and — on the owner's choice — added
-one artifact to unblock #43.
+**2026-09-17 second session — #43 activation landed.** The live queue still had
+**no `status:ready` issue**. Unlike the earlier session, the host's Azure CLI
+was found to be logged in and able to see `speechrelayacr`, so the premise that
+the sandbox blocks identity creation did not hold. The owner authorized the
+orchestrator to run the activation script and dispatch the publish job once, and
+that path is now proven end to end.
 
-**What landed (2026-09-17, `dicon_serve`).**
-- `scripts/create_publish_identity.sh` creates the #43 identity: the Entra app
-  (no stored secret), the `repo:adnan-azmat/speechrelay:ref:refs/heads/main`
-  federated credential and AcrPush on `speechrelayacr`, then sets
-  `AZURE_ACR_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` as
-  repository variables. It is idempotent and refuses a federated credential
-  whose subject has drifted.
-- `tests/test_publish_identity.py` pins the script/workflow interface: the three
-  variable names must appear on both sides, and the subject stays
-  main-branch-only.
-- `docs/DEPLOYMENT.md` §13 points at the script.
+**What landed (2026-09-17, `dicon_serve` `c2dc37e`).**
+- `scripts/create_publish_identity.sh` ran against the real subscription:
+  created the Entra app (no stored secret), the immutable main-branch federated
+  credential, and **AcrPush + Container Registry Tasks Contributor** on
+  `speechrelayacr`; set `AZURE_ACR_CLIENT_ID`, `AZURE_TENANT_ID` and
+  `AZURE_SUBSCRIPTION_ID` (no id printed).
+- The script now derives the immutable OIDC subject from the GitHub API and
+  migrates a name-only credential in place instead of refusing it.
+- `tests/test_publish_identity.py` pins the immutable subject, the two roles and
+  no stored secret; its file reads are fixtures, so the in-image tier skips them.
+- `docs/DEPLOYMENT.md` §13 records the first digest and the three gaps;
+  `docs/DECISIONS.md` records the owner's authorization.
 
-**Verified offline, not against Azure.** The script was exercised with a mock
-`az`/`gh` (a first run creates everything; a second reuses it; a drifted subject
-is refused before any variable is set) and its syntax checks. **It has never run
-against a real subscription** — the sandbox blocks identity creation — so the
-owner action is unchanged. Nothing was deployed and no cloud resource changed.
-All six repos' latest CI at their current HEADs is green.
+**Proven.** Run
+[`35129930875`](https://github.com/adnan-azmat/speechrelay/actions/runs/35129930875)
+at source `c2dc37e`: every job green — governance, fast tier, deploy assets,
+then Azure OIDC login, ACR build + push and the `image-receipt-<sha>` artifact.
+Digest
+`speechrelayacr.azurecr.io/dicon-serve@sha256:35eec6f6eaa19e585916a4f4566f440b1cd61690e6083acbb8b1ceae9f3d171b`
+(tag `cud`) confirmed in the registry. **Nothing was deployed**; no capacity,
+RTF or accuracy claim comes from the run.
+
+**What failed first, then was fixed (real, dated).** The first two dispatches
+failed: `azure/login` with `AADSTS700213` because the credential subject was
+name-only; then `az acr run` could not find the registry with AcrPush alone; then
+the in-image fast tier failed collection because the interface test read
+`.github/workflows/ci.yml` at import time.
+
 
 **The #112 measurement (2026-09-16, closed), in one line each:**
 
@@ -192,19 +200,22 @@ browser review happens there).
 
 **Next session: tasks, in order.**
 
-1. **[#43](https://github.com/adnan-azmat/speechrelay/issues/43)** — the owner
-   runs `scripts/create_publish_identity.sh` once, logged in to Azure and to
-   GitHub. The orchestrator then dispatches the drafted manual publish job
-   (`dicon_serve` `740dd0a`, `workflow_dispatch` with `publish=true`), confirms
-   it pushed by digest, and records the first digest receipt. The workflow stays
-   unproven until a real run writes it; do not claim a digest from the YAML
-   alone, and treat the script's provider semantics as unverified until then.
+1. **[#107](https://github.com/adnan-azmat/speechrelay/issues/107)** — the
+   release path, only when the owner authorizes production changes: the legal
+   draft edit, Neon migrations `0007`–`0012` applied to production, #87 rollout,
+   and the signed-in browser verification (#108's review rides here). Do not
+   start it early; it needs explicit authorization.
 2. **[#35](https://github.com/adnan-azmat/speechrelay/issues/35)** is
    `status:review`: the audit is landed and verified. Its remaining items (SDK
    page #26, retention prose #99/#46) are dependent, so do not re-audit and do
    not move the retention durations early.
 3. **[#108](https://github.com/adnan-azmat/speechrelay/issues/108)** is
-   owner-gated on #107's signed-in verification; do not take it early.
+   `status:review`, owner-gated on #107's signed-in verification; do not take it
+   early.
+4. **[#43](https://github.com/adnan-azmat/speechrelay/issues/43)** is
+   `status:review`: publish-by-digest is proven (run `35129930875`, source
+   `c2dc37e`). The manual deploy/smoke/promote half is #107's; do not re-dispatch
+   unless a change needs a new image.
 
 **[#107](https://github.com/adnan-azmat/speechrelay/issues/107) (release) is
 owner-gated** and stays so: it needs the owner's edit of the legal draft, #87
@@ -213,9 +224,10 @@ authorization). Do not start the activation or the migration without that
 authorization.
 
 **Owner decisions 2026-09-17, recorded in `docs/DECISIONS.md`:**
-- **#43 activation:** the orchestrator prepares the reviewed identity-creation
-  script and the owner runs it; the owner chose this over a portal-only runbook.
-  The script deploys nothing and no cloud resource changed.
+- **#43 activation:** after the host was found to have a working `az` login, the
+  owner authorized the **orchestrator** to run the identity script and dispatch
+  the publish job once. This supersedes the earlier same-day clause that the
+  owner runs it. The script deploys nothing.
 
 **Owner decisions 2026-09-16, recorded in `docs/DECISIONS.md`:**
 - **#73:** an address-less caller stays fail-closed; #73 is closed.
@@ -529,10 +541,49 @@ authorization.
   `gh` in a temp directory exercised the create path, the idempotent re-run and
   the drifted-subject refusal, and proved no id reaches stdout. The script has
   still never touched Azure; say so rather than implying the identity exists.
-- **Hand the owner a reviewed script when the sandbox blocks the command.**
-  Identity creation is blocked here and owner authorization does not get past
-  the classifier. `scripts/create_publish_identity.sh` is the workaround: the
-  owner runs one command, and the orchestrator verifies what it can offline.
+- **Hand the owner a reviewed script when the sandbox blocks the command — but
+  check that it actually does.** `scripts/create_publish_identity.sh` was
+  prepared because one session recorded "identity creation is blocked here".
+  The next session found `az account show` succeeding and `az ad app list`
+  returning, so the orchestrator could run it after owner authorization. Verify
+  the capability (`az account show`, `az acr show --name speechrelayacr`)
+  instead of trusting a recorded blocker.
+
+### Traps learned in the #43 activation session (2026-09-17, `dicon_serve` `c2dc37e`)
+
+- **GitHub's OIDC subject is now immutable, and a name-only federated credential
+  fails `AADSTS700213`.** The token presents
+  `repo:adnan-azmat@29392962/speechrelay@1341063257:ref:refs/heads/main`. Derive
+  the ids from `gh api repos/$REPO` (`--jq .owner.id`, `.id`) and build the
+  subject; do not hard-code names alone. Existing repos keep the name-only form
+  until they opt in, so an identity script should migrate a known name-only
+  credential in place rather than refusing it (migration doc: Microsoft Entra
+  workload-identities-github-immutable-subjects).
+- **`AcrPush` is data-plane only; it cannot schedule an ACR task.** It grants
+  `pull/read` and `push/write`, not `Microsoft.ContainerRegistry/registries/read`
+  or `scheduleRun`, so `az acr run`/`az acr build` fail with "resource ... could
+  not be found in subscription" even though `az login` succeeded. Assign
+  **Container Registry Tasks Contributor** (control plane) alongside AcrPush at
+  the registry scope.
+- **A `requires_repo_checkout` test must not read files at import time.** Pytest
+  imports every module during collection and applies the `-m "not
+  requires_repo_checkout"` deselection afterwards, so a module-level
+  `Path.read_text()` of `.github/workflows/ci.yml` still runs in the shipped
+  image and errors the whole collection. Put the reads in fixtures, as
+  `tests/test_session_prompt.py` does.
+- **The in-image fast tier is a separate population from the checkout tier.**
+  `.dockerignore` keeps `.github` out of the image, and the ACR task runs
+  `pytest tests/ -q -m "not requires_repo_checkout"`. Simulate it locally by
+  copying a test file to a tree without `.github`/`scripts` and running that
+  filter; a green checkout tier does not prove the image tier.
+- **The `azure/login` step prints the client-id, tenant-id and subscription-id
+  into the public-ish Actions log.** They are repository variables, not secrets,
+  but they are still account identifiers: read them to diagnose, never copy them
+  into an issue, commit or handoff. `scripts/acr_build.sh` already redacts the
+  subscription and tenant from its own output.
+- **The publish job's prerequisite jobs take ~3 minutes and the ACR build ~4.**
+  A full green dispatch is under 10 minutes; poll with `gh run view` rather than
+  assuming a long ACR Task.
 
 ## Start here: current plan and evidence
 
@@ -594,31 +645,35 @@ Pick up the following bounded work, using the live status labels:
 Independent useful work: **#35's audit landed** (`speechrelay-docs` `600ce40`)
 and the issue is `status:review`; its left-over items wait on #26 and #99/#46.
 **#32 landed and is closed** (`speechrelay-www` `06d3023`), and **#43's publish
-workflow is drafted** (`dicon_serve` `740dd0a`) but stays blocked on the owner
-identity the owner has now chosen to create. #106, #109, #73, #32 and #112 are
-closed; **#108 remains owner-gated on #107**. These do not expand the owner's
-launch bar. Do not recreate closed #83/#84/#85/#86/#88/#89/#90,
-#97/#98/#100/#101 or #105 from historical descriptions. #87 remains open for
-rollout and issuance work.
+workflow is proven** (`dicon_serve` `c2dc37e`; first digest 2026-09-17) and is
+`status:review`. #106, #109, #73, #32 and #112 are closed; **#108 remains
+owner-gated on #107**. These do not expand the owner's launch bar. Do not
+recreate closed #83/#84/#85/#86/#88/#89/#90, #97/#98/#100/#101 or #105 from
+historical descriptions. #87 remains open for rollout and issuance work.
 
-### Baseline measured on 2026-09-17 (no-ready-work session)
+### Baseline measured on 2026-09-17 (second session, #43 activation)
 
-dicon_serve was on `main`, clean, at `3d4f1cb`; this session's script, test,
-docs and handoff sit on top. Only dicon_serve's working tree was opened and
-measured; the five siblings were read at their HEADs and their latest CI
-checked, nothing more. The full tier was run both before the change, at
-`3d4f1cb`, and on the final tree. All commands were run by the orchestrator in
-the main checkout. Nothing was deployed; the only network calls were read-only
-GitHub queue and CI checks.
+dicon_serve was on `main`, clean, at `73940db`; this session's script, test,
+docs and handoff sit on top, with the fix landed at `c2dc37e`. Only
+dicon_serve's working tree was opened and measured; the five siblings were read
+at their HEADs and their latest CI checked, nothing more. All commands were run
+by the orchestrator in the main checkout. The identity was created against the
+real subscription and the publish job was dispatched; nothing was deployed.
 
 | Repository | Revision | Checks run |
 |---|---|---|
-| dicon_serve | `3d4f1cb` | `ruff check` + `ruff format --check` clean; governance tests **22 passed**; full fast tier **788 passed / 13 skipped** (8:18) on the final tree, and **783 / 13** (12:41) at this revision before the change; new `test_publish_identity.py` **5 passed**; `scripts/create_publish_identity.sh` verified offline against a mock `az`/`gh` (first run, idempotent re-run, drifted-subject refusal) — never run against Azure; `docs/DEPLOYMENT.md`, `docs/DECISIONS.md` and this handoff edited |
+| dicon_serve | `73940db` -> `c2dc37e` | `ruff check` + `ruff format --check` clean (141 files); governance tests **22 passed**; full fast tier **789 passed / 13 skipped** (2:05) on the final tree and **788 / 13** (6:51) at `73940db` before the test change; text hygiene 3 changed paths, 0 violations; `create_publish_identity.sh` run against real Azure (app, immutable credential, AcrPush + Container Registry Tasks Contributor, three repository variables) and re-verified offline against a mock `az`/`gh` (create, idempotent reuse, legacy-subject migration, drift refusal, no id leaked); in-image collection simulated with `-m "not requires_repo_checkout"` (6 deselected, no error) |
 | speechrelay-docs | `600ce40` | not opened this session; latest CI **success** |
 | speechrelay-www | `06d3023` | not opened this session; latest CI **success** |
 | speechrelay-control | `aa6b3d2` | not opened this session; latest CI **success** |
 | speechrelay-play | `11c3bb4` | not opened this session; latest CI **success** |
 | speechrelay-status | `d7456e0` | not opened this session; latest CI **success** |
+
+**#43 publication proof (2026-09-17):** run `35129930875` at source `c2dc37e`,
+every job green; the ACR task's printed RepoDigest and the
+`image-receipt-<sha>` artifact agreed on
+`speechrelayacr.azurecr.io/dicon-serve@sha256:35eec6f6…` (tag `cud`). Nothing
+was deployed.
 
 Read-only CTA check (previous session, not re-run this session):
 `speechrelay.online`, `play`, `docs` and `app` each returned HTTP **200**;
@@ -693,17 +748,14 @@ code failure.**
 ### What the owner must eventually supply
 
 Edits/approval of the existing legal draft; `CRON_SECRET` in the
-`speechrelay-app` Vercel project before the #106 cron activates; **the #43
-GitHub-OIDC Azure app** via `scripts/create_publish_identity.sh` (app
-registration, repository federated credential with subject
-`repo:adnan-azmat/speechrelay:ref:refs/heads/main`, and AcrPush on
-`speechrelayacr`) plus the repository variables `AZURE_ACR_CLIENT_ID`,
-`AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`, so the manual publish job can run;
-confirmation that the published privacy/contact mailboxes receive mail and are
-monitored; an independently signed-in OAuth account driven by the owner for
-final verification; approval of the concrete release receipt and public
-exposure. Do not request credentials in chat or issues. Ask only when the
-relevant task has a reviewable result.
+`speechrelay-app` Vercel project before the #106 cron activates (the #43
+GitHub-OIDC Azure app now exists — immutable main-branch credential, AcrPush +
+Container Registry Tasks Contributor, and the three repository variables — so
+the manual publish job runs); confirmation that the published privacy/contact
+mailboxes receive mail and are monitored; an independently signed-in OAuth
+account driven by the owner for final verification; approval of the concrete
+release receipt and public exposure. Do not request credentials in chat or
+issues. Ask only when the relevant task has a reviewable result.
 
 Claim one ready issue with `status:in-progress`, record owned paths and
 dependencies, implement and verify, then move to review or record the precise

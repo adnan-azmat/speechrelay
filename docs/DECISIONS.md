@@ -32,6 +32,12 @@ app registration, the federated credential for this repository, and the AcrPush
 role assignment. The workflow YAML can be prepared offline meanwhile; it cannot
 be proven until the identity exists.
 
+**Trigger (owner, 2026-09-16):** publishing stays **manual**. The publish job
+runs only on `workflow_dispatch` with `publish=true`, never on push. That avoids
+ACR Task minutes on every push and keeps a missing or broken identity from
+turning `main`'s CI red. Expected workflow subject for the federated
+credential: `repo:adnan-azmat/speechrelay:ref:refs/heads/main`.
+
 ## 2026-09-16 — #32/#35: the standing push covers non-legal copy only
 
 Owner decision, asked while #35's documentation copy was being published.

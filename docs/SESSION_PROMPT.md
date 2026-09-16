@@ -11,8 +11,9 @@ lock a primed slot the target really occupies (shared-slot ambiguity) and about
 present speaker (primed-slot purity 0.78 AMI / 0.89 NOTSOFAR). So the fix needs
 two mechanisms: speaker verification on the primed slot and reject-on-ambiguity.
 No model was loaded, no gate value moved, and #112's acceptance — a measured
-reduction — is not yet met. Next tasks: #112's fix (one owner question pending),
-then #35 or #43, then the review queue).
+reduction — is not yet met. The owner decided to measure both candidate
+mechanisms on a small pooled meeting subset before building. Next tasks: #112's
+pooled probe, then #35 or #43, then the review queue).
 
 ## Paste this same prompt every time
 
@@ -165,14 +166,17 @@ speaker-verifiable.**
 **Next session: three tasks.**
 
 1. **[#112](https://github.com/adnan-azmat/speechrelay/issues/112) (P2, core,
-   ready):** build and measure one fix mechanism on the same non-leaky harness.
-   Recommended direction: **speaker verification on the primed slot**, because
-   it reaches the larger wrong-lock population and the absent accepts; reuse the
-   Sortformer cache profiles (`slot_probabilities_and_profiles`) or
-   `TargetSlotMatcher` and calibrate any threshold on one corpus, reporting on
-   the other. Acceptance: a measured reduction in wrong locks and absent accepts
-   with the correct-lock cost stated. No serving default changes without the
-   owner. The owner question below must be answered first.
+   ready):** **measure both candidate mechanisms on a small probe set pooled
+   from different meeting datasets, then decide from the metrics.** Owner
+   decision below. Extend the non-leaky meeting harness to record per trial an
+   enrollment-vs-primed-slot verification score and a slot-profile ambiguity
+   margin, run one small pooled subset across AMI-SDM and NOTSOFAR ≤4-speaker
+   (plus any other available meeting corpus), sweep the reject threshold
+   offline, and report per-corpus wrong-lock and absent-accept reductions with
+   the correct-lock cost. Deliberately small: the prior Libri2Mix screens
+   rejected embedding matchers, so the question is whether the scores separate
+   and transfer before spending on a build. No serving default changes without
+   the owner.
 2. **[#35](https://github.com/adnan-azmat/speechrelay/issues/35) documentation
    parity** or **[#43](https://github.com/adnan-azmat/speechrelay/issues/43)**
    the build-and-publish pipeline: small, independent, safe alternates. #43's own
@@ -189,12 +193,16 @@ authorization). Do not start the activation or the migration without that
 authorization. Safe alternate:
 [#32](https://github.com/adnan-azmat/speechrelay/issues/32) marketing clarity.
 
-**One owner question is pending for the next session (#112 direction).**
-Recommendation: implement **speaker verification on the primed slot** first, and
-leave reject-on-ambiguity as the complement. Rationale: §9h shows verification
-reaches ~60% of wrong locks and all absent accepts, while reject-on-ambiguity
-reaches the remaining ~40%; verification is the larger, launch-relevant win.
-Effect: it picks which mechanism the next session builds and measures.
+**No owner question is pending; the #112 direction is decided.**
+
+**Owner decision 2026-09-16 (#112, `docs/DECISIONS.md`):** measure **both**
+speaker verification on the primed slot and reject-on-ambiguity on a **very
+small probe set pooled from different meeting datasets**, review the metrics, and
+only then decide whether either is worth building. The prior Libri2Mix evidence
+is negative (TitaNet 23–50% identification, weighted WeSpeaker 59.4%,
+Sortformer-cache cosine 62.5%, ReDimNet2 23.3% at zero observed false accepts;
+`docs/ACCURACY.md` §9, `docs/RESEARCH.md`), so neither is built blind. No
+serving change; TS stays unexposed.
 
 **Everything else below is decided.**
 - #112's diagnosis (2026-09-16): wrong locks are ~40% shared-slot ambiguity and
@@ -492,6 +500,15 @@ evidence.
   the primed slot. A single threshold, including the evidence gate, cannot reach
   either — the earlier issue text calls these "candidate directions", and the
   measurement is what decides between them.
+- **Do not propose an embedding stage as if it were new: it was already
+  rejected once.** TitaNet mixture masks reached 23–50% identification,
+  weighted WeSpeaker 59.4%, Sortformer-cache cosine 62.5%, and ReDimNet2 B0/B1
+  23.3% at zero observed false accepts, all non-leaky on Libri2Mix, with
+  contaminated causal slot audio as the bottleneck (`docs/ACCURACY.md` §9,
+  `docs/RESEARCH.md`). The production path deliberately loads no verification
+  model. The owner's 2026-09-16 decision is to re-test both mechanisms on a
+  **small pooled meeting probe** before any build; treat a clean-looking §9h
+  purity as motivation, never as proof.
 - All five front ends contain the shared design system and pin tooling.
   Status remains an explicitly labelled placeholder, not an operational monitor.
 - A single git commit cannot span separate repositories. #107 must coordinate

@@ -1,5 +1,32 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-16 — #112: measure both fix mechanisms on a small pooled meeting subset before building
+
+Owner decision, asked at the close of the #112 diagnosis session.
+
+The #112 diagnosis (`docs/ACCURACY.md` §9h) measured that about 40% of meeting
+wrong locks are shared-slot ambiguity and ~60% lock another identity's slot,
+while absent false accepts light a clean present speaker (primed-slot purity
+0.78 AMI / 0.89 NOTSOFAR). A fix therefore needs two mechanisms: speaker
+verification on the primed slot for the other-speaker locks and the absent
+accepts, and reject-on-ambiguity for the shared-slot locks.
+
+**Prior evidence is negative, so neither mechanism is adopted blind.** On
+Libri2Mix, embedding matchers were already rejected: TitaNet mixture masks
+23–50% identification, weighted WeSpeaker 59.4%, Sortformer-cache cosine 62.5%,
+and ReDimNet2 B0/B1 23.3% at zero observed false accepts, with contaminated
+causal slot audio as the stated bottleneck (`docs/ACCURACY.md` §9,
+`docs/RESEARCH.md`). No meeting-domain verification measurement exists.
+
+**Decision (owner, 2026-09-16): measure both mechanisms — speaker verification
+on the primed slot and reject-on-ambiguity — on a very small probe set pooled
+from different meeting datasets, review the metrics, and only then decide
+whether either is worth building.** The probe is deliberately small rather than
+a full per-corpus run: the point is to see whether the scores separate and
+whether they transfer across corpora before spending on implementation. No
+serving change; TS stays unexposed, and any threshold is calibrated on one
+corpus and reported on another.
+
 ## 2026-09-16 — the TS admission gate is not the meeting-domain lever; `0.8 / 13` dropped
 
 Owner decision, asked during the #78 session.

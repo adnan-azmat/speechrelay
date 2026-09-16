@@ -1198,6 +1198,65 @@ speech inside one slot is recorded as the majority speaker rather than modelled.
 The dumps are under
 `/home3/adnan/data/TS_ASR/sr091_ts_admission_20260916/attribution/`.
 
+## 9i. A small pooled probe of verification and ambiguity gates (#112, 2026-09-16)
+
+§9h said the fix needs two mechanisms and the owner asked to test both on a small
+probe before committing to either. This is that probe. The meeting harness now
+records, per trial, a TitaNet cosine between the 12 s enrollment and the primed
+slot's soft-masked audio (`--verify`), plus the enrollment's Sortformer
+cache-profile similarity to the primed slot and its margin over the best other
+slot. `scripts/sweep_ts_meeting_verification.py` sweeps reject-below thresholds
+offline; it never loads a model and says nothing about cpWER.
+
+**Probe.** Slurm `11469` (AMI-SDM) and `11470` (NOTSOFAR ≤4-speaker) on `node01`,
+clean `b195274`. AMI is four meetings, one per scenario (`EN2002a`, `ES2004a`,
+`IS1009a`, `TS3003a`), one present and one absent trial each; NOTSOFAR is 12 of
+the 70 ≤4-speaker recordings, two present and one absent each. 28 present / 16
+absent trials. TitaNet is `titanet-l`, CPU fp32; admission is the unchanged
+`0.5 / 13` gate and the enrollment protocol is §9g's.
+
+Score by outcome, mean:
+
+| corpus | score | correct lock | wrong lock | absent accept |
+|---|---|---:|---:|---:|
+| AMI-SDM | TitaNet cosine | 0.403 (n=3) | 0.302 (n=1) | 0.132 (n=4) |
+| AMI-SDM | cache profile | 0.873 (n=3) | 0.646 (n=1) | 0.559 (n=4) |
+| NOTSOFAR ≤4 spk | TitaNet cosine | 0.529 (n=18) | 0.219 (n=5) | 0.222 (n=10) |
+| NOTSOFAR ≤4 spk | cache profile | 0.703 (n=18) | 0.678 (n=5) | 0.712 (n=11) |
+
+**The TitaNet cosine separates; the cache profile does not; the ambiguity margin
+is inverted.** On NOTSOFAR the enrollment-to-slot cosine is 0.529 for correct
+locks against ~0.22 for both wrong locks and absent accepts. The Sortformer cache
+profile is flat across the three classes (~0.70), the same failure the Libri2Mix
+cache screen recorded. The best-minus-second `profile_margin` is *higher* for bad
+locks (0.22–0.25) than for correct ones (0.12), so reject-on-ambiguity would
+remove correct locks first and is refuted as a signal here.
+
+Rejecting below a TitaNet cosine, calibrated on NOTSOFAR at a 10% correct-lock
+budget, chooses `0.30`:
+
+| corpus | threshold | correct kept | wrong removed | absent removed |
+|---|---:|---:|---:|---:|
+| NOTSOFAR (calibration) | 0.30 | 17 / 18 | 4 / 5 | 7 / 11 |
+| AMI-SDM (transfer) | 0.30 | 2 / 3 | 0 / 1 | 4 / 4 |
+
+At the zero-correct-cost point `0.20`, NOTSOFAR keeps 18/18 correct and removes
+2/5 wrong and 5/11 absent accepts; AMI at the same threshold loses 1/3 correct to
+remove all four absent accepts. Thresholds below `0.10` do nothing.
+
+**Reading.** A voice check is worth a real measurement; the cache-profile and
+ambiguity-margin mechanisms are not. The signal is the absolute cosine, not any
+margin. The probe is far too small to set a production threshold, and it does not
+transfer cleanly at one value (AMI's correct cosines are lower than NOTSOFAR's),
+so a full per-corpus run with the same calibrate-on-one/report-on-the-other split
+is the next step. No serving default moved and TS stays unexposed.
+
+**Limits.** 28 present / 16 absent trials, one run, Intel `node01`, admission
+only, no cpWER. One absent trial had no embeddable slot audio (its soft weights
+never reached half a second) and is absent from the cosine column. The AMI arm is
+four meetings, so its rates carry wide intervals. Results are under
+`/home3/adnan/data/TS_ASR/sr091_ts_probe_20260916/`.
+
 ## 10. What the model is, in accuracy terms
 
 For context on why the enrollment path exists at all — from the training

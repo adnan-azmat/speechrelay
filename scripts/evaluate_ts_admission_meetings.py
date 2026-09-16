@@ -251,6 +251,139 @@ def _trial_row(
     }
 
 
+def slot_weights(slot_probs: np.ndarray, other_probs: np.ndarray) -> np.ndarray:
+    """Soft mask for one slot: its posterior times one minus the best other slot.
+
+    The same construction as ``generate_speaker_matching_manifest.py``'s
+    ``soft_masked`` evidence, so an embedding comparison is against the slot's
+    own audio rather than the overlap it shares with another slot.
+    """
+    return np.clip(
+        np.asarray(slot_probs, dtype=np.float32)
+        * (1.0 - np.asarray(other_probs, dtype=np.float32)),
+        0.0,
+        1.0,
+    )
+
+
+def weighted_chunks(
+    audio: np.ndarray,
+    frame_weights: np.ndarray,
+    chunk_samples: int,
+    sample_rate: int = 16_000,
+) -> list[np.ndarray]:
+    """Soft-masked audio in bounded chunks with at least ``0.5 s`` of weight.
+
+    The speaker adapter caps a clip at 60 s, so a long meeting is embedded in
+    chunks and averaged; a chunk whose weights sum below half a second carries
+    no usable speaker evidence and is dropped rather than embedded as silence.
+    """
+    if chunk_samples < 1:
+        raise ValueError("chunk_samples must be positive")
+    samples_per_frame = round(sample_rate / target_evidence.FRAME_HZ)
+    sample_weights = np.repeat(np.asarray(frame_weights, dtype=np.float32), samples_per_frame)
+    if len(sample_weights) < len(audio):
+        sample_weights = np.pad(sample_weights, (0, len(audio) - len(sample_weights)))
+    sample_weights = sample_weights[: len(audio)]
+    chunks = []
+    for start in range(0, len(audio), chunk_samples):
+        segment_weights = sample_weights[start : start + chunk_samples]
+        if float(segment_weights.sum()) / sample_rate < 0.5:
+            continue
+        chunks.append(audio[start : start + chunk_samples] * segment_weights)
+    return chunks
+
+
+def slot_embedding(
+    embedder: Any,
+    audio: np.ndarray,
+    slot_probs: np.ndarray,
+    other_probs: np.ndarray,
+    chunk_seconds: float = 30.0,
+) -> np.ndarray | None:
+    """Mean normalized embedding of a slot's soft-masked audio, or None."""
+    chunks = weighted_chunks(
+        audio, slot_weights(slot_probs, other_probs), round(chunk_seconds * 16_000)
+    )
+    if not chunks:
+        return None
+    embeddings = np.asarray(embedder.embed_batch(chunks), dtype=np.float32)
+    mean = embeddings.mean(axis=0)
+    norm = float(np.linalg.norm(mean))
+    return mean / norm if norm else None
+
+
+def profile_scores(
+    enrollment_profile: np.ndarray, live_profiles: dict[int, np.ndarray], primed_slot: int
+) -> dict[str, Any]:
+    """Enrollment-to-slot cache similarities and the primed slot's separation.
+
+    ``profile_margin`` is the best slot minus the second best; a small margin
+    means the enrolled identity is ambiguous between two live slots.
+    ``profile_primed_margin`` is the primed slot minus the best other slot.
+    """
+    scores = {
+        int(slot): float(np.dot(enrollment_profile, profile))
+        for slot, profile in live_profiles.items()
+    }
+    if not scores:
+        return {
+            "profile_primed": None,
+            "profile_best_slot": None,
+            "profile_best": None,
+            "profile_second": None,
+            "profile_margin": None,
+            "profile_primed_margin": None,
+        }
+    ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+    best_slot, best = ranked[0]
+    second = ranked[1][1] if len(ranked) > 1 else None
+    primed = scores.get(int(primed_slot))
+    others = [value for slot, value in scores.items() if slot != int(primed_slot)]
+    return {
+        "profile_primed": primed,
+        "profile_best_slot": best_slot,
+        "profile_best": best,
+        "profile_second": second,
+        "profile_margin": (best - second) if second is not None else None,
+        "profile_primed_margin": (primed - max(others)) if primed is not None and others else None,
+    }
+
+
+def verification_fields(
+    embedder: Any,
+    diarizer: Any,
+    enrollment: np.ndarray,
+    audio: np.ndarray,
+    probabilities: np.ndarray,
+    primed_slot: int,
+    profile_history: Any = None,
+    chunk_seconds: float = 30.0,
+) -> dict[str, Any]:
+    """Per-trial verification score and ambiguity margins for the #112 probe."""
+    slot_probs = probabilities[:, int(primed_slot)]
+    others = np.delete(probabilities, int(primed_slot), axis=1)
+    other_probs = others.max(axis=1) if others.shape[1] else np.zeros_like(slot_probs)
+    embedding = slot_embedding(embedder, audio, slot_probs, other_probs, chunk_seconds)
+    enrollment_embedding = np.asarray(embedder.embed_batch([enrollment]), dtype=np.float32)[0]
+    fields: dict[str, Any] = {
+        "verify_cosine": None
+        if embedding is None
+        else float(np.dot(enrollment_embedding, embedding))
+    }
+    enrollment_probs, enrollment_profiles = diarizer.slot_probabilities_and_profiles(enrollment)
+    if enrollment_profiles and len(enrollment_probs):
+        enrollment_slot = int(np.argmax(enrollment_probs.sum(axis=0)))
+        enrollment_profile = enrollment_profiles.get(
+            enrollment_slot, next(iter(enrollment_profiles.values()))
+        )
+        live_profiles = profile_history[-1][1] if profile_history else {}
+        fields.update(profile_scores(enrollment_profile, live_profiles, primed_slot))
+    else:
+        fields.update(profile_scores(np.zeros(1, dtype=np.float32), {}, primed_slot))
+    return fields
+
+
 def _shard(sessions: Sequence[dict[str, Any]], index: int, count: int) -> list[dict[str, Any]]:
     if count < 1 or not 0 <= index < count:
         raise ValueError("shard index must satisfy 0 <= index < count")
@@ -275,6 +408,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-enrollment-seconds", type=float, default=12.0)
     parser.add_argument("--threads", type=int, default=16)
     parser.add_argument("--checkpoint-every", type=int, default=1)
+    parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="record TitaNet and cache-profile scores per trial (loads the speaker model)",
+    )
+    parser.add_argument("--verify-chunk-seconds", type=float, default=30.0)
     parser.add_argument("--dicone", default="/home3/adnan/repos/DiCoNe")
     return parser
 
@@ -287,6 +426,8 @@ def main() -> None:
         )
     if args.present_per_session < 0 or args.absent_per_session < 0:
         raise SystemExit("--present-per-session and --absent-per-session must be >= 0")
+    if args.verify and args.verify_chunk_seconds <= 0:
+        raise SystemExit("--verify-chunk-seconds must be positive")
     manifest, artifact, output = (
         Path(args.manifest).resolve(),
         Path(args.artifact).resolve(),
@@ -343,6 +484,12 @@ def main() -> None:
         diarizer = BatchedSortformerStreamingStno.from_loaded(
             pipeline.diarizer.model, pipeline.aligner, "cpu"
         )
+        embedder = None
+        if args.verify:
+            from dicon_serve.streaming.speaker_embedding import SpeakerEmbeddingAdapter
+
+            embedder = SpeakerEmbeddingAdapter()
+            report["verification"] = {"embedder": embedder.metadata()}
         report.update(
             {
                 "started_unix_s": time.time(),
@@ -359,6 +506,8 @@ def main() -> None:
                     "shard_count": args.shard_count,
                     "limit_sessions": args.limit_sessions,
                     "gate_eligible": args.limit_sessions is None,
+                    "verify": args.verify,
+                    "verify_chunk_seconds": args.verify_chunk_seconds,
                     "min_enrollment_seconds": args.min_enrollment_seconds,
                     "gate": {
                         "threshold": target_evidence.THRESHOLD,
@@ -419,7 +568,7 @@ def main() -> None:
                     prefix, chunk_len=12
                 )
                 primed_slot = int(np.argmax(prefix_probs.sum(axis=0)))
-                probabilities, _ = diarizer.slot_probabilities_after_prefill(
+                probabilities, profile_history = diarizer.slot_probabilities_after_prefill(
                     prefix, audio, prefill_chunk_len=12
                 )
                 if probabilities.ndim != 2 or probabilities.shape[1] != 4:
@@ -456,6 +605,19 @@ def main() -> None:
                     if lock_frame is None
                     else (lock_frame + 1) / target_evidence.FRAME_HZ,
                 }
+                if embedder is not None:
+                    row.update(
+                        verification_fields(
+                            embedder,
+                            diarizer,
+                            enrollment,
+                            audio,
+                            probabilities,
+                            primed_slot,
+                            profile_history=profile_history,
+                            chunk_seconds=args.verify_chunk_seconds,
+                        )
+                    )
                 report["trials"].append(row)
                 report["completed_cuts"] = len(report["trials"])
                 if activity_dump is not None:

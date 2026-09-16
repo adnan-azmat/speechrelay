@@ -6,6 +6,8 @@ import json
 import sys
 from pathlib import Path
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     "evaluate_ts_admission_meetings", ROOT / "scripts/evaluate_ts_admission_meetings.py"
@@ -130,3 +132,69 @@ def test_shard_is_a_deterministic_partition():
     shards = [MEET._shard(sessions, index, 2) for index in range(2)]
     assert [session["session_id"] for session in shards[0]] == ["s0", "s2", "s4"]
     assert [session["session_id"] for session in shards[1]] == ["s1", "s3"]
+
+
+class _FakeEmbedder:
+    def embed_batch(self, audios):
+        return np.ones((len(audios), 2), dtype="float32") / np.sqrt(2)
+
+    def metadata(self):
+        return {"adapter": "fake"}
+
+
+class _FakeDiarizer:
+    def __init__(self, profiles=None):
+        self._profiles = profiles if profiles is not None else {0: [1.0, 0.0], 1: [0.9, 0.44]}
+
+    def slot_probabilities_and_profiles(self, audio):
+        probabilities = np.zeros((3, 4), dtype="float32")
+        probabilities[:, 0] = 0.9
+        return probabilities, self._profiles
+
+
+def test_slot_weights_soft_masks_against_the_best_other_slot():
+    weights = MEET.slot_weights([0.9, 0.2], [0.3, 0.9])
+    assert np.allclose(weights, [0.63, 0.02], atol=1e-6)
+
+
+def test_weighted_chunks_skip_silence_and_bound_chunk_size():
+    audio = np.ones(40_000, dtype="float32")
+    chunks = MEET.weighted_chunks(audio, np.ones(32, dtype="float32"), 16_000)
+    assert [len(chunk) for chunk in chunks] == [16_000, 16_000, 8_000]
+    quiet = np.zeros(24_000, dtype="float32")
+    assert MEET.weighted_chunks(np.ones(24_000, dtype="float32"), quiet[:19], 16_000) == []
+
+
+def test_slot_embedding_is_normalized_and_none_without_evidence():
+    audio = np.ones(20_000, dtype="float32")
+    slot = np.ones(16, dtype="float32")
+    other = np.zeros(16, dtype="float32")
+    embedding = MEET.slot_embedding(_FakeEmbedder(), audio, slot, other)
+    assert embedding is not None and abs(float(np.linalg.norm(embedding)) - 1.0) < 1e-6
+    assert MEET.slot_embedding(_FakeEmbedder(), audio, slot, np.ones(16, dtype="float32")) is None
+
+
+def test_profile_scores_report_margin_and_missing_slots():
+    scores = MEET.profile_scores(np.array([1.0, 0.0]), {0: [1.0, 0.0], 1: [0.9, 0.44]}, 0)
+    assert scores["profile_best_slot"] == 0
+    assert scores["profile_margin"] is not None and abs(scores["profile_margin"] - 0.1) < 1e-6
+    empty = MEET.profile_scores(np.array([1.0, 0.0]), {}, 0)
+    assert empty["profile_margin"] is None and empty["profile_primed"] is None
+
+
+def test_verification_fields_bind_the_enrollment_to_the_primed_slot():
+    audio = np.zeros(40_000, dtype="float32")
+    probabilities = np.zeros((32, 4), dtype="float32")
+    probabilities[:, 0] = 0.9
+    enrollment = np.ones(20_000, dtype="float32")
+    fields = MEET.verification_fields(
+        _FakeEmbedder(),
+        _FakeDiarizer(),
+        enrollment,
+        audio,
+        probabilities,
+        0,
+        profile_history=[(0, {0: [1.0, 0.0], 1: [0.9, 0.44]})],
+    )
+    assert abs(fields["verify_cosine"] - 1.0) < 1e-6
+    assert fields["profile_best_slot"] == 0 and fields["profile_primed"] is not None

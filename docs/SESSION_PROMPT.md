@@ -432,6 +432,11 @@ authorization.
   `effective = 0` as its own clause. If only one changes, a row can be hidden
   without ever being swept, or swept while still visible. #109 widened the tests
   around this; keep them aligned.
+- **The core doctor caps each check at 10 s** (`_COMMAND_TIMEOUT_SECONDS`). On a
+  loaded login node `governance_tests` exceeds that in process startup even
+  though the three files report ~1.2 s of test time (18 s wall clock) and the
+  receipt records it `unknown`, not `fail`. Run the three governance files
+  directly for a real count.
 
 ## Start here: current plan and evidence
 

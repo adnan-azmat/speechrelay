@@ -11,6 +11,11 @@ on:
   pull_request:
     branches: ['perf/engine-efficiency', 'main']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Build the worker image and push it to ACR by digest (#43)"
+        type: boolean
+        default: false
 
 # Least privilege; this workflow needs nothing else.
 permissions:
@@ -246,3 +251,69 @@ jobs:
             echo "error: check_deploy_assets.py reported a SKIP - deploy assets are not fully verified" >&2
             exit 1
           fi
+
+  # #43: publish the worker image to ACR by digest. Manual only, so a missing
+  # identity cannot turn main's CI red, and no secret is stored in GitHub. It
+  # `needs` the checkout-only jobs above, so in one dispatch a failed required
+  # check prevents publication.
+  #
+  # `azure/login` below needs an Azure app that holds AcrPush on
+  # `speechrelayacr` with a GitHub OIDC federated credential for this
+  # repository. The ids are repository variables, not secrets; the owner
+  # creates the app (docs/DECISIONS.md, 2026-09-16). Until it exists this job
+  # cannot run, and no run has produced a digest yet.
+  #
+  # The build runs as an ACR Task through `scripts/acr_build.sh --push`, so the
+  # shipped-image test tier runs inside the image
+  # (`deploy/azure/acr-task.yaml`), kept deliberately separate from the
+  # checkout-only fast tier above. A model or precision change still needs the
+  # paired accuracy gate (docs/DEPLOYMENT.md section 9) before a human deploys
+  # the resulting digest; this job does not replace that gate, and it deploys
+  # nothing itself.
+  publish:
+    name: Publish worker image by digest
+    runs-on: ubuntu-latest
+    needs: [governance, fast-tier, deploy-assets]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # fetch-depth: 0: acr_build.sh stamps the build with `git log -1`, and the
+      # receipt names the exact source revision.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Azure login (GitHub OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_ACR_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build shipped image and push by digest
+        run: |
+          set -euo pipefail
+          scripts/acr_build.sh --push | tee acr-build.log
+
+      # The ACR task prints the pushed RepoDigest as its last line. If it is
+      # absent the build did not publish, so fail rather than write a receipt
+      # that maps a source revision to nothing.
+      - name: Write the source-to-digest receipt
+        run: |
+          set -euo pipefail
+          digest=$(grep -oE 'speechrelayacr\.azurecr\.io/dicon-serve@sha256:[0-9a-f]{64}' acr-build.log | tail -n 1)
+          if [ -z "$digest" ]; then
+            echo "error: no dicon-serve RepoDigest in the ACR output; nothing was published" >&2
+            exit 1
+          fi
+          printf '{"source_revision":"%s","image_digest":"%s"}\n' "$GITHUB_SHA" "$digest" > image-receipt.json
+          cat image-receipt.json
+
+      - name: Upload the image receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-receipt-${{ github.sha }}
+          path: image-receipt.json

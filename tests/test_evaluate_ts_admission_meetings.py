@@ -182,6 +182,17 @@ def test_profile_scores_report_margin_and_missing_slots():
     assert empty["profile_margin"] is None and empty["profile_primed"] is None
 
 
+def test_slot_cosine_uses_only_frames_before_the_limit():
+    embedder = _FakeEmbedder()
+    enrollment_embedding = np.array([1.0, 0.0], dtype="float32")
+    audio = np.ones(40_000, dtype="float32")
+    probabilities = np.zeros((32, 4), dtype="float32")
+    probabilities[:, 0] = 0.9
+    assert MEET.slot_cosine(embedder, enrollment_embedding, audio, probabilities, 0, 16) is not None
+    quiet = np.zeros((32, 4), dtype="float32")
+    assert MEET.slot_cosine(embedder, enrollment_embedding, audio, quiet, 0, 16) is None
+
+
 def test_verification_fields_bind_the_enrollment_to_the_primed_slot():
     audio = np.zeros(40_000, dtype="float32")
     probabilities = np.zeros((32, 4), dtype="float32")
@@ -195,6 +206,23 @@ def test_verification_fields_bind_the_enrollment_to_the_primed_slot():
         probabilities,
         0,
         profile_history=[(0, {0: [1.0, 0.0], 1: [0.9, 0.44]})],
+        lock_frame=13,
     )
     assert abs(fields["verify_cosine"] - 1.0) < 1e-6
+    assert fields["verify_cosine_lock"] == fields["verify_cosine"]
     assert fields["profile_best_slot"] == 0 and fields["profile_primed"] is not None
+
+
+def test_verification_fields_without_a_lock_record_nothing_causal():
+    audio = np.zeros(40_000, dtype="float32")
+    probabilities = np.zeros((32, 4), dtype="float32")
+    probabilities[:, 0] = 0.9
+    fields = MEET.verification_fields(
+        _FakeEmbedder(),
+        _FakeDiarizer(),
+        np.ones(20_000, dtype="float32"),
+        audio,
+        probabilities,
+        0,
+    )
+    assert fields["verify_cosine_lock"] is None and fields["verify_cosine_lock3"] is None

@@ -23,7 +23,15 @@ from typing import Any
 #: Reject a trial when its score is below the threshold.  ``margin`` fields are
 #: ambiguity measures: a low margin means another slot fits the enrollment
 #: almost as well as the primed slot.
-RULES = ("verify_cosine", "profile_primed", "profile_margin", "profile_primed_margin")
+RULES = (
+    "verify_cosine",
+    "verify_cosine_lock",
+    "verify_cosine_lock3",
+    "verify_cosine_lock5",
+    "profile_primed",
+    "profile_margin",
+    "profile_primed_margin",
+)
 
 #: The most correct locks a calibration may give up, as a share of its correct
 #: locks, before a threshold is rejected as too costly.
@@ -172,7 +180,7 @@ def main() -> None:
         args.output.write_text(json.dumps(payload, indent=2, allow_nan=False) + "\n")
     print("corpus               outcome                n  mean    median")
     for corpus in corpora:
-        for rule in ("verify_cosine", "profile_primed", "profile_margin"):
+        for rule in ("verify_cosine", "verify_cosine_lock", "profile_primed", "profile_margin"):
             for outcome, stats in payload["rules"][rule][corpus]["scores"].items():
                 mean = "n/a" if stats["mean"] is None else f"{stats['mean']:.3f}"
                 median = "n/a" if stats["median"] is None else f"{stats['median']:.3f}"

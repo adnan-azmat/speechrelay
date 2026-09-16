@@ -350,6 +350,31 @@ def profile_scores(
     }
 
 
+def slot_cosine(
+    embedder: Any,
+    enrollment_embedding: np.ndarray,
+    audio: np.ndarray,
+    probabilities: np.ndarray,
+    primed_slot: int,
+    frame_limit: int,
+    chunk_seconds: float = 30.0,
+) -> float | None:
+    """Enrollment cosine against the primed slot using only frames before ``frame_limit``.
+
+    A live gate must decide at the lock, not from the whole meeting; this is the
+    causal form the #112 build would use.
+    """
+    frame_limit = max(1, min(int(frame_limit), int(probabilities.shape[0])))
+    samples_per_frame = round(16_000 / target_evidence.FRAME_HZ)
+    end = min(len(audio), frame_limit * samples_per_frame)
+    window = probabilities[:frame_limit]
+    slot_probs = window[:, int(primed_slot)]
+    others = np.delete(window, int(primed_slot), axis=1)
+    other_probs = others.max(axis=1) if others.shape[1] else np.zeros_like(slot_probs)
+    embedding = slot_embedding(embedder, audio[:end], slot_probs, other_probs, chunk_seconds)
+    return None if embedding is None else float(np.dot(enrollment_embedding, embedding))
+
+
 def verification_fields(
     embedder: Any,
     diarizer: Any,
@@ -359,18 +384,30 @@ def verification_fields(
     primed_slot: int,
     profile_history: Any = None,
     chunk_seconds: float = 30.0,
+    lock_frame: int | None = None,
 ) -> dict[str, Any]:
     """Per-trial verification score and ambiguity margins for the #112 probe."""
-    slot_probs = probabilities[:, int(primed_slot)]
-    others = np.delete(probabilities, int(primed_slot), axis=1)
-    other_probs = others.max(axis=1) if others.shape[1] else np.zeros_like(slot_probs)
-    embedding = slot_embedding(embedder, audio, slot_probs, other_probs, chunk_seconds)
     enrollment_embedding = np.asarray(embedder.embed_batch([enrollment]), dtype=np.float32)[0]
     fields: dict[str, Any] = {
-        "verify_cosine": None
-        if embedding is None
-        else float(np.dot(enrollment_embedding, embedding))
+        "verify_cosine": slot_cosine(
+            embedder,
+            enrollment_embedding,
+            audio,
+            probabilities,
+            primed_slot,
+            probabilities.shape[0],
+            chunk_seconds,
+        )
     }
+    offsets = {"lock": 0.0, "lock3": 3.0, "lock5": 5.0}
+    for name, offset in offsets.items():
+        if lock_frame is None:
+            fields[f"verify_cosine_{name}"] = None
+            continue
+        limit = int(lock_frame) + 1 + round(offset * target_evidence.FRAME_HZ)
+        fields[f"verify_cosine_{name}"] = slot_cosine(
+            embedder, enrollment_embedding, audio, probabilities, primed_slot, limit, chunk_seconds
+        )
     enrollment_probs, enrollment_profiles = diarizer.slot_probabilities_and_profiles(enrollment)
     if enrollment_profiles and len(enrollment_probs):
         enrollment_slot = int(np.argmax(enrollment_probs.sum(axis=0)))
@@ -616,6 +653,7 @@ def main() -> None:
                             primed_slot,
                             profile_history=profile_history,
                             chunk_seconds=args.verify_chunk_seconds,
+                            lock_frame=lock_frame,
                         )
                     )
                 report["trials"].append(row)

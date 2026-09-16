@@ -1,5 +1,20 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-16 — #112: test the early-decision voice check offline before building
+
+Owner decision, after the full-corpus measurement (§9j).
+
+The full measurement showed the whole-meeting TitaNet enrollment-to-primed-slot
+cosine removes about 60% of wrong locks and 75–100% of absent accepts for about
+5–8% of correct locks on both corpora. The open question is whether the check
+still separates when it must decide **early**, at the lock (~1–2 s), with far
+less audio — the measured score used the whole meeting.
+
+**Decision (owner, 2026-09-16): test the early-decision (lock-time) cosine
+offline on a small subset before any build.** The harness records it; if it
+separates, build the causal gate; if not, stop. No serving change; TS stays
+unexposed.
+
 ## 2026-09-16 — #112: the voice check survives the probe, reject-on-ambiguity is refuted
 
 Owner decision, asked after the pooled probe.

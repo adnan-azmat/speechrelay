@@ -603,15 +603,17 @@ rollout and issuance work.
 
 ### Baseline measured on 2026-09-17 (no-ready-work session)
 
-dicon_serve was on `main`, clean, at `3d4f1cb`; the script, test, docs and this
-handoff sit on top. Only dicon_serve's working tree was opened and measured; the
-five siblings were read at their HEADs and their latest CI checked, nothing
-more. All commands were run by the orchestrator in the main checkout. Nothing
-was deployed; the only network calls were read-only GitHub queue and CI checks.
+dicon_serve was on `main`, clean, at `3d4f1cb`; this session's script, test,
+docs and handoff sit on top. Only dicon_serve's working tree was opened and
+measured; the five siblings were read at their HEADs and their latest CI
+checked, nothing more. The full tier was run both before the change, at
+`3d4f1cb`, and on the final tree. All commands were run by the orchestrator in
+the main checkout. Nothing was deployed; the only network calls were read-only
+GitHub queue and CI checks.
 
 | Repository | Revision | Checks run |
 |---|---|---|
-| dicon_serve | `3d4f1cb` | `ruff check` + `ruff format --check` clean; governance tests **22 passed**; full fast tier **783 passed / 13 skipped** (12:41); new `test_publish_identity.py` **5 passed**; `scripts/create_publish_identity.sh` verified offline against a mock `az`/`gh` (first run, idempotent re-run, drifted-subject refusal) — never run against Azure; `docs/DEPLOYMENT.md`, `docs/DECISIONS.md` and this handoff edited |
+| dicon_serve | `3d4f1cb` | `ruff check` + `ruff format --check` clean; governance tests **22 passed**; full fast tier **788 passed / 13 skipped** (8:18) on the final tree, and **783 / 13** (12:41) at this revision before the change; new `test_publish_identity.py` **5 passed**; `scripts/create_publish_identity.sh` verified offline against a mock `az`/`gh` (first run, idempotent re-run, drifted-subject refusal) — never run against Azure; `docs/DEPLOYMENT.md`, `docs/DECISIONS.md` and this handoff edited |
 | speechrelay-docs | `600ce40` | not opened this session; latest CI **success** |
 | speechrelay-www | `06d3023` | not opened this session; latest CI **success** |
 | speechrelay-control | `aa6b3d2` | not opened this session; latest CI **success** |

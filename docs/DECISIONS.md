@@ -1,5 +1,23 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-16 — #112: the voice check survives the probe, reject-on-ambiguity is refuted
+
+Owner decision, asked after the pooled probe.
+
+The probe (`docs/ACCURACY.md` §9i; Slurm `11469`/`11470`, clean `b195274`, 28
+present / 16 absent trials) measured both candidate mechanisms. The TitaNet
+enrollment-to-primed-slot cosine separates correct locks (mean 0.529 NOTSOFAR,
+0.403 AMI) from wrong locks and absent accepts (~0.22 / ~0.13). The Sortformer
+cache profile is flat across all three classes (~0.70), and the
+best-minus-second ambiguity margin is *inverted* (bad locks 0.22–0.25, correct
+0.12), so a margin threshold removes correct locks first.
+
+**Decision (owner, 2026-09-16): run the full AMI-SDM and NOTSOFAR corpora with
+`--verify` before any build, highly parallelized, avoiding nodes 02/04/05/06/08.**
+The probe is too small to set a production threshold. Reject-on-ambiguity is
+refuted and is not rebuilt. No serving change; TS stays unexposed, and a gated
+build still needs the owner's explicit go-ahead.
+
 ## 2026-09-16 — #112: measure both fix mechanisms on a small pooled meeting subset before building
 
 Owner decision, asked at the close of the #112 diagnosis session.

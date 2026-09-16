@@ -4,15 +4,14 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-16** (#112's pooled probe landed: on AMI-SDM + NOTSOFAR a
-TitaNet enrollment-to-primed-slot cosine separates correct locks (~0.53) from
-wrong locks and absent accepts (~0.22), while the Sortformer cache profile is
-flat and the ambiguity margin is inverted, so reject-on-ambiguity is refuted.
-Calibrated on NOTSOFAR at a 10% cost budget it keeps 17/18 correct and removes
-4/5 wrong and 7/11 absent accepts. Small probe, admission only, no serving
-change; the next step — a full per-corpus run with `--verify` or a gated build —
-is the owner's call. Next tasks: #112 follow-up, then #35 or #43, then the review
-queue).
+Last updated: **2026-09-16** (#112's full-corpus measurement landed: on AMI-SDM
+and NOTSOFAR ≤4-speaker the TitaNet enrollment-to-primed-slot cosine separates
+correct locks (~0.52) from wrong locks and absent accepts (~0.20); the cache
+profile is flat and the ambiguity margin inverted, so both are refuted; and a
+`0.30` reject calibrated on NOTSOFAR keeps 218/231 correct while removing 52/86
+wrong locks and 61/77 absent accepts. Admission only, gate unchanged, no serving
+change; the build-or-stop decision is the owner's. Next tasks: #112 build
+decision, then #35 or #43, then the review queue).
 
 ## Paste this same prompt every time
 
@@ -139,49 +138,38 @@ a background scheduler; the owner still starts each session.
 
 ### Current next-session navigation
 
-The 2026-09-16 sessions closed the #112 diagnosis phase. First an offline
-attribution of the recorded #78 dumps (`docs/ACCURACY.md` §9h, tool
-`scripts/attribute_ts_meeting_admission.py`, `dicon_serve` `371283e`) showed a
-wrong lock is two populations. Then the owner's pooled probe (§9i; harness
-`--verify`, `dicon_serve` `b195274`) measured both candidate fix mechanisms on a
-small AMI-SDM + NOTSOFAR subset (Slurm `11469`/`11470`).
+The 2026-09-16 sessions closed the #112 **measurement** phase. An offline
+attribution of the recorded #78 dumps (`docs/ACCURACY.md` §9h) showed a wrong
+lock is two populations; a small pooled probe (§9i) showed only the TitaNet
+voice check separates; and the **full corpora (§9j, `dicon_serve` `30883f8`)
+confirmed it**.
 
-**The diagnosis: a wrong lock is two failures in one bucket, and absent accepts
-are speaker-verifiable.**
+**The full-corpus result (admission only; the `0.5 / 13` gate is unchanged and
+reproduces §9g exactly):**
 
-- A wrong lock's primed slot holds the target for a mean 0.469 (AMI) / 0.481
-  (NOTSOFAR) of its active frames, against 0.876 / 0.918 for a correct lock.
-- About 40% of wrong locks (4/11 AMI, 33/75 NOTSOFAR) have the target in the
-  primed slot: shared-slot / mapping ambiguity. The other ~60% (7/11, 42/75) lock
-  another identity's slot: a prefill / slot-assignment error no evidence
-  threshold can reach.
-- An absent accept's primed slot is a real present speaker (purity 0.78 / 0.89).
-
-**The probe says which mechanism works.**
-
-- The TitaNet enrollment-to-primed-slot cosine separates correct locks (mean
-  0.529 NOTSOFAR, 0.403 AMI) from wrong locks and absent accepts (~0.22 / 0.13).
-- The Sortformer cache profile is flat across classes (~0.70), the same failure
-  as the Libri2Mix cache screen.
-- The best-minus-second ambiguity margin is **inverted** (bad locks 0.22–0.25,
-  correct 0.12), so **reject-on-ambiguity is refuted** on this probe.
-- Calibrated on NOTSOFAR at a 10% correct-lock budget, reject below cosine
-  `0.30` keeps 17/18 correct and removes 4/5 wrong and 7/11 absent accepts; the
-  AMI transfer keeps 2/3 correct. At zero cost (`0.20`) NOTSOFAR keeps 18/18 and
-  removes 2/5 wrong and 5/11 absent.
-- **No gate value moved**; TS stays unexposed. This is a measured reduction on a
-  small probe, not a production threshold.
+- TitaNet enrollment-to-primed-slot cosine by outcome: correct 0.515 (AMI) /
+  0.539 (NOTSOFAR), wrong 0.231 / 0.259, absent accept 0.127 / 0.190.
+- The Sortformer cache profile is flat or inverted and the ambiguity margin is
+  inverted on both corpora, so **reject-on-ambiguity and cache-profile matching
+  are refuted at full size**.
+- Calibrated on NOTSOFAR at a 10% correct-lock budget and reported on AMI,
+  rejecting below cosine `0.30`: pooled keeps **218/231** correct (−5.6%),
+  removes **52/86** wrong locks (−60.5%) and **61/77** absent accepts (−79.2%).
+  AMI alone: 48/52 correct, 7/11 wrong, 14/14 absent.
+- The cheaper `0.20` point keeps 229/231 correct (−0.9%) and removes 36/86 wrong
+  and 47/77 absent accepts.
+- **No gate value moved**; TS stays unexposed; **nothing is wired into serving**.
 
 #106, #108, #109 and #73 remain in review.
 
 **Next session: three tasks.**
 
 1. **[#112](https://github.com/adnan-azmat/speechrelay/issues/112) (P2, core,
-   ready):** **run the full AMI-SDM and NOTSOFAR corpora with `--verify`, sweep
-   with the same calibrate-on-one/report-on-the-other split, and report whether
-   the TitaNet voice check holds at full size.** No serving change and no
-   production threshold without the owner; reject-on-ambiguity is refuted by
-   §9i and should not be rebuilt. One owner question is pending below.
+   ready):** the owner decides whether to build the causal, gated voice check and
+   re-measure (a serving change needing explicit go-ahead), or stop here. The
+   measured cosine is whole-meeting, so the build must re-measure a causal form
+   before any default moves. Reject-on-ambiguity is refuted by §9i/§9j and must
+   not be rebuilt.
 2. **[#35](https://github.com/adnan-azmat/speechrelay/issues/35) documentation
    parity** or **[#43](https://github.com/adnan-azmat/speechrelay/issues/43)**
    the build-and-publish pipeline: small, independent, safe alternates. #43's own
@@ -198,24 +186,28 @@ authorization). Do not start the activation or the migration without that
 authorization. Safe alternate:
 [#32](https://github.com/adnan-azmat/speechrelay/issues/32) marketing clarity.
 
-**One owner question is pending for the next session (#112).** Recommendation:
-**run the full per-corpus measurement before any build** — the probe is far too
-small to set a threshold, and only the voice check survived it. The owner's
-choice: (a) full per-corpus run with `--verify` first (recommended), (b) build
-the gated voice check now, or (c) stop #112 at the probe.
+**One owner question is pending for the next session (#112).** The measurement is
+done and meets #112's acceptance on the corpora; the remaining choice is the
+product one. Recommendation: **(a) build the causal, gated voice check and
+re-measure it before any threshold is adopted** — the reduction is large and
+consistent across both corpora for a small correct-lock cost. Alternatives:
+(b) stop #112 at the measurement.
 
 **Owner decision 2026-09-16 (#112, `docs/DECISIONS.md`):** measure **both**
 speaker verification on the primed slot and reject-on-ambiguity on a **very
 small probe set pooled from different meeting datasets**, review the metrics, and
-only then decide whether either is worth building. The probe is done (§9i): the
-voice check survives, the cache profile and ambiguity margin do not.
+only then decide whether either is worth building; then the owner approved the
+full corpora with `--verify`. Both are done (§9i, §9j): the voice check survives;
+the cache profile and ambiguity margin do not.
 
 **Everything else below is decided.**
 - #112's diagnosis (2026-09-16): wrong locks are ~40% shared-slot ambiguity and
   ~60% other-speaker; absent accepts light clean present speakers
   (`docs/ACCURACY.md` §9h).
-- #112's probe (2026-09-16): TitaNet cosine separates (~0.53 vs ~0.22); cache
-  profile flat; ambiguity margin inverted (`docs/ACCURACY.md` §9i).
+- #112's full measurement (2026-09-16): TitaNet cosine separates (correct ~0.52,
+  bad ~0.20); a calibrated `0.30` reject keeps 218/231 correct and removes
+  52/86 wrong and 61/77 absent accepts; cache profile flat, ambiguity margin
+  inverted (`docs/ACCURACY.md` §9j).
 - The conditional `0.8 / 13` target is **dropped** (owner, 2026-09-16). The
   meeting-domain curve does not support it; the gate stays `0.5` / `13` and no
   production default changed (`docs/ACCURACY.md` §9g, `docs/DECISIONS.md`). The
@@ -460,16 +452,17 @@ These do not expand the owner's launch bar. Do not recreate closed
 #83/#84/#85/#86/#88/#89/#90, #97/#98/#100/#101 or #105 from historical
 descriptions. #87 remains open for rollout and issuance work.
 
-### Baseline measured on 2026-09-16 (#112 diagnosis and pooled probe)
+### Baseline measured on 2026-09-16 (#112 measurement phase)
 
 dicon_serve was on `main`, clean, at `a4088f1`; the sessions landed `371283e`
-(attribution), `b195274` (harness `--verify` + sweep), and this handoff's parent.
-Commands were run by the orchestrator in the main checkout. Nothing was deployed
-and no cloud call was made; the probe used the existing Slurm allocation.
+(attribution), `b195274` (harness `--verify` + sweep), `30883f8` (§9j), and this
+handoff's parent. Commands were run by the orchestrator in the main checkout.
+Nothing was deployed and no cloud call was made; the runs used the existing Slurm
+allocation.
 
 | Repository | Revision | Checks run |
 |---|---|---|
-| dicon_serve | `51b0c09` | doctor (`--probe-github`) clean at start at `a4088f1`; `ruff check .` and `ruff format --check .` clean (140 files); fast tier **781 passed / 13 skipped**; verification probe Slurm `11467` smoke + `11469` AMI-SDM + `11470` NOTSOFAR all `COMPLETED` on `node01`, `git_commit b195274`, `git_dirty false`; sweep `sweep-probe.json` records the §9i table; pushed and CI **success** at `b195274` |
+| dicon_serve | `30883f8` | doctor (`--probe-github`) clean at start at `a4088f1`; `ruff check .` and `ruff format --check .` clean (140 files); fast tier **781 passed / 13 skipped**; full verification run Slurm shards `11471`–`11501` (15 shards, all `COMPLETED`, `git_dirty false`) covering AMI 16/16 and NOTSOFAR 70/70 sessions exactly once; `sweep-full.json` records §9j; pushed and CI **success** |
 | speechrelay-control | `aa6b3d2` | not opened this session; carried forward |
 | speechrelay-play | `11c3bb4` | not opened this session |
 | speechrelay-www | `070d6c4` | not opened this session |
@@ -503,22 +496,28 @@ evidence.
   `slot-activity-*.jsonl` re-sweeps admission; `result-11247.json` still carries
   its old cumulative-13 summary and is superseded by the fresh canonical run.
   Do not quote the Libri2Mix gate curve as if it governed meetings.
-- **#112: the probe refutes reject-on-ambiguity and keeps the voice check**
-  (2026-09-16, §9i). The TitaNet enrollment-to-primed-slot cosine separates
-  correct locks (~0.53 NOTSOFAR, ~0.40 AMI) from wrong locks and absent accepts
-  (~0.22 / ~0.13); the Sortformer cache profile is flat (~0.70) across classes
-  and the best-minus-second margin is *inverted* (bad locks 0.22–0.25, correct
-  0.12), so a margin threshold removes correct locks first. Only the absolute
-  cosine is worth pursuing; do not rebuild the cache-profile or margin rule.
-- **Do not propose an embedding stage as if it were new, and do not overread the
-  probe.** On Libri2Mix embedding matchers were rejected (TitaNet 23–50%
-  identification, weighted WeSpeaker 59.4%, Sortformer-cache cosine 62.5%,
-  ReDimNet2 23.3% at zero observed false accepts; `docs/ACCURACY.md` §9,
+- **#112: the voice check survives at full scale; reject-on-ambiguity and
+  cache-profile matching are refuted** (2026-09-16, §9i/§9j). The TitaNet
+  enrollment-to-primed-slot cosine separates correct locks (~0.52 both corpora)
+  from wrong locks and absent accepts (~0.23/0.13 AMI, 0.26/0.19 NOTSOFAR). The
+  Sortformer cache profile is flat or inverted, and the best-minus-second margin
+  is *inverted* (correct 0.11–0.16 against absent 0.28–0.29), so a margin
+  threshold removes correct locks first. Only the absolute cosine is worth
+  pursuing; do not rebuild the cache-profile or margin rule.
+- **Do not propose an embedding stage as if it were new, and do not quote the
+  cosine as a serving default.** On Libri2Mix embedding matchers were rejected
+  (TitaNet 23–50% identification, weighted WeSpeaker 59.4%, Sortformer-cache
+  cosine 62.5%, ReDimNet2 23.3% at zero observed false accepts; §9,
   `docs/RESEARCH.md`), and the production path loads no verification model. The
-  §9i probe is 28 present / 16 absent trials on one Intel node and does not
-  transfer cleanly at one threshold (AMI loses a correct lock where NOTSOFAR does
-  not), so it justifies a full per-corpus measurement, never a production
-  threshold.
+  §9j cosine is measured over the **whole meeting's** soft-masked primed-slot
+  audio, not causally at lock time, and a rejected lock suppresses output — so a
+  live gate needs the causal form re-measured before any threshold is adopted.
+  No serving default has moved.
+- **A clean tree is part of the measurement, not paperwork.** On 2026-09-16 an
+  uncommitted `docs/DECISIONS.md` edit while the full run was loading marked 11
+  of 15 shards `git_dirty`. They were cancelled and resubmitted at `672670e7`.
+  Commit everything **before** submitting; the harness records
+  `git status --porcelain` at model load and any dirty path invalidates the run.
 - All five front ends contain the shared design system and pin tooling.
   Status remains an explicitly labelled placeholder, not an operational monitor.
 - A single git commit cannot span separate repositories. #107 must coordinate

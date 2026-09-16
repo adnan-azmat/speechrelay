@@ -1,5 +1,28 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-17 — #43: the owner authorizes the orchestrator to run the activation script
+
+Owner decision, asked when the queue still had no `status:ready` issue and the
+host was found to have an **active Azure CLI login** that can list Entra apps
+and see `speechrelayacr` — so the earlier premise that the sandbox blocks
+identity creation no longer held. No app named
+`speechrelay-github-oidc-publish` existed and the three repository variables
+were unset.
+
+The owner chose that the **orchestrator runs `scripts/create_publish_identity.sh`**
+and then dispatches the already-drafted manual publish job
+(`dicon_serve` `740dd0a`, `workflow_dispatch` with `publish=true`) once, recording
+the first digest receipt. This supersedes only the execution clause of the
+2026-09-17 entry below ("the owner runs it"); the earlier design decision — a
+reviewed script rather than a portal-only runbook — stands.
+
+The script creates a least-privilege Entra app with **no stored secret**, one
+GitHub OIDC federated credential for this repository's `main`, and **AcrPush**
+on `speechrelayacr`, then sets `AZURE_ACR_CLIENT_ID`, `AZURE_TENANT_ID` and
+`AZURE_SUBSCRIPTION_ID` as repository variables without printing any id. It
+deploys nothing. The publish job publishes an image digest; a human still
+deploys it, and no model or precision change skips the paired accuracy gate.
+
 ## 2026-09-17 — #43: the orchestrator prepares the activation script; the owner runs it
 
 Owner decision, asked at the start of the session because #43 (the chosen next

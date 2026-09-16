@@ -4,13 +4,17 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-16** (#112 is measured out and **closed**: the
-whole-meeting TitaNet cosine separates correct locks (~0.52) from wrong locks and
-absent accepts (~0.20), but the causal lock-time form a live gate needs is flat
-and often unavailable, and +3/+5 s fails on AMI, so no build was made.
-Reject-on-ambiguity is inverted and cache-profile matching is flat. No gate value
-moved, TS stays unexposed, nothing wired into serving. Next tasks: #35 or #43,
-then the review queue).
+Last updated: **2026-09-16** (evening session. **#35 documentation slice
+landed** — `speechrelay-docs` `a8921e4`, CI green: the docs home no longer
+presents both protocol modes as simply offered; it names the free playground
+(`mt_asr`, up to 2 speakers, limited availability) and marks `ts_asr` and
+counts above 2 as documented-but-not-available. **#106, #109 and #73 were
+independently verified and closed.** **#43 is blocked + needs-owner** on an
+owner-created GitHub-OIDC Azure app with AcrPush. #108 still waits for #107.
+Owner decisions recorded in `docs/DECISIONS.md`: #73 fail-closed confirmed;
+#43 CI publishes by digest via federated identity; the standing push covers
+non-legal docs/marketing copy only. Next tasks: #32, then draft #43's workflow
+offline, then #108 via #107).
 
 ## Paste this same prompt every time
 
@@ -137,12 +141,14 @@ a background scheduler; the owner still starts each session.
 
 ### Current next-session navigation
 
-The 2026-09-16 sessions closed the #112 **measurement** phase. An offline
-attribution of the recorded #78 dumps (`docs/ACCURACY.md` §9h) showed a wrong
-lock is two populations; a pooled probe (§9i) showed only the TitaNet voice check
-separates; the full corpora (§9j) confirmed it; and the **causal (lock-time) form
-was then tested and failed (§9k, `dicon_serve` `085559e`), so the build is
-stopped.**
+**2026-09-16 evening session.** The docs-availability slice of #35 landed, and
+the #106/#109/#73 review queue was cleared; #43 is now blocked on an owner
+identity. Nothing was deployed. The #112 **measurement** phase remains closed:
+an offline attribution of the recorded #78 dumps (`docs/ACCURACY.md` §9h) showed
+a wrong lock is two populations; a pooled probe (§9i) showed only the TitaNet
+voice check separates; the full corpora (§9j) confirmed it; and the **causal
+(lock-time) form failed** (§9k, `dicon_serve` `085559e`), so the build is
+stopped.
 
 **The measurement, in one line each:**
 
@@ -158,20 +164,30 @@ stopped.**
   corpora — both refuted at full size.
 - **No gate value moved**; TS stays unexposed; **nothing is wired into serving**.
 
-#106, #108, #109 and #73 remain in review.
+**#106, #109 and #73 are closed after independent verification; #108 remains in
+review and is owner-gated on #107** (its browser review happens there).
 
-**Next session: three tasks.**
+**Next session: three tasks, in order.**
 
-1. **[#35](https://github.com/adnan-azmat/speechrelay/issues/35) documentation
-   parity** or **[#43](https://github.com/adnan-azmat/speechrelay/issues/43)**
-   the build-and-publish pipeline: small, independent, safe alternates. #43's own
-   handoff is to inspect `.github/workflows/ci.yml` and `scripts/acr_build.sh`
-   and add only the missing image build / publish-by-digest steps; deployment
-   stays manual.
-2. **Review queue:** #106, #108, #109 and #73 sit in `status:review`; verifying
-   and closing them is independent, safe work.
-3. **[#32](https://github.com/adnan-azmat/speechrelay/issues/32) marketing
-   clarity**: small and independent, and it does not expand the launch bar.
+1. **[#32](https://github.com/adnan-azmat/speechrelay/issues/32) marketing
+   clarity** (`speechrelay-www`, `status:ready`): small and independent. The
+   owner confirmed the standing push covers non-legal marketing copy. The
+   homepage `FEATURES` presents target-speaker transcription without an
+   availability distinction; the free playground is `mt_asr`, up to 2 speakers,
+   limited availability, and the API is not open. `tests/content-policy.test.tsx`
+   forbids **any digit** in rendered home copy, so write "two speakers". Push
+   (the apex auto-deploys) and confirm CI; never touch `/privacy`, `/terms`,
+   `/dpa`.
+2. **Draft [#43](https://github.com/adnan-azmat/speechrelay/issues/43)'s CI
+   publish workflow offline** in `dicon_serve`; #43 is `status:blocked` +
+   `needs-owner` on an owner-created GitHub-OIDC Azure app with AcrPush and no
+   stored secret. Inspect `.github/workflows/ci.yml` and `scripts/acr_build.sh`,
+   add only the image build and `azure/login` push-by-digest steps, keep
+   checkout-only tests separate from shipped-image tests, and keep the paired
+   accuracy gate for any model/precision change. Do not claim publication until a
+   real run yields a digest receipt matching the source revision.
+3. **[#108](https://github.com/adnan-azmat/speechrelay/issues/108)** is
+   owner-gated on #107's signed-in verification; do not take it early.
 
 **[#107](https://github.com/adnan-azmat/speechrelay/issues/107) (release) is
 owner-gated** and stays so: it needs the owner's edit of the legal draft, #87
@@ -179,12 +195,17 @@ rollout, and migrations `0007`–`0012` applied to production Neon (manual; need
 authorization). Do not start the activation or the migration without that
 authorization.
 
-**No owner question is pending; #112's build is decided and closed.**
-**Owner decisions 2026-09-16 (#112, `docs/DECISIONS.md`):** measure **both**
-speaker verification and reject-on-ambiguity on a small pooled probe, then the
-full corpora, then test the early-decision form before building. All three are
-done (§9i, §9j, §9k): the whole-meeting voice check works, the causal one does
-not, and the other two are refuted. #112 was then closed as measured/no-build.
+**Owner decisions 2026-09-16, recorded in `docs/DECISIONS.md`:**
+- **#73:** an address-less caller stays fail-closed; #73 is closed.
+- **#43:** CI publishes by digest through a GitHub-OIDC Azure app with AcrPush
+  and no stored secret; the owner must create the app, federated credential and
+  role assignment. Deployment stays manual.
+- **#32/#35:** the standing push covers ordinary docs and marketing copy; the
+  legal documents stay owner-gated.
+- **#112 (earlier the same day):** measure **both** speaker verification and
+  reject-on-ambiguity on a small pooled probe, then the full corpora, then test
+  the early-decision form before building. All three were done (§9i, §9j, §9k),
+  and #112 closed as measured/no-build.
 
 **Everything else below is decided.**
 - #112's diagnosis (2026-09-16): wrong locks are ~40% shared-slot ambiguity and
@@ -206,7 +227,7 @@ not, and the other two are refuted. #112 was then closed as measured/no-build.
 - The canonical-gate Libri2Mix cpWER is **measured** (25.20% micro) as of
   2026-09-16, Slurm `11359`.
 - The TS evidence gate is one shared rolling 13-in-26 definition (#111).
-- Retention is enforced by a daily Vercel Cron (#106); the owner sets
+- Retention is enforced by a daily Vercel Cron (#106, closed); the owner sets
   `CRON_SECRET` in the `speechrelay-app` Vercel project, and its value is never
   asked for or printed.
 - #108's browser review happens during #107's signed-in verification.
@@ -379,6 +400,39 @@ not, and the other two are refuted. #112 was then closed as measured/no-build.
   Any fix that treats them as one population will be judged against the wrong
   denominator.
 
+### Traps learned in the docs/review session (2026-09-16)
+
+- **Documented protocol capability is not available access.** The docs home said
+  "Two modes are offered" for `mt_asr` and `ts_asr`; the free playground runs
+  only `mt_asr` with up to 2 speakers and limited availability, and the API is
+  not open. Any page that names a mode or speaker count must separate the wire
+  protocol from what a reader can use now. `speechrelay-docs`
+  `tests/availability.test.ts` pins the distinction — do not drop it in a copy
+  edit.
+- **www and docs have different content rules.** `speechrelay-www`'s
+  `tests/content-policy.test.tsx` forbids **any digit** in rendered home copy
+  (write "two speakers", never "2"); `speechrelay-docs` deliberately allows
+  protocol numbers but still forbids claim words. Copy that passes one site can
+  fail the other.
+- **Pushing `main` publishes.** The Vercel-served sites — `docs`, `www`,
+  `play` and `app` — auto-deploy on push (`status` is not deployed). The
+  standing push permission covers ordinary docs and marketing copy; the legal
+  documents (`/privacy`, `/terms`, `/dpa`) are owner-gated (owner, 2026-09-16,
+  `docs/DECISIONS.md`).
+- **The control repo's local `test` receipt is unreliable under login-node
+  load.** `tests/integration.test.ts` spawns `python3`; under a load average
+  over ~20 it exceeds vitest's 5 s default, so
+  `session-doctor.mjs --write-evidence` records `test: fail` for an otherwise
+  green SHA. Run that file alone (it passes 12/12) and treat CI on a dedicated
+  runner as authoritative; do not report the repo's tests as broken from the
+  receipt alone.
+- **Keep the shared retention expression in one shape.** `sessions.ts`
+  `visiblePredicate` and `retention-sweep.ts` `selectExpiredSessions` must both
+  compute `least(stored_retention, coalesce(current_setting, default))` with
+  `effective = 0` as its own clause. If only one changes, a row can be hidden
+  without ever being swept, or swept while still visible. #109 widened the tests
+  around this; keep them aligned.
+
 ## Start here: current plan and evidence
 
 The central [execution plan in #99](https://github.com/adnan-azmat/speechrelay/issues/99)
@@ -404,12 +458,12 @@ Pick up the following bounded work, using the live status labels:
 2. **Before #107 activation:** confirm `stored_sessions` has no API rows pointing
    at a Playground-slug project (read-only; expected empty).
 3. **#104 and #105 — done 2026-09-15** (control `ed7b699`, `0f1d628`).
-4. **#106 — done 2026-09-15, in review** (control `9af8aa0`). The daily
+4. **#106 — done 2026-09-15, verified and closed 2026-09-16** (control `9af8aa0`). The daily
    `CRON_SECRET`-guarded sweep hides expired `stored_sessions` rows, records
    intents for them and for unsynced blobs, and deletes through the #104 path,
    with a batch, a time budget and an owner cursor. Not deployed; migration
    `0012` is unapplied like `0007`–`0011`.
-5. **#109 — done 2026-09-15, in review** (control `aa6b3d2`). History visibility
+5. **#109 — done 2026-09-15, verified and closed 2026-09-16** (control `aa6b3d2`). History visibility
    and ordering run in SQL before `LIMIT` with an opaque `(started_at,
    session_id)` cursor; `GET /api/sessions` returns `next_cursor` and the
    dashboard loads older pages instead of cutting at 100. Sync caps per-owner
@@ -436,35 +490,37 @@ Pick up the following bounded work, using the live status labels:
    The owner edits the existing legal draft in #99/#46; #93 is final acceptance.
    Owner-gated: do not activate publicly or migrate production without approval.
 
-Independent useful work: #32 marketing clarity, #35 documentation parity,
-#43 the existing build-and-publish pipeline. #106, #108 and #109 are in review.
-These do not expand the owner's launch bar. Do not recreate closed
-#83/#84/#85/#86/#88/#89/#90, #97/#98/#100/#101 or #105 from historical
-descriptions. #87 remains open for rollout and issuance work.
+Independent useful work: **#32 marketing clarity** (`status:ready`) and
+**drafting #43's CI publish workflow offline** while its owner identity is
+pending. #35's availability slice is done (`a8921e4`); #106, #109 and #73 are
+closed; **#108 remains owner-gated on #107**. These do not expand the owner's
+launch bar. Do not recreate closed #83/#84/#85/#86/#88/#89/#90,
+#97/#98/#100/#101 or #105 from historical descriptions. #87 remains open for
+rollout and issuance work.
 
-### Baseline measured on 2026-09-16 (#112 measurement phase)
+### Baseline measured on 2026-09-16 (evening session)
 
-dicon_serve was on `main`, clean, at `a4088f1`; the sessions landed `371283e`
-(attribution), `b195274` (harness `--verify` + sweep), `30883f8` (§9j),
-`085559e` (§9k), and this handoff's parent. Commands were run by the orchestrator
-in the main checkout. Nothing was deployed and no cloud call was made; the runs
-used the existing Slurm allocation.
+dicon_serve was on `main`, clean, at `c3872a4`; this handoff commits on top.
+docs and control were opened and measured; play, www and status were not. All
+commands were run by the orchestrator in each main checkout. Nothing was
+deployed and no cloud call was made.
 
 | Repository | Revision | Checks run |
 |---|---|---|
-| dicon_serve | `085559e` | doctor (`--probe-github`) clean at start at `a4088f1`; `ruff check .` and `ruff format --check .` clean (140 files); fast tier **781 passed / 13 skipped**; full verification run Slurm shards `11471`–`11501` (15 shards, all `COMPLETED`, `git_dirty false`) covering AMI 16/16 and NOTSOFAR 70/70 sessions exactly once, then the causal run `11545`/`11546` clean at `d12a8ca`; `sweep-full.json` records §9j and `sweep-early.json` §9k; pushed and CI **success** |
-| speechrelay-control | `aa6b3d2` | not opened this session; carried forward |
+| dicon_serve | `c3872a4` | this handoff's parent; no dicon_serve code changed, so `ruff`/the fast tier were not re-run this session |
+| speechrelay-docs | `a8921e4` | `pnpm format:check`, `lint`, `typecheck` clean; `pnpm test` **106 passed / 11 files**; `pnpm build` exit 0 (12/12 static routes); `check-text-hygiene.mjs --all` 66 checked / 0 violations; `session-doctor.mjs --write-evidence` all 5 checks pass; pushed; CI `35074352977` **success** |
+| speechrelay-control | `aa6b3d2` | `pnpm format:check`, `lint`, `typecheck` clean; `DATABASE_URL=postgresql://replace-me pnpm build` exit 0; `pnpm test` **271/272**, the one failure the recorded load-induced 5 s `integration.test.ts` timeout, which passes **12/12 alone twice**; `rate-limit` + `playground-attempts` + `waitlist` **22 passed**; hygiene 0 violations; CI `34955158168` **success** |
 | speechrelay-play | `11c3bb4` | not opened this session |
-| speechrelay-www | `070d6c4` | not opened this session |
-| speechrelay-docs | `55768e3` | not opened this session |
+| speechrelay-www | `070d6c4` | not opened this session; read only, for #32 planning |
 | speechrelay-status | `d7456e0` | not opened this session |
 
-The five JavaScript checkouts were not opened this session, so their rows are
-not current evidence: re-run before quoting. Run each doctor **from its own
-repository directory**; running a sibling's script from the workspace parent
-reports a missing manifest for that parent. Refresh check receipts only with the
-existing producer on a clean checkout. Never reuse historical counts as current
-evidence.
+Run each doctor **from its own repository directory**; running a sibling's script
+from the workspace parent reports a missing manifest for that parent. Refresh
+check receipts only with the existing producer on a clean checkout. Never reuse
+historical counts as current evidence. **The control receipt at `aa6b3d2`
+records `test: fail` purely from the login-node load timeout (the file passes
+12/12 alone); CI on that exact SHA is green — do not read the local receipt as a
+code failure.**
 
 ### Corrections that prevent repeated work
 
@@ -473,11 +529,15 @@ evidence.
   integration is still distinct from the historical credential containment proof.
 - Deletion removes blobs through `content_deletions` intents (#104). Audio
   downloads through a 60-second SAS redirect (#105), unproven against real
-  storage. Settings change visibility; physical retention is now enforced by
-  the #106 daily sweep, which is offline-tested only until #107.
-- History is cursor-paginated in SQL (#109, control `aa6b3d2`), which supersedes
-  the old "`listSessions` filters in JS and slices to 100" follow-up. Sync work
-  is capped per request. Both are offline-only until deployed.
+  storage. Settings change visibility; physical retention is enforced by the
+  #106 daily sweep, now verified and closed, and offline-tested only until #107.
+- History is cursor-paginated in SQL (#109, control `aa6b3d2`), verified and
+  closed; it supersedes the old "`listSessions` filters in JS and slices to 100"
+  follow-up. Sync work is capped per request. Both are offline-only until
+  deployed.
+- The rate limiter is Postgres-backed (#73, closed): a salted per-bucket hash in
+  a one-hour table with retention on the write path, and an address-less caller
+  fails closed. Do not bring back a module-level `Map`.
 - **#78 has two curves now, and they disagree, which is the point.**
   Libri2Mix (`docs/ACCURACY.md` §9f, dump under
   `/home3/adnan/data/TS_ASR/sr091_ts_accuracy_20260915/`) is gate-sensitive.
@@ -522,8 +582,10 @@ evidence.
 ### What the owner must eventually supply
 
 Edits/approval of the existing legal draft; `CRON_SECRET` in the
-`speechrelay-app` Vercel project before the #106 cron activates; confirmation
-that the published privacy/contact mailboxes receive mail and are monitored; an
+`speechrelay-app` Vercel project before the #106 cron activates; **the #43
+GitHub-OIDC Azure app** (app registration, repository federated credential and
+AcrPush on `speechrelayacr`) so CI can publish by digest; confirmation that the
+published privacy/contact mailboxes receive mail and are monitored; an
 independently signed-in OAuth account driven by the owner for final
 verification; approval of the concrete release receipt and public exposure. Do
 not request credentials in chat or issues. Ask only when the relevant task has

@@ -1,5 +1,48 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-16 — #73: an address-less caller stays fail-closed
+
+Owner decision, asked during the rate-limiter review that closed #73.
+
+`speechrelay-control`'s shared limiter (option 2: a salted, per-bucket hash in a
+dedicated one-hour table) refuses a request that carries neither
+`x-forwarded-for` nor `x-real-ip`, and logs `rate_limit.client_address_missing`
+once. The alternative — collapsing address-less callers into one shared bucket
+with a much larger limit — was rejected.
+
+**Why fail-closed:** the limiter now guards `/api/playground/attempts`, an
+unauthenticated write with no other gate, and Vercel always sets a forwarding
+header. Its absence means a host or configuration failure, so refusing is the
+safe default. `playground_attempts` itself stays anonymous; the salted hash lives
+only in the rate-limit table.
+
+## 2026-09-16 — #43: CI publishes the worker image to ACR via a federated identity
+
+Owner decision, asked because GitHub Actions has no Azure credential today.
+
+CI will build the worker image and publish it **by digest** to
+`speechrelayacr.azurecr.io`, authenticating with an Azure app that holds
+**AcrPush** on the registry and a **GitHub OIDC federated credential**. No
+stored secret is placed in GitHub. Deployment stays manual (the 2026-09-06
+decision): CI publishes, a human deploys the digest and checks compatibility
+(#87/#107).
+
+**Owner action required before the pipeline can run:** create or authorise the
+app registration, the federated credential for this repository, and the AcrPush
+role assignment. The workflow YAML can be prepared offline meanwhile; it cannot
+be proven until the identity exists.
+
+## 2026-09-16 — #32/#35: the standing push covers non-legal copy only
+
+Owner decision, asked while #35's documentation copy was being published.
+
+Pushing `main` in `speechrelay-docs` and `speechrelay-www` is a live publication
+(Vercel auto-deploys). The standing push-to-main permission covers ordinary
+documentation and marketing copy. The legal documents (`/privacy`, `/terms`,
+`/dpa`) remain owner-gated: their wording is published only after the owner
+edits and approves it. Nothing here changes the boundary for cloud deployment,
+public exposure or spending.
+
 ## 2026-09-16 — #112: the causal voice check fails; the build is stopped
 
 Outcome of the owner's decision to test the early-decision cosine before

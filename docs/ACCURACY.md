@@ -1308,6 +1308,50 @@ not causal at lock time, so a live gate would need the causal form re-measured.
 Results are under `/home3/adnan/data/TS_ASR/sr091_ts_verify_20260916/`
 (`sweep-full.json`, `result-*-full-*.json`).
 
+## 9k. The causal (lock-time) voice check does not separate (#112, 2026-09-16)
+
+§9j's reduction used the whole meeting's primed-slot audio. A live gate must
+decide at the lock, so the owner asked to test the causal form before building.
+The harness now records the same cosine from the meeting start to the lock and to
+lock +3 s and +5 s (`verify_cosine_lock`, `..._lock3`, `..._lock5`), on the same
+44-trial pooled subset as §9i: AMI-SDM 4 meetings (8 trials) and NOTSOFAR 12
+recordings (36 trials). Slurm `11545` (AMI) and `11546` (NOTSOFAR), clean
+`d12a8ca`, both `passed`.
+
+Mean cosine by outcome:
+
+| score | AMI correct | AMI absent | NOTSOFAR correct | NOTSOFAR absent |
+|---|---:|---:|---:|---:|
+| whole meeting | 0.403 | 0.132 | 0.529 | 0.222 |
+| at lock | 0.036 (n=2) | 0.084 (n=3) | 0.234 (n=9) | 0.152 (n=6) |
+| lock +3 s | 0.070 | 0.066 | 0.368 (n=14) | 0.175 (n=8) |
+| lock +5 s | 0.081 | 0.080 | 0.438 (n=14) | 0.183 (n=8) |
+
+**At the lock the score is flat and often unavailable.** Correct and absent
+overlap on both corpora, and about half the trials have less than half a second
+of weighted slot audio at lock time and cannot be embedded at all (the reduced
+`n`). A lock-time gate therefore does not exist on this evidence.
+
+**A short delay helps NOTSOFAR and fails AMI.** At lock +3 s or +5 s on NOTSOFAR
+a threshold `0.20` keeps 17/18 correct and removes 3/5 wrong and 5/11 absent
+accepts. The same threshold on AMI keeps **0/3** correct, because AMI's causal
+cosines are 0.07–0.08 for every class and there is no separation to threshold.
+The AMI arm is only three correct locks, but the flatness is not a direction
+artefact: correct is *below* absent at each cutoff.
+
+**Reading.** The §9j reduction is a property of the accumulated meeting, not of
+the first seconds, and the causal gate a live service would need does not
+reproduce it. **The build is stopped** (`docs/DECISIONS.md`). No serving default
+moved and TS stays unexposed. A future attempt needs a different mechanism
+(accumulate longer before locking, a different embedding, or slot assignment),
+which is a new measurement, not a re-run of this one.
+
+**Limits.** Same as §9i: 44 trials, one Intel run per corpus, admission only, no
+cpWER. The causal score is weak in absolute terms because the masked far-field
+slot audio is short and noisy; longer minimum waits and other embeddings were
+not tested. Results under
+`/home3/adnan/data/TS_ASR/sr091_ts_verify_early_20260916/`.
+
 ## 10. What the model is, in accuracy terms
 
 For context on why the enrollment path exists at all — from the training

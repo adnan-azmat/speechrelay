@@ -1,5 +1,21 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-16 — #112: the causal voice check fails; the build is stopped
+
+Outcome of the owner's decision to test the early-decision cosine before
+building.
+
+`docs/ACCURACY.md` §9k: at the lock the cosine is flat (correct and absent
+overlap, and about half the trials have no embeddable slot audio yet); lock +3 s
+and +5 s separate on NOTSOFAR but keep **0/3** correct on AMI at the same
+threshold. The §9j reduction depends on accumulated meeting audio and does not
+carry to a causal gate.
+
+**Outcome (owner, 2026-09-16): stop the build.** No serving default moved; TS
+stays unexposed. The wrong-lock and absent-accept rates remain as measured in
+§9g (17.5% / 28.6% and 87.5% / 90.0%). A future attempt would be a different
+mechanism and a new measurement.
+
 ## 2026-09-16 — #112: test the early-decision voice check offline before building
 
 Owner decision, after the full-corpus measurement (§9j).

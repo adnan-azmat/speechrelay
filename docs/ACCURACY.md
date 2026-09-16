@@ -1257,6 +1257,57 @@ never reached half a second) and is absent from the cosine column. The AMI arm i
 four meetings, so its rates carry wide intervals. Results are under
 `/home3/adnan/data/TS_ASR/sr091_ts_probe_20260916/`.
 
+## 9j. The full meeting corpora confirm the voice check (#112, 2026-09-16)
+
+§9i's probe was 28 present / 16 absent trials. This is the full run: both corpora,
+the same non-leaky harness with `--verify`, admission only. Slurm shards
+`11471`–`11501` on `node01`/`node09` (the owner's reserved nodes excluded), all
+15 `passed`, `git_dirty` false (shards `11471`–`11473` at `d045d6a2`, the rest at
+`672670e7`). AMI-SDM is 16 meetings, 63 present / 16 absent; NOTSOFAR ≤4-speaker
+is 70 recordings, 262 present / 70 absent. The gate reproduces §9g exactly (AMI
+52 / 11 / 0 / 14; NOTSOFAR 179 / 75 / 8 / 63), so the baseline is unchanged.
+
+Mean enrollment-to-primed-slot cosine by outcome:
+
+| corpus | correct lock | wrong lock | absent accept |
+|---|---:|---:|---:|
+| AMI-SDM | 0.515 (n=52) | 0.231 (n=11) | 0.127 (n=14) |
+| NOTSOFAR ≤4 spk | 0.539 (n=179) | 0.259 (n=73) | 0.190 (n=58) |
+
+The cache profile is again flat or inverted (AMI 0.795 / 0.795 / 0.685; NOTSOFAR
+0.681 / 0.737 / 0.682), and the best-minus-second ambiguity margin is again
+inverted (correct 0.106 / 0.155 against absent 0.278 / 0.293), so
+**reject-on-ambiguity and cache-profile matching are refuted on the full corpora
+too.** Only the absolute TitaNet cosine separates.
+
+**Calibrated on NOTSOFAR at a 10% correct-lock budget, reported on AMI** —
+reject below cosine `0.30`:
+
+| corpus | correct kept | wrong removed | absent removed |
+|---|---:|---:|---:|
+| NOTSOFAR (calibration) | 170 / 179 (−5.0%) | 45 / 75 (−60.0%) | 47 / 63 (−74.6%) |
+| AMI-SDM (transfer) | 48 / 52 (−7.7%) | 7 / 11 (−63.6%) | 14 / 14 (−100%) |
+| pooled | 218 / 231 (−5.6%) | 52 / 86 (−60.5%) | 61 / 77 (−79.2%) |
+
+The cheaper point `0.20` keeps 229 / 231 correct (−0.9%) and removes 36 / 86
+wrong (−41.9%) and 47 / 77 absent accepts (−61.0%). Thresholds at or below
+`0.10` do nothing.
+
+**This is the measured reduction #112 asked for:** about 60% of wrong locks and
+75–100% of absent accepts removed for about 5–8% of correct locks, calibrated on
+one corpus and reported on the other, same non-leaky protocol. It does **not** set
+a production threshold and nothing is wired into serving; a gated build is the
+owner's decision and is a serving change.
+
+**Limits.** Intel CPU, admission only, no cpWER. The correct-lock loss is real:
+a rejected lock suppresses output rather than returning a transcript, and the
+fewer-than-total `n` in the table is trials whose soft-masked slot never reached
+half a second and could not be embedded (2 wrong and 5 absent on NOTSOFAR, none
+on AMI). The cosine is over the whole meeting's soft-masked primed-slot audio,
+not causal at lock time, so a live gate would need the causal form re-measured.
+Results are under `/home3/adnan/data/TS_ASR/sr091_ts_verify_20260916/`
+(`sweep-full.json`, `result-*-full-*.json`).
+
 ## 10. What the model is, in accuracy terms
 
 For context on why the enrollment path exists at all — from the training

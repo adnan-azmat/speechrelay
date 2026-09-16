@@ -4,16 +4,19 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-16** (later session. **#32 marketing slice landed and
-is live** — `speechrelay-www` `06d3023`, CI green: the homepage offers the free
-playground as the clear action, states its sign-in and limited availability,
-marks target-speaker transcription as planned, and links the API waitlist.
-**#32 is closed.** **#43's CI publish workflow was drafted offline**
-(`dicon_serve` `740dd0a`): a manual `workflow_dispatch` job that runs after the
-three checkout-only jobs and pushes by digest through an Azure federated
-identity; it is inert until the owner creates the app. The owner recorded the
-trigger as manual-only. #43 stays blocked + needs-owner. Next tasks: #35's docs
-audit, then #43's activation once the identity exists, then #108 via #107).
+Last updated: **2026-09-16** (docs-audit session. **#35's audit landed** —
+`speechrelay-docs` `600ce40`, CI `35105525410` green: every page was checked
+against `dicon_serve/docs/API.md` and five had drifted, so the authentication
+page now documents the entitlement scopes and the stream `forbidden` handshake,
+the resume `4404` row is corrected, the streaming page gains session ownership,
+and the limits/pricing pages state the quota warning-and-grace behaviour. The
+retention durations were left alone on purpose: `docs/DECISIONS.md` (owner,
+2026-09-07) requires all of them to move in #99's final commit. **#35 is
+`status:review`**; its remaining items wait on #26 and #99/#46. The owner then
+chose **#43 as the next path** — create the GitHub-OIDC Azure identity, then run
+the drafted manual publish job and record a digest. #43 stays blocked +
+needs-owner until the identity exists. Next tasks: #43's activation, then #108
+via #107).
 
 ## Paste this same prompt every time
 
@@ -140,9 +143,12 @@ a background scheduler; the owner still starts each session.
 
 ### Current next-session navigation
 
-**2026-09-16 later session.** #32 landed and is live, and #43's publish workflow
-is drafted but inert. Nothing was deployed and no cloud resource changed; the
-only network calls were read-only HTTPS checks against our own public surfaces. The #112 **measurement** phase remains closed:
+**2026-09-16 docs-audit session.** #35's protocol audit landed and is live
+(`speechrelay-docs` `600ce40`, CI green); the retention durations were
+deliberately left for #99's final commit. #43's publish workflow is still
+drafted but inert, and the owner chose #43 as the next path. Nothing was
+deployed and no cloud resource changed; the only network calls were read-only
+GitHub queue and CI checks. The #112 **measurement** phase remains closed:
 an offline attribution of the recorded #78 dumps (`docs/ACCURACY.md` §9h) showed
 a wrong lock is two populations; a pooled probe (§9i) showed only the TitaNet
 voice check separates; the full corpora (§9j) confirmed it; and the **causal
@@ -163,21 +169,23 @@ stopped.
   corpora — both refuted at full size.
 - **No gate value moved**; TS stays unexposed; **nothing is wired into serving**.
 
-**#106, #109, #73 and #32 are closed; #108 remains in review and is owner-gated
-on #107** (its browser review happens there).
+**#106, #109, #73, #32 and #112 are closed; #35 is `status:review`; #108 remains
+in review and is owner-gated on #107** (its browser review happens there).
 
 **Next session: tasks, in order.**
 
-1. **[#35](https://github.com/adnan-azmat/speechrelay/issues/35) documentation
-   audit** (`speechrelay-docs`, `status:ready`): the availability slice landed
-   (`a8921e4`); what remains is to audit each fact and example against
-   `dicon_serve/docs/API.md`, fix real drifts, and add a focused parity test
-   where one is found. Do not invent protocol, add an SDK/search/versioning, or
-   wait on retention prose (#99/#46). Run the docs checks and push.
-2. **[#43](https://github.com/adnan-azmat/speechrelay/issues/43)** stays
-   `status:blocked` + `needs-owner` until the owner creates the Azure app,
-   federated credential (`ref:refs/heads/main`) and AcrPush. Nothing else is
-   implementable; the workflow is already drafted (`740dd0a`) and unproven.
+1. **[#43](https://github.com/adnan-azmat/speechrelay/issues/43)** is the chosen
+   next path, still `status:blocked` + `needs-owner`: the owner creates the
+   GitHub-OIDC Azure app, the federated credential (`ref:refs/heads/main`) and
+   AcrPush on `speechrelayacr`, then sets the three repository variables. The
+   orchestrator's next action is then to run the drafted manual publish job
+   (`dicon_serve` `740dd0a`) once, confirm it pushes by digest, and record the
+   first digest receipt. The workflow stays unproven until a real run writes it;
+   do not claim a digest from the YAML alone.
+2. **[#35](https://github.com/adnan-azmat/speechrelay/issues/35)** is
+   `status:review`: the audit is landed and verified. Its remaining items (SDK
+   page #26, retention prose #99/#46) are dependent, so do not re-audit and do
+   not move the retention durations early.
 3. **[#108](https://github.com/adnan-azmat/speechrelay/issues/108)** is
    owner-gated on #107's signed-in verification; do not take it early.
 
@@ -194,6 +202,10 @@ authorization.
   role assignment. Deployment stays manual.
 - **#43 trigger (this session):** publishing stays **manual** — the publish job
   runs only on `workflow_dispatch` with `publish=true`, never on push.
+- **#43 next path (this session):** with #35 audited and no `status:ready` issue
+  left, the owner chose **create the #43 Azure identity** as the next session's
+  path, not #107's release. #43 activation follows once the identity and
+  variables exist.
 - **#32/#35:** the standing push covers ordinary docs and marketing copy; the
   legal documents stay owner-gated.
 - **#112 (earlier the same day):** measure **both** speaker verification and
@@ -453,6 +465,31 @@ authorization.
   nothing about action semantics. Say the publish step is unverified, because it
   is.
 
+### Traps learned in the #35 docs-audit session (2026-09-16)
+
+- **A page written before an `API.md` change silently keeps looking complete.**
+  The site's authentication, resume, streaming, limits and pricing pages predated
+  `f27c03c` (entitlement scopes, session ownership, the corrected `4404`) and
+  `990f0d2` (quota warning and grace), so five pages disagreed with the source of
+  truth while every test passed. Audit by diffing each page's own commit date
+  against `git log -- docs/API.md`, not by reading the page for internal
+  consistency.
+- **The retention page's 24 hours / 7 days is deliberately stale, not a bug.**
+  `docs/DECISIONS.md` (owner, 2026-09-07) requires every published duration — the
+  worker clamp and default, the docs page, the privacy policy, the DPA and the
+  clamp test — to change in one commit, which is #99's final commit. Fixing the
+  page alone would publish a half-updated promise; it already says storage is not
+  available. Leave it for #99.
+- **A protocol audit catches omissions as well as wrong sentences.** The
+  authentication page was not incorrect about `asr`/`admin`; it simply never
+  mentioned the entitlement scopes that narrow a key, which is exactly what a
+  reader needs to tell documented capability from open access. A page can be
+  locally true and still mislead.
+- **Pin protocol facts at the content layer, not the DOM.** The new
+  `speechrelay-docs` `tests/protocol-parity.test.ts` asserts against `DOC_PAGES`,
+  the same modules the pages render, so it is fast, model-free and does not need
+  a browser. Prove it by reverting the old wording and watching it fail.
+
 ## Start here: current plan and evidence
 
 The central [execution plan in #99](https://github.com/adnan-azmat/speechrelay/issues/99)
@@ -510,35 +547,37 @@ Pick up the following bounded work, using the live status labels:
    The owner edits the existing legal draft in #99/#46; #93 is final acceptance.
    Owner-gated: do not activate publicly or migrate production without approval.
 
-Independent useful work: **#35's docs audit** (`status:ready`). **#32 landed and
-is closed** (`speechrelay-www` `06d3023`), and **#43's publish workflow is
-drafted** (`dicon_serve` `740dd0a`) but stays blocked on the owner identity.
-#35's availability slice is done (`a8921e4`); #106, #109 and #73 are closed;
-**#108 remains owner-gated on #107**. These do not expand the owner's launch
-bar. Do not recreate closed #83/#84/#85/#86/#88/#89/#90,
+Independent useful work: **#35's audit landed** (`speechrelay-docs` `600ce40`)
+and the issue is `status:review`; its left-over items wait on #26 and #99/#46.
+**#32 landed and is closed** (`speechrelay-www` `06d3023`), and **#43's publish
+workflow is drafted** (`dicon_serve` `740dd0a`) but stays blocked on the owner
+identity the owner has now chosen to create. #106, #109, #73, #32 and #112 are
+closed; **#108 remains owner-gated on #107**. These do not expand the owner's
+launch bar. Do not recreate closed #83/#84/#85/#86/#88/#89/#90,
 #97/#98/#100/#101 or #105 from historical descriptions. #87 remains open for
 rollout and issuance work.
 
-### Baseline measured on 2026-09-16 (later session)
+### Baseline measured on 2026-09-16 (docs-audit session)
 
-dicon_serve was on `main`, clean, at `9c63e1a`; `740dd0a` and this handoff
-commit on top. dicon_serve and www were opened and measured; docs, control,
-play and status were not. All commands were run by the orchestrator in each main
-checkout. Nothing was deployed; the only network calls were read-only HTTPS
-checks to our own public sites.
+dicon_serve was on `main`, clean, at `b471194`; this handoff commit and the new
+`docs/DECISIONS.md` entry sit on top. Only dicon_serve and speechrelay-docs were
+opened and measured; www, control, play and status were not. All commands were
+run by the orchestrator in each main checkout. Nothing was deployed; the only
+network calls were read-only GitHub queue and CI checks.
 
 | Repository | Revision | Checks run |
 |---|---|---|
-| dicon_serve | `740dd0a` | `ruff check` + `ruff format --check` clean; fast tier **783 passed / 13 skipped** (555 s); governance tests **22 passed**; `check_text_hygiene --base 9c63e1a` 1 path / 0 violations; new workflow YAML parses |
-| speechrelay-www | `06d3023` | `pnpm format:check`, `lint`, `typecheck` clean; `pnpm test` **102 passed / 11 files**; `pnpm build` exit 0 (8 static routes); `session-doctor --write-evidence` all 5 checks pass; pushed; CI `35087784283` **success**; live apex serves the new copy |
-| speechrelay-docs | `a8921e4` | not re-measured this session; previous session's run: `pnpm test` **106 passed / 11 files**, CI `35074352977` **success** |
+| dicon_serve | `b471194` | `ruff check` + `ruff format --check` clean; governance tests **22 passed**; full fast tier **not rerun** this session (docs-only change); `docs/DECISIONS.md` and this handoff edited |
+| speechrelay-docs | `600ce40` | `pnpm format:check`, `lint`, `typecheck` clean; `pnpm test` **111 passed / 12 files** (new `protocol-parity.test.ts`, 5 tests, falsified); `pnpm build` exit 0 (12 static routes); `pnpm text-hygiene` 6 paths / 0 violations; `session-doctor --write-evidence` all 5 checks pass; pushed; CI `35105525410` **success** |
+| speechrelay-www | `06d3023` | not re-measured this session; previous session's run: `pnpm test` **102 passed / 11 files**, CI `35087784283` **success** |
 | speechrelay-control | `aa6b3d2` | not opened this session; previous session's run: `pnpm test` **271/272** (one load-induced 5 s timeout), CI `34955158168` **success** |
 | speechrelay-play | `11c3bb4` | not opened this session |
 | speechrelay-status | `d7456e0` | not opened this session |
 
-Read-only CTA check: `speechrelay.online`, `play`, `docs` and `app` each
-returned HTTP **200**; `status.speechrelay.online` does not resolve, and the
-shared header already filters it (`sites.ts` `live: false`).
+Read-only CTA check (previous session, not re-run this session):
+`speechrelay.online`, `play`, `docs` and `app` each returned HTTP **200**;
+`status.speechrelay.online` does not resolve, and the shared header already
+filters it (`sites.ts` `live: false`).
 
 Run each doctor **from its own repository directory**; running a sibling's script
 from the workspace parent reports a missing manifest for that parent. Refresh

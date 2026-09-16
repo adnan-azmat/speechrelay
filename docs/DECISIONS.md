@@ -1,5 +1,26 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-16 — #43 is the next session's path, not #107
+
+Owner decision at the end of the docs-audit session, when the queue had no
+`status:ready` issue left and the only remaining work was owner-gated.
+
+**The owner chose to create the #43 publishing identity. The next session
+therefore prepares and runs #43 activation:** once the identity and repository
+variables exist, the orchestrator runs the already-drafted manual publish job
+(`dicon_serve` `740dd0a`) once and records a real digest receipt. The
+alternative — starting #107's release path (legal edit, production Neon
+migrations `0007`–`0012`, signed-in browser verification) — is deferred; it
+stays owner-gated and needs explicit authorization for production changes.
+
+**Still required before the pipeline can run** (the same list as the #43 entry
+above): the app registration, the repository federated credential with subject
+`repo:adnan-azmat/speechrelay:ref:refs/heads/main`, **AcrPush** on
+`speechrelayacr`, and the repository variables `AZURE_ACR_CLIENT_ID`,
+`AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`. #43 stays `status:blocked` +
+`needs-owner` until the identity exists. No credential value is asked for or
+printed.
+
 ## 2026-09-16 — #73: an address-less caller stays fail-closed
 
 Owner decision, asked during the rate-limiter review that closed #73.

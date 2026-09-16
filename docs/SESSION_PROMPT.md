@@ -4,15 +4,15 @@
 `~/repos/SpeechRelay/session-kickoff.md` is a symlink to it, so the paste path
 and the versioned copy can never drift apart.
 
-Last updated: **2026-09-16** (#78's real-domain measurement landed: one harness
-on AMI-SDM and NOTSOFAR ≤4-speaker shows the TS evidence gate is nearly inert on
-meeting audio. `0.8 / 13` does not transfer — at the production gate wrong locks
-are 17.5% / 28.6% and absent false accepts 87.5% / 90.0%, against 9.33% / 0.33%
-on Libri2Mix — and no sampled threshold or frame count fixes it, because the
-failure is slot assignment, not low evidence. The canonical-gate Libri2Mix cpWER
-is now measured at 25.20% micro. The owner dropped the conditional `0.8 / 13`
-and #78 is closed; the fix path is filed as #112. No gate value moved. Next
-tasks: #112, then #35 or #43).
+Last updated: **2026-09-16** (#112's diagnosis landed: an offline attribution of
+the recorded #78 meeting dumps shows a wrong lock is two populations — about 40%
+lock a primed slot the target really occupies (shared-slot ambiguity) and about
+60% lock another identity's slot — while absent false accepts light a clean
+present speaker (primed-slot purity 0.78 AMI / 0.89 NOTSOFAR). So the fix needs
+two mechanisms: speaker verification on the primed slot and reject-on-ambiguity.
+No model was loaded, no gate value moved, and #112's acceptance — a measured
+reduction — is not yet met. Next tasks: #112's fix (one owner question pending),
+then #35 or #43, then the review queue).
 
 ## Paste this same prompt every time
 
@@ -139,47 +139,40 @@ a background scheduler; the owner still starts each session.
 
 ### Current next-session navigation
 
-The 2026-09-16 session completed **#78's real-domain measurement**. One harness,
-`scripts/evaluate_ts_admission_meetings.py` (`dicon_serve` `ded35b6`), was run on
-**both** corpora with non-leaky cross-recording enrollment and absent-speaker
-trials, and the canonical-gate Libri2Mix re-run was recorded. `docs/ACCURACY.md`
-§9g is the meeting measurement; §9f's new subsection holds the canonical-gate
-cpWER.
+The 2026-09-16 **#112 diagnosis** session measured *why* the meeting wrong locks
+and absent false accepts happen, offline from the recorded #78 dumps and their
+manifests (no model loaded, no gate change). `docs/ACCURACY.md` §9h is the
+measurement; `scripts/attribute_ts_meeting_admission.py` (`dicon_serve`
+`371283e`) is the model-free tool, and it refuses to report unless its recomputed
+gate counts reproduce the run summary — it reproduces §9g exactly.
 
-**The finding is negative and important: the TS evidence gate is nearly inert on
-meeting audio, and `0.8 / 13` does not transfer.**
+**The finding: a wrong lock is two failures in one bucket, and absent accepts are
+speaker-verifiable.**
 
-- Canonical-gate Libri2Mix cpWER (Slurm `11359`, clean `c87ac34`): **25.20%
-  micro / 27.29% macro**, admission 1900 correct / 224 wrong / 276 rejected /
-  2 absent — the offline sweep's counts exactly.
-- AMI-SDM (16 test meetings, 63 present / 16 absent): production gate 82.5%
-  correct, **17.5% wrong locks**, 0 rejections, **87.5% absent false accepts**.
-  The gate does not move the correct/wrong counts across `0.3 / 8`–`0.7 / 25`.
-- NOTSOFAR ≤4-speaker (70 recordings, 262 present / 70 absent): production gate
-  68.3% correct, **28.6% wrong locks**, 3.1% rejections, **90.0% absent false
-  accepts**. `0.8 / 13` removes 11 wrong locks for 1 correct lock; `0.7 / 25`
-  still leaves 62.9% absent false accepts.
-- **The failure is slot assignment, not low evidence**, so no threshold fixes it.
-  The fix path is better slot assignment or a speaker-verification stage.
-- **No gate value moved**: the shared gate stays `0.5 / 13` with
-  `target_min_evidence_seconds = 1.0`.
-
-**Owner decision 2026-09-16:** drop the conditional `0.8 / 13`. The gate stays
-`0.5` / `13`, no production default changed, and the real fix path —
-speaker verification on the primed slot, better slot assignment, or
-reject-on-ambiguity — is [#112](https://github.com/adnan-azmat/speechrelay/issues/112),
-ready. #78 is **closed**.
+- A wrong lock's primed slot holds the target for a mean 0.469 (AMI) / 0.481
+  (NOTSOFAR) of its active frames, against 0.876 / 0.918 for a correct lock.
+- About 40% of wrong locks (4/11 AMI, 33/75 NOTSOFAR) have the target in the
+  primed slot: a shared-slot / mapping ambiguity, best handled by rejecting.
+- The other ~60% (7/11, 42/75) lock another identity's slot: a prefill /
+  slot-assignment error that no evidence threshold can reach.
+- An absent accept's primed slot is a real present speaker (purity 0.78 / 0.89),
+  which is exactly what a speaker-verification stage can reject.
+- **No gate value moved**; TS stays unexposed; #112's acceptance (a measured
+  reduction) is **not yet met**.
 
 #106, #108, #109 and #73 remain in review.
 
 **Next session: three tasks.**
 
 1. **[#112](https://github.com/adnan-azmat/speechrelay/issues/112) (P2, core,
-   ready):** the meeting-domain wrong-lock / absent false-accept fix. Choose a
-   direction, make the acceptance concrete, and measure it on the recorded
-   traces with the same non-leaky harness. Do not re-run the #78 measurement;
-   the traces are recorded and re-sweepable. No serving default changes without
-   the owner.
+   ready):** build and measure one fix mechanism on the same non-leaky harness.
+   Recommended direction: **speaker verification on the primed slot**, because
+   it reaches the larger wrong-lock population and the absent accepts; reuse the
+   Sortformer cache profiles (`slot_probabilities_and_profiles`) or
+   `TargetSlotMatcher` and calibrate any threshold on one corpus, reporting on
+   the other. Acceptance: a measured reduction in wrong locks and absent accepts
+   with the correct-lock cost stated. No serving default changes without the
+   owner. The owner question below must be answered first.
 2. **[#35](https://github.com/adnan-azmat/speechrelay/issues/35) documentation
    parity** or **[#43](https://github.com/adnan-azmat/speechrelay/issues/43)**
    the build-and-publish pipeline: small, independent, safe alternates. #43's own
@@ -196,7 +189,17 @@ authorization). Do not start the activation or the migration without that
 authorization. Safe alternate:
 [#32](https://github.com/adnan-azmat/speechrelay/issues/32) marketing clarity.
 
-**All next-session questions are answered; everything below is decided.**
+**One owner question is pending for the next session (#112 direction).**
+Recommendation: implement **speaker verification on the primed slot** first, and
+leave reject-on-ambiguity as the complement. Rationale: §9h shows verification
+reaches ~60% of wrong locks and all absent accepts, while reject-on-ambiguity
+reaches the remaining ~40%; verification is the larger, launch-relevant win.
+Effect: it picks which mechanism the next session builds and measures.
+
+**Everything else below is decided.**
+- #112's diagnosis (2026-09-16): wrong locks are ~40% shared-slot ambiguity and
+  ~60% other-speaker; absent accepts light clean present speakers
+  (`docs/ACCURACY.md` §9h).
 - The conditional `0.8 / 13` target is **dropped** (owner, 2026-09-16). The
   meeting-domain curve does not support it; the gate stays `0.5` / `13` and no
   production default changed (`docs/ACCURACY.md` §9g, `docs/DECISIONS.md`). The
@@ -353,6 +356,32 @@ authorization. Safe alternate:
   it at `"running"` (the Libri2Mix harness already does) and treat a `"failed"`
   checkpoint with no `traceback` as still running.
 
+### Traps learned in the #112 diagnosis session (2026-09-16)
+
+- **The `slot-activity-*.jsonl` dump has no `target_speaker`.** The harness writes
+  exactly the five sweep keys, so a wrong lock can only be attributed by joining
+  each shard's `result-*.json` trials to its dump **by index** (the result's
+  `trials[i]` is the trace's line `i`). Do not try to match on
+  `(session_id, primed_slot, reference_slot)`; it collides. The concatenated
+  `slot-activity-*-all.jsonl` cannot be joined at all.
+- **Attribute with the manifest the run actually used.** The #78 AMI manifest is
+  `.../manifests/ami/ami-sdm_cutset_test.jsonl.gz` (16 cuts) and NOTSOFAR is the
+  full 160-cut `notsofar1_sdm_eval_set_240629.1_eval_small_with_GT_cutset.jsonl.gz`
+  under `/home3/adnan/DICOW/mt-asr-data-prep/manifests/`; the
+  `cpu_eval_20260802/master_manifests/` copies are smoke subsets and their hashes
+  do not match the run. Match `manifest_sha256` from the result JSON.
+- **A gate reproduction is the instrument check.** Recomputing admission from the
+  dump and comparing with the run summary is what proves the oracle frame grid is
+  aligned; do it before believing any attribution number.
+- **`# noqa: E402` is an unused directive here.** Ruff's E402 is not enabled in
+  this repo, so a script that does `sys.path.insert` then imports must **not**
+  carry the noqa; `ruff check` fails with RUF100. The other scripts import this
+  way without it.
+- **Wrong locks are not one bug.** About 40% sit on a primed slot the target
+  really occupies (shared-slot ambiguity) and ~60% on another identity's slot.
+  Any fix that treats them as one population will be judged against the wrong
+  denominator.
+
 ## Start here: current plan and evidence
 
 The central [execution plan in #99](https://github.com/adnan-azmat/speechrelay/issues/99)
@@ -415,15 +444,15 @@ These do not expand the owner's launch bar. Do not recreate closed
 #83/#84/#85/#86/#88/#89/#90, #97/#98/#100/#101 or #105 from historical
 descriptions. #87 remains open for rollout and issuance work.
 
-### Baseline measured on 2026-09-16 (#78 meeting-domain session)
+### Baseline measured on 2026-09-16 (#112 diagnosis session)
 
-dicon_serve was on `main`, clean, at `ded35b6` (the harness commit) with the
-handoff commit on top. Commands were run by the orchestrator in the main
-checkout. Nothing was deployed; no cloud call or production migration was made.
+dicon_serve was on `main`, clean, at `a4088f1`, and the session's work landed as
+`371283e` on `main`. Commands were run by the orchestrator in the main checkout.
+Nothing was deployed; no cloud call, Slurm job or model load was made.
 
 | Repository | Revision | Checks run |
 |---|---|---|
-| dicon_serve | `ded35b6` (+ handoff commit) | doctor (`--probe-github`) clean at start; `ruff check .` and `ruff format --check .` clean (136 files); fast tier **765 passed / 13 skipped**; new meeting-harness unit tests 9 passed; both corpora run under Slurm (`11368`/`11369` NOTSOFAR, `11372`–`11375` AMI-SDM) all `COMPLETED` 1.5–3.3 h on nodes 02/04/05; canonical-gate Libri2Mix re-run `11359` `COMPLETED` `03:48:29` on node01, cpWER **25.20% micro / 27.29% macro**; sweeps under `/home3/adnan/data/TS_ASR/sr091_ts_admission_20260916/` |
+| dicon_serve | `371283e` | doctor (`--probe-github`) clean at start at `a4088f1`; `ruff check .` and `ruff format --check .` clean (138 files); fast tier **771 passed / 13 skipped**; new attribution unit tests 6 passed; governance tests 22 passed; `check_text_hygiene.py --base a4088f1 --head HEAD` passed for 3 paths; `attribute_ts_meeting_admission.py` run on both recorded dumps and reproduced the #78 gate counts (AMI 52/11/0/14, NOTSOFAR 179/75/8/63) before reporting; pushed and CI **success** |
 | speechrelay-control | `aa6b3d2` | not opened this session; carried forward |
 | speechrelay-play | `11c3bb4` | not opened this session |
 | speechrelay-www | `070d6c4` | not opened this session |
@@ -457,6 +486,12 @@ evidence.
   `slot-activity-*.jsonl` re-sweeps admission; `result-11247.json` still carries
   its old cumulative-13 summary and is superseded by the fresh canonical run.
   Do not quote the Libri2Mix gate curve as if it governed meetings.
+- **#112's fix is two mechanisms, not one** (2026-09-16, §9h). About 40% of wrong
+  locks are shared-slot ambiguity and need reject-on-ambiguity; the other ~60%
+  and the absent accepts are another identity and need speaker verification on
+  the primed slot. A single threshold, including the evidence gate, cannot reach
+  either — the earlier issue text calls these "candidate directions", and the
+  measurement is what decides between them.
 - All five front ends contain the shared design system and pin tooling.
   Status remains an explicitly labelled placeholder, not an operational monitor.
 - A single git commit cannot span separate repositories. #107 must coordinate

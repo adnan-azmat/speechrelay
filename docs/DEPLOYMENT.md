@@ -1004,6 +1004,13 @@ and acr-builder's `build:` step cannot parse `FROM --platform=...` (run `cu2`),
 so both builds are now `cmd` steps running `docker build` with byte-identical
 flags under `DOCKER_BUILDKIT=1`.
 
+The CI publish job (#43) runs the same wrapper, logging in with a GitHub OIDC
+federated credential rather than a local `az login`. `scripts/create_publish_identity.sh`
+creates that identity — the Entra app, the main-branch federated credential and
+AcrPush on the registry — and sets the three repository variables the workflow
+reads. The owner runs it once; publishing stays manual (`workflow_dispatch` with
+`publish=true`) and a human still deploys the resulting digest (#87/#107).
+
 The deployment template defaults to `eb5a67e7…` because it is the only
 published image that can run `DICON_KEYSTORE=table`. **It has now served a
 session**: Slurm smoke job `5820`, 2026-08-31, **all 36 gates true** across

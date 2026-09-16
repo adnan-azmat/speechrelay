@@ -1,5 +1,27 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-17 — #43: the orchestrator prepares the activation script; the owner runs it
+
+Owner decision, asked at the start of the session because #43 (the chosen next
+path) is blocked on an Azure identity the orchestrator cannot create from its
+sandbox and that did not exist yet: the three repository variables were unset,
+so the drafted publish job could not run.
+
+The owner chose that the orchestrator prepare a reviewed activation script
+rather than only recording portal steps. `scripts/create_publish_identity.sh`
+creates the Entra app (no client secret), the
+`repo:adnan-azmat/speechrelay:ref:refs/heads/main` federated credential and
+AcrPush on `speechrelayacr`, then sets `AZURE_ACR_CLIENT_ID`, `AZURE_TENANT_ID`
+and `AZURE_SUBSCRIPTION_ID` as repository variables. It is idempotent and
+refuses a federated credential whose subject has drifted. **The owner runs it
+once**, logged in to Azure and to GitHub; the sandbox blocks identity creation,
+so the orchestrator cannot run it.
+
+Nothing was deployed and no cloud resource changed. #43 stays `status:blocked` +
+`needs-owner` until the owner runs the script; the next orchestrator action is
+then to dispatch the drafted publish job (`dicon_serve` `740dd0a`) once and
+record the first digest receipt.
+
 ## 2026-09-16 — #43 is the next session's path, not #107
 
 Owner decision at the end of the docs-audit session, when the queue had no

@@ -1141,6 +1141,63 @@ primed slot not equal to the mapped target slot. Enrollment recordings are
 themselves test-set meetings in the same corpus (a different recording, by
 design), not held-out train audio.
 
+## 9h. Where meeting wrong locks and absent false accepts come from (#112, 2026-09-16)
+
+§9g established that the evidence gate cannot fix meeting admission: a wrong
+lock means the primed slot is genuinely active. This section measures what that
+activity is. `scripts/attribute_ts_meeting_admission.py` joins a recorded
+slot-activity dump to the run's lhotse manifest, rebuilds each reference
+speaker's frame activity from the manifest's supervisions, and asks which
+speaker the primed slot's active frames belong to. It recomputes the gate's own
+correct / wrong / reject / absent counts and refuses to report unless they
+reproduce the run's summary; here they reproduce §9g exactly. It reads only
+recorded dumps and manifests: no checkpoint was loaded and these are not new
+model runs.
+
+| corpus | correct target share (mean / median) | wrong target share (mean / median) | wrong locks on another speaker | wrong locks with the target in the primed slot | absent-accept primed-slot purity |
+|---|---:|---:|---:|---:|---:|
+| AMI-SDM | 0.876 / 0.922 | 0.469 / 0.418 | 7 / 11 | 4 / 11 | 0.780 |
+| NOTSOFAR ≤4 spk | 0.918 / 0.945 | 0.481 / 0.430 | 42 / 75 | 33 / 75 | 0.894 |
+
+"Target share" is the fraction of the primed slot's frames at or above the `0.5`
+threshold that overlap the target speaker's reference activity. "Other speaker"
+counts a wrong lock whose target share is below `0.5`; the split at `0.5` is a
+convention, and the means and medians carry the same information without it.
+
+**A wrong lock is two failures in one bucket.** About 40% (4/11 AMI, 33/75
+NOTSOFAR) have the target as the primed slot's majority speaker — the lock is on
+a slot the target really occupies, and the greedy reference mapping gave that
+slot to someone else. These are shared-slot / assignment ambiguities, and
+rejecting on ambiguity is the safe response. The other ~60% (7/11, 42/75) are
+locks on a slot dominated by a different identity: a prefill or slot-assignment
+error that no evidence threshold can reach. A correct lock's primed slot is the
+target 88–92% of the time, so the two populations separate on the target share,
+not on how confident the slot is.
+
+**Absent false accepts are speaker-verifiable.** When an enrolled stranger is
+absent, the meeting still lights a slot, and that slot is a real present speaker:
+its purity (the largest single-speaker share of the active frames) is 0.78 (AMI)
+/ 0.89 (NOTSOFAR). That is the signal a verification stage would use — compare
+the primed slot's audio with the enrollment and refuse the lock when it matches a
+different, more confident identity. It is also why a threshold cannot help: the
+evidence is real, it just belongs to the wrong person.
+
+**What this means for the fix.** The two wrong-lock populations and the absent
+accepts need different mechanisms: speaker verification on the primed slot
+reaches the other-speaker wrong locks and the absent accepts, and reject-on-
+ambiguity reaches the shared-slot wrong locks. The follow-up is
+[#112](https://github.com/adnan-azmat/speechrelay/issues/112); no gate value
+moved and TS stays unexposed.
+
+**Limits.** The AMI sample is small (11 wrong locks over 16 four-person
+meetings), so its split carries wide intervals; NOTSOFAR (75 wrong locks, 70
+recordings) is the stronger estimate. The reference activity is the manifest's
+supervisions at the 12.5 Hz gate rate, the same oracle the harness's greedy
+mapping uses; a slot is attributed to its dominant overlap, so simultaneous
+speech inside one slot is recorded as the majority speaker rather than modelled.
+The dumps are under
+`/home3/adnan/data/TS_ASR/sr091_ts_admission_20260916/attribution/`.
+
 ## 10. What the model is, in accuracy terms
 
 For context on why the enrollment path exists at all — from the training

@@ -10,8 +10,9 @@ meeting audio. `0.8 / 13` does not transfer — at the production gate wrong loc
 are 17.5% / 28.6% and absent false accepts 87.5% / 90.0%, against 9.33% / 0.33%
 on Libri2Mix — and no sampled threshold or frame count fixes it, because the
 failure is slot assignment, not low evidence. The canonical-gate Libri2Mix cpWER
-is now measured at 25.20% micro. No gate value moved. Next tasks: #78's adoption
-decision, then #35 or #43).
+is now measured at 25.20% micro. The owner dropped the conditional `0.8 / 13`
+and #78 is closed; the fix path is filed as #112. No gate value moved. Next
+tasks: #112, then #35 or #43).
 
 ## Paste this same prompt every time
 
@@ -163,22 +164,22 @@ meeting audio, and `0.8 / 13` does not transfer.**
 - **No gate value moved**: the shared gate stays `0.5 / 13` with
   `target_min_evidence_seconds = 1.0`.
 
-#106, #108, #109 and #73 remain in review.
+**Owner decision 2026-09-16:** drop the conditional `0.8 / 13`. The gate stays
+`0.5` / `13`, no production default changed, and the real fix path —
+speaker verification on the primed slot, better slot assignment, or
+reject-on-ambiguity — is [#112](https://github.com/adnan-azmat/speechrelay/issues/112),
+ready. #78 is **closed**.
 
-**Owner question pending (asked 2026-09-16, unanswered at this handoff):** whether
-to formally drop the conditional `0.8 / 13` target now that the meeting-domain
-curve refutes it, keep the gate at `0.5 / 13`, and open a slot-assignment /
-speaker-verification follow-up. Recommended: yes. Until answered, treat `0.8 / 13`
-as **not adopted**; no production default depends on it and TS is not exposed
-(the playground hard-codes `mt_asr`).
+#106, #108, #109 and #73 remain in review.
 
 **Next session: three tasks.**
 
-1. **[#78](https://github.com/adnan-azmat/speechrelay/issues/78) closeout:** record
-   the owner's answer to the pending question, then either close #78 (measurement
-   and adoption decision complete) or open the slot-assignment follow-up it
-   recommends. Do not re-run the measurement; the traces are recorded and
-   re-sweepable.
+1. **[#112](https://github.com/adnan-azmat/speechrelay/issues/112) (P2, core,
+   ready):** the meeting-domain wrong-lock / absent false-accept fix. Choose a
+   direction, make the acceptance concrete, and measure it on the recorded
+   traces with the same non-leaky harness. Do not re-run the #78 measurement;
+   the traces are recorded and re-sweepable. No serving default changes without
+   the owner.
 2. **[#35](https://github.com/adnan-azmat/speechrelay/issues/35) documentation
    parity** or **[#43](https://github.com/adnan-azmat/speechrelay/issues/43)**
    the build-and-publish pipeline: small, independent, safe alternates. #43's own
@@ -195,11 +196,11 @@ authorization). Do not start the activation or the migration without that
 authorization. Safe alternate:
 [#32](https://github.com/adnan-azmat/speechrelay/issues/32) marketing clarity.
 
-**One owner question is pending (above); everything below is already decided.**
-- #78's `0.8 / 13` was recorded as a **conditional target**. The 2026-09-16
-  meeting-domain curve does not support adopting it, so it is **not adopted** and
-  no production default changed (`docs/ACCURACY.md` §9g). Formally dropping it is
-  the pending question.
+**All next-session questions are answered; everything below is decided.**
+- The conditional `0.8 / 13` target is **dropped** (owner, 2026-09-16). The
+  meeting-domain curve does not support it; the gate stays `0.5` / `13` and no
+  production default changed (`docs/ACCURACY.md` §9g, `docs/DECISIONS.md`). The
+  fix path is #112.
 - #78's real-domain measurement used **one harness on both AMI-SDM and
   NOTSOFAR ≤4-speaker**, reported per corpus (owner, 2026-09-15).
 - The canonical-gate Libri2Mix cpWER is **measured** (25.20% micro) as of
@@ -389,13 +390,12 @@ Pick up the following bounded work, using the live status labels:
    directory enumeration, manifest/transcript size and inserted rows per
    request, and resumes on the next request because known sessions are skipped
    before download. Not deployed.
-6. **#78 — measured 2026-09-16; adoption question pending.** The one harness
+6. **#78 — measured 2026-09-16, closed; follow-up is #112.** The one harness
    `scripts/evaluate_ts_admission_meetings.py` (`dicon_serve` `ded35b6`) ran on
    both corpora; `docs/ACCURACY.md` §9g has the curve. The gate is nearly inert
    on meetings: production-gate wrong locks are 17.5% (AMI, 11/63) and 28.6%
    (NOTSOFAR, 75/262); absent false accepts 87.5% (14/16) and 90.0% (63/70).
-   `0.8 / 13` does not transfer. No gate value moved; the formal adoption decision
-   is the pending owner question.
+   `0.8 / 13` does not transfer; the owner dropped it. No gate value moved.
 7. **#111 — done 2026-09-15, cpWER now measured 2026-09-16.** One gate
    definition, `dicon_serve/service/target_evidence.py`: hard `0.5`,
    `ceil(min_seconds * 12.5)` active frames in a rolling double-length window

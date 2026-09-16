@@ -1,5 +1,26 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-16 — the TS admission gate is not the meeting-domain lever; `0.8 / 13` dropped
+
+Owner decision, asked during the #78 session.
+
+The 2026-09-15 decision recorded `0.8 / 13` as a **conditional target**, to be
+adopted only if the real/meeting-domain admission curve supported it. The
+2026-09-16 measurement (`docs/ACCURACY.md` §9g; one non-leaky harness on AMI-SDM
+and NOTSOFAR ≤4-speaker) does not support it. On AMI-SDM the gate is inert:
+`0.3 / 8` through `0.7 / 25` leave the correct/wrong counts unchanged (52 / 11)
+and rejections at zero. On NOTSOFAR `0.8 / 13` removes 11 of 75 wrong locks for
+one correct lock and twelve extra rejections. Absent false accepts stay at 62.5%
+(AMI) / 62.9% (NOTSOFAR) even at `0.7 / 25`, because the failure is **slot
+assignment** — the primed slot is genuinely active on the wrong speaker — not
+low evidence.
+
+**Decision:** drop the `0.8 / 13` target. The shared gate stays `0.5` / `13`
+(`target_min_evidence_seconds = 1.0`); no production default changed, and TS
+remains unexposed (the playground hard-codes `mt_asr`). The real fix path —
+better slot assignment or a speaker-verification stage — is filed as its own
+issue, and #78 is closed with the measurement and this decision recorded.
+
 ## 2026-09-15 — reusable kickoff and owner decisions at session closeout
 
 The owner confirmed the existing launch scope: free sign-in playground with

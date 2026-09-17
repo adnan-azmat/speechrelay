@@ -1,5 +1,23 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-17 — The agent enables Dependabot; the playground's landing page is indexable (#137, #145)
+
+**Owner decisions, asked at the end of the dependency-advisory session.**
+
+- **#137: the orchestrator may enable Dependabot alerts and Dependabot security
+  updates** in the five front-end repositories through the GitHub API. This
+  supersedes "the owner enables Dependabot security updates" in the entry below.
+  The grant covers those two free, reversible repository settings only, not
+  other repository or organization settings. Done the same day: both settings
+  return enabled in all five repositories.
+- **#145: `play.speechrelay.online` allows crawling of its landing page `/` and
+  disallows every other path**, with no sitemap on play. People searching for the
+  playground can find it; API and auth paths stay out of search results.
+
+Rejected: the owner toggling Dependabot by hand (it kept #137 blocked for no
+benefit); leaving Dependabot off (the weekly audit alone opens no fix);
+disallowing all of play (it hides the one page meant to be found).
+
 ## 2026-09-17 — Dependency fixes push to `main`; the advisory audit runs weekly (#124, #137)
 
 **Owner decisions, asked at the end of the workspace-migration session.**

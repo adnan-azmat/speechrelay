@@ -15,9 +15,9 @@ first live runs exposed and fixed three real gaps — GitHub's immutable OIDC
 subject (`AADSTS700213`), AcrPush being insufficient to schedule an ACR task,
 and an interface test that read the workflow at import time and broke the
 in-image fast tier. Nothing was deployed. #43 is now `status:review` (the
-publish half is proven; manual deploy/promote is #107's). Next tasks: #107's
-release matrix once the owner authorizes production changes, and #35/#108 stay
-in review on their dependent items).
+publish half is proven; manual deploy/promote is #107's). The owner **holds
+#107** until further notice, and #35/#108 stay in review on their dependent
+items, so the next session re-verifies the queue and CI and waits).
 
 ## Paste this same prompt every time
 
@@ -200,11 +200,11 @@ browser review happens there).
 
 **Next session: tasks, in order.**
 
-1. **[#107](https://github.com/adnan-azmat/speechrelay/issues/107)** — the
-   release path, only when the owner authorizes production changes: the legal
-   draft edit, Neon migrations `0007`–`0012` applied to production, #87 rollout,
-   and the signed-in browser verification (#108's review rides here). Do not
-   start it early; it needs explicit authorization.
+1. **There is no ready work.** [#107](https://github.com/adnan-azmat/speechrelay/issues/107)
+   is **held by the owner** until further notice: do not start the release, the
+   legal edit, the production Neon migrations `0007`–`0012`, #87 rollout or the
+   signed-in browser verification. Re-verify the queue and CI, run the
+   maintenance contract on this file, and wait.
 2. **[#35](https://github.com/adnan-azmat/speechrelay/issues/35)** is
    `status:review`: the audit is landed and verified. Its remaining items (SDK
    page #26, retention prose #99/#46) are dependent, so do not re-audit and do
@@ -220,10 +220,13 @@ browser review happens there).
 **[#107](https://github.com/adnan-azmat/speechrelay/issues/107) (release) is
 owner-gated** and stays so: it needs the owner's edit of the legal draft, #87
 rollout, and migrations `0007`–`0012` applied to production Neon (manual; needs
-authorization). Do not start the activation or the migration without that
-authorization.
+authorization). The owner **holds it until further notice** (2026-09-17): do not
+start the activation or the migration.
 
 **Owner decisions 2026-09-17, recorded in `docs/DECISIONS.md`:**
+- **#107 hold:** asked what the next session should take now that #43 is done,
+  the owner chose to hold #107 until they say to start it. The next session
+  re-verifies the queue and CI, keeps this file true and waits.
 - **#43 activation:** after the host was found to have a working `az` login, the
   owner authorized the **orchestrator** to run the identity script and dispatch
   the publish job once. This supersedes the earlier same-day clause that the

@@ -1,5 +1,19 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-17 — #107 is held at the owner's request; there is no ready queue work
+
+Owner decision at the end of the #43-activation session. #43's publish-by-digest
+path is now proven (run `35129930875`, source `c2dc37e`), the live queue again
+has **no `status:ready` issue**, and every other open item is in review or
+owner-gated. Asked what the next session should take, the owner chose to **hold
+#107** — the release path (legal-draft edit, Neon migrations `0007`–`0012` on
+production, #87 rollout, signed-in browser verification) — until the owner says
+to start it.
+
+The orchestrator does not begin the release, migrate production or expose
+anything. The next session re-verifies the queue and CI, keeps the handoff true
+and waits.
+
 ## 2026-09-17 — #43: the owner authorizes the orchestrator to run the activation script
 
 Owner decision, asked when the queue still had no `status:ready` issue and the

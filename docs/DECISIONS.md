@@ -1,5 +1,30 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-17 — A refused playground session is free; the owner checks signed-in flows live (#154, #129, #130)
+
+**Owner decisions, asked at the end of the page-metadata session.**
+
+- **#154: a playground attempt the fleet refuses before any audio is
+  transcribed does not use up one of the account's free sessions.** A grant
+  whose `playground_grants` row settles at zero audio within its token lifetime
+  does not count toward the daily limit, and the release happens in the
+  existing ledger reconciliation (`reconcileLedger`), not in a second code path.
+  A session that transcribes audio still costs exactly one grant, and a user at
+  the limit still cannot get another token by reloading or opening a tab (#87's
+  property). The issue's other requirements stand regardless: no token is
+  requested when the fleet probe already says down, and repeated presses are
+  bounded.
+- **#129 and #130 (and #170, which shares their signed-in check): the owner does
+  the signed-in live check.** The orchestrator verifies signed-out states live
+  and signed-in states with the e2e fixtures, then hands the owner a short
+  signed-in click-through script at the end of that session; the issues close
+  on the owner's result, not on fixtures alone.
+
+Rejected: charging refused attempts and disclosing it (the fleet is usually
+stopped, so visitors would lose sessions without hearing a word); leaving the
+signed-in checks for #107's release verification (it would hold three
+front-door fixes in review behind a release the owner is holding).
+
 ## 2026-09-17 — The agent enables Dependabot; the playground's landing page is indexable (#137, #145)
 
 **Owner decisions, asked at the end of the dependency-advisory session.**

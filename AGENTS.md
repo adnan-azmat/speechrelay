@@ -1,34 +1,31 @@
 # SpeechRelay core working agreement
 
-This repository is the core service. Read `docs/DECISIONS.md` before changing a default and use the central queue: <https://github.com/adnan-azmat/speechrelay/issues>, where this repository's work carries the `repo:speechrelay` label (`gh issue list -R adnan-azmat/speechrelay --label repo:speechrelay --label status:ready`). The five sibling repositories file their work in the same queue under their own `repo:*` labels. At start, run `PATH=/home3/adnan/conda-envs/dicon-cpu/bin:$PATH python scripts/session_doctor.py --json --probe-github`, identify the `status:ready` issue and its owned paths, and announce it. On another host, activate any README-supported Python >=3.10 environment instead. At end, update the issue and any machine-readable state/check receipt required by that issue; do not invent completed measurements. The issues and receipts carry machine-readable state — what landed and what was verified. `docs/SESSION_PROMPT.md` is the one human bootstrap (`~/repos/SpeechRelay/session-kickoff.md` symlinks to it) and carries what an issue cannot: what is worth doing next, what the owner has decided, and the traps this repo has sprung. **Every session leaves it true and commits it** — rewrite its queue and baseline sections from what you measured yourself, add what you learned to its traps and lane lessons, and update its date. `tests/test_session_prompt.py` enforces only the mechanical half.
+This repository is the core service. Read `docs/DECISIONS.md` before changing a default and use the central queue: <https://github.com/adnan-azmat/speechrelay/issues>, where this repository's work carries the `repo:speechrelay` label (`gh issue list -R adnan-azmat/speechrelay --label repo:speechrelay --label status:ready`). The five sibling repositories file their work in the same queue under their own `repo:*` labels. On another host, activate any README-supported Python >=3.10 environment instead of the cluster path below. Do not invent completed measurements. The issues and receipts carry machine-readable state — what landed and what was verified.
 
-## Reusable session workflow
+## Sessions
 
-Every session started with the reusable kickoff follows the
-[session cycle in docs/SESSION_PROMPT.md](docs/SESSION_PROMPT.md#repeatable-session-cycle),
-including sessions whose implementation is entirely in a sibling repository.
-The owner reuses one prompt; the orchestrator maintains the handoff itself.
-"Orchestrator" means whichever coding agent is running the session, not a
-specific model or product. Read the Markdown explicitly if the tool does not
-automatically load AGENTS.md. No prior chat, private memory, provider-specific
-skill, subagent tool or model is required; use the portability rules in
-docs/DELEGATION.md when a named tool or lane is unavailable.
-Read the current handoff and live issues, complete the session's scoped tasks,
-then check what would block the next session. The handoff names 2 to 5 tasks
-for the next session, depending on their size (owner, 2026-09-15). Once the
-work is done, and before the final handoff, ask only necessary owner questions,
-each with a recommended option, rationale and the issue it unblocks. Record
-answers in docs/DECISIONS.md and the affected issue, then refresh and commit the
-handoff. An unanswered question stays pending; a recommendation is not consent.
-Save progress even if the owner cannot answer.
+Sessions start from the workspace folder `/home3/adnan/repos/SpeechRelay`
+(repository `adnan-azmat/speechrelay-workspace`) and follow the session cycle in
+its `AGENTS.md`, including sessions whose work is entirely in this repository.
+The handoff is `../docs/HANDOFF.md`; standing rules are `../docs/STANDING.md`;
+delegation rules are `../docs/DELEGATION.md`. On GitHub:
+<https://github.com/adnan-azmat/speechrelay-workspace>.
+
+An agent given a single task in this repository without that cycle runs
+`PATH=/home3/adnan/conda-envs/dicon-cpu/bin:$PATH python scripts/session_doctor.py --json --probe-github`
+at start, announces the issue and its owned paths, and at the end updates the
+issue and any check receipt it requires.
+
+This repository keeps the one decisions record for all repositories:
+`docs/DECISIONS.md`. Owner answers from any session are recorded there.
 
 The owner has assigned the orchestrator local review, verification and commit
-of completed scoped work and its handoff, and (owner, 2026-09-15) pushing
-those reviewed commits to `main` in the six repositories, then confirming CI;
-see docs/DECISIONS.md. This does not grant deployment of cloud resources,
-public exposure, legal publication or spending authority. Respect
-existing specific approvals and platform permissions; report any persistence
-failure instead of claiming the next session can see unavailable work.
+of completed scoped work, and (owner, 2026-09-15) pushing those reviewed commits
+to `main` in the SpeechRelay repositories, then confirming CI; see
+docs/DECISIONS.md. This does not grant deployment of cloud resources, public
+exposure, legal publication or spending authority. Respect existing specific
+approvals and platform permissions; report any persistence failure instead of
+claiming the next session can see unavailable work.
 
 ## Non-negotiable evidence and safety rules
 
@@ -47,7 +44,7 @@ The orchestrator investigates, judges evidence, decides, reviews, verifies, comm
 
 ## Delegating to other CLI models
 
-Routing, launch commands, worktree isolation, and the wait/kill and review rules for codex and opencode lanes live in one place for all six repositories: [`docs/DELEGATION.md`](docs/DELEGATION.md). Read it before launching a lane. It adds lane mechanics on top of this file and never relaxes a rule above.
+Routing, launch commands, worktree isolation, and the wait/kill and review rules for codex and opencode lanes live in one place for all six repositories: `../docs/DELEGATION.md` in the workspace from a standard checkout, or <https://github.com/adnan-azmat/speechrelay-workspace/blob/main/docs/DELEGATION.md>. Read it before launching a lane. It adds lane mechanics on top of this file and never relaxes a rule above.
 
 ## Commands
 
@@ -56,15 +53,15 @@ Routing, launch commands, worktree isolation, and the wait/kill and review rules
 | `/home3/adnan/conda-envs/dicon-cpu/bin/python -m pytest tests -q` | the fast tier (deterministic, model-free) |
 | `ruff check .` and `ruff format --check .` | lint and formatting (two named exclusions in `pyproject.toml`) |
 | `python scripts/check_text_hygiene.py --base <sha> --head HEAD` | changed-file hygiene: final newline, trailing whitespace, tab indentation, Ruff on changed Python; never rewrites |
-| `python -m pytest tests/test_session_doctor.py tests/test_check_text_hygiene.py tests/test_session_prompt.py -q` | the governance tests CI runs in its own job |
+| `python -m pytest tests/test_session_doctor.py tests/test_check_text_hygiene.py -q` | the governance tests CI runs in its own job |
 | `python scripts/check_deploy_assets.py` | offline deploy-asset checks (needs `az` with Bicep, and `cloudflared`) |
 | `python scripts/session_doctor.py --json --probe-github` | read-only readiness report; anything it cannot verify is unknown or stale, never success |
 
-`.speechrelay/repo.json` is the tracked manifest the doctor validates. `python scripts/session_doctor.py --write-evidence` records a check receipt in the gitignored `.speechrelay/check-evidence.json`; it refuses a dirty tree. The five JavaScript repositories use a different manifest and receipt layout on purpose; `docs/DELEGATION.md` has the mapping.
+`.speechrelay/repo.json` is the tracked manifest the doctor validates. `python scripts/session_doctor.py --write-evidence` records a check receipt in the gitignored `.speechrelay/check-evidence.json`; it refuses a dirty tree. The five JavaScript repositories use a different manifest and receipt layout on purpose; the workspace's `docs/DELEGATION.md` has the mapping.
 
 ## Claude Code
 
-`CLAUDE.md` is a symlink to this file, so there is one agreement. Claude Code additionally reads `.claude/agents/` (subagents: `implementer`, `investigator`, `reviewer`, `security-reviewer`, `benchmark-reviewer`, `docs-handoff`; reviews are read-only) and `.claude/skills/` (`delegating-lanes`, `azure-proof-deploy`, and the vendored Neon skills). Other agents can read those files as plain Markdown.
+`CLAUDE.md` is a symlink to this file, so there is one agreement. Claude Code additionally reads `.claude/agents/` (subagents: `implementer`, `investigator`, `reviewer`, `security-reviewer`, `benchmark-reviewer`; reviews are read-only) and `.claude/skills/` (`azure-proof-deploy`, and the vendored Neon skills). The handoff agent `docs-handoff` and the `delegating-lanes` skill live in the workspace repository. Other agents can read those files as plain Markdown.
 
 ## Writing: plain English, and comments that earn their place
 
@@ -82,3 +79,60 @@ Routing, launch commands, worktree isolation, and the wait/kill and review rules
   narrow, and do not restate what another test or a framework guarantee already
   covers. Code and tests are concise, correct, clean and easy to read, with no
   bloat.
+
+## Traps
+
+**The TS evidence gate has one definition; never write a local one.**
+`dicon_serve/service/target_evidence.py` (`required_frames`, `first_active_frame`, `update_activity_window`); seconds to frames is `ceil` (12.5 frames/s → 13), not `int` or `round`.
+Streaming must evaluate after every frame, not per chunk; batch and streaming must agree on a whole trace (#111).
+
+**Changing the gate changes the meaning of every recorded result.**
+Re-sweep admission from `slot-activity-*.jsonl`, but cpWER needs a new decode; compare runs only under the same gate. `ACCURACY.md` §9f tables are regenerated from `sweep-11247.json`, all three.
+
+**The slot-activity dump has no `target_speaker`.**
+It holds five sweep keys; attribute by joining `result-*.json` `trials[i]` to dump line `i` per shard (the `-all.jsonl` cannot be joined), using the manifest whose `manifest_sha256` the run recorded.
+
+**A score that needs the whole recording is not a gate.**
+§9j's cosine separated over whole meetings; at lock time (~1–2 s) it is flat (§9k). Libri2Mix curves (§9f) do not govern meetings (§9g); tightening the gate is already refuted there.
+
+**A run on a dirty tree cannot be cited.**
+Harnesses record `git_dirty` at model load; 2026-09-16 an uncommitted docs edit invalidated 11 of 15 shards. Commit first, smoke with `--limit 8`, submit with `sbatch`.
+
+**The meeting harness starts `status: "failed"` and writes `"passed"` only at the end.**
+`scripts/evaluate_ts_admission_meetings.py`: a `"failed"` checkpoint with no `traceback` is still running.
+
+**Meeting evaluation data has traps.**
+Eval speakers are absent from `enroll_solo_spans_*`; build solo spans from eval cuts excluding the meeting under test. `nsf_eval_small_gt` has 5- and 7-speaker cuts: filter ≤4. Shard long AMI meetings by session.
+
+**Tests that read the checkout must not read at import time.**
+Pytest collects before deselecting `-m "not requires_repo_checkout"`, and the image copies only `dicon_serve/`, `scripts/`, `tests/`. Read in fixtures, mark new repo-reading tests, and simulate that filter locally.
+
+**Creating a GitHub-OIDC Azure identity by hand fails twice.**
+The subject is immutable (`repo:<owner>@<id>/<repo>@<id>:ref:...`; name-only gives `AADSTS700213`), and AcrPush cannot schedule `az acr run`: add Container Registry Tasks Contributor. `scripts/create_publish_identity.sh` does both.
+
+**The `azure/login` step prints client, tenant and subscription IDs in the Actions log.**
+Read them to diagnose; never copy them into an issue, commit or handoff.
+
+**There is no workflow linter here.**
+`yaml.safe_load` proves a workflow parses, nothing about action semantics; say so.
+
+**Raising the ingress tier is public exposure; the worker tier is not.**
+`api.speechrelay.online` resolves to the Cloudflare tunnel; only capacity 0 keeps it unreachable. Every test deploy passes `ingressInstanceCount=0`.
+
+**`check_deploy_assets.py` guards the template's default image digest, not what a deployment passes.**
+Adding a digest to `KEYSTORE_CAPABLE_IMAGE_DIGESTS` claims its build passed the pins; check image build dates against the commit before spending compute.
+
+**Filter a pinned tool's upgrade notice by its exact text.**
+#110: `az` prints "A new Bicep release is available"; the checker removes that line only. Never ignore all WARNING lines.
+
+**Ruff: `# noqa: E402` fails `RUF100` because E402 is ignored in `pyproject.toml`.**
+E501 also skips lines long only because of a trailing `# noqa` (unverified 2026-09-17); check `awk 'length > 100'`.
+
+**The doctor caps each check at 10 s (`_COMMAND_TIMEOUT_SECONDS`).**
+Under load `governance_tests` records `unknown`; run the governance test files directly for a real count.
+
+**Regenerate contract fixtures through `tests/test_contract_fixtures.py`, then copy two files.**
+Consumers track `metadata.json` and `speechrelay-contracts.json` only; copying the schema leaves an untracked file.
+
+**A second request on an open `TestClient` gets 503.** (unverified 2026-09-17)
+Test configs admit one session; use a fresh `create_app` per asserted request.

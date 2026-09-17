@@ -1,5 +1,57 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-17 — The session workflow moves to its own workspace repository
+
+**Owner decision, taken in session.** The session workflow governs six
+repositories, so it no longer lives in this one. `/home3/adnan/repos/SpeechRelay`
+is now the private repository `adnan-azmat/speechrelay-workspace`, with the six
+checkouts ignored inside it.
+
+- One paste prompt, in the workspace `README.md`, starts every session.
+- Sessions run one at a time. Each session does the 2–5 tasks the handoff names,
+  chooses the next session's related tasks, asks the owner only what would block
+  them, and rewrites `docs/HANDOFF.md` in the workspace.
+- `docs/SESSION_PROMPT.md`, `docs/DELEGATION.md`, `tests/test_session_prompt.py`,
+  the `docs-handoff` agent and the `delegating-lanes` skill moved there. The old
+  prompt is archived verbatim at `docs/archive/SESSION_PROMPT-2026-09-17.md` in
+  the workspace. Its still-true rules are in the workspace's `docs/STANDING.md`
+  and `docs/LESSONS.md`, and this repository's traps are in `AGENTS.md`.
+- This file stays here and remains the one decisions record for every
+  repository, because backend code, the Dockerfile, Slurm jobs and CI cite it.
+- The issue queue stays at `adnan-azmat/speechrelay`, so no issue number changes.
+- Pushing reviewed commits to `main` extends to the workspace repository.
+- Rejected: pre-planned batches of issues (the session before decides the next
+  session's work); moving the issue queue (renumbering breaks every reference);
+  splitting this file (agents would have to guess which record to write).
+
+Design: `docs/specs/2026-09-17-workspace-repo-design.md` in the workspace.
+
+## 2026-09-07 — GitHub branch protection is not enabled
+
+Recorded retroactively on 2026-09-17 from the session prompt, where it was
+listed among decisions already made. Enabling branch protection on these private
+repositories returns 403: it needs a paid GitHub plan. The owner accepted this;
+CI runs on every push instead. Do not spend money to fix it.
+
+## 2026-09-07 — The playground does not reconnect by itself (#88)
+
+Recorded retroactively on 2026-09-17 from the session prompt. After an abnormal
+close, "Try again" calls `reset()` back to idle, and a new capture needs a fresh
+"Start microphone" gesture: two clicks, not one. The playground must not start
+reconnecting on its own.
+
+## 2026-09-07 — TS accuracy on AMD also failed, and #59 closed on completeness
+
+Recorded retroactively on 2026-09-17 from the session prompt; the MT half has
+its own entry (2026-08-24). MT and TS accuracy on AMD were both measured and
+both arms failed non-inferiority (MT +0.173 pp, TS +0.274 pp against a +0.10 pp
+rule; `docs/ACCURACY.md` §9d). #59 is closed because the measurement and the
+record are complete, not because the answer was good. `docs/DEPLOYMENT.md` §9
+says MT and TS output on AMD may not be advertised, quoted or sold as
+accuracy-validated, and every serving host is AMD. The 9.875% wrong-speaker TS
+lock rate is a property of the model, not the host: every locking metric is
+bit-identical across Intel and AMD.
+
 ## 2026-09-17 — #107 is held at the owner's request; there is no ready queue work
 
 Owner decision at the end of the #43-activation session. #43's publish-by-digest

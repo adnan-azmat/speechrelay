@@ -1,5 +1,26 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-17 — The at-capacity copy sets no timeframe, and nothing promises a wait (#139)
+
+**Owner decision, asked at the end of the playground front-door session.**
+
+- The playground's at-capacity state drops "Please try again in a few minutes".
+  It says plainly that all sessions are busy, that this session was not started
+  and that capacity is limited, with no timeframe, for example: "All sessions
+  are busy right now, so this session was not started. Capacity is limited;
+  please try again later." This supersedes the "honest alternative" wording
+  recorded under "At capacity, free users are asked to wait; paid users get
+  priority", together with the play content-policy test that pins it as
+  owner-approved.
+- The www homepage note stops saying a session "may wait". Nothing queues, so
+  it says a session may be refused.
+- The fleet-down copy is unchanged, and the at-capacity and fleet-down states
+  stay distinguishable.
+
+Rejected: keeping "a few minutes" (the fleet is started by hand and can stay
+full for a day, so the promise can be false); deferring #139 (it only removes
+promises the product cannot keep).
+
 ## 2026-09-17 — A refused playground session is free; the owner checks signed-in flows live (#154, #129, #130)
 
 **Owner decisions, asked at the end of the page-metadata session.**

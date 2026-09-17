@@ -1,5 +1,29 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-18 — A self-hosted open-licence typeface is allowed; the account journey goes first (#166, #113, #163, #123, #171)
+
+**Owner decisions, asked at the end of the playground transcript session, after
+the owner said the sites, the fonts, the sign-in page and the dashboard look too
+simple and that sign-out and past recordings are hard to find.**
+
+- **Fonts.** The sites may use a self-hosted typeface under an open licence
+  (for example the SIL Open Font License), with the font files committed to the
+  repository and served from each site's own origin. This supersedes "No web
+  font is loaded" under "The design system is vendored in all five front ends
+  (#100)". Still forbidden: Google Fonts, `next/font/google`, any font CDN or
+  any other third-party request. The typeface itself is proposed in #166's
+  identity directions and approved by the owner with them.
+- **Order.** The next session takes the sign-in to dashboard to sign-out
+  journey in `speechrelay-control`: #163 (sign-in page), #123 (dashboard shell),
+  #171 (account menu and sign-out). The visual identity drafts for #166 follow.
+
+Rejected: keeping the system font stack only (the owner finds the result too
+plain); drafting the identity first (the account journey is unblocked and is
+where the owner got lost).
+
+A design audit the owner requested (Codex `gpt-5.6-luna`, reviewed by the
+orchestrator) filed #171–#182 the same day.
+
 ## 2026-09-17 — The at-capacity copy sets no timeframe, and nothing promises a wait (#139)
 
 **Owner decision, asked at the end of the playground front-door session.**

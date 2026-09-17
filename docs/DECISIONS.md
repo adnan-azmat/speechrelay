@@ -1,5 +1,53 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-18 — The identity is "Transcript", and the design plans for one to eight speakers (#166, #195, #168)
+
+**Owner decisions, asked after three identity directions were drafted and shown
+side by side** (canvas <https://claude.ai/artifact/J6q24Y6zYFw9FT22tmzGbT>;
+palette, typeface, mark, wordmark lock-ups, favicon test and measured contrast
+for each). The three were A "Instrument" (graphite, IBM Plex, cyan/amber/focus
+split), B "Two voices" (plum-charcoal, Space Grotesk, a violet-and-coral pair
+that doubles as the speaker system) and C "Transcript".
+
+- **The identity is direction C, "Transcript".** Paper and ink: a warm paper
+  page with true ink text, Source Serif 4 for the words the product produces,
+  IBM Plex Sans for the interface and IBM Plex Mono for machine strings, one
+  forest green that means "act", one red that means "capturing", and rules and
+  indents instead of cards. The mark is four transcript turns, alternately
+  indented. It ships in two modes: **paper** for `speechrelay-www` and
+  `speechrelay-docs`, **ink** for `speechrelay-play` and `speechrelay-control`.
+  This supersedes the dark-navy palette in `speechrelay-www/src/design/
+  tokens.css` and its four vendored copies. The orchestrator recommended B; the
+  owner chose C.
+- **The design plans for one to eight speakers per audio, not two.** The owner
+  said a future release carries one to eight speakers in a single audio, so
+  nothing in the identity may encode two. Consequences, applied before anything
+  lands: the speaker set is **eight** colours in each mode, every one measured
+  at AA (paper 5.6:1 to 8.1:1, ink 7.3:1 to 8.6:1 on the page); the mark's four
+  strokes are turns, not speakers; beyond eight the set repeats and the
+  speaker's name carries the identification alone. Eight hues cannot be told
+  apart at a glance, so every turn keeps its name in the margin and its coloured
+  rule — colour narrows the search, the name settles it.
+  This is a **design** constraint recorded now. It changes no product claim: the
+  playground still runs `mt_asr` with two speakers, the contract still counts
+  `auto` as four Sortformer slots, and no page may say otherwise until a release
+  makes it true.
+- **The typeface** is settled with the direction, under the 2026-09-18
+  open-licence rule: Source Serif 4, IBM Plex Sans and IBM Plex Mono, all SIL
+  Open Font License, committed to `speechrelay-www` and served same-origin. The
+  canvas pulls them from Google Fonts for the specimen only; the product never
+  does.
+
+Rejected: A (the safest, but the owner's complaint was that the sites look too
+plain and A reads as the same product set properly); B (the orchestrator's
+recommendation — most distinctive at no extra build cost, but consumer-brand in
+feel, and its two-colour device would have had to be rebuilt the moment eight
+speakers arrived); a four-colour speaker set (it would have encoded a limit the
+product is about to outgrow).
+
+Known cost, accepted: two full modes means every page is reviewed twice, at
+375, 768 and 1440px.
+
 ## 2026-09-18 — API keys wait for the API, docs search waits for more pages, and identity comes next (#190, #194, #166, #195, #168)
 
 **Owner decisions, asked at the end of the account-journey session, after a

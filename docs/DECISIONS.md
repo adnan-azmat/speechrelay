@@ -1,5 +1,35 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-18 — API keys wait for the API, docs search waits for more pages, and identity comes next (#190, #194, #166, #195, #168)
+
+**Owner decisions, asked at the end of the account-journey session, after a
+second design and UX audit (four Codex `gpt-5.6-luna` lanes with web search).**
+
+- **#190: while the API is not open, the dashboard does not offer API key
+  issuance.** The keys panel is replaced by "API access isn't open yet" and a
+  waitlist link, and the key route refuses issuance for an organization without
+  API access, server-side. Nothing on screen offers what the product cannot do.
+- **#194: the docs site gets no search yet.** Ten pages are served by grouped
+  navigation and section links (#121, #122, #181); revisit at about 25 pages.
+  This keeps `speechrelay-docs/AGENTS.md`'s "search is not built" rule.
+- **The next session is the visual identity**: #168's principles, then three
+  directions for #166 (typeface and palette) and #195 (logo mark and wordmark),
+  shown to the owner as screenshots or a design canvas for a pick. The owner
+  said the sites, fonts, sign-in page and dashboard look too simple; the audit
+  found the cause is an unchosen identity, not the page structure.
+- **Every UI or UX task uses the design skills that fit it** (owner, in
+  session): `frontend-design`, `design` for options the owner picks between,
+  `dataviz` for charts, and `svg-design` from `tryopendata/skills` for logos and
+  icons. Each issue names its skills; a visual change is not done until it has
+  been seen in screenshots at 375, 768 and 1440px. Recorded in the workspace
+  `AGENTS.md`.
+
+Rejected: keeping a working "Issue key" form while the API is closed (a
+credential no one can use); building docs search now (code for a problem ten
+pages do not have); doing #183's account deletion before the identity (the
+owner's complaint is what the product looks like, and #183 is unblocked either
+way).
+
 ## 2026-09-18 — A self-hosted open-licence typeface is allowed; the account journey goes first (#166, #113, #163, #123, #171)
 
 **Owner decisions, asked at the end of the playground transcript session, after

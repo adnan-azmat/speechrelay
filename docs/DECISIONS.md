@@ -24,6 +24,22 @@ where the owner got lost).
 A design audit the owner requested (Codex `gpt-5.6-luna`, reviewed by the
 orchestrator) filed #171–#182 the same day.
 
+**Dashboard account decisions (#171, #183), asked the same day:**
+
+- Signing out of the dashboard lands on the app's own branded sign-in page
+  (#163) with a signed-out message, not on the marketing homepage.
+- The account menu shows the display name and sign-in provider only, matching
+  the playground (#170); the email is not shown.
+- Full self-serve account deletion is built now, in settings, filed as #183. It
+  follows "Account deletion keeps the anti-abuse ledger" and its binding
+  ordering rule; it does not wait for #99's release, though real blob deletion
+  is proven only in #107.
+
+Rejected: landing on the marketing homepage (a longer way back in); showing the
+email (differs from the playground and puts it on screen); explaining deletion
+and routing requests to email until storage ships (the owner wants it
+self-serve now).
+
 ## 2026-09-17 — The at-capacity copy sets no timeframe, and nothing promises a wait (#139)
 
 **Owner decision, asked at the end of the playground front-door session.**

@@ -1,5 +1,25 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-17 — Dependency fixes push to `main`; the advisory audit runs weekly (#124, #137)
+
+**Owner decisions, asked at the end of the workspace-migration session.**
+
+- **#124 and #136 land by pushing reviewed commits to `main`**, after each
+  repository's checks pass, not through one pull request per repository as the
+  issue text said. The standing push permission (2026-09-15) applies unchanged;
+  a push to a front end deploys it, which is the point for a live advisory.
+- **#137's advisory audit runs on push, on pull request, and weekly**, not
+  daily. `pnpm audit --audit-level=high` still fails on high or critical. The
+  weekly schedule keeps metered GitHub Actions minutes low on the five private
+  repositories while catching a new advisory against untouched code within a
+  week.
+- **The owner enables Dependabot security updates** in the five front-end
+  repositories; that setting is the owner's. The workflow half of #137 can land
+  without it.
+
+Rejected: a daily schedule (more Actions minutes for a one-day gain); push and
+pull request only (an advisory on untouched code would wait for the next push).
+
 ## 2026-09-17 — The session workflow moves to its own workspace repository
 
 **Owner decision, taken in session.** The session workflow governs six

@@ -70,8 +70,11 @@ client message rather than the handshake: the worker accepts the socket, sends
 one handshake `error` with `code: "forbidden"` and `retryable: false`, and then
 closes with `4400`. `"forbidden"` is published in the cross-repo contract's
 `public_error_codes` and is an allowed value of the handshake error model's
-`code` field. An expired token fails authentication with
-401; a valid token missing a route's required scope receives 403. Per-project
+`code` field. The control plane also issues `surface_playground` on playground
+tokens. It narrows nothing: the worker reads it from the verified key record,
+and it makes any content recorded under that token owned by the playground key
+rather than by a project. Nothing a client sends can select it. An expired token
+fails authentication with 401; a valid token missing a route's required scope receives 403. Per-project
 scoping and revocation-within-seconds under load remain open.
 
 Browsers cannot set an `Authorization` header on a WebSocket. For

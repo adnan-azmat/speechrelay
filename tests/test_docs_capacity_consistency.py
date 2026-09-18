@@ -168,15 +168,30 @@ _FOUR_SLOT_PATTERNS = [
 ]
 
 
+# The owner decided on 2026-09-18 that a future release carries one to eight
+# speakers in one audio, and that it waits for a different diarizer (#196).
+# The decisions record has to be able to write that down, so the phrase is
+# allowed in that one file, and only while the file still carries the
+# condition: Sortformer has four slots, and nothing may promise eight on it.
+_DECISION_RECORD = DOCS_DIR / "DECISIONS.md"
+_EIGHT_SPEAKER_CONDITION = "waits for a different diarizer"
+
+
 def test_sortformer_four_speaker_slots_never_contradicted() -> None:
+    assert _EIGHT_SPEAKER_CONDITION in _read_text(_DECISION_RECORD).lower(), (
+        "docs/DECISIONS.md may say a future release carries eight speakers "
+        "only while it also records what that waits for; without the "
+        "condition the exemption below would let a bare claim through"
+    )
     offenders: list[str] = []
     # Every markdown document under docs/ and every file under dicon_serve/
     # must not claim more than four speaker slots. Case-insensitive exact
-    # phrase match on the six patterns above; this is invariant 1 with no
-    # exceptions — Sortformer has exactly 4 slots.
+    # phrase match on the six patterns above; this is invariant 1, and the
+    # decisions record checked above is its only exemption — Sortformer has
+    # exactly 4 slots.
     for base in (DOCS_DIR, DICON_SERVE_DIR):
         for path in base.rglob("*"):
-            if not path.is_file():
+            if not path.is_file() or path == _DECISION_RECORD:
                 continue
             # Only inspect text-like files; ignore binary blobs.
             if path.suffix not in {

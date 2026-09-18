@@ -1,5 +1,38 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-18 — The playground was broken by unapplied migrations, and production is now level (#198, #199)
+
+**Owner authorization, given after the cause was proved from the deployment
+logs.** The free playground — the launch, and the product's only live feature —
+had been returning 500 to every user who pressed "Start microphone". The cause
+was **schema drift**: production Neon had migrations `0000`–`0005` applied while
+the deployed code was built against `0012`, so provisioning a Playground project
+named `projects.content_retention_seconds`, a column `0009` adds and production
+did not have.
+
+The owner authorized applying the pending migrations. Read directly from
+production before and after: six applied before, thirteen after, with
+`stored_sessions`, `rate_limit_hits`, `playground_settings`, `content_deletions`
+and `content_sweep_state` created and `playground_grants.expires_at` and
+`.state` added. All seven are additive or relaxing — no `DROP TABLE`, no
+`DROP COLUMN`, no `DELETE`, no `TRUNCATE` — so no existing row was invalidated.
+
+Two things worth keeping:
+
+- **The set was seven, not six.** Every record said production was "up to
+  `0006`"; it was actually up to `0005`. `0006` only drops a `NOT NULL` on
+  `playground_grants.quota_audio_seconds`, which is what lets an unlimited
+  account hold a null quota. A recorded claim about infrastructure is a
+  hypothesis until queried, exactly as one about code is.
+- **Applying the schema is not shipping storage.** "We store no audio" is held
+  by the `store_content` scope, which no issued key carries and which fails
+  closed. #107 is unchanged and is still the release that proves the storage
+  path end to end.
+
+The drift was invisible to CI, the build, the health route and the doctor,
+because the tests apply every migration to a fresh database. #199 is filed to
+make the dangerous direction — code newer than database — detectable.
+
 ## 2026-09-18 — Signing out lands on the product, not the sign-in page (#163)
 
 **Owner decision, superseding the same day's earlier one** ("sign-out from the

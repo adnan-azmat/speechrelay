@@ -1,5 +1,39 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-18 — Navigation and the allowance ship now; the storage hold stays (#185, #197, #189, #191)
+
+**Owner decision, asked when the owner requested navigation, past recordings,
+transcripts and downloads.** Past recordings cannot be honest today: the
+history panel is fully built, but nothing is stored until #99's path ships in
+#107's release, and #107 is on the owner's hold. Offered the choice of lifting
+the hold, the owner chose to **keep it and ship everything that does not depend
+on it**: the shared header's account state, cross-site navigation, session
+history as a real dashboard destination that says plainly nothing is saved yet,
+and the remaining free allowance. Every download path stays built and tested,
+so when the hold lifts, history fills in with no further interface work.
+
+Two engineering consequences worth recording, because they constrain anyone who
+revisits this:
+
+- **`speechrelay-www` and `speechrelay-docs` can never show who you are.** They
+  are static, have no auth, and may make no network call of any kind — their
+  own `AGENTS.md` and `tests/content-policy.test.tsx` enforce it. So the shared
+  header takes a *slot*, not a user: those two offer the sign-in route, which
+  is a link and not a claim about a session, while `speechrelay-play` asks the
+  dashboard's read-only account route and `speechrelay-control` reads the
+  session. Any future "personalise the marketing site" idea runs into this.
+- **The allowance is read without the issuance lock.** `reconcileLedger` takes
+  a `FOR UPDATE` row lock that serialises issuance; calling it to render a
+  balance would queue every playground page load behind it. `ledgerTotals`
+  reads the same arithmetic through the same `settleGrant`, so the figure shown
+  is the figure enforced, and a test pins the two to each other. Never show a
+  balance from a second, cached source.
+
+**The notices that say nothing is stored** — on the playground and now on the
+dashboard's Sessions page — are deliberately hardcoded copy, not a config flag.
+Both are removed in #107's release. If #191 introduces a real "is storage live"
+signal, it replaces both in one change.
+
 ## 2026-09-18 — The home page replays a recorded transcript, and www is the canonical host (#178, #126, #115, #184)
 
 **Owner decisions, asked after the mark, the icons and the state tokens landed.**

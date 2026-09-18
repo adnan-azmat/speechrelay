@@ -1,5 +1,50 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-18 — Signing out lands on the product, not the sign-in page (#163)
+
+**Owner decision, superseding the same day's earlier one** ("sign-out from the
+dashboard lands on the sign-in page with a signed-out message"). The owner ran
+the account click-through, reported the journey works, and asked for this one
+change: a sign-in form in front of someone who has just chosen to leave reads
+as an invitation to sign straight back in.
+
+Signing out of the dashboard now lands on the marketing site, whose header
+offers the way back without asking for anything. The trade-off the owner
+accepted: no "You are signed out." confirmation, because the marketing site is
+static and cannot show one; the changed destination is itself the confirmation.
+The sign-in page's notice and its `signedOut` parameter are deleted rather than
+left unreachable.
+
+`SIGNED_OUT_PAGE` reads the marketing origin from the shared site list, so it
+follows #126 when that settles the canonical host. Auth.js's redirect allowlist
+gains that one exact origin — a fixed constant, never derived from a request,
+and deliberately not a `speechrelay.online` wildcard, which would admit every
+surface including ones this project does not control. Signing out of the
+playground still returns to the playground.
+
+## 2026-09-18 — The replay runs on the playground too, and eight speakers waits for a different diarizer (#175, #178, #196, #115)
+
+**Owner decisions, asked at the end of the chrome and navigation session.**
+
+- **`#175`: the recorded replay goes on the playground as well as the home
+  page.** The owner's reason for the playground is the stronger one: a visitor
+  there is deciding whether to sign in, and four screens of prose sit above the
+  thing the page is for. The same conditions bind it as on www — labelled a
+  recorded example, completely still under `prefers-reduced-motion` with the
+  full text as a static state, never announced word by word, never mistakable
+  for the visitor's own audio, and no claim about timing or capacity. It is one
+  asset used twice, not two.
+- **`#196`: eight speakers waits for a different diarizer.** Sortformer's four
+  speaker slots are treated as a ceiling, not a configuration to push, so this
+  is not a measurement to attempt on the current path. #196 becomes a research
+  item: what would carry one to eight speakers, and what it costs, before any
+  width or price is quoted. Nothing about the product changes today — the
+  playground still runs `mt_asr` with two speakers, the contract still counts
+  `auto` as four, and no page may say otherwise. The identity already carries
+  eight speaker colours, so no front-end work is wasted either way.
+- **The www home page stays the next session** (#115, #184, #178, #186), ahead
+  of the playground and the docs.
+
 ## 2026-09-18 — Navigation and the allowance ship now; the storage hold stays (#185, #197, #189, #191)
 
 **Owner decision, asked when the owner requested navigation, past recordings,

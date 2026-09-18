@@ -28,6 +28,13 @@ request returned the expected HTTP four hundred and one, and the deployed
 sign-in route rendered the deletion notice. No customer account was deleted,
 storage was enabled, or unrelated production resource changed.
 
+## 2026-09-19 — The owner verified closed API access in the dashboard (#190)
+
+The owner checked the signed-in production dashboard and confirmed that a
+closed-plan account sees the API waitlist notice, has no key-issuance action,
+and retains the existing key listing and revocation actions. This closes the
+remaining review evidence for #190; API access remains closed.
+
 ## 2026-09-18 — The live fleet check waits, and the home page's hero is picked before it is built (#201, #115)
 
 Two owner decisions taken at the end of the session that bounded the

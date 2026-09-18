@@ -1813,3 +1813,32 @@ clients left, so reconciliation released every slot.
 * Fleet up **08:40:36Z to 09:00:51Z, 20 min 15 s, about $0.23**; both scale sets
   confirmed back at capacity 0 at 09:00:51Z, `centralindia` 0/20 vCPU, endpoint
   back to 530.
+
+## 27. The first end-to-end playground session a user has run — 2026-09-18
+
+**Not a measurement.** No capacity, accuracy, RTF or latency figure comes from
+this; it is the record of a fleet run and what it proved qualitatively.
+
+The owner ran a live playground session through the production path — Cloudflare
+edge → cloudflared → nginx → one worker — and reported it works. It is the first
+time a signed-in user has reached a transcript, and it was only possible after
+two defects found the same day: unapplied database migrations that made token
+issuance return 500 for every user (#198), and `WORKER_HEALTH_URL` being unset
+so the playground could never report the fleet's state (#200).
+
+- **Fleet up 08:30:43Z, down 08:37:47Z — 7 minutes 4 seconds, about $0.08** at
+  the recorded ~$0.68/hr for both scale sets. `dicon-workers`
+  (`Standard_F16als_v6`) and `dicon-ingress` (`Standard_B2ts_v2`), both
+  `centralindia`, each scaled 0 → 1 and confirmed back at **capacity 0** at
+  08:37:47Z.
+- **Readiness: `/ready` answered 200 at 08:34:19Z, 3 minutes 36 seconds after
+  the scale command.** That is VM boot plus model load together, measured from
+  the outside through the tunnel, and it is not comparable to §24's
+  service-readiness figures, which timed the process alone on a warm host.
+- Raising `dicon-ingress` above zero is what makes `api.speechrelay.online`
+  publicly reachable. It was raised on the owner's explicit instruction and
+  returned to zero in the same session, as the standing rule requires.
+
+The session's ending — what happens after the microphone stops — was not
+reviewed while the fleet was up, and reading the code afterwards found that the
+`finishing` state has no timeout. That is #201.

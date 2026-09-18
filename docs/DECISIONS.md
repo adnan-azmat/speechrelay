@@ -1,5 +1,64 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-18 — The home page replays a recorded transcript, and www is the canonical host (#178, #126, #115, #184)
+
+**Owner decisions, asked after the mark, the icons and the state tokens landed.**
+
+- **`#178`: the home page shows a scripted replay, with motion.** A short
+  two-speaker excerpt whose words arrive over a few seconds as they would in a
+  real session. The owner chose it over a still excerpt because a static image
+  cannot show the one thing the product does. The conditions it ships under are
+  not optional: it is labelled a recorded example and never a live session, it
+  stops entirely under `prefers-reduced-motion` with the full text present as a
+  static state, it is not announced word by word to assistive technology, and
+  it states no duration, speed or capacity — the content rule applies to it
+  exactly as to any other copy on `speechrelay-www`, which is to say no digit
+  may appear in it.
+- **`#126`: `www.speechrelay.online` is the canonical host.** It is what the
+  canonical links, `og:url` and the sitemap already emit, and the apex
+  redirects to it; a `www` host can also be repointed by CNAME later, which an
+  apex cannot. The shared header links the apex today, so the header link moves
+  to `www` and `SITE_ORIGIN` stays as it is. Nothing shipped on 2026-09-18
+  needs changing.
+
+## 2026-09-18 — The identity is finished: the mark, the icons, the state tokens, and one retired token (#195, #152, #192)
+
+**Not an owner decision; three engineering choices recorded because they change
+the shared design system and one of them removes a token the consumers used.**
+The mark, the icons and the state and control tokens landed in
+`speechrelay-www/src/design/` (`01fb69a`) and were re-pinned into the four
+consumers (docs `bdf987e`, play `e47d89d`, control `f241857`, status
+`f239cea`).
+
+- **`--color-highlight` no longer exists.** It kept the same value as
+  `--color-live` and meant "look here now", which is where to look and not what
+  has happened, so the four consumers used it for a caution, an error, a
+  suppressed speaker and a placeholder label alike. It is replaced by
+  `--color-success`, `--color-danger` and `--color-info`, each with an ink and
+  each with one job. Danger keeps the capture red's value — a page gets one
+  "look here now" colour — so no colour changed hands; only the names did.
+- **Success is olive (`#3f6420` paper, `#b0cc82` ink), not a second forest
+  green.** A success note and a link appear in the same view, and two greens a
+  reader has to compare side by side is a defect.
+  `speechrelay-www/tests/contrast.test.ts` now holds the two at least 60
+  degrees of hue apart, and measures every new pair as it does the rest.
+- **A defect the tokens exposed in the playground:** copy and download reported
+  success and failure through one red class, so "Transcript copied" read as a
+  failure. The note now carries its outcome.
+- **The share card is named per page, not left to Next's file convention.**
+  `opengraph-image.png` in `src/app/` decorates only the segment it sits in, so
+  the www home page had a card and every other route had none; `socialMetadata`
+  in `src/design/social.ts` sets the image for every page it builds.
+- **Icons are on all five sites, share cards on three.** `speechrelay-control`
+  takes icons and no card, because it is `noindex` (#131) and nothing should
+  encourage sharing a dashboard link; `speechrelay-status` takes icons although
+  it is not deployed, so it matches the day it is.
+- **Still unused: the stacked lock-up.** `SiteLockup` supports it, as #195
+  asked, but nothing renders it. The obvious candidate was control's sign-in
+  panel, and a wordmark there would restate the one in the header two
+  centimetres above it, which `DESIGN_PRINCIPLES.md` names as a tell. It stays
+  available and unused rather than being given a bad home.
+
 ## 2026-09-18 — The pill button is retired, and the mark goes before the home page (#192, #195, #152, #115, #184)
 
 **Owner decisions, asked after the Transcript tokens landed in all five

@@ -16,6 +16,18 @@ recommended option for both pending questions:
   existing replay asset, availability vocabulary and shared tokens remain
   unchanged.
 
+## 2026-09-19 — The authorized deletion migration is live and verified (#183)
+
+After the owner approved the migration, `speechrelay-control` applied
+`0013_abnormal_ironclad.sql` to production through the authorized Vercel
+production environment. Direct inspection of the production migration table
+reported fourteen applied entries, matching the committed journal, and the
+public `/api/health` route returned HTTP two hundred with `schema.state` set to
+`level` and fourteen expected and applied entries. An unauthenticated deletion
+request returned the expected HTTP four hundred and one, and the deployed
+sign-in route rendered the deletion notice. No customer account was deleted,
+storage was enabled, or unrelated production resource changed.
+
 ## 2026-09-18 — The live fleet check waits, and the home page's hero is picked before it is built (#201, #115)
 
 Two owner decisions taken at the end of the session that bounded the

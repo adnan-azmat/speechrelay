@@ -1,5 +1,62 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-18 — The pill button is retired, and the mark goes before the home page (#192, #195, #152, #115, #184)
+
+**Owner decisions, asked after the Transcript tokens landed in all five
+repositories.**
+
+- **`#192` retires the pill button.** Every control on the four live sites is
+  still a 999px pill from the old dark-SaaS kit, while the approved Transcript
+  sheet draws controls at a small (~3px) radius. #192 sets `--control-radius`
+  to the sheet's radius and every button on `speechrelay-www`,
+  `speechrelay-docs`, `speechrelay-play` and `speechrelay-control` changes
+  shape in one pass, with one pin update. This is a visible change on every
+  page of every site and it deploys on push. The orchestrator recommended it;
+  the owner agreed.
+- **`#195` and `#152` come before the home-page rebuild.** The mark goes into
+  the shared chrome as inline SVG with its horizontal and stacked lock-ups,
+  then favicons and app icons for all five sites, so tabs and shared links
+  stop being blank. The owner already approved the mark on the identity sheet,
+  so neither is blocked.
+- **The home page's card grid is a known, accepted inconsistency for now.**
+  `DESIGN_PRINCIPLES.md` says "rules and indents instead of cards", and www's
+  home page is still four equal rounded cards, so the first thing a visitor
+  sees contradicts the standard the tokens introduced. It is deliberately left
+  to #115 and #184 in a later session rather than rushed alongside the mark.
+  Do not treat it as an oversight or fix it opportunistically.
+
+## 2026-09-18 — The Transcript tokens landed, and two drawn colours failed measurement (#166)
+
+**Not an owner decision; a correction recorded so the sheet and the code do not
+disagree.** The identity chosen earlier the same day landed in
+`speechrelay-www/src/design/` (`c6b6edb`) and was re-pinned into the four
+consumers (docs `8896a61`, play `3af0430`, control `8e0bf13`, status
+`6e6107e`), all five CI green.
+
+Two values on the approved sheet did not survive measurement and were changed:
+
+- The paper control border `#8f8878` measures **2.80:1** against
+  `--color-surface-inset`, under the 3:1 WCAG non-text floor. The sheet's
+  quoted "3.4:1" had been measured against the sheet surface only. It is now
+  `#807966`, worst case 3.45:1.
+- The ink control border `#6e6e66` measures 3.07:1 on the sheet surface — over
+  the floor with no margin. It is now `#76766d`, worst case 3.44:1.
+
+This is the same defect #149 measured in the old palette (a border at 1.43:1),
+so reproducing it would have failed the issue's own acceptance. Both changes
+move a value toward the contrast the sheet already claimed, so they were made
+without going back to the owner; a change to the *direction* still would.
+
+The lesson is generalised: a contrast figure is only true against the surface
+it was measured on, and a palette with more than one surface needs the worst
+of them. `speechrelay-www/tests/contrast.test.ts` now parses `tokens.css` and
+re-measures every pair in both modes, so the table in `DESIGN_PRINCIPLES.md`
+cannot drift from the values it documents.
+
+The three typefaces are committed as Latin subsets under the SIL Open Font
+License (111 KB total) and served same-origin; a production build was checked
+to confirm the pages make no off-origin request.
+
 ## 2026-09-18 — The identity is "Transcript", and the design plans for one to eight speakers (#166, #195, #168)
 
 **Owner decisions, asked after three identity directions were drafted and shown

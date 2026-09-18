@@ -1,5 +1,26 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-18 — The live fleet check waits, and the home page's hero is picked before it is built (#201, #115)
+
+Two owner decisions taken at the end of the session that bounded the
+playground's ending.
+
+**#201's live check waits for the next fleet start.** The bounded `finishing`
+state is built and deployed, and its remaining acceptance line — one real
+session against a running fleet — is not worth a fleet start of its own.
+Raising the ingress is what makes `api.speechrelay.online` publicly reachable
+and costs about $0.68/hr, so the check happens the next time the fleet is up
+for another reason. Until then #201 stays in review and says on its face that
+everything proved so far is against the fake socket and the unit harness.
+
+**The home page's hero is chosen from options before it is built.** A push to
+`speechrelay-www` deploys, with no staging step, so the session that rebuilds
+the home page (#115, #184, #186, #178) first builds two or three hero
+directions as a design canvas, stops, and waits for the owner's pick. The cost
+is one round trip; what it buys is that the first version the owner sees is not
+already live. This applies to the hero specifically — the rest of the page
+follows the design principles and is reviewed from screenshots as usual.
+
 ## 2026-09-18 — The playground was broken by unapplied migrations, and production is now level (#198, #199)
 
 **Owner authorization, given after the cause was proved from the deployment

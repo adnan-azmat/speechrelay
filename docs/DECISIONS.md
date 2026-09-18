@@ -1,5 +1,21 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-19 — The account-deletion migration is approved, and the home hero is Direction A (#183, #115, #184)
+
+**Owner decisions recorded after the session summary.** The owner chose the
+recommended option for both pending questions:
+
+- **#183:** approve applying `0013_abnormal_ironclad.sql` after reviewing
+  control commit `7f7ad57`. This authorizes the production migration and its
+  schema verification; it does not authorize storage, a cloud resource, or
+  any other production change. Until the migration is actually run and
+  verified, live account deletion is not claimed.
+- **#115 / #184:** build **Direction A — The open transcript**. The next www
+  session uses the recorded output as the hero's first focal point and carries
+  the selected direction into the job-led homepage heading and lede. The
+  existing replay asset, availability vocabulary and shared tokens remain
+  unchanged.
+
 ## 2026-09-18 — The live fleet check waits, and the home page's hero is picked before it is built (#201, #115)
 
 Two owner decisions taken at the end of the session that bounded the

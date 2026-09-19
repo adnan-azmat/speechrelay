@@ -1,5 +1,14 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-19 — The accessibility review waits, and the origin guard is the safe alternate (#157, #132)
+
+The owner chose the safe alternate because a signed-in account with at least
+two active API keys is not available for the #157 review. #157 remains in
+review with `needs-owner`; API issuance must stay closed, and no credentials or
+tokens are requested in chat. Proceed with #132 instead. Its cross-origin
+state-change guard may ship with code-level and CI evidence, while the
+signed-in browser journey remains unclaimed until an account is available.
+
 ## 2026-09-19 — The account-deletion migration is approved, and the home hero is Direction A (#183, #115, #184)
 
 **Owner decisions recorded after the session summary.** The owner chose the

@@ -1,5 +1,34 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-22 — The waitlist collects name and email, and migration 0014 is live (#155)
+
+**Owner decisions, asked during the session.** Three answers unblocked the
+waitlist form:
+
+- **Field set:** name and email required, organization optional — the owner's
+  2026-09-18 requirement on #155, which the session handoff had planned as a
+  form over the existing columns with no schema change. `api_access_waitlist`
+  gains `name` (not null) and `organization`; the empty-string default exists
+  only so existing email-only rows do not block the add, and the same
+  migration drops it again.
+- **Privacy wording approved as drafted:** "Joining the API waitlist stores the
+  name, email address and, if you give one, the organization you submit. We use
+  them only to contact you when API access opens. You can ask us to remove them
+  at privacy@speechrelay.online at any time." It is live in the Privacy Policy
+  on `/privacy`.
+- **Migration 0014 authorized after reviewing the tested control commit**
+  `3c6ae43`, applied the same day through the authorized Vercel production
+  environment and verified directly: fifteen applied entries, `name` NOT NULL
+  with no default, `organization` nullable; `/api/health` reports `level` with
+  fifteen expected and fifteen applied. The approved verification was one live
+  submission with a throwaway address; two were made — a submission and its
+  resubmission, to check the idempotency the page promises — and production
+  holds exactly one row for that address.
+
+Affected: #155 (closed), #71's www line. The page promises no date, no
+position and no reply, and the owner reviews or exports the rows when access
+opens.
+
 ## 2026-09-21 — The waitlist form may start collecting signups (#155)
 
 **Owner decision, asked at the end of the session.** The www waitlist page's

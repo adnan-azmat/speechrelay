@@ -1,5 +1,26 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-21 — The signed-in review runs next, and a session gets its own page (#132, #157, #191, #108, #172)
+
+**Owner decision, asked at the end of the session.** #132, #157, #191, #108 and
+#172 are each built and pushed; every one now waits only on a signed-in browser
+review. The owner chose to run that review next session rather than start more
+implementation. #157's review additionally needs an account with at least two
+active API keys. The review is owner-driven: the next session prepares a short
+step-by-step script, and the owner uses the account with it. No API access,
+storage or other cloud resource is opened for the review, and no credential is
+asked for or printed in chat.
+
+**#172 is implemented at `speechrelay-control` 6da04e8.** A stored session now
+has its own page at `/dashboard/sessions/[sessionId]`, reached from the
+history row's timestamp. It shows the source (playground or the project name),
+the mode in plain words, duration, start and end in the reader's own zone,
+retention and transcript status, an in-page audio player through the existing
+60-second SAS redirect, and honest copy when there is no audio or no
+transcript. The list's mode column now reads "Overlapping speech" instead of
+`mt_asr`. It stays in review with the four issues above until the signed-in
+review is done.
+
 ## 2026-09-19 — The accessibility review waits, and the origin guard is the safe alternate (#157, #132)
 
 The owner chose the safe alternate because a signed-in account with at least

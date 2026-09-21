@@ -1,5 +1,33 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-21 — The signed-in review ran today, and its holds are recorded (#191, #157, #172, #108, #132)
+
+**Owner direction, during the session.** The owner ran the signed-in review in
+the session itself instead of handing it to the next one, and directed that a
+passing revoke test close #157. The review was done live by the owner and,
+where the owner asked the agent to drive it, in Chromium against the built
+control app with a seeded Postgres.
+
+- **#191 closed.** The owner verified the sessions unavailable copy and the
+  usage period and as-of time with a named zone. The review exposed a defect:
+  the usage page always rendered an "Unattributed" group, so a page holding
+  every key in a project showed "0 of 0 seconds consumed (0% used)" for an
+  empty group, and sums printed binary float noise. Fixed at control
+  `1647244`: a project group renders only when it holds a key, and audio
+  seconds show at most one decimal. Re-verified live.
+- **#157 closed, with one residual.** The revoke confirmation, its named
+  keyboard path, cancel and Escape with focus return, and the double-submit
+  guard were verified in a real browser; the usage-page heading order and the
+  closed API notice were verified live. The issuance-path accessibility
+  criteria cannot be exercised while API access stays closed under #190, so
+  that residual is held in `docs/HANDOFF.md` for when API access opens.
+- **#172, #108 and #132 stay in review under the storage hold (#107).** The
+  direct session-detail URL and the sessions list show the unavailable copy,
+  but a full session page, the history states and the session-delete and
+  playground-start legs each need a stored session, which storage being off
+  does not produce. The retention save was verified as a live signed-in
+  mutation. Nothing was opened to create the missing evidence.
+
 ## 2026-09-21 — The signed-in review runs next, and a session gets its own page (#132, #157, #191, #108, #172)
 
 **Owner decision, asked at the end of the session.** #132, #157, #191, #108 and

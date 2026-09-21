@@ -1,5 +1,22 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-22 — The next session takes the account journey, and the owner drives the #138 sign-in
+
+**Owner decisions, asked at the end of the session.** Two answers set the next
+session's work:
+
+- **Task group:** the next session takes #138 (the control sign-in and first-run
+  front door) and #189 (the next step between playground and dashboard) as one
+  user-facing area. #116/#117 (www pricing and legal page structure) and
+  #167/#193 (interaction states and the browser contract) stay ready for later
+  sessions.
+- **#138's live verification:** the owner will drive one fresh Google or GitHub
+  sign-in at review time, the same pattern as #107's final verification. The
+  session implements and verifies the flows offline first; #138 closes after
+  the owner's recorded pass.
+
+Affected: #138, #189.
+
 ## 2026-09-22 — The waitlist collects name and email, and migration 0014 is live (#155)
 
 **Owner decisions, asked during the session.** Three answers unblocked the

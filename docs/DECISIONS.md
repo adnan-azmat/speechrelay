@@ -1,5 +1,17 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-21 — The waitlist form may start collecting signups (#155)
+
+**Owner decision, asked at the end of the session.** The www waitlist page's
+form may start collecting addresses into `api_access_waitlist`; the owner
+reviews or exports those rows when access opens. The page promises no date,
+queue position or reply. The owner also approved the issue's verification step:
+one live submission with a throwaway address after deploy. No mailbox is written
+to and no notification is sent — the existing endpoint only upserts into the
+control database.
+
+Affected: #155. The next session may build and ship the form.
+
 ## 2026-09-21 — The signed-in review ran today, and its holds are recorded (#191, #157, #172, #108, #132)
 
 **Owner direction, during the session.** The owner ran the signed-in review in

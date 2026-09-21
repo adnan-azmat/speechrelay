@@ -201,6 +201,13 @@ quota, the server emits one `quota.warning` with `quota_audio_seconds`,
 grace threshold, then cancels with reason `quota exhausted`. The 1.25 grace
 multiplier is a chosen policy value, not a measurement.
 
+Attaching to an already-created session on `/v1/sessions/{session_id}/stream`
+is deliberately not quota-checked, unlike the three creation paths: the session
+was already admitted under a quota, and refusing an established stream would
+kill it mid-stream rather than degrade gracefully, so a caller who goes over
+quota through other concurrent sessions can keep streaming on that session
+until its own idle or duration bound ends it.
+
 Every server event has the session/request IDs and a monotonically increasing
 session `seq`. Speaker discovery/update precedes that row's transcript. Events:
 

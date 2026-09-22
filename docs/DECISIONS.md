@@ -1,5 +1,16 @@
 # Decisions — what was tried, and what it cost
 
+## Owner direction — 2026-09-22: replace the long demo with a compact example
+
+After reviewing #220, the owner said the conversation was still too long and
+explanatory and requested a complete rethink: one simple, modern,
+self-explanatory product example. #222 replaces the six-turn treatment with a
+short question and simultaneous replies, compact speaker waveforms and a single
+playback control. This supersedes the requirement to preserve that long authored
+conversation and repeated turns. The Transcript identity, illustrative disclosure,
+accessible static fallback and current playground speaker limit remain unchanged.
+No serving, storage, API, legal or cloud change is authorized by this request.
+
 ## Owner direction — 2026-09-22: animate the illustrative conversation
 
 The owner reviewed the static Mara/Jon/Noor conversation and asked for a more

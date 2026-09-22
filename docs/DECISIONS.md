@@ -1,5 +1,16 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-23 — Café selected for the final demo (#223)
+
+The owner selected the Café soundscape, requested removal of “Together”, and
+asked that Jon and Noor speak slightly longer with significant but incomplete
+overlap. Keep staggered starts and finishes, preloaded initially muted synthetic
+audio, sound and replay. Finalize and publish without another question. Remove
+the prior visible “Speech to text Demo” and “Free playground: two speakers” labels.
+Preserve accessible full-text fallback and the playground's two-speaker limit.
+This resolves the preview selection gate; existing legal, storage and live-service
+gates remain unchanged.
+
 ## Owner direction — 2026-09-23: three online audio demo alternatives
 
 After choosing synthetic audio and preloading, the owner asked for optional noise,

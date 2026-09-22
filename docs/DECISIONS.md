@@ -1,5 +1,30 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-23 — Migration 0015 is authorized ahead of the #215 checkpoint
+
+**Owner decision, asked during the session.** The owner authorized applying
+control migration `0015_true_scream` (tables `content_scan_progress` and
+`content_scan_retry`, their two indexes and the retry table's cascading
+foreign key) to production Neon through the authorized Vercel production
+environment, as for `0014`, and then pushing the reviewed checkpoint commit
+control `89b8d18` to `main`. The migration is applied first so the database is
+ahead of the deployed code, never behind it (#198/#199). It changes no
+existing table or row; it enables no storage, and #107's hold and
+`CONTENT_STORAGE_LIVE` are unchanged. The authorization covers this one
+migration only. The later #215 producer and consumers need no further schema,
+but any other migration needs its own ask.
+
+Applied the same day with `drizzle-kit migrate` from the reviewed checkpoint,
+using the production environment pulled to a private scratch file that was
+deleted afterwards. Verified directly: sixteen applied entries, both tables,
+all thirteen named constraints and four indexes present, and existing row
+counts unchanged. Public `/api/health` then reported `ahead` (15 expected,
+16 applied) with HTTP 200 before the push. The checkpoint landed on `main`
+as control `39bffce` (a cherry-pick of `89b8d18` onto `b8bfaae`, identical
+content).
+
+Affected: #215.
+
 ## 2026-09-23 — Café selected for the final demo (#223)
 
 The owner selected the Café soundscape, requested removal of “Together”, and

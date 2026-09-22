@@ -1,5 +1,60 @@
 # Decisions — what was tried, and what it cost
 
+## Owner authorization — 2026-09-22: publish the reviewed audit implementation
+
+After receiving the local implementation and verification summary, the owner
+said “go ahead push and publish it”. Commit and push the reviewed #202–#210
+implementation, its contract documentation, planning records and evidence;
+verify CI and the existing public site deployments. This supersedes the prior
+no-commit/no-push boundary for this reviewed work. It does not enable storage,
+paid API access, legal wording changes, cloud resources or the unimplemented
+#212/#213 backend proposals. Preserve their existing release gates.
+
+## Owner direction — 2026-09-22: demonstrate conversation and improve pricing
+
+During implementation of #202–#213, the owner asked for the static transcript
+example to show repeat turns and simultaneous overlap, suggested three people
+and distinct colours, and asked to remove “Recorded example”. The owner also
+asked for a better pricing page and encouraged similarly concrete usability
+improvements. Preserve speaker names as well as colour, Transcript identity,
+and truthful current two-speaker playground availability; a three-person
+illustration is not authorization to increase the live playground limit.
+
+This directs the pricing work in #210 and a shared-example follow-up. The
+shared component remains owned by www and requires producer-first pinning;
+this direction does not authorize storage/API activation or serving changes.
+
+## Owner direction — 2026-09-22: page content and experience quality
+
+The owner clarified that the improvement covers the text, what belongs on each
+page and what should be omitted, and the whole experience, not just visual
+styling. Documentation and the playground were specifically called out, along
+with consistency and deliberate use of brand colours. Apply the existing
+Transcript palette and typography; no new identity or commercial promise was
+requested. Main review may refine completed lanes' page hierarchy and copy
+within their outcomes, with fresh behavioral and screenshot verification.
+
+## Owner decision — 2026-09-22: delegate routine UI acceptance
+
+During the product audit, the owner selected “Delegate routine UI acceptance”.
+Agents may complete routine UI acceptance after recording and inspecting
+screenshots at 375, 768 and 1440px and keyboard/focus checks. The orchestrator
+reviews evidence and updates the central issue; a delegated lane does not close
+issues itself. Preserve historical evidence and close only verified criteria.
+
+Brand changes, legal wording, storage/access activation and explicitly required
+live-account checks retain their existing owner gates. Fixture evidence is not
+live integration proof. This changes who can accept routine UI work, not product
+launch decisions or deployment authorization. Existing routine “owner look”
+items may be handled by agents under this decision; mixed issues keep their
+unverified live or reserved criteria.
+
+The owner also invited design-skill/setup improvements, naming Impeccable as an
+example. The audit backlog specifies a portable, scoped integration that keeps
+Transcript principles and this decisions record authoritative; this is not
+approval for a new brand, automatic binary downloads or external services.
+
+
 ## 2026-09-22 — The first organization is named Personal, and the account journey lands (#138, #189)
 
 **Owner decision, asked during the session.** #138 named the defect that

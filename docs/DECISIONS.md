@@ -1,5 +1,20 @@
 # Decisions — what was tried, and what it cost
 
+## Owner direction — 2026-09-22: animate the illustrative conversation
+
+The owner reviewed the static Mara/Jon/Noor conversation and asked for a more
+elegant highlight demo that visibly conveys streaming words and simultaneous
+speakers, with colour, animation and optional speaker marks, while remaining
+lightweight. The owner explicitly requested an Astra low sub-agent using an
+appropriate design skill. This is tracked as #220 and uses the SpeechRelay UI
+skill within the existing Transcript identity. Preserve the illustrative label,
+three speakers on marketing, the two-speaker free-playground limit, keyboard
+controls, and a complete reduced-motion/no-JavaScript presentation.
+
+This extends the earlier static-example direction; it does not change live
+speaker limits, inference, storage, API access, legal wording or cloud scope.
+The original #213/#219 session work continues alongside this side request.
+
 ## Owner authorization — 2026-09-22: publish the reviewed audit implementation
 
 After receiving the local implementation and verification summary, the owner

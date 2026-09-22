@@ -241,6 +241,14 @@ partial under backpressure: render a gap and wait for `transcript.final`, which
 always carries that speaker's complete text and is never dropped. The server
 merges rather than discards partials wherever it can, so a gap means the
 connection was already flagged as a slow consumer. Final text never revises.
+`transcript.final` carries `speaker` (the speaker identifier used by partials)
+and `text` (that speaker's complete transcript). Replace the displayed text for
+that speaker with `text`, clearing any gap and in-flight word. These existing
+wire fields are defined by `FinalTranscript` in
+`dicon_serve/service/protocol.py` and forwarded by the scheduler event handler.
+
+`session.completed` includes `reason`: `end_of_stream`, `cancelled`, `timeout`,
+or `failed`, as defined by `Completed` in the same wire schema.
 There is exactly one terminal event. By default a disconnected session cannot
 be resumed; create a new session. When the operator enables same-instance
 resume (below), reattach as described there.

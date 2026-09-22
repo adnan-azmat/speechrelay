@@ -1,5 +1,30 @@
 # Decisions — what was tried, and what it cost
 
+## Owner direction — 2026-09-23: three online audio demo alternatives
+
+After choosing synthetic audio and preloading, the owner asked for optional noise,
+music, wind or another fitting ambience, and three online versions to compare.
+They will choose the final demo; finalize the website only after that choice.
+#223 therefore publishes an unlinked, noindex marketing preview at /demo-preview
+with Clean, Café and Riverside alternatives. Keep the existing homepage and
+consumer pins until selection. The labels are removed in the previews. The
+selection, when supplied, must be recorded here, on #223 and in the handoff.
+
+
+## Owner direction — 2026-09-23: optional audio and fewer demo labels
+
+The owner requested removal of visible “Speech to text Demo” and “Free playground:
+two speakers” from the illustration, and audio so words appear as spoken. They
+selected distinct synthetic voices in a small self-hosted clip with overlapping
+speech. In a follow-up they explicitly preferred preloading, muted by default,
+with a sound toggle and replay control; ordinary interaction refinements are
+authorized. This replaces the prior visible-label and lazy-load direction.
+
+Track #223. Preserve an accessible illustrative-conversation name, a silent/no-JS
+fallback, current live speaker limits and reduced-motion support. Generate the
+asset locally through Slurm; no paid TTS service, browser voice service, new
+runtime dependency, worker/public API activation or legal wording change.
+
 ## Owner direction — 2026-09-22: replace the long demo with a compact example
 
 After reviewing #220, the owner said the conversation was still too long and

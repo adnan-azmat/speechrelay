@@ -8,6 +8,8 @@ overlap. Keep staggered starts and finishes, preloaded initially muted synthetic
 audio, sound and replay. Finalize and publish without another question. Remove
 the prior visible “Speech to text Demo” and “Free playground: two speakers” labels.
 Preserve accessible full-text fallback and the playground's two-speaker limit.
+The owner subsequently approved the final conversation as perfect and requested
+removal of /demo-preview, which was only for choosing. Remove that route.
 This resolves the preview selection gate; existing legal, storage and live-service
 gates remain unchanged.
 

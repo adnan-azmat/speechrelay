@@ -1,5 +1,34 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-22 — The first organization is named Personal, and the account journey lands (#138, #189)
+
+**Owner decision, asked during the session.** #138 named the defect that
+`provisionUser` names a new account's organization from the email local part
+("adnan's organization"). The owner chose **Personal** as the displayed name
+for a new account's first organization; the email local part still names only
+the slug, which is never shown, and the project stays "Default". This applies
+to accounts created from now on; existing organizations are unchanged.
+
+**Implemented the same session.** Control `132e31f`: `/dashboard` and
+`/dashboard/usage` retry provisioning once when the caller has no organization,
+and a still-missing organization, project or key list renders a recoverable
+state with a Try again link and a support address instead of throwing;
+provisioning is idempotent per user (the user row is locked and an existing
+membership returns early, so a parallel retry cannot create a second
+organization); the Drizzle error logger drops a failed query's bound values.
+Play `81ebd2c`: a finished session says the transcript is the only copy in the
+dashboard's own words and links to the dashboard. Control `132e31f` also gives
+the overview a next-step line that follows product state — Open the playground
+for every account, Join the API waitlist while API access is closed, and the
+docs Quickstart only once key issuance is enabled.
+
+Both are deployed and `status:review`: control at `132e31f` on
+`app.speechrelay.online`, play at `81ebd2c` on `play.speechrelay.online`, CI
+green on both. #138's remaining review step is the owner's fresh Google or
+GitHub sign-in, recorded above; #189 awaits the owner's look at the hand-off.
+
+Affected: #138, #189.
+
 ## 2026-09-22 — The next session takes the account journey, and the owner drives the #138 sign-in
 
 **Owner decisions, asked at the end of the session.** Two answers set the next

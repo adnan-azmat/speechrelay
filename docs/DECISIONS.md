@@ -22,10 +22,12 @@ the overview a next-step line that follows product state — Open the playground
 for every account, Join the API waitlist while API access is closed, and the
 docs Quickstart only once key issuance is enabled.
 
-Both are deployed and `status:review`: control at `132e31f` on
-`app.speechrelay.online`, play at `81ebd2c` on `play.speechrelay.online`, CI
-green on both. #138's remaining review step is the owner's fresh Google or
-GitHub sign-in, recorded above; #189 awaits the owner's look at the hand-off.
+Both are deployed: control at `132e31f` on `app.speechrelay.online`, play at
+`81ebd2c` on `play.speechrelay.online`, CI green on both. The owner's fresh
+sign-in on 2026-09-22 showed the new account with **Personal** and **Default**
+and the next-step line, which was #138's last acceptance criterion; #138 is
+closed. #189's control half is confirmed live and its finished-session
+hand-off waits for the owner's next fleet session; it stays in review.
 
 Affected: #138, #189.
 

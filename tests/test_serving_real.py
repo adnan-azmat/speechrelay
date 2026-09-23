@@ -439,21 +439,21 @@ def test_stream_ending_mid_speech_keeps_its_last_word(audio):
         completed = next(event for event in events if event.kind == "completed")
         return words, completed.payload["audio_seconds"]
 
-    clip = audio[: 30 * 16000]
-    reference, _ = decode(np.concatenate([clip, np.zeros(3 * 16000, dtype=np.float32)]))
+    silence = np.zeros(3 * 16000, dtype=np.float32)
     # Cut every 1.5 s so that many cuts land mid-sentence: a single cut can
-    # lose nothing even without the fix (Slurm job 13971).
-    cuts = np.arange(10.0, 30.0, 1.5)
+    # lose nothing even without the fix (Slurm job 13971). Each cut's
+    # reference is the same audio followed by silence, since a word cut in half
+    # is rightly heard differently from the whole word.
     lost = {}
-    for cut_s in cuts:
-        words, audio_seconds = decode(clip[: int(cut_s * 16000)])
-        assert audio_seconds == pytest.approx(int(cut_s * 16000) / 16000)
+    for cut_s in np.arange(10.0, 30.0, 1.5):
+        cut = audio[: int(cut_s * 16000)]
+        words, audio_seconds = decode(cut)
+        reference, _ = decode(np.concatenate([cut, silence]))
+        assert audio_seconds == pytest.approx(len(cut) / 16000)
         for speaker, expected in reference.items():
-            # Every word the reference finished well before the cut.
-            wanted = [w.word for w in expected if cut_s - 10 <= w.end <= cut_s - 0.25]
+            wanted = [w.word for w in expected if w.end >= cut_s - 10]
             got = [w.word for w in words.get(speaker, [])][-len(wanted) - 5 :]
             matcher = difflib.SequenceMatcher(a=wanted, b=got, autojunk=False)
-            found = sum(block.size for block in matcher.get_matching_blocks())
-            if found < len(wanted):
-                lost[round(cut_s, 2)] = (speaker, wanted[-4:], got[-4:])
+            if sum(block.size for block in matcher.get_matching_blocks()) < len(wanted):
+                lost[round(float(cut_s), 2)] = (speaker, wanted[-4:], got[-4:])
     assert not lost, lost

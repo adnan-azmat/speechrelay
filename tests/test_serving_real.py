@@ -13,6 +13,7 @@ optimization in this repo claims:
 CPU only. No GPU is needed or used.
 """
 
+import difflib
 import itertools
 import os
 
@@ -441,21 +442,26 @@ def test_stream_ending_mid_speech_keeps_its_last_word(audio):
 
     clip = audio[: 30 * 16000]
     reference, _ = decode(np.concatenate([clip, np.zeros(3 * 16000, dtype=np.float32)]))
-    # The first word, after 15 s, that another word of the same speaker
-    # follows at once: ending the stream inside that next word is ending
-    # mid-sentence.
-    speaker, kept, cut_s = min(
-        (
-            (speaker, before, (after.start + after.end) / 2)
-            for speaker, words in reference.items()
-            for before, after in itertools.pairwise(words)
-            if before.end >= 15
-            and after.start - before.end <= 0.15
-            and after.end - after.start >= 0.3
-        ),
-        key=lambda item: item[2],
+    # Ends inside a word that follows another word of the same speaker at
+    # once, i.e. mid-sentence. One cut can happen to lose nothing; several
+    # spread over the clip make the unpadded engine fail reliably.
+    cuts = sorted(
+        (after.start + after.end) / 2
+        for words in reference.values()
+        for before, after in itertools.pairwise(words)
+        if before.end >= 12 and after.start - before.end <= 0.15 and after.end - after.start >= 0.3
     )
-    words, audio_seconds = decode(clip[: int(cut_s * 16000)])
-
-    assert kept.word in [word.word for word in words[speaker][-3:]], (kept, words[speaker][-5:])
-    assert audio_seconds == pytest.approx(int(cut_s * 16000) / 16000)
+    assert len(cuts) >= 4, cuts
+    lost = {}
+    for cut_s in cuts[:: max(1, len(cuts) // 6)][:6]:
+        words, audio_seconds = decode(clip[: int(cut_s * 16000)])
+        assert audio_seconds == pytest.approx(int(cut_s * 16000) / 16000)
+        for speaker, expected in reference.items():
+            # Every word the reference finished well before the cut.
+            wanted = [w.word for w in expected if cut_s - 10 <= w.end <= cut_s - 0.25]
+            got = [w.word for w in words.get(speaker, [])][-len(wanted) - 5 :]
+            matcher = difflib.SequenceMatcher(a=wanted, b=got, autojunk=False)
+            found = sum(block.size for block in matcher.get_matching_blocks())
+            if found < len(wanted):
+                lost[round(cut_s, 2)] = (speaker, wanted[-4:], got[-4:])
+    assert not lost, lost

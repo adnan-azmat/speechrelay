@@ -961,6 +961,12 @@ Five properties of this map are load-bearing:
    scale sets sit at capacity 0 and no `cloudflared` is running. **Raising the
    INGRESS tier is therefore a public-exposure act**; the worker tier is not.
    Every test deploy must pass `ingressInstanceCount=0`.
+   **Before scaling either tier back to 0, save the worker logs:**
+   `scripts/capture_worker_logs.sh <resource-group> <out-dir> [since]`.
+   Container logs are destroyed with the instance; #233's first session was
+   lost that way. Each worker logs `session.created` and `session.completed`
+   (reason, audio seconds, finalization time, partials coalesced, whether the
+   reader fell behind).
 5. **`app`'s session cookie is host-only.** A cookie scoped to
    `.speechrelay.online` would be sent to every subdomain including `docs`
    and `status`; cross-origin access from `play` uses a short-lived scoped

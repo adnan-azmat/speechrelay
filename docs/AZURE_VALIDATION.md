@@ -1865,3 +1865,34 @@ this.
   had been read before scale-in destroyed the instance. Container logs do not
   outlive a scale-set instance. Read them before scaling down, until #233 ships
   them somewhere durable.
+
+## 29. A scripted website pass for #233 — 2026-09-23
+
+**Not a capacity measurement.** One client, one session at a time, on the
+deployed image, which does not have the #233 end-of-stream fix.
+
+- Approved in session (DECISIONS 2026-09-23, "A second bounded live pass for
+  #233"): both tiers for at most three hours.
+- **Up 15:42:23Z, down 16:12:26Z — 30 min 3 s, about $0.34.** `/ready`
+  answered through `api.speechrelay.online` at 15:45:02Z. Both scale sets were
+  returned to 0 by hand and confirmed at 0 instances; the safety timer was
+  then stopped.
+- Headless Chromium on the login node played real recordings as the
+  microphone into play.speechrelay.online, signed in from a session file the
+  owner saved on their own machine. The file was deleted after the pass.
+- **Five sessions of about 120 s** (AMI TS3003b from 1045 s three times, MLC
+  American from 1165 s twice). The sixth was refused: the account had used
+  that day's playground sessions. Mid-speech endings could therefore not be
+  run live.
+- Every session ended "Session complete" with no "audio dropped" message and
+  no console error. The page sent audio in step with the microphone (send wall
+  time over audio 0.9974–0.9978). Partial lag, from the page having sent the
+  audio to the partial arriving, had per-10 s medians of 1.26–2.07 s and grew
+  by at most 0.13 s. No partial was missed. Finish to completion took
+  0.61–1.05 s. Against the offline decode of the same audio, no word of the
+  last 10 s was lost except one short "yeah" in both American runs, which the
+  padded offline decode also lacks.
+- Worker logs were saved before scale-in with `scripts/capture_worker_logs.sh`:
+  five `session.created`, matching the five sessions. The deployed image
+  predates the `session.completed` log line.
+- Evidence: the workspace's `docs/planning/2026-09-23/session-tail/`.

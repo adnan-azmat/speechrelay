@@ -177,6 +177,7 @@ _DECISION_RECORD = DOCS_DIR / "DECISIONS.md"
 _EIGHT_SPEAKER_CONDITION = "waits for a different diarizer"
 
 
+@requires_repo_docs
 def test_sortformer_four_speaker_slots_never_contradicted() -> None:
     assert _EIGHT_SPEAKER_CONDITION in _read_text(_DECISION_RECORD).lower(), (
         "docs/DECISIONS.md may say a future release carries eight speakers "

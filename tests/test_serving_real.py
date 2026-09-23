@@ -14,7 +14,6 @@ CPU only. No GPU is needed or used.
 """
 
 import difflib
-import itertools
 import os
 
 import numpy as np
@@ -442,18 +441,11 @@ def test_stream_ending_mid_speech_keeps_its_last_word(audio):
 
     clip = audio[: 30 * 16000]
     reference, _ = decode(np.concatenate([clip, np.zeros(3 * 16000, dtype=np.float32)]))
-    # Ends inside a word that follows another word of the same speaker at
-    # once, i.e. mid-sentence. One cut can happen to lose nothing; several
-    # spread over the clip make the unpadded engine fail reliably.
-    cuts = sorted(
-        (after.start + after.end) / 2
-        for words in reference.values()
-        for before, after in itertools.pairwise(words)
-        if before.end >= 12 and after.start - before.end <= 0.15 and after.end - after.start >= 0.3
-    )
-    assert len(cuts) >= 4, cuts
+    # Cut every 1.5 s so that many cuts land mid-sentence: a single cut can
+    # lose nothing even without the fix (Slurm job 13971).
+    cuts = np.arange(10.0, 30.0, 1.5)
     lost = {}
-    for cut_s in cuts[:: max(1, len(cuts) // 6)][:6]:
+    for cut_s in cuts:
         words, audio_seconds = decode(clip[: int(cut_s * 16000)])
         assert audio_seconds == pytest.approx(int(cut_s * 16000) / 16000)
         for speaker, expected in reference.items():

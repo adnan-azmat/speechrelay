@@ -1,5 +1,21 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-23 — A second bounded live pass for #233, with a scripted website run
+
+**Owner decision, asked in session.** To test #233 end to end on the real
+fleet, the owner approved **worker and ingress tiers up for at most three
+hours, one pass, then both scale sets back to capacity 0 with the actual hours
+reported** (about $2.05 at ~$0.68/hr). Worker logs are read before scale-in.
+
+The website run is automated: headless Chromium streams recordings through
+play.speechrelay.online with a fake microphone. Asked to start sessions
+without signing in, the session declined, because production issues stream
+tokens only to a signed-in account and a bypass would weaken the public API.
+The owner chose instead to sign in once with a script on their own machine and
+copy the saved browser session to the cluster as a file, never through chat;
+the file is deleted after the pass. This approval is for this one pass; it is
+not a standing permission to raise the ingress tier.
+
 ## 2026-09-23 — A bounded live pass with the ingress tier up
 
 **Owner decision, asked in session.** The owner asked the session to bring the

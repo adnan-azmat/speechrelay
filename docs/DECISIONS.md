@@ -1,5 +1,24 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-23 — While Actions is blocked, review issues may close on local check receipts
+
+**Owner decision, asked at the end of the #225/#226 session.** Actions was
+still refusing every job for billing, now in speechrelay-play too. Asked
+whether review issues that wait only on CI should stay open or close, the
+owner chose to close them: an issue whose acceptance is otherwise verified may
+close on its recorded local check receipt (the full suite at the pushed SHA).
+This replaces the "stays in review until CI passes" clause of the entry below
+for the duration of the block. Once Actions runs, CI and the Dependency audit
+are still re-run as one batch for every SHA pushed during the block, and any
+failure reopens or files an issue. The dependency audit has no local
+equivalent, so it is unchecked until then. Live, storage, legal and exposure
+gates are unchanged.
+
+Rejected: keeping issues in review until billing is restored (recommended;
+declined).
+
+Affected: #215, #216, #224, #225, #226.
+
 ## 2026-09-23 — While GitHub Actions is blocked, reviewed commits may be pushed on full local checks
 
 **Owner decision, asked at the end of the #215 session.** GitHub Actions

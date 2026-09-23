@@ -1,16 +1,16 @@
 [
   {
-    "name": "ami_TS3003b_1045",
+    "name": "ami_TS3003b_125",
     "manifest": "/home3/adnan/data/TS_ASR/cpu_eval_20260802/master_manifests/ami_sdm_test.jsonl.gz",
     "cut": "sdm_TS3003b-5",
-    "start_s": 1045,
+    "start_s": 125,
     "seconds": 120
   },
   {
-    "name": "mlc_american_1165",
+    "name": "mlc_american_1230",
     "manifest": "/home3/adnan/data/TS_ASR/cpu_eval_20260802/master_manifests/mlc_english_eval.jsonl.gz",
     "cut": "English_American__0529_004",
-    "start_s": 1165,
+    "start_s": 1230,
     "seconds": 120
   },
   {

@@ -5,7 +5,8 @@
 # have no inbound path, so this reads them through `az vmss run-command`, which
 # returns only the last few kilobytes of output: filter on the instance to
 # session lifecycle, backpressure and failure lines, and ask for a narrow
-# window if the output is cut short.
+# window if the output is cut short. Each container ends with its totals,
+# which survive the cut.
 #
 #   scripts/capture_worker_logs.sh <resource-group> <out-dir> [since, default 3h]
 set -euo pipefail
@@ -19,7 +20,11 @@ for c in \$(docker ps -a --format '{{.Names}}' | grep '^dicon-serve-'); do
   echo "== \$c"
   docker logs --since $SINCE "\$c" 2>&1 \
     | grep -E '"event":"(session\.|worker\.|drain|backpressure)|coalesc|overflow|"level":"(warning|error)"' \
-    | cut -c1-400
+    | cut -c1-400 >/tmp/dicon-capture
+  cat /tmp/dicon-capture
+  # Output past the limit is cut from the front, so totals go last.
+  echo "-- \$c totals"
+  grep -o '"event":"[a-z._]*"\|"level":"[a-z]*"' /tmp/dicon-capture | sort | uniq -c
 done
 EOF
 for instance in $(az vmss list-instances -g "$GROUP" -n "$VMSS" --query "[].instanceId" -o tsv); do

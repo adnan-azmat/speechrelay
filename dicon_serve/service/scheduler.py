@@ -1290,6 +1290,25 @@ class Scheduler:
             )
         if kind == "completed":
             self._flush_quota(session)
+            now = time.monotonic()
+            # Container logs are the only record of a live session once the
+            # client is gone (#233): say how it ended and whether the reader
+            # fell behind.
+            self._logger.info(
+                "session.completed",
+                extra={
+                    "fields": {
+                        "session_id": session.session_id,
+                        "reason": payload.get("reason"),
+                        "audio_seconds": payload.get("audio_seconds"),
+                        "finalization_seconds": None
+                        if session.flush_started_monotonic is None
+                        else round(now - session.flush_started_monotonic, 3),
+                        "partials_coalesced": session.partials_coalesced,
+                        "slow_consumer": session.slow_consumer,
+                    }
+                },
+            )
         type_map = {
             "state": "session.state",
             "partial": "transcript.partial",
@@ -1339,6 +1358,7 @@ class Scheduler:
                 self._terminal_mailboxes[session.session_id] = time.monotonic()
         if outcome in {"dropped", "coalesced"}:
             self.metrics.inc("partial_events_coalesced")
+            session.partials_coalesced += 1
         elif outcome == "overflow":
             self.metrics.inc("event_queue_overflows")
             session.slow_consumer = True

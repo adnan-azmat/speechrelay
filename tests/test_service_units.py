@@ -3064,3 +3064,28 @@ def test_websocket_denial_sends_no_headers_of_its_own():
         "duplicates make the response unparseable to strict clients"
     )
     assert json.loads(response.body)["error"]["code"] == "unauthorized"
+
+
+def test_a_finished_session_logs_how_it_ended(caplog):
+    """#233: the worker log must say how a session ended once the client is gone."""
+
+    async def scenario():
+        scheduler = Scheduler(EchoEngine, ServiceConfig(batch_wait_ms=1))
+        await scheduler.start()
+        try:
+            accepted = await scheduler.create(SessionCreate(mode=Mode.MT))
+            await scheduler.start_stream(accepted.session_id)
+            await scheduler.push_pcm(accepted.session_id, np.zeros(1600, dtype="<i2").tobytes())
+            await scheduler.finish(accepted.session_id)
+            while (await scheduler.next_event(accepted.session_id))["type"] != "session.completed":
+                pass
+        finally:
+            await scheduler.shutdown()
+
+    with caplog.at_level(logging.INFO, logger="dicon_serve.scheduler"):
+        asyncio.run(scenario())
+    (record,) = [r for r in caplog.records if r.getMessage() == "session.completed"]
+    assert record.fields["reason"] == "end_of_stream"
+    assert record.fields["finalization_seconds"] >= 0
+    assert record.fields["partials_coalesced"] == 0
+    assert record.fields["slow_consumer"] is False

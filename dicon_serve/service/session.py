@@ -60,6 +60,7 @@ class Session:
     enrolled: bool = False
     event_seq: int = 0
     slow_consumer: bool = False
+    partials_coalesced: int = 0
     backend_state: Any = None
     # SR-098 same-instance resume. Set while the transport is gone and nobody
     # has reattached yet; the session survives the grace window instead of

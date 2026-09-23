@@ -1,5 +1,28 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-23 — While GitHub Actions is blocked, reviewed commits may be pushed on full local checks
+
+**Owner decision, asked at the end of the #215 session.** GitHub Actions
+refused every job in the product repositories with "recent account payments
+have failed or your spending limit needs to be increased", so CI never ran for
+control `3989a3e` and `37d8d4e` (#215 checkpoints 2 and 3). Both were already
+pushed and deployed with the full local check suite green. The owner chose to
+let sessions keep pushing while the block lasts: a reviewed commit may be
+pushed to `main` with the full local suite recorded as its evidence (format,
+lint, typecheck, test, build, check-bundle and text hygiene in a site
+repository; the core doctor's checks in `dicon_serve`), in place of the CI
+confirmation the standing push rule normally requires. Once Actions runs
+again, the CI and Dependency audit workflows are re-triggered for every SHA
+pushed during the block, and an issue whose acceptance needs CI (such as
+#215) stays in review until they pass.
+
+The billing fix itself stays with the owner; no session changes billing or
+spending. The grant ends when Actions runs again. It changes nothing else:
+deployment, public exposure, legal publication, migrations and storage
+activation keep their own authorizations.
+
+Affected: #215, #216, #224.
+
 ## 2026-09-23 — Migration 0015 is authorized ahead of the #215 checkpoint
 
 **Owner decision, asked during the session.** The owner authorized applying

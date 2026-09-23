@@ -1,5 +1,27 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-23 — GitHub Actions runs are rationed
+
+**Owner:** moved the account to GitHub Pro after the free Actions minutes ran
+out, and asked that sessions stop unnecessary runs.
+
+**Measured (30 days to 2026-09-23, wall-clock, before per-job rounding):**
+dicon_serve 214 push runs (521 min), control 97 (324 min), play 72 (123 min),
+Dependency audits on 176 pushes across the five site repositories, workspace 73.
+
+**Decision:**
+- Site and workspace CI runs on pushes to `main` and on pull requests only, with
+  `cancel-in-progress` concurrency and job timeouts (15 minutes; 30 for the
+  manual Firefox/WebKit job). dicon_serve already had both and is unchanged.
+- The Dependency audit runs weekly, on manual dispatch, and when
+  `package.json`, `pnpm-lock.yaml` or the audit workflow changes.
+- No docs-only `paths-ignore` on CI: every push to `main` still gets CI, as SR-081
+  requires in dicon_serve.
+- Sessions push a repository once per finished task and the workspace once per
+  session, and do not re-run workflows without cause.
+- The pending post-billing batch re-runs CI once per repository on its current
+  `main` HEAD instead of every intermediate SHA.
+
 ## 2026-09-23 — While Actions is blocked, review issues may close on local check receipts
 
 **Owner decision, asked at the end of the #225/#226 session.** Actions was

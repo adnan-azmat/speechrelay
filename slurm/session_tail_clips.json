@@ -1,0 +1,23 @@
+[
+  {
+    "name": "ami_TS3003b_1045",
+    "manifest": "/home3/adnan/data/TS_ASR/cpu_eval_20260802/master_manifests/ami_sdm_test.jsonl.gz",
+    "cut": "sdm_TS3003b-5",
+    "start_s": 1045,
+    "seconds": 120
+  },
+  {
+    "name": "mlc_american_1165",
+    "manifest": "/home3/adnan/data/TS_ASR/cpu_eval_20260802/master_manifests/mlc_english_eval.jsonl.gz",
+    "cut": "English_American__0529_004",
+    "start_s": 1165,
+    "seconds": 120
+  },
+  {
+    "name": "mlc_british_460",
+    "manifest": "/home3/adnan/data/TS_ASR/cpu_eval_20260802/master_manifests/mlc_english_eval.jsonl.gz",
+    "cut": "English_British__1155_015_phone",
+    "start_s": 460,
+    "seconds": 120
+  }
+]

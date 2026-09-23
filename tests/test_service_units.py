@@ -149,6 +149,7 @@ def test_exact_enrollment_cache_skips_repeat_model_setup():
     streamer = Streamer()
     diarizer = Diarizer()
     engine = object.__new__(RealStreamingEngine)
+    engine._final_padding_samples = 0
     engine.config = SimpleNamespace(
         enrollment_cache_entries=2,
         target_prefill_seconds=1,
@@ -204,6 +205,7 @@ def test_model_owner_entry_points_run_in_inference_mode():
         assert hasattr(getattr(RealStreamingEngine, name), "__wrapped__"), name
 
     engine = object.__new__(RealStreamingEngine)
+    engine._final_padding_samples = 0
     engine.config = SimpleNamespace(slot_min_evidence_frames=2)
     engine.sessions = {}
     engine._generation = 0
@@ -233,6 +235,7 @@ def test_model_owner_entry_points_run_in_inference_mode():
 
 def test_process_reuses_diar_features_but_releases_old_asr_windows():
     engine = object.__new__(RealStreamingEngine)
+    engine._final_padding_samples = 0
     engine.sessions = {}
     engine._process_wall_s = 0.0
     engine._audio_s = 0.0
@@ -260,6 +263,7 @@ def test_process_reuses_diar_features_but_releases_old_asr_windows():
 
 def test_final_flush_stall_fails_only_the_incomplete_session():
     engine = object.__new__(RealStreamingEngine)
+    engine._final_padding_samples = 0
     audio = FloatAudioRing()
     state = SimpleNamespace(
         session_id="stalled",
@@ -315,8 +319,52 @@ def test_final_flush_stall_fails_only_the_incomplete_session():
     assert trimmed == ["healthy"]
 
 
+def test_end_of_stream_is_padded_once_and_reports_only_sent_audio():
+    """#233: the lookahead silence appended at the end is never reported as audio."""
+    engine = object.__new__(RealStreamingEngine)
+    engine._final_padding_samples = 400
+    engine._process_wall_s = engine._audio_s = 0.0
+    engine._max_audio_buffer_samples = 0
+    engine._diarizer_round = engine._asr_round = lambda *_args: False
+    engine.diarizer = SimpleNamespace(remove_session=lambda _sid: None)
+    engine.asr = SimpleNamespace(remove_session=lambda _sid, _generation: None)
+    engine._finish_if_ready = engine._trim = lambda *_args: None
+
+    def session(sid):
+        return SimpleNamespace(
+            session_id=sid,
+            generation=1,
+            audio=FloatAudioRing(),
+            diar_final=False,
+            diar_done=False,
+            rows={},
+            enrollment_audio=None,
+            enrollment_state=None,
+        )
+
+    spoken, empty = session("spoken"), session("empty")
+    engine.sessions = {"spoken": spoken, "empty": empty}
+    engine.process([AudioWork("spoken", np.ones(160, dtype=np.float32), final=False)])
+    events = engine.process(
+        [
+            AudioWork("spoken", np.ones(160, dtype=np.float32), final=True),
+            AudioWork("empty", np.zeros(0, dtype=np.float32), final=True),
+        ]
+    )
+    # A repeated end-of-stream must not pad again.
+    engine.sessions["spoken"] = spoken
+    engine.process([AudioWork("spoken", np.zeros(0, dtype=np.float32), final=True)])
+
+    assert (spoken.received, spoken.audio.end) == (320, 720)
+    assert spoken.audio.slice(320, 720).tolist() == [0.0] * 400
+    assert (empty.received, empty.audio.end) == (0, 0)
+    completed = next(event for event in events["spoken"] if event.kind == "completed")
+    assert completed.payload["audio_seconds"] == 320 / 16_000
+
+
 def test_final_flush_accepts_exact_boundary_completion_without_a_forward():
     engine = object.__new__(RealStreamingEngine)
+    engine._final_padding_samples = 0
     audio = FloatAudioRing()
     state = SimpleNamespace(
         session_id="s",
@@ -348,6 +396,7 @@ def test_final_flush_accepts_exact_boundary_completion_without_a_forward():
 
 def test_final_flush_safety_limit_fails_the_session_without_raising():
     engine = object.__new__(RealStreamingEngine)
+    engine._final_padding_samples = 0
     audio = FloatAudioRing()
     state = SimpleNamespace(
         session_id="s",
@@ -394,6 +443,7 @@ def test_process_local_diar_features_are_bit_exact_and_preprocessed_once():
 
     model = DiarModel()
     engine = object.__new__(RealStreamingEngine)
+    engine._final_padding_samples = 0
     engine.pipeline = SimpleNamespace(
         aligner=SimpleNamespace(hop_samples=1), cfg=SimpleNamespace(device="cpu")
     )
@@ -428,6 +478,7 @@ def test_aligned_speaker_rows_share_bit_exact_asr_preprocessing():
 
     preprocessor = Preprocessor()
     engine = object.__new__(RealStreamingEngine)
+    engine._final_padding_samples = 0
     streaming_cfg = SimpleNamespace(chunk_size=8, pre_encode_cache_size=2)
     engine.asr = SimpleNamespace(
         model=SimpleNamespace(encoder=SimpleNamespace(streaming_cfg=streaming_cfg))
@@ -478,6 +529,7 @@ def test_fixed_count_replacement_releases_committed_row_before_admission():
             self.removed.append(row)
 
     engine = object.__new__(RealStreamingEngine)
+    engine._final_padding_samples = 0
     engine.asr = Rows()
     engine.config = SimpleNamespace(slot_preroll_frames=25)
     engine.diarizer = SimpleNamespace(diarizer=SimpleNamespace(subsampling=8))
@@ -496,6 +548,7 @@ def test_fixed_count_replacement_releases_committed_row_before_admission():
         selector=SimpleNamespace(expected=1),
         probabilities=SimpleNamespace(start=0, end=50),
         audio=SimpleNamespace(end=32_000),
+        received=32_000,
     )
     events = []
     engine._sync_mt_rows(state, {1}, events)
@@ -2120,6 +2173,7 @@ def test_tail_below_one_encoder_frame_declines_a_sub_subsampling_flush():
     session. 75 of that set's 2620 cuts (2.9%) end in such a tail.
     """
     engine = object.__new__(RealStreamingEngine)
+    engine._final_padding_samples = 0
     engine.pipeline = SimpleNamespace(
         aligner=SimpleNamespace(hop_samples=160, subsampling_factor=8)
     )
@@ -2184,6 +2238,7 @@ def test_asr_round_forces_finalisation_and_clears_the_row_for_a_short_final_tail
             pytest.fail("a declined short tail must never reach feature extraction")
 
     engine = object.__new__(RealStreamingEngine)
+    engine._final_padding_samples = 0
     engine.asr = _RecordingAsr(streaming_cfg)
     engine.pipeline = SimpleNamespace(
         cfg=SimpleNamespace(device="cpu", diar_mask_mode="hard"),
@@ -2197,6 +2252,7 @@ def test_asr_round_forces_finalisation_and_clears_the_row_for_a_short_final_tail
     state = SimpleNamespace(
         session_id="s",
         audio=audio,
+        received=64,
         probabilities=ProbabilityRing(),
         diar_done=True,
         diar_final=True,
@@ -2234,6 +2290,7 @@ def test_asr_round_submits_work_for_a_full_window_tail_and_skips_forced_finalisa
             return torch.stack((input_signal, input_signal + 1), dim=1), length
 
     engine = object.__new__(RealStreamingEngine)
+    engine._final_padding_samples = 0
     engine.asr = _RecordingAsr(streaming_cfg)
     engine.pipeline = SimpleNamespace(
         cfg=SimpleNamespace(device="cpu", diar_mask_mode="hard"),

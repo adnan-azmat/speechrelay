@@ -13,6 +13,7 @@ optimization in this repo claims:
 CPU only. No GPU is needed or used.
 """
 
+import itertools
 import os
 
 import numpy as np
@@ -392,3 +393,69 @@ def test_pipeline_transcribes_and_is_faster_than_real_time(audio):
     assert out["timing"]["realtime_capable"], out["timing"]
     # Latency is set by the two lookaheads and must not drift silently.
     assert out["config"]["algorithmic_latency_s"] == pytest.approx(2.40, abs=0.05)
+
+
+def test_stream_ending_mid_speech_keeps_its_last_word(audio):
+    """#233: Finish pressed mid-sentence must not lose the last spoken word.
+
+    The final chunk used to be decoded with no right context, which dropped
+    one or two complete words (Slurm job 13970). The reference is the same
+    audio followed by silence. The reported audio length must stay what the
+    client sent, not the padded length.
+    """
+    from conftest import nemo_path
+
+    from dicon_serve.pipeline import Pipeline, PipelineConfig
+    from dicon_serve.service.engine import AudioWork
+    from dicon_serve.service.protocol import Mode
+    from dicon_serve.service.real_engine import RealEngineConfig, RealStreamingEngine
+    from dicon_serve.service.session import Session
+
+    path = nemo_path()
+    if not os.path.exists(path):
+        pytest.skip(f"checkpoint not found: {path}")
+    pipeline = Pipeline(
+        PipelineConfig(nemo_path=path, threads=min(16, os.cpu_count() or 8), quantize_asr=True)
+    )
+
+    def decode(samples):
+        engine = RealStreamingEngine(
+            RealEngineConfig(pipeline=pipeline.cfg, max_sortformer_sessions=1, max_asr_rows=2),
+            pipeline=pipeline,
+        )
+        session = Session("tail", "tail", Mode.MT, 2)
+        engine.open(session)
+        events = []
+        chunk = int(0.32 * 16000)
+        for offset in range(0, len(samples), chunk):
+            end = min(offset + chunk, len(samples))
+            work = AudioWork("tail", samples[offset:end], final=end == len(samples))
+            events.extend(engine.process([work])["tail"])
+        engine.close()
+        words = {}
+        for event in events:
+            if event.kind == "final":
+                words.setdefault(event.payload["speaker"], []).extend(event.payload["_words"])
+        completed = next(event for event in events if event.kind == "completed")
+        return words, completed.payload["audio_seconds"]
+
+    clip = audio[: 30 * 16000]
+    reference, _ = decode(np.concatenate([clip, np.zeros(3 * 16000, dtype=np.float32)]))
+    # The first word, after 15 s, that another word of the same speaker
+    # follows at once: ending the stream inside that next word is ending
+    # mid-sentence.
+    speaker, kept, cut_s = min(
+        (
+            (speaker, before, (after.start + after.end) / 2)
+            for speaker, words in reference.items()
+            for before, after in itertools.pairwise(words)
+            if before.end >= 15
+            and after.start - before.end <= 0.15
+            and after.end - after.start >= 0.3
+        ),
+        key=lambda item: item[2],
+    )
+    words, audio_seconds = decode(clip[: int(cut_s * 16000)])
+
+    assert kept.word in [word.word for word in words[speaker][-3:]], (kept, words[speaker][-5:])
+    assert audio_seconds == pytest.approx(int(cut_s * 16000) / 16000)

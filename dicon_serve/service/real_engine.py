@@ -118,6 +118,9 @@ class _LiveState:
     diar_pending_end: int | None = None
     diar_final: bool = False
     diar_done: bool = False
+    # Samples the client sent. `audio.end` also counts the silence appended at
+    # the end of the stream, which is never reported or billed as audio.
+    received: int = 0
     rows: dict[int, _Transcript] = field(default_factory=dict)
     enrollment_audio: np.ndarray | None = None
     enrollment_state: tuple | None = None
@@ -140,6 +143,7 @@ class RealStreamingEngine:
     def __init__(self, config: RealEngineConfig, *, pipeline: Pipeline | None = None):
         self.config = config
         self.pipeline = pipeline or Pipeline(config.pipeline)
+        self._final_padding_samples = math.ceil(self.pipeline.algorithmic_latency_s * 16_000)
         batched = BatchedSortformerStreamingStno.from_loaded(
             self.pipeline.diarizer.model, self.pipeline.aligner, config.pipeline.device
         )
@@ -308,7 +312,18 @@ class RealStreamingEngine:
         events = {session_id: [] for session_id in self.sessions}
         for item in work:
             state = self._state(item.session_id)
+            if state.diar_final:
+                # Nothing follows the end of the stream but its padding.
+                continue
             state.audio.append(item.audio)
+            state.received = state.audio.end
+            if item.final and state.audio.end:
+                # #233: without this, the last chunk is decoded with no right
+                # context, and a stream that ends mid-speech loses its last one
+                # or two words (measured in Slurm job 13970). Silence as long
+                # as both models' lookahead gives the tail the context every
+                # earlier word had.
+                state.audio.append(np.zeros(self._final_padding_samples, dtype=np.float32))
             self._max_audio_buffer_samples = max(
                 self._max_audio_buffer_samples, state.audio.end - state.audio.start
             )
@@ -354,7 +369,7 @@ class RealStreamingEngine:
                     EngineEvent(
                         "completed",
                         {
-                            "audio_seconds": state.audio.end / 16_000,
+                            "audio_seconds": state.received / 16_000,
                             "reason": "failed",
                         },
                     ),
@@ -573,7 +588,7 @@ class RealStreamingEngine:
                             "speaker": f"speaker_{slot}",
                             "text": committed,
                             "start_s": 0.0,
-                            "end_s": state.audio.end / 16_000,
+                            "end_s": state.received / 16_000,
                             "target_confidence": None,
                             "_words": list(transcript.words),
                         },
@@ -667,7 +682,7 @@ class RealStreamingEngine:
                 and state.diar_done
                 and self._tail_below_one_encoder_frame(state, transcript)
             ):
-                forced.append((transcript, state.audio.end / 16_000))
+                forced.append((transcript, state.received / 16_000))
         # A decoder failure must leave even no-audio finalizations untouched.
         # They are committed only after the queued batched decode succeeds.
         emitted = self.asr.tick()
@@ -696,7 +711,7 @@ class RealStreamingEngine:
                             "speaker": speaker,
                             "text": " ".join(word.word for word in transcript.words),
                             "start_s": 0.0,
-                            "end_s": state.audio.end / 16_000,
+                            "end_s": state.received / 16_000,
                             "target_confidence": None,
                             "_words": list(transcript.words),
                         },
@@ -849,7 +864,7 @@ class RealStreamingEngine:
             EngineEvent(
                 "completed",
                 {
-                    "audio_seconds": state.audio.end / 16_000,
+                    "audio_seconds": state.received / 16_000,
                     "reason": "end_of_stream",
                     "_speech_frames": {
                         slot: evidence.speech_frames

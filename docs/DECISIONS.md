@@ -1,5 +1,16 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-23 — Roll the #233 fix to the fleet, with a one-hour live check (#234)
+
+**Owner decision, asked in session.** The owner approved, for the next
+session: publish the worker image from `main` at or after `3cd3233` (manual
+CI dispatch, built in ACR by digest), point the fleet at that digest, and run
+**one bounded live pass with both tiers up for at most one hour** (~$0.70),
+then both scale sets back to 0 with the actual time reported. The pass ends
+sessions mid-speech through the website with the #233 runner, signed in from
+a session file the owner saves again on their own machine, and saves worker
+logs before scale-in. This approval covers that one rollout and pass only.
+
 ## 2026-09-23 — A second bounded live pass for #233, with a scripted website run
 
 **Owner decision, asked in session.** To test #233 end to end on the real

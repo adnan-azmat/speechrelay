@@ -1,5 +1,17 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-23 — A bounded live pass with the ingress tier up
+
+**Owner decision, asked in session.** The owner asked the session to bring the
+Azure fleet up and check that the product and its UI work. A browser check of
+the playground needs the ingress tier, which makes `api.speechrelay.online`
+publicly reachable while it runs; the 2026-09-07 rule reserves that for an
+explicit approval. Asked, the owner chose: **worker and ingress tiers up for at
+most two hours, one live pass, then both scale sets back to capacity 0 with the
+actual hours reported.** The signed-in playground run stays with the owner, from
+a short script. This approval is for this one pass; it is not a standing
+permission to raise the ingress tier.
+
 ## 2026-09-23 — GitHub Actions runs are rationed
 
 **Owner:** moved the account to GitHub Pro after the free Actions minutes ran

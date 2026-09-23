@@ -1842,3 +1842,26 @@ so the playground could never report the fleet's state (#200).
 The session's ending — what happens after the microphone stops — was not
 reviewed while the fleet was up, and reading the code afterwards found that the
 `finishing` state has no timeout. That is #201.
+
+## 28. A bounded live pass with the owner's long session — 2026-09-23
+
+**Not a measurement.** No capacity, accuracy, RTF or latency figure comes from
+this.
+
+- Approved in session (DECISIONS 2026-09-23, "A bounded live pass with the
+  ingress tier up"): both tiers for at most two hours.
+- **Up 10:14:59Z, down 12:15:32Z — 2 h 0 min 33 s, about $1.37** at ~$0.68/hr.
+  `dicon-workers` and `dicon-ingress` each went 0 → 1. They were returned to
+  capacity 0 by a timer set at the two-hour cap, not by a manual step, because
+  the session was still investigating when the cap arrived.
+- `/ready` answered 200 through `api.speechrelay.online` at 10:18:26Z, 3 min
+  27 s after the scale command.
+- The deployed www, docs, play and control were checked signed out at 375, 768
+  and 1440 px, with no console errors and no failed requests.
+- The owner ran one signed-in two-speaker session of about 100–120 s. The UI
+  worked, but lag grew as the session went on, and the last few words were
+  missing after Finish. That is **#233**.
+- **The session's worker logs were lost.** Only `session.created` (10:24:24Z)
+  had been read before scale-in destroyed the instance. Container logs do not
+  outlive a scale-set instance. Read them before scaling down, until #233 ships
+  them somewhere durable.

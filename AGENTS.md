@@ -136,3 +136,9 @@ Consumers track `metadata.json` and `speechrelay-contracts.json` only; copying t
 
 **A second request on an open `TestClient` gets 503.** (unverified 2026-09-17)
 Test configs admit one session; use a fresh `create_app` per asserted request.
+
+**The service refuses an artifact without file hashes; the old benchmark artifact is gone.**
+`server.py` loads with `require_artifact_hashes=True`, and `prequant_current` has none, while the `dicon_serve_prod_20260805/.../run-617810` path the benchmark sbatch files name no longer exists. Build one with `slurm/build_cpu_artifact.sbatch` (about 3 min; 2026-09-23: `session_tail/artifact/run-13969`) and run its venv's Python.
+
+**Compare a cut stream with the same cut followed by silence, not with the uncut decode.**
+A word cut in half is rightly heard differently from the whole word, so an uncut reference fails even a correct engine (#233, Slurm 13979).

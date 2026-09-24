@@ -1,5 +1,21 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-24 — #240: roll the closing-handshake fix, and the test account's exemption is set
+
+**Owner decisions, asked in session** (fifth session of the day).
+
+- **Publish, roll and check the #240 fix live:** the CI publish of `e65dac2`
+  (image `cug`), a template redeploy with only the image changed after a
+  what-if, and one bounded pass with both tiers up, then capacity 0. Done:
+  deployment `sr240-image-cug`, fleet up 11:35:39–11:45:47Z (10 min 8 s,
+  about $0.11).
+- **`PLAYGROUND_UNLIMITED_ACCOUNTS`:** the agent writes it. The existing value
+  was a sensitive variable that nobody can read back (`vercel env pull`
+  returns `[SENSITIVE]`), so the owner chose to replace it with the owner's
+  GitHub account (looked up with `gh api user`) plus
+  `test-login:test-login-user`, rather than keep an unknown entry. Production
+  was redeployed; `/api/health` stayed level.
+
 ## 2026-09-24 — #107: the test account is exempt from the daily limit, and the legal draft starts now
 
 **Owner decisions, asked at the end of the fourth session.**

@@ -43,6 +43,10 @@ p.add_argument("--device", default="cpu")
 args = p.parse_args()
 output = Path(args.output)
 output.parent.mkdir(parents=True, exist_ok=True)
+source_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+source_dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], text=True))
+if source_dirty:
+    raise RuntimeError("commit the experiment before measuring")
 configure_threads(8, 1)
 model = load_prequant_artifact(
     "/home3/adnan/data/TS_ASR/session_tail/artifact/run-13969/prequant_cpu", require_hashes=True
@@ -112,6 +116,8 @@ try:
     # Equal lengths keep arrival/final policy explicit for synchronized cohorts.
     width = min(map(len, arrays))
     arrays = [a[:width] for a in arrays]
+    engine.overflow_frames = engine.unknown_words = engine.max_rows_seen = 0
+    engine.max_owner_frames = 0
     before = worker.rpc("stats")
     started, cpu = time.perf_counter(), time.process_time()
     events, timeline = decode(arrays, [f"session_{i}" for i in range(args.sessions)])
@@ -122,8 +128,8 @@ try:
         "args": vars(args),
         "job_id": os.environ["SLURM_JOB_ID"],
         "host": os.uname().nodename,
-        "git_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
-        "git_dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], text=True)),
+        "git_sha": source_sha,
+        "git_dirty": source_dirty,
         "affinity": sorted(os.sched_getaffinity(0)),
         "wall_seconds": wall,
         "parent_cpu_seconds": asr_cpu,

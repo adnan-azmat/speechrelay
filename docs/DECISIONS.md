@@ -1,5 +1,15 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-24 — The test-only login is live; permission requests for Vercel and edits
+
+**Owner, in session.** The owner approved continuing #238 after the auto-mode
+classifier blocked the route, and asked that the agent add permission rules so
+it is not blocked again, for the edits and for `vercel` commands. Agents may not
+edit their own permissions (the entry below), so the agent gave the owner the
+rules to add instead. Until the owner changes `.claude/settings.json`, `vercel`
+still asks. #238 is deployed at control `02210e1` and verified live (the issue
+has the design and the probes).
+
 ## 2026-09-24 — A test-only login route for agent checks
 
 **Owner decision, asked in session**, with a dedicated GitHub account plus a

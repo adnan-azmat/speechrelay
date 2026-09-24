@@ -45,6 +45,27 @@ class HeatStreamingEngine(RealStreamingEngine):
         self.max_owner_frames = 0
         super().__init__(config, pipeline=pipeline, diarizer=diarizer)
 
+    def metadata(self):
+        return {
+            "backend": "experimental_local_processes",
+            "diarizer": "nvidia/Nemotron-3-Diarization",
+            "physical_speaker_slots": self.speakers,
+            "recognition_stream_limit": self.streams or self.speakers,
+            "max_asr_batch_rows": self.config.max_asr_batch_rows,
+            "partial_policy": "committed words only",
+            "overflow_policy": "report unassigned activity; retain as interference",
+        }
+
+    def metrics(self):
+        return {
+            "active_sessions": float(len(self.sessions)),
+            "active_asr_rows": float(sum(len(s.rows) for s in self.sessions.values())),
+            "heat_overflow_speaker_frames": float(self.overflow_frames),
+            "heat_unknown_words": float(self.unknown_words),
+            "heat_max_owner_frames": float(self.max_owner_frames),
+            "process_wall_seconds": self._process_wall_s,
+        }
+
     def open(self, session):
         if session.mode is not Mode.MT:
             raise ValueError("the experimental HEAT engine supports MT only")

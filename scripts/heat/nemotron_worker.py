@@ -44,6 +44,8 @@ def main():
     configure_output_subsampling_factor(model, 8)
     diarizer = BatchedSortformerStreamingStno.from_loaded(model, None, device)
     scheduler = SortformerBatchScheduler(diarizer, max_batch_sessions=8)
+    # Released Nemotron tracks first cache compression separately for each row.
+    scheduler._STATE_FIELDS = (*scheduler._STATE_FIELDS, "spkcache_compressed")
     attrs = {
         name: getattr(model.sortformer_modules, name)
         for name in ("chunk_len", "chunk_right_context", "chunk_left_context", "subsampling_factor")

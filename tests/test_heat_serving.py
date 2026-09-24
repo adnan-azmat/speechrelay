@@ -90,6 +90,7 @@ def test_final_is_grouped_by_physical_owner_and_late_times_are_global():
         AsrEmission(row.row, (WordEvent("hello", 0.0, 0.16, 10.0),), (), 2, True),
         events,
     )
+    obj._flush_committed(state, events, final=True)
     assert events[0].payload["speaker"] == "speaker_6"
     assert obj.heat["a"].transcripts[6][0].start == 8.0
     assert not state.rows
@@ -115,3 +116,24 @@ def test_router_is_chunk_invariant():
     router = CausalActivityRouter(8, 4, "least_recent")
     pieces = [router.push(a).owners for a in np.array_split(activity, 7)]
     np.testing.assert_array_equal(whole.owners, np.concatenate(pieces))
+
+
+def test_pending_word_blocks_only_its_speakers_later_committed_words():
+    obj = engine()
+    obj.open(Session("a", "a", Mode.MT, "auto"))
+    push(obj, "a", np.zeros((100, 8)))
+    state = obj.sessions["a"]
+    heat = obj.heat["a"]
+    heat.pending[0] = (0.16, 0.32, 2)
+    heat.waiting = {
+        2: [WordEvent("later", 0.8, 0.96, 2.0)],
+        3: [WordEvent("other", 0.8, 0.96, 2.0)],
+    }
+    events = []
+    obj._flush_committed(state, events)
+    assert [e.payload["speaker"] for e in events] == ["speaker_3"]
+    heat.pending.clear()
+    heat.waiting[2].append(WordEvent("earlier", 0.16, 0.32, 3.0))
+    obj._flush_committed(state, events)
+    assert events[-1].payload["appended"] == ["earlier", "later"]
+    assert [w.word for w in heat.transcripts[2]] == ["earlier", "later"]

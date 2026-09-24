@@ -20,6 +20,7 @@ class _HeatState:
     router: CausalActivityRouter
     owners: ProbabilityRing
     transcripts: dict = field(default_factory=dict)
+    waiting: dict = field(default_factory=dict)
     revisions: dict = field(default_factory=dict)
     pending: dict = field(default_factory=dict)
     admitted: set = field(default_factory=set)
@@ -158,23 +159,7 @@ class HeatStreamingEngine(RealStreamingEngine):
             self.unknown_words += owner < 0
             grouped.setdefault(owner, []).append(word)
         for owner, words in grouped.items():
-            prior = heat.transcripts.setdefault(owner, [])
-            prefix = len(prior)
-            prior.extend(words)
-            heat.revisions[owner] = heat.revisions.get(owner, 0) + 1
-            events.append(
-                EngineEvent(
-                    "partial",
-                    {
-                        "speaker": f"speaker_{owner}" if owner >= 0 else "unknown",
-                        "revision": heat.revisions[owner],
-                        "stable_prefix_words": prefix,
-                        "appended": [w.word for w in words],
-                        "open_word": "",
-                        "audio_end_s": transcript.frame_cursor * 0.08,
-                    },
-                )
-            )
+            heat.waiting.setdefault(owner, []).extend(words)
         if emission.final:
             state.rows.pop(emission.row.slot, None)
             heat.pending.pop(emission.row.slot, None)
@@ -189,8 +174,81 @@ class HeatStreamingEngine(RealStreamingEngine):
             else:
                 heat.pending.pop(emission.row.slot, None)
 
+    def _asr_round(self, events, feature_cache=None):
+        progressed = super()._asr_round(events, feature_cache)
+        # All rows in a batch must contribute their closed words before publication.
+        for state in self.sessions.values():
+            self._flush_committed(state, events[state.session_id])
+        return progressed
+
+    def _flush_committed(self, state, events, final=False):
+        heat = self.heat[state.session_id]
+        frontier = min(
+            (
+                self.asr._rows[row.row].emitted_frames * 0.08 + row.time_origin_seconds
+                for row in state.rows.values()
+                if row.row in self.asr._rows
+            ),
+            default=float("inf"),
+        )
+        if not final:
+            # A newly admitted row can replay the retained admission preroll.
+            frontier = min(
+                frontier, max(0, state.probabilities.end - self.config.slot_preroll_frames) * 0.08
+            )
+        for owner in list(heat.waiting):
+            if owner < 0 and not final:
+                continue
+            watermark = (
+                float("inf")
+                if final
+                else min(
+                    [frontier]
+                    + [
+                        start
+                        for start, _, pending_owner in heat.pending.values()
+                        if pending_owner == owner or pending_owner < 0
+                    ]
+                )
+            )
+            ready, waiting = [], []
+            prior = heat.transcripts.setdefault(owner, [])
+            for word in sorted(heat.waiting[owner], key=lambda w: (w.start, w.end)):
+                if word.end > watermark:
+                    waiting.append(word)
+                elif owner >= 0 and prior and word.start < prior[-1].start:
+                    # An open word's owner can change as more tokens arrive. Keep
+                    # rare late reassignments visible without revising committed text.
+                    heat.waiting.setdefault(-1, []).append(word)
+                    self.unknown_words += 1
+                    events.append(EngineEvent("research_late_attribution", {"words": 1}))
+                else:
+                    ready.append(word)
+            heat.waiting[owner] = waiting
+            if ready:
+                prefix = len(prior)
+                prior.extend(ready)
+                heat.revisions[owner] = heat.revisions.get(owner, 0) + 1
+                events.append(
+                    EngineEvent(
+                        "partial",
+                        {
+                            "speaker": f"speaker_{owner}" if owner >= 0 else "unknown",
+                            "revision": heat.revisions[owner],
+                            "stable_prefix_words": prefix,
+                            "appended": [w.word for w in ready],
+                            "open_word": "",
+                            "audio_end_s": state.probabilities.end * 0.08,
+                        },
+                    )
+                )
+        if final and heat.waiting.get(-1):
+            # The unknown bucket may have been introduced while visiting a known owner.
+            self._flush_committed(state, events, final=True)
+
     def _finish_if_ready(self, state, events):
         if state.diar_final and state.diar_done and not state.rows:
+            self._flush_committed(state, events, final=True)
             heat = self.heat[state.session_id]
             for owner, words in sorted(heat.transcripts.items()):
                 words = sorted(words, key=lambda word: (word.start, word.end))

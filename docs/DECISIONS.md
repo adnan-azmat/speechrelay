@@ -1,5 +1,41 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-24 — #107: one public live pass, the lifecycle policy, and storage left on
+
+**Owner decisions, asked in session** (third session of the day).
+
+- **One bounded live pass with both tiers up**, ingress included, within the
+  standing cap (about 4 h and $3), then both scale sets back to capacity 0
+  with the actual hours reported. It covers the storage and #87 proof and the
+  deferred signed-in checks (#129, #130, #189, #201) as the #238 test user.
+- **Deploy the storage lifecycle policy from `ef80747`** once an
+  `az deployment group what-if` against the last deployment's parameters shows
+  that nothing else changes. Anything else in the what-if stops the deploy and
+  is reported on #107.
+- **`CONTENT_STORAGE_LIVE` is set in production and left on** after the proof,
+  before the legal rewrite (#46/#47) is approved. The owner chose this over
+  switching it off again until the legal text lands. The legal rewrite is
+  still the release's last commit and still needs the owner's approval of
+  every word.
+- Found in session: production Neon is already level with the journal
+  (`/api/health`: 16 of 16 applied), so `0007`–`0012` need no migration step.
+- **Storage copy approved as written:** play's how-it-works line ("…kept in
+  your account for 30 days unless you choose a different period or turn
+  storage off in your dashboard…"), the "A copy is kept in your account"
+  notice, and a correction to docs' retention page (30-day default; 7, 30 or
+  90 days or Off; no "not yet available"). Legal pages are unchanged.
+- **`vercel` runs without asking**, for Claude Code (workspace
+  `.claude/settings.json`) and Codex (`~/.codex/rules/default.rules`). The
+  owner asked the agent to make this change directly. It removes the prompt
+  only. Production, spending and exposure rules still apply.
+- **Worker-tier observation approved:** a read-only `az vmss run-command`
+  that read the upload journal and the spool listing (key IDs masked).
+- **Next session:** redeploy the template with only the `384c3b8` cloud-init
+  change after a what-if, then one more bounded live pass with both tiers up,
+  on the same terms as above. Also generate `CRON_SECRET` (random, never
+  printed, stored only in Vercel), set it in `speechrelay-app` production,
+  and run the sweep once to check it.
+
 ## 2026-09-24 — The test-only login is live; permission requests for Vercel and edits
 
 **Owner, in session.** The owner approved continuing #238 after the auto-mode

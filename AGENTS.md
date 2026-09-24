@@ -148,3 +148,6 @@ A word cut in half is rightly heard differently from the whole word, so an uncut
 
 **A website run cannot say where in the recording it ended.**
 The page drops audio played before its socket opens and sends frames slightly faster than wall time, so a cut estimated from the page trace lands late. Decode `audio_seconds` of the recording over a grid of start offsets and keep the best match (workspace `docs/planning/2026-09-24/rollout/`).
+
+**A `--read-only` container needs a writable `/tmp` to import torch.**
+dill calls `tempfile.gettempdir()` at import. With no `/tmp`, every `dicon-content-ship` run exited 1 and recorded sessions never left the spool (#107, 2026-09-24). `check_deploy_assets.py` now guards the upload units; a new one-shot container needs the same `--tmpfs /tmp:`.

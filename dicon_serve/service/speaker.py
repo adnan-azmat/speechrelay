@@ -35,19 +35,22 @@ class SpeakerCountSelector:
         release_frames: int = 125,
         replacement_margin_frames: int = 38,
         threshold: float = 0.5,
+        slots: int = 4,
     ):
         self.expected = expected
         self.min_evidence_frames = min_evidence_frames
         self.release_frames = release_frames
         self.replacement_margin_frames = replacement_margin_frames
         self.threshold = threshold
-        self.slots = [SlotEvidence() for _ in range(4)]
+        self.slots = [SlotEvidence() for _ in range(slots)]
         self.frame_index = 0
 
     def update(self, probabilities: np.ndarray) -> tuple[int, ...]:
         probs = np.asarray(probabilities, dtype=np.float32)
-        if probs.ndim != 2 or probs.shape[1] != 4:
-            raise ValueError(f"slot probabilities must be (T,4), got {probs.shape}")
+        if probs.ndim != 2 or probs.shape[1] != len(self.slots):
+            raise ValueError(
+                f"slot probabilities must have the configured slot count, got {probs.shape}"
+            )
         for row in probs:
             for slot, value in enumerate(row):
                 evidence = self.slots[slot]

@@ -1,0 +1,207 @@
+"""Experimental eight-speaker MT engine; opt-in and outside the public server."""
+
+import math
+from dataclasses import dataclass, field, replace
+
+import numpy as np
+
+from dicon_serve.service.engine import EngineEvent
+from dicon_serve.service.protocol import Mode
+from dicon_serve.service.real_engine import RealStreamingEngine, _LiveState
+from dicon_serve.service.speaker import SpeakerCountSelector
+from dicon_serve.streaming.diarizer import derive_stno_from_activity
+from dicon_serve.streaming.heat_attribution import word_owner
+from dicon_serve.streaming.heat_router import CausalActivityRouter
+from dicon_serve.streaming.timeline import ProbabilityRing
+
+
+@dataclass
+class _HeatState:
+    router: CausalActivityRouter
+    owners: ProbabilityRing
+    transcripts: dict = field(default_factory=dict)
+    revisions: dict = field(default_factory=dict)
+    pending: dict = field(default_factory=dict)
+    admitted: set = field(default_factory=set)
+
+
+class HeatStreamingEngine(RealStreamingEngine):
+    """Reuse the serving scheduler and streaming features with physical attribution.
+
+    ``streams=None`` is the matched eight-speaker ordinary ASR control. HEAT
+    admits rows lazily, retaining one decoder per used activity stream. Only
+    committed words are published; revisable text has no trustworthy speaker yet.
+    """
+
+    def __init__(self, config, *, pipeline, diarizer, streams=4, speakers=8):
+        if streams is not None and not 1 <= streams <= speakers:
+            raise ValueError("streams must be within the physical speaker count")
+        self.streams = streams
+        self.speakers = speakers
+        self.heat = {}
+        self.overflow_frames = 0
+        self.unknown_words = 0
+        self.max_rows_seen = 0
+        self.max_owner_frames = 0
+        super().__init__(config, pipeline=pipeline, diarizer=diarizer)
+
+    def open(self, session):
+        if session.mode is not Mode.MT:
+            raise ValueError("the experimental HEAT engine supports MT only")
+        if session.session_id in self.sessions:
+            raise ValueError("duplicate session")
+        self._generation += 1
+        self.sessions[session.session_id] = _LiveState(
+            session.session_id,
+            self._generation,
+            session.mode,
+            SpeakerCountSelector(
+                session.expected_num_speakers,
+                min_evidence_frames=self.config.slot_min_evidence_frames,
+                slots=self.speakers,
+            ),
+            probabilities=ProbabilityRing(self.speakers),
+        )
+        self.heat[session.session_id] = _HeatState(
+            CausalActivityRouter(self.speakers, self.streams or self.speakers, "least_recent"),
+            ProbabilityRing(self.streams or self.speakers),
+        )
+        self.diarizer.add_session(session.session_id)
+
+    def _on_probabilities(self, state, begin, probabilities, events):
+        selected = set(state.selector.update(probabilities))
+        heat = self.heat[state.session_id]
+        for slot in sorted(selected - heat.admitted):
+            events.append(
+                EngineEvent(
+                    "speaker", {"slot": slot, "speaker": f"speaker_{slot}", "status": "admitted"}
+                )
+            )
+        heat.admitted |= selected
+        active = probabilities >= 0.5
+        if self.streams is None:
+            owners = np.where(active, np.arange(self.speakers), -1)
+            overflow = 0
+        else:
+            routed = heat.router.push(active)
+            owners, overflow = routed.owners, int(routed.overflow.sum())
+        heat.owners.append(owners)
+        self.overflow_frames += overflow
+        if overflow:
+            events.append(EngineEvent("research_overflow", {"speaker_frames": overflow}))
+        for stream in range(owners.shape[1]):
+            if stream in state.rows:
+                continue
+            if not any(int(owner) in selected for owner in owners[:, stream] if owner >= 0):
+                continue
+            start = max(
+                state.probabilities.start, state.probabilities.end - self.config.slot_preroll_frames
+            )
+            self._add_row(state, stream, start, enrollment=None)
+        self.max_rows_seen = max(
+            self.max_rows_seen, sum(len(s.rows) for s in self.sessions.values())
+        )
+
+    def _conditioning(self, state, transcript, probs):
+        if self.streams is None:
+            return super()._conditioning(state, transcript, probs)
+        heat = self.heat[state.session_id]
+        owners = heat.owners.slice(transcript.frame_cursor, transcript.frame_cursor + len(probs))
+        target = (owners[:, transcript.row.slot] >= 0).astype(np.float32)
+        # Overflow remains interfering speech, even though no fifth target row exists.
+        other = ((probs >= 0.5).sum(axis=1) > target).astype(np.float32)
+        return derive_stno_from_activity(target, other)
+
+    def _owner(self, state, stream, start, end):
+        if self.streams is None:
+            return stream
+        heat = self.heat[state.session_id]
+        ring = heat.owners
+        first = max(0, math.floor((start - 1.28) / 0.08))
+        if first < ring.start:
+            cached = heat.pending.get(stream)
+            return cached[2] if cached and cached[:2] == (start, end) else -1
+        values = ring.slice(ring.start, ring.end)[:, stream]
+        return word_owner(values, start, end, lookback_seconds=1.28, first_frame=ring.start)
+
+    def _publish_emission(self, state, transcript, emission, events):
+        heat = self.heat[state.session_id]
+        grouped = {}
+        for word in emission.words:
+            word = replace(
+                word,
+                start=word.start + transcript.time_origin_seconds,
+                end=word.end + transcript.time_origin_seconds,
+            )
+            owner = self._owner(state, emission.row.slot, word.start, word.end)
+            self.unknown_words += owner < 0
+            grouped.setdefault(owner, []).append(word)
+        for owner, words in grouped.items():
+            prior = heat.transcripts.setdefault(owner, [])
+            prefix = len(prior)
+            prior.extend(words)
+            heat.revisions[owner] = heat.revisions.get(owner, 0) + 1
+            events.append(
+                EngineEvent(
+                    "partial",
+                    {
+                        "speaker": f"speaker_{owner}" if owner >= 0 else "unknown",
+                        "revision": heat.revisions[owner],
+                        "stable_prefix_words": prefix,
+                        "appended": [w.word for w in words],
+                        "open_word": "",
+                        "audio_end_s": transcript.frame_cursor * 0.08,
+                    },
+                )
+            )
+        if emission.final:
+            state.rows.pop(emission.row.slot, None)
+            heat.pending.pop(emission.row.slot, None)
+        else:
+            row = self.asr._rows[emission.row]
+            frames = row.assembler._frames
+            if frames:
+                start = frames[0] * 0.08 + transcript.time_origin_seconds
+                end = (frames[-1] + 1) * 0.08 + transcript.time_origin_seconds
+                owner = self._owner(state, emission.row.slot, start, end)
+                heat.pending[emission.row.slot] = (start, end, owner)
+            else:
+                heat.pending.pop(emission.row.slot, None)
+
+    def _finish_if_ready(self, state, events):
+        if state.diar_final and state.diar_done and not state.rows:
+            heat = self.heat[state.session_id]
+            for owner, words in sorted(heat.transcripts.items()):
+                words = sorted(words, key=lambda word: (word.start, word.end))
+                events.append(
+                    EngineEvent(
+                        "final",
+                        {
+                            "speaker": f"speaker_{owner}" if owner >= 0 else "unknown",
+                            "text": " ".join(w.word for w in words),
+                            "start_s": 0.0,
+                            "end_s": state.received / 16000,
+                            "target_confidence": None,
+                            "_words": words,
+                        },
+                    )
+                )
+        super()._finish_if_ready(state, events)
+
+    def _trim(self, state):
+        super()._trim(state)
+        ring = self.heat[state.session_id].owners
+        earliest = min((r.frame_cursor for r in state.rows.values()), default=ring.end)
+        ring.discard_before(min(earliest, max(0, ring.end - 375)))
+        self.max_owner_frames = max(self.max_owner_frames, ring.end - ring.start)
+
+    def process(self, work):
+        events = super().process(work)
+        for session_id in list(self.heat):
+            if session_id not in self.sessions:
+                del self.heat[session_id]
+        return events
+
+    def cancel(self, session_id):
+        super().cancel(session_id)
+        self.heat.pop(session_id, None)

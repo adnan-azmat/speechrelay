@@ -1536,6 +1536,18 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     )
     results.append(("PASS", "usage journal host mount and five-minute ship timer are wired"))
 
+    # A --read-only container with no writable /tmp cannot import torch: dill
+    # calls tempfile.gettempdir() at import and finds no usable directory.
+    # Measured 2026-09-24 (#107): every content ship run failed this way, so a
+    # recorded session never left the worker's spool.
+    for unit in ("usage-ship", "content-ship", "content-reap"):
+        service = _write_file(cloud_config, f"/etc/systemd/system/dicon-{unit}.service")
+        _check(
+            "--read-only" not in service or "--tmpfs /tmp:" in service,
+            f"dicon-{unit} runs --read-only without a /tmp tmpfs",
+        )
+    results.append(("PASS", "read-only upload containers have a writable /tmp"))
+
     content_service = _write_file(cloud_config, "/etc/systemd/system/dicon-content-ship.service")
     content_timer = _write_file(cloud_config, "/etc/systemd/system/dicon-content-ship.timer")
     _check(

@@ -368,7 +368,7 @@ write_files:
       [Service]
       Type=oneshot
       ExecStartPre=-/usr/bin/docker rm -f dicon-usage-ship
-      ExecStart=/usr/bin/docker run --rm --name dicon-usage-ship --read-only -v /var/lib/dicon/usage:/var/lib/dicon/usage -e DICON_USAGE_JOURNAL=/var/lib/dicon/usage/usage.jsonl -e DICON_USAGE_BLOB_ACCOUNT=__USAGE_BLOB_ACCOUNT__ -e DICON_USAGE_BLOB_CONTAINER=__USAGE_BLOB_CONTAINER__ --entrypoint dicon-serve __CONTAINER_IMAGE__ usage ship
+      ExecStart=/usr/bin/docker run --rm --name dicon-usage-ship --read-only --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=64m -v /var/lib/dicon/usage:/var/lib/dicon/usage -e DICON_USAGE_JOURNAL=/var/lib/dicon/usage/usage.jsonl -e DICON_USAGE_BLOB_ACCOUNT=__USAGE_BLOB_ACCOUNT__ -e DICON_USAGE_BLOB_CONTAINER=__USAGE_BLOB_CONTAINER__ --entrypoint dicon-serve __CONTAINER_IMAGE__ usage ship
   - path: /etc/systemd/system/dicon-usage-ship.timer
     permissions: '0644'
     content: |
@@ -394,7 +394,7 @@ write_files:
       [Service]
       Type=oneshot
       ExecStartPre=-/usr/bin/docker rm -f dicon-content-ship
-      ExecStart=/usr/bin/docker run --rm --name dicon-content-ship --read-only -v /var/lib/dicon/content:/var/lib/dicon/content -e DICON_CONTENT_SPOOL=/var/lib/dicon/content -e DICON_CONTENT_BLOB_ACCOUNT=__CONTENT_BLOB_ACCOUNT__ -e DICON_CONTENT_BLOB_CONTAINER=__CONTENT_BLOB_CONTAINER__ --entrypoint dicon-serve __CONTAINER_IMAGE__ content ship
+      ExecStart=/usr/bin/docker run --rm --name dicon-content-ship --read-only --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=64m -v /var/lib/dicon/content:/var/lib/dicon/content -e DICON_CONTENT_SPOOL=/var/lib/dicon/content -e DICON_CONTENT_BLOB_ACCOUNT=__CONTENT_BLOB_ACCOUNT__ -e DICON_CONTENT_BLOB_CONTAINER=__CONTENT_BLOB_CONTAINER__ --entrypoint dicon-serve __CONTAINER_IMAGE__ content ship
   - path: /etc/systemd/system/dicon-content-ship.timer
     permissions: '0644'
     content: |
@@ -420,7 +420,7 @@ write_files:
       [Service]
       Type=oneshot
       ExecStartPre=-/usr/bin/docker rm -f dicon-content-reap
-      ExecStart=/usr/bin/docker run --rm --name dicon-content-reap --read-only -v /var/lib/dicon/content:/var/lib/dicon/content -e DICON_CONTENT_SPOOL=/var/lib/dicon/content -e DICON_CONTENT_BLOB_ACCOUNT=__CONTENT_BLOB_ACCOUNT__ -e DICON_CONTENT_BLOB_CONTAINER=__CONTENT_BLOB_CONTAINER__ --entrypoint dicon-serve __CONTAINER_IMAGE__ content reap
+      ExecStart=/usr/bin/docker run --rm --name dicon-content-reap --read-only --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=64m -v /var/lib/dicon/content:/var/lib/dicon/content -e DICON_CONTENT_SPOOL=/var/lib/dicon/content -e DICON_CONTENT_BLOB_ACCOUNT=__CONTENT_BLOB_ACCOUNT__ -e DICON_CONTENT_BLOB_CONTAINER=__CONTENT_BLOB_CONTAINER__ --entrypoint dicon-serve __CONTAINER_IMAGE__ content reap
   - path: /etc/systemd/system/dicon-content-reap.timer
     permissions: '0644'
     content: |

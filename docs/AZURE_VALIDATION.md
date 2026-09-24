@@ -1949,3 +1949,30 @@ sessions.
 - Host cap: four sessions admitted, the fifth refused `overload` / 1013, and
   a new session was accepted 0.7 s after the four were released.
 - Evidence: the workspace's `docs/planning/2026-09-25/launch-93/`.
+
+## 32. Capacity repeats on three machines and a one-hour soak (#52, #53) — 2026-09-24
+
+**Evidence only; no capacity figure or SLA is published from it.** Plan and
+approval: workspace `docs/planning/2026-09-24/capacity-52-53/PLAN.md`
+(DECISIONS 2026-09-24). Full write-up and raw reports: workspace
+`docs/planning/2026-09-25/capacity-52-53/`.
+
+- Throwaway group `sr-capacity-5253`, `centralindia`, 17:43–20:29Z, deleted
+  the same day (about $1.7 of worker time). Three `F16als_v6` created one
+  after another (EPYC 9V74, 16 cores, SMT off) running image `cuh`
+  (`9517c822…`), the `2026-08-19-amd64` model (hash-checked) and
+  production's container layout; a `B2ts_v2` driver ran production's ingress
+  nginx and `scripts/soak_concurrent.py`. Static credential instead of the
+  table key store; no tunnel.
+- **Four two-speaker sessions, 900 s, clip `cfaaec21…`, on each machine:**
+  lag p99 2.31–2.45 s, drift −0.05 to −0.01 s, no gaps, host about 65 %
+  busy. The fifth session was refused `overload` (1013) before any audio,
+  and a new session was admitted about 0.5 s after the four ended.
+- **Four sessions, 3600 s, clip `bfcc333d…`:** lag p99 2.36–2.42 s, drift
+  −0.05 to −0.04 s, container memory within 2 % over the hour. **But the
+  second speaker's words are about 90 % missing from minute 25 to minute 50,
+  then return under a new label**, identically in all four sessions (#245).
+  No long-session claim may be made until #245 is resolved. The public
+  playground's 300 s grants cannot reach it.
+- One clip, one run per machine, one SKU and image: nothing about
+  four-speaker sessions, accuracy or other hardware.

@@ -128,6 +128,7 @@ async def one_session(
     start_gate: asyncio.Event,
     readiness: asyncio.Queue[None],
     connect_delay_seconds: float = 0.0,
+    record_partials: bool = False,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {
         "session_index": index,
@@ -142,6 +143,10 @@ async def one_session(
         "refusal_retryable": None,
         "sender_drift_s": None,
     }
+    # [speaker, words appended, audio_end_s] per partial, so a long soak can be
+    # checked for a speaker swap against the clip's reference turns (#53).
+    if record_partials:
+        result["partials"] = []
     view = TranscriptAccumulator()
     websocket = None
     stream_start: float | None = None
@@ -189,6 +194,14 @@ async def one_session(
                         kind = event.get("type")
                         if kind == "transcript.partial":
                             view.partial(event)
+                            if record_partials:
+                                result["partials"].append(
+                                    [
+                                        str(event["speaker"]),
+                                        len(event["appended"]),
+                                        float(event["audio_end_s"]),
+                                    ]
+                                )
                             # The sender assigns this immediately before its first
                             # binary send, which is the protocol-defined anchor.
                             if stream_start is not None:
@@ -302,6 +315,7 @@ def main() -> int:
     parser.add_argument("--auth-header", default=os.environ.get("DICON_AUTHORIZATION"))
     parser.add_argument("--bearer-subprotocol", default=os.environ.get("DICON_BEARER"))
     parser.add_argument("--json", dest="json_path")
+    parser.add_argument("--record-partials", action="store_true")
     args = parser.parse_args()
     if args.sessions < 1 or args.min_seconds <= 0 or args.bucket_seconds <= 0:
         parser.error("--sessions, --min-seconds, and --bucket-seconds must be positive")
@@ -332,6 +346,7 @@ def main() -> int:
                     gate,
                     readiness,
                     connect_delay(i, args.connect_stagger_seconds),
+                    args.record_partials,
                 )
             )
             for i in range(args.sessions)

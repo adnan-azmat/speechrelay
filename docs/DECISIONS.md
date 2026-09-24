@@ -1,5 +1,26 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-25 — A non-exempt test login for allowance checks; alerts and the operating model wait
+
+**Owner decisions, asked during the seventh session** (#93 readiness built,
+report <https://claude.ai/artifact/N1Tzkb5yNbojowNoTfD4s6>).
+
+- **#244: add a second test-login user that is not exempt from playground
+  limits.** Built on the existing secret-gated #238 route, isolated like the
+  first user, and deployed only after the repository's security review. It
+  is not added to `PLAYGROUND_UNLIMITED_ACCOUNTS`. Agents then run #93's
+  "exhausted allowance cannot renew through a new tab or token replay" live
+  within the standing fleet rule. Chosen over the owner driving an ordinary
+  account and over accepting tests alone.
+- **The next session runs unattended.** #130's OAuth return, the live
+  cross-account check at control and the mailbox confirmation wait for a
+  session the owner attends.
+- **#41: no alert channel for now.** Whoever runs a window watches
+  `scripts/readiness_probe.py`. A free external monitor stays the
+  recommendation for later; nothing is set up.
+- **Operating model at launch (windows or always on): decided later.** #93
+  stays blocked on it with the launch and exposure approval.
+
 ## 2026-09-24 — The overnight session builds #93 launch readiness and stops at go/no-go
 
 **Owner decisions, asked at the end of the sixth session**, before a session

@@ -361,6 +361,13 @@ def main() -> None:
         workers=1,  # one mutable model owner per process
         proxy_headers=bool(forwarded),
         forwarded_allow_ips=forwarded or None,
+        # The default (sansio) implementation drops the TCP connection the
+        # moment the server sends a close frame. While it did, refusal frames
+        # and their 4400 close were lost on the public tunnel path and clients
+        # saw only 1006 (#240). This implementation keeps the connection open
+        # until the client answers the close (RFC 6455, section 7.1.1).
+        # uvicorn marks it deprecated; re-check before upgrading uvicorn.
+        ws="websockets",
         ws_max_size=_int("DICON_WS_MAX_BYTES", 1_048_576),
         ws_max_queue=_int("DICON_WS_MAX_QUEUE", 16),
         ws_ping_interval=_float("DICON_WS_PING_SECONDS", 20),

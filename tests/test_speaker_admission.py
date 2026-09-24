@@ -128,3 +128,5 @@ def test_main_passes_configured_websocket_ping_timeout(monkeypatch, environment,
     server.main()
 
     assert called["ws_ping_timeout"] == expected
+    # sansio closes TCP before the client can answer the close frame (#240).
+    assert called["ws"] == "websockets"

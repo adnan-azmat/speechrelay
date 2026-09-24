@@ -430,6 +430,7 @@ def create_app(
         except (ServiceError, ValidationError, json.JSONDecodeError, asyncio.TimeoutError) as exc:
             code = exc.code if isinstance(exc, ServiceError) else "validation"
             retryable = exc.retryable if isinstance(exc, ServiceError) else False
+            _log_refusal("create", code, retryable)
             try:
                 await websocket.send_json(
                     HandshakeError(
@@ -548,8 +549,7 @@ async def _serve_claimed_websocket(
         done, _ = await asyncio.wait((receiver, sender), return_when=asyncio.FIRST_COMPLETED)
         if sender in done:
             terminal = sender.result()
-            # uvicorn's websockets_sansio_impl.py run_asgi unconditionally
-            # calls transport.close() when this ASGI callable returns. Without
+            # uvicorn closes the transport when this ASGI callable returns. Without
             # an explicit close frame, the peer measures that as 1006 and
             # cannot distinguish completed work from a network failure.
             if terminal:
@@ -558,7 +558,7 @@ async def _serve_claimed_websocket(
                         await websocket.close(code=1001, reason="server draining")
                     else:
                         await websocket.close(code=1000, reason="session completed")
-                # uvicorn's sansio send raises
+                # uvicorn's send raises
                 # uvicorn.protocols.utils.ClientDisconnected (an OSError) when
                 # the peer has already gone.
                 except (RuntimeError, OSError):
@@ -761,6 +761,15 @@ async def _cancel_quietly(scheduler: Scheduler, session_id: str, reason: str) ->
         await scheduler.cancel(session_id, reason)
 
 
+def _log_refusal(stage: str, code: str, retryable: bool) -> None:
+    # A refusal is otherwise only a metric, so a live refusal could not be
+    # told apart from a lost frame (#240). Never log the key id.
+    logging.getLogger("dicon_serve.transport").info(
+        "websocket.refused",
+        extra={"fields": {"stage": stage, "code": code, "retryable": retryable}},
+    )
+
+
 async def _deny_websocket(websocket: WebSocket, exc: ServiceError) -> None:
     """Reject the handshake so a real client sees the rejection.
 
@@ -772,6 +781,7 @@ async def _deny_websocket(websocket: WebSocket, exc: ServiceError) -> None:
     and body below are what the client actually reads.
     """
     status = 403 if isinstance(exc, Forbidden) else 402 if isinstance(exc, QuotaExhausted) else 401
+    _log_refusal("upgrade", exc.code, exc.retryable)
     body = json.dumps(
         {"error": {"code": exc.code, "message": str(exc), "retryable": exc.retryable}}
     ).encode("utf-8")

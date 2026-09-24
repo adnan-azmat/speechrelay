@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 
 import numpy as np
 import pytest
@@ -79,7 +80,8 @@ def test_scoped_key_enforces_mode_speaker_and_retention_entitlements(tmp_path):
         assert "entitlement_rejections" in app.state.scheduler.metrics.render()
 
 
-def test_websocket_creation_reports_forbidden_entitlement_handshake(tmp_path):
+def test_websocket_creation_reports_forbidden_entitlement_handshake(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="dicon_serve.transport")
     store, restricted, _, _, _ = _issue_keys(tmp_path)
     app = create_app(EchoEngine, ServiceConfig(batch_wait_ms=1, drain_timeout_seconds=0.01), store)
     with TestClient(app) as client:
@@ -95,6 +97,10 @@ def test_websocket_creation_reports_forbidden_entitlement_handshake(tmp_path):
             assert error["retryable"] is False
             websocket.receive_json()
         assert excinfo.value.code == 4400
+    # The refusal is logged with its code and without the key (#240).
+    [refused] = [r for r in caplog.records if r.getMessage() == "websocket.refused"]
+    assert refused.fields == {"stage": "create", "code": "forbidden", "retryable": False}
+    assert restricted.record.key_id not in caplog.text
 
 
 def test_mode_and_speakerless_scopes_and_unscoped_keys_remain_unrestricted(tmp_path):

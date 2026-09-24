@@ -1,5 +1,23 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-24 — #107: the test account is exempt from the daily limit, and the legal draft starts now
+
+**Owner decisions, asked at the end of the fourth session.**
+
+- **The #238 test account goes on `PLAYGROUND_UNLIMITED_ACCOUNTS`** in
+  `speechrelay-app` production, and on that list alone, so a live proof pass is not cut
+  short by the five-grants-a-day limit (this session's pass hit
+  `playground_grant_limit` before the cross-account check). Real accounts keep
+  the limit. The env write is approved in principle; the agent's classifier
+  blocks secret-store writes, so the owner runs or approves the command in
+  session.
+- **The legal rewrite (#46/#47) is drafted now**, in parallel with #240,
+  instead of after the last proof step. Storage upload, history, audio SAS,
+  delete and Off are proven live. Nothing is published until the owner approves
+  every word, and it stays the release's last commit.
+- Found in session: `CRON_SECRET` could not be set by the agent (classifier:
+  "Secret-Store Writes"); the owner sets it with the command given in session.
+
 ## 2026-09-24 — #107: one public live pass, the lifecycle policy, and storage left on
 
 **Owner decisions, asked in session** (third session of the day).

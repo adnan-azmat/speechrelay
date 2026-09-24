@@ -196,7 +196,7 @@ class HeatStreamingEngine(RealStreamingEngine):
             frontier = min(
                 frontier, max(0, state.probabilities.end - self.config.slot_preroll_frames) * 0.08
             )
-        for owner in list(heat.waiting):
+        for owner in sorted(heat.waiting, key=lambda value: (value < 0, value)):
             if owner < 0 and not final:
                 continue
             watermark = (

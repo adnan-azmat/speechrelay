@@ -1,5 +1,27 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-24 — The legal rewrite is approved and published; deleted content no longer survives as blob versions
+
+**Owner decisions, in session.**
+
+- **The owner approved the legal draft** ("legal approved"). Its placeholders
+  were filled with the owner's agreement: effective date 2026-09-24; Azure
+  Central India and Vercel Singapore (`sin1`, read from the deployment) named
+  as processing locations; Neon's region not named; "API access opens later"
+  kept. Published as speechrelay-www `e2fda34`, the storage release's last
+  commit, with the #49 lines: control `8469af8` (sign-in agreement) and play
+  `9d1901d` ("Tell anyone else you record.").
+- **Found before publishing:** the storage account has blob versioning on and
+  7-day soft delete, and the lifecycle rules deleted only current blobs, so a
+  deleted or expired session stayed as a previous version with no end date.
+  The owner approved a rule that deletes previous content versions one day
+  after they become previous (dicon_serve `4eba944`, deployment
+  `sr107-versions`), which also clears the versions already stored. The
+  policy's "erased from our storage within 10 days" rests on it.
+- **Not verified:** the agent's login cannot list blob versions, so the
+  cleanup of existing versions is inferred from the rule, not observed; the
+  Neon point-in-time history window for deleted transcript rows was not read.
+
 ## 2026-09-24 — Legal rewrite: governing law and a liability cap wait for the merchant of record
 
 **Owner decisions, asked at the end of the fifth session**, on the #46/#47

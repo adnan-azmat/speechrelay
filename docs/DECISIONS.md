@@ -6,8 +6,14 @@
 saved session file offered as the recommended alternative. Agents will sign in
 through a test-only login route on control, so they can run signed-in checks
 without the owner. Because it adds an authentication path to production, the
-design is written first and needs the owner's approval, and it must pass a
-security review before deployment. It must be off unless its secret is set,
+design must pass the repository's security review before deployment. The
+owner then waived design approval ("no need to ask me, use your design ideas
+or relevant skills to decide and do yourself"): the agent decides the design,
+builds it and deploys it after the security review. Signed-in live checks,
+including the storage release's, use this login rather than an owner session
+file. The owner also asked that Claude Code run the Azure CLI without asking;
+the owner changes the permission setting, since agents may not edit their own
+permissions. The standing fleet cost cap is unchanged. It must be off unless its secret is set,
 sign in only one isolated test user, refuse cross-site requests and look like
 404 to anyone without the secret. Tracked in the issue filed that day.
 

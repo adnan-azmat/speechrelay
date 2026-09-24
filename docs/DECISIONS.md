@@ -1,5 +1,16 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-24 — Reviewed workspace skills are tracked
+
+**Owner decision, asked in session.** The owner asked for agent-agnostic
+skills (skill finder, skill observer and others) in the workspace and
+answered "yes" to tracking them. Reviewed skills in `.agents/skills/` that
+the owner asked for are committed, each listed in `.agents/skills/README.md`
+with its source, pinned commit and licence in `SOURCES.md`. The #95 rule
+still holds for tooling an agent fetches into one checkout: it stays ignored.
+New skills or changes to one are proposed for owner review, not added as a
+side effect of other work.
+
 ## 2026-09-24 — Operator material leaves the public docs (#230)
 
 **Owner decision, asked at the end of the session.** The docs rewrite (#230)

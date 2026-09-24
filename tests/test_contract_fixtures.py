@@ -100,7 +100,7 @@ def test_fixture_is_canonical_and_versioned_to_this_supplier_revision():
     fixture = ROOT / "speechrelay-contracts.json"
     value = json.loads(fixture.read_text())
     assert fixture.read_bytes() == canonical(value)
-    assert value["supplier_revision"] == "62594584f3abfb76f82dda644cbf0d6e0d3a4254"
+    assert value["supplier_revision"] == "d802aefea5078d7c593c9bed1a3e39408422b248"
     metadata_path = ROOT / "metadata.json"
     metadata = json.loads(metadata_path.read_text())
     assert metadata["supplier_git_revision"] == value["supplier_revision"]
@@ -224,16 +224,17 @@ def test_playground_issued_scopes_are_enforced_by_worker():
         _enforce_entitlements(
             principal, SessionCreate(mode=Mode.MT, expected_num_speakers=3), scheduler
         )
+    recording = SessionCreate(mode=Mode.MT, expected_num_speakers=2, store_content=True)
+    _enforce_entitlements(principal, recording, scheduler)
+    # An account whose retention is Off gets the same grant without
+    # store_content, and the worker must then refuse to record.
+    off = Principal(
+        kind="key",
+        key_id="a" * 16,
+        scopes=tuple(s for s in policy["issued_scopes"] if s != "store_content"),
+    )
     with pytest.raises(Forbidden, match="token is not entitled to content retention"):
-        _enforce_entitlements(
-            principal,
-            SessionCreate(
-                mode=Mode.MT,
-                expected_num_speakers=2,  # Load-bearing: reaches the retention branch.
-                store_content=True,
-            ),
-            scheduler,
-        )
+        _enforce_entitlements(off, recording, scheduler)
 
 
 def _recorded_transcript_lines(tmp_path):

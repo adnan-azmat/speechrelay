@@ -20,10 +20,11 @@ from dicon_serve.streaming.diarizer_batch import (
     BatchedSortformerStreamingStno,
     SortformerBatchScheduler,
 )
+from dicon_serve.streaming.local_wire import pack, unpack
 
 
 def send(value):
-    pickle.dump(value, wire, protocol=5)
+    pickle.dump(pack(value), wire, protocol=5)
     wire.flush()
 
 
@@ -54,7 +55,7 @@ def main():
     with torch.inference_mode():
         while True:
             try:
-                op, args, kwargs = pickle.load(sys.stdin.buffer)
+                op, args, kwargs = unpack(pickle.load(sys.stdin.buffer))
             except EOFError:
                 break
             try:

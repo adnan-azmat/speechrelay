@@ -12,6 +12,8 @@ from types import SimpleNamespace
 
 import torch
 
+from dicon_serve.streaming.local_wire import pack, unpack
+
 
 class NemotronProcess:
     def __init__(self, *, python, nemo_source, checkpoint, device="cpu", threads=8, log_path):
@@ -52,9 +54,9 @@ class NemotronProcess:
         self.diarizer = SimpleNamespace(subsampling=meta["modules"]["subsampling_factor"])
 
     def rpc(self, op, *args, **kwargs):
-        pickle.dump((op, args, kwargs), self.child.stdin, protocol=5)
+        pickle.dump(pack((op, args, kwargs)), self.child.stdin, protocol=5)
         self.child.stdin.flush()
-        ok, result = pickle.load(self.child.stdout)
+        ok, result = unpack(pickle.load(self.child.stdout))
         if not ok:
             raise RuntimeError(result)
         return result

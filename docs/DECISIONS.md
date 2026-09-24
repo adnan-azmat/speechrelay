@@ -1,5 +1,14 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-24 — Operator material leaves the public docs (#230)
+
+**Owner decision, asked at the end of the session.** The docs rewrite (#230)
+removes operator-only material, such as the Overview's "Operator reference"
+on fleet credential files, from docs.speechrelay.online rather than moving it
+to an operator page there. It already lives in this repository's
+`docs/DEPLOYMENT.md`, callers cannot use it, and publishing it exposes fleet
+internals. Caller pages keep every fact a caller needs.
+
 ## 2026-09-24 — #234 rollout: the owner's answers in session, and a production data edit
 
 **Owner decisions, asked in session.**

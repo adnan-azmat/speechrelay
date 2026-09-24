@@ -22,7 +22,7 @@ for name in sys.argv[1:]:
     cuts = {cut.id: cut for cut in CutSet.from_file(root / "cuts.jsonl.gz")}
     scores = []
     for i, (session, events) in enumerate(result["events"].items()):
-        cut = cuts[index[i % len(index)]["id"]]
+        cut = cuts[index[(i + result["args"].get("meeting_offset", 0)) % len(index)]["id"]]
         cut = cut.truncate(offset=0, duration=result["audio_seconds"], preserve_id=True)
         ref = reference_segments(cut, session, normalize)
         hyp = []

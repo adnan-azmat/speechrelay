@@ -12,11 +12,30 @@ from types import SimpleNamespace
 
 if not os.environ.get("SLURM_JOB_ID"):
     raise RuntimeError("run under Slurm")
+p = argparse.ArgumentParser()
+p.add_argument("--seconds", type=float, default=120)
+p.add_argument("--sessions", type=int, default=1)
+p.add_argument("--arm", choices=["baseline", "heat4"], default="heat4")
+p.add_argument("--output", required=True)
+p.add_argument(
+    "--index", default="/home3/adnan/exp/DiCoN_multistream20260924/round2/full_test/index.json"
+)
+p.add_argument("--device", default="cpu")
+p.add_argument("--cores", type=int, default=8)
+p.add_argument("--core-offset", type=int, default=0)
+p.add_argument("--meeting-offset", type=int, default=0)
+p.add_argument("--barrier")
+p.add_argument("--worker-id", default="0")
+args = p.parse_args()
+
 cores = {}
 for cpu in sorted(os.sched_getaffinity(0)):
     p = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology")
     cores.setdefault(((p / "physical_package_id").read_text(), (p / "core_id").read_text()), cpu)
-os.sched_setaffinity(0, list(cores.values())[:8])
+chosen = list(cores.values())[args.core_offset : args.core_offset + args.cores]
+if len(chosen) != args.cores:
+    raise RuntimeError("insufficient distinct physical cores")
+os.sched_setaffinity(0, chosen)
 
 import soundfile as sf
 
@@ -31,23 +50,13 @@ from dicon_serve.service.real_engine import RealEngineConfig
 from dicon_serve.service.session import Session
 from dicon_serve.streaming.nemotron_process import NemotronProcess
 
-p = argparse.ArgumentParser()
-p.add_argument("--seconds", type=float, default=120)
-p.add_argument("--sessions", type=int, default=1)
-p.add_argument("--arm", choices=["baseline", "heat4"], default="heat4")
-p.add_argument("--output", required=True)
-p.add_argument(
-    "--index", default="/home3/adnan/exp/DiCoN_multistream20260924/round2/full_test/index.json"
-)
-p.add_argument("--device", default="cpu")
-args = p.parse_args()
 output = Path(args.output)
 output.parent.mkdir(parents=True, exist_ok=True)
 source_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 source_dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], text=True))
 if source_dirty:
     raise RuntimeError("commit the experiment before measuring")
-configure_threads(8, 1)
+configure_threads(args.cores, 1)
 model = load_prequant_artifact(
     "/home3/adnan/data/TS_ASR/session_tail/artifact/run-13969/prequant_cpu", require_hashes=True
 )
@@ -58,7 +67,7 @@ worker = NemotronProcess(
     nemo_source=research / "audit/nemo3_current",
     checkpoint="/home3/adnan/.cache/huggingface/hub/models--nvidia--Nemotron-3-Diarization/blobs/867c53f552998f772e5b5e5c082962ae85ee7ca5669c2bc17d7f615133d4e96d",
     device=args.device,
-    threads=8,
+    threads=args.cores,
     log_path=output.with_suffix(".worker.log"),
 )
 cfg = PipelineConfig(prequant_artifact="local", blank_bias=0.5)
@@ -110,7 +119,7 @@ try:
     decode([first[: 5 * 16000]], ["warmup"])
     arrays = []
     for i in range(args.sessions):
-        audio, sr = sf.read(rows[i % len(rows)]["wav"], dtype="float32")
+        audio, sr = sf.read(rows[(i + args.meeting_offset) % len(rows)]["wav"], dtype="float32")
         assert sr == 16000
         arrays.append(audio[: int(args.seconds * 16000)])
     # Equal lengths keep arrival/final policy explicit for synchronized cohorts.
@@ -118,6 +127,16 @@ try:
     arrays = [a[:width] for a in arrays]
     engine.overflow_frames = engine.unknown_words = engine.max_rows_seen = 0
     engine.max_owner_frames = 0
+    if args.barrier:
+        barrier = Path(args.barrier)
+        barrier.mkdir(parents=True, exist_ok=True)
+        (barrier / f"ready_{args.worker_id}").touch()
+        deadline = time.monotonic() + 600
+        while not (barrier / "start").exists():
+            if time.monotonic() > deadline:
+                raise RuntimeError("worker cohort did not become ready")
+            time.sleep(0.01)
+    decode_started_monotonic = time.monotonic()
     before = worker.rpc("stats")
     started, cpu = time.perf_counter(), time.process_time()
     events, timeline = decode(arrays, [f"session_{i}" for i in range(args.sessions)])
@@ -128,6 +147,7 @@ try:
         "args": vars(args),
         "job_id": os.environ["SLURM_JOB_ID"],
         "host": os.uname().nodename,
+        "decode_started_monotonic": decode_started_monotonic,
         "git_sha": source_sha,
         "git_dirty": source_dirty,
         "affinity": sorted(os.sched_getaffinity(0)),

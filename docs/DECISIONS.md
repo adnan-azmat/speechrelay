@@ -1,5 +1,28 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-24 — The overnight session builds #93 launch readiness and stops at go/no-go
+
+**Owner decisions, asked at the end of the sixth session**, before a session
+the owner will not attend.
+
+- **Next session runs unattended.** It takes the recommended option on any
+  choice it meets and continues without asking. Anything that needs an
+  authority not recorded here (public exposure, new spending beyond the
+  approved runs, legal wording, migrations without an existing approval)
+  is left as a written question in the handoff, never assumed.
+- **The big task is #93 launch readiness, end to end:** the release receipt
+  (source, image, config and contract revisions), the full live acceptance on
+  production with test accounts, fixes for every defect found (including
+  #241), rollback instructions, #92's operating-window runbook and #41's
+  minimal readiness probe, ending with a go/no-go report. Development fleet
+  windows for the acceptance fall under the standing fleet rule (capacity 0
+  afterwards, hours reported).
+- **No launch.** Even if every item passes, the agent stops at the go/no-go
+  report; the owner opens public access. An always-on fleet and public
+  exposure stay the owner's decision.
+- **#130 waits:** the owner will not be present, so the OAuth return moves to
+  the first session the owner attends.
+
 ## 2026-09-24 — Roll #239's worker fix; the #52/#53 capacity run may create a throwaway resource group
 
 **Owner decisions, asked at the end of the sixth session.**

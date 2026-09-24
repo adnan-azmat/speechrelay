@@ -1,5 +1,32 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-24 — Unblocking round: storage release, legal drafting, CSP, soak, payments
+
+**Owner decisions, asked after the session.**
+
+- **#107's hold is lifted, as a full release.** The complete storage path is
+  released: production migrations `0007`–`0012`, storage enabled, verified end
+  to end, then live for all playground users. Each production step is still
+  reported on the issue. Fleet use stays within the standing cap (about 4 h and
+  $3 per session).
+- **#87 ships in the same release.** Playground tokens carry the narrowing
+  scopes, with the control issuer change and fleet rollout verified in a live
+  session.
+- **Legal wording (#46/#47): the agent drafts, the owner approves** every word
+  before publication. The owner's instruction: keep the documents short and
+  to the point, with all the important information, easy to read and
+  understand. The rewrite remains the release's last commit.
+- **#228: build-time script hashes**, enforced policy, and no report endpoint.
+- **#52/#53: run the soak and capacity measurements after the storage
+  release.**
+- **Payments (#28, #27, #71) start after the full playground launch.** The
+  owner has not chosen between Stripe and a merchant of record and will
+  discuss it then.
+- **#9/#91: a free public launch is not the trigger.** Stay on the Visual
+  Studio credit and Vercel Hobby until the first payment or API GA.
+- **Signed-in live checks (#129, #130, #164, #170, #189, #201):** the owner
+  runs a checklist the agent provides and reports the results.
+
 ## 2026-09-24 — Every site follows the centred layout
 
 **Owner decision, asked at the end of the session.** After www, docs and play

@@ -1,0 +1,129 @@
+# Operating window and rollback runbook
+
+How the owner (or a session acting under the standing fleet rule) opens and
+closes a window in which the playground can transcribe, what to check, what it
+costs, what to do when something known goes wrong, and how to roll each layer
+back (#92, #93). Written 2026-09-24 from the commands used in that day's
+passes; each step says whether it was exercised.
+
+The fleet is **two VM scale sets in `speechrelay-dev`, `centralindia`**:
+`dicon-workers` (one `Standard_F16als_v6`, two worker containers, a host cap
+of four two-speaker sessions) and `dicon-ingress` (one `Standard_B2ts_v2`
+running `cloudflared` for `api.speechrelay.online`). Both sit at capacity 0
+outside a window. Nothing starts them automatically: no scheduler, no
+autoscaler, and no Azure credential in the control plane or on Vercel.
+Raising the ingress tier is what makes the worker path public.
+
+## Cost
+
+About **$0.68 per hour** with both tiers up ($0.626/h for the worker SKU plus
+the ingress VM). Measured windows: 16 min 5 s, about $0.18 (2026-09-24,
+§31 of `AZURE_VALIDATION.md`); 45 min 7 s, about $0.51 (§30). Always on, that
+is about **$500 a month** (730 h), before storage and egress. The rule is the
+owner's (DECISIONS "Azure: no per-session cap for development"): whoever
+starts the fleet returns it to 0 and reports the hours.
+
+## Open a window
+
+1. **Baseline, fleet down.** `python scripts/readiness_probe.py --window closed`
+   exits 0: four sites 200, control health `level`, control reports the fleet
+   `down`, and `api` `/ready` answers 530 (the tunnel has no connector).
+2. **Start both tiers.**
+
+   ```bash
+   az vmss scale -g speechrelay-dev -n dicon-workers --new-capacity 1 --no-wait
+   az vmss scale -g speechrelay-dev -n dicon-ingress --new-capacity 1 --no-wait
+   ```
+
+   Start a safety timer that scales both back to 0 after the planned length,
+   and stop it when you close the window yourself (every 2026-09 pass did).
+3. **Wait for readiness.** Poll `https://api.speechrelay.online/ready` until
+   200. Measured: 95 s (2026-09-05) and about 2 min 35 s (2026-09-24) after the
+   scale request. The worker loads the model and runs warm-up forwards before
+   it reports ready.
+4. **Verify the public path and control's view.**
+   `python scripts/readiness_probe.py --window open` exits 0 (control reports
+   `up`, `/ready` 200). Passed live against an open window on 2026-09-24,
+   17:24Z, and against the closed fleet before and after.
+5. **Verify both workers**, not just the load balancer's one healthy backend.
+   Read-only:
+
+   ```bash
+   ID=$(az vmss list-instances -g speechrelay-dev -n dicon-workers --query "[0].instanceId" -o tsv)
+   az vmss run-command invoke -g speechrelay-dev -n dicon-workers --instance-id "$ID" \
+     --command-id RunShellScript \
+     --scripts "docker ps --format '{{.Names}} {{.Status}}'; docker inspect --format '{{.Name}} {{.Image}}' \$(docker ps -q)"
+   ```
+
+   Expect `dicon-serve-0` and `dicon-serve-1`, both up, both on the digest
+   `deploy/azure/main.bicep` pins. Exercised 2026-09-24.
+6. **Optional:** one playground session through `play.speechrelay.online`.
+   It uses one of the account's daily sessions unless the account is exempt.
+
+## During a window
+
+Run the probe once a minute with a state file, and alert after three
+consecutive failures (`--state`, exit 2). The interval and threshold are
+policy, not a measured SLO. Delivery of that alert is not set up yet; see
+"Alerts" below.
+
+| what you see | what it means | what to do |
+|---|---|---|
+| `/ready` 530 during a window | the tunnel has no connector: the ingress instance is down or `cloudflared` failed | check `dicon-ingress` has one running instance; scale it 0 → 1 to replace it |
+| `/ready` 503, or control says `down` while ingress is up | no worker is ready: starting, draining or crashed | wait out a start; otherwise read the logs (below) and replace the worker instance (0 → 1) |
+| sessions refused `overload`, page says "All sessions are busy" | the host holds four sessions | expected; nothing to do. A fifth is refused before any audio and a slot frees within a second of a session ending (measured 0.7 s, 2026-09-24) |
+| control health `behind` (HTTP 503) | production Neon is behind the deployed code's migrations (#198) | apply the pending migration, which needs the owner's authorization |
+| a worker instance is lost mid-session | its sessions end; live state is never migrated | nothing to recover: the page says "Connection lost. Your session cannot be resumed; please start another." and a new session goes to a working host |
+
+Worker automatic repairs are off (`enableWorkerAutomaticRepairs=false`), so a
+dead worker VM is not replaced by itself.
+
+**Logs.** Container logs live only on the instance and are destroyed at
+scale-in. Save them first:
+`scripts/capture_worker_logs.sh speechrelay-dev <out-dir> [since]`.
+
+## Close a window
+
+1. Save the worker logs (above).
+2. Scale **ingress first** (it ends public access), then the workers:
+
+   ```bash
+   az vmss scale -g speechrelay-dev -n dicon-ingress --new-capacity 0
+   az vmss scale -g speechrelay-dev -n dicon-workers --new-capacity 0
+   ```
+
+   A session still running is cut off, and the page shows the connection-lost
+   message. There is no graceful drain on this path: scale-in deletes the
+   instance, and whether the guest's `drain-dicon` stop hook runs first has
+   not been checked. Close when the logs show no session open, or accept that
+   one may be cut.
+3. Confirm: both scale sets report 0 instances
+   (`az vmss list-instances … --query "length(@)"`), `/ready` answers 530, and
+   `readiness_probe.py --window closed` exits 0.
+4. Stop the safety timer and report the hours.
+
+**Scale to zero, not deallocation.** Scale-in deletes the instances; the next
+window builds fresh ones from the scale-set model, so a window always runs the
+image and cloud-init the last deployment pinned. Nothing is kept stopped, and
+restarting a retained (deallocated) instance has never been tested, so do not
+promise it. `az vm deallocate` in older notes refers to the retired single VM.
+
+## Rollback, per layer
+
+| layer | how | tested |
+|---|---|---|
+| the fleet | scale both tiers to 0 (above). This is also the immediate way to stop all transcription and recording. | every window |
+| worker image | redeploy with the previous digest: take the last deployment's parameters (`az deployment group show … --query properties.parameters`, `sshPublicKey` from the scale-set model), change only `containerImage`, run `az deployment group what-if`, deploy at capacity 0, then open a window. Earlier digests are listed in `scripts/check_deploy_assets.py`; the one before `cuh` is `cug` (`sha256:3963afc2…`). | the same procedure rolled forward on 2026-09-24 (`sr239-image-cuh`) |
+| a site (`www`, `docs`, `play`, `app`) | preferred: `git revert` the bad commit and push, which runs CI and redeploys. Immediate: `vercel rollback <previous production deployment URL>` in that project; Vercel then stops moving production on new pushes until `vercel promote <good deployment>`. | `vercel promote` of docs' current deployment reached the project and was refused with 409 "already the current production deployment" (2026-09-24); an actual rollback was not run, because it changes production |
+| control's database | migrations only go forward. Roll control's code back only to a build whose migrations are all applied; a rollback that needs an older schema needs its own plan and the owner's authorization. | not tested |
+| recording | no single switch. Closing the window stops new recordings at once. `CONTENT_STORAGE_LIVE` changes only what the dashboard claims, not what is recorded. | — |
+
+## Alerts
+
+Designed, not delivered, and nothing here spends money. The probe gives the
+signal (exit 2 after three failed minutes). A delivery channel is the owner's
+choice; until one is chosen, the person running a window watches the probe
+output. Candidate channels, cheapest first: a cron entry on the owner's own
+machine that sends mail on exit 2; a free external uptime monitor pointed at
+`/api/health` and, during windows, `api` `/ready`. A paid channel needs the
+owner's approval.

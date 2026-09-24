@@ -44,7 +44,8 @@ Eight-slot routing and four-row limits have deterministic coverage; held-out rea
 meetings here contain six/seven speakers, not eight.
 
 The full suite in 14460 passed 793 tests with 14 model tests skipped. After the
-publication change, focused job 14502 passed eight tests. All changed files pass
+publication change, focused job 14502 passed eight tests. The final full suite
+in job 14646 passed 794 tests, with 14 real-model tests skipped. All changed files pass
 text hygiene. Final review still distinguishes model evidence from unit tests.
 
 The two-worker experiment (14535, node02) used two synchronized four-core owners,

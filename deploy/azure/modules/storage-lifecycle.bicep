@@ -3,6 +3,12 @@
 // the same account also holds model artifacts and usage journals. Lifecycle is
 // the server-side retention backstop; the control plane enforces each session's
 // exact window and the worker reaper remains a second pass.
+//
+// The account has blob versioning on, so deleting a blob (by the control plane
+// or by the baseBlob rule) keeps its content as a previous version, with no end
+// date. Each rule therefore also deletes previous versions one day after they
+// become previous; soft delete then holds them seven more days. The privacy
+// policy's "erased within 10 days" rests on this (#46, #107).
 
 @description('Name of the existing storage account containing the content container.')
 param storageAccountName string
@@ -46,6 +52,11 @@ resource lifecyclePolicy 'Microsoft.Storage/storageAccounts/managementPolicies@2
                   daysAfterCreationGreaterThan: 7
                 }
               }
+              version: {
+                delete: {
+                  daysAfterCreationGreaterThan: 1
+                }
+              }
             }
           }
         }
@@ -68,6 +79,11 @@ resource lifecyclePolicy 'Microsoft.Storage/storageAccounts/managementPolicies@2
                   daysAfterCreationGreaterThan: 30
                 }
               }
+              version: {
+                delete: {
+                  daysAfterCreationGreaterThan: 1
+                }
+              }
             }
           }
         }
@@ -88,6 +104,11 @@ resource lifecyclePolicy 'Microsoft.Storage/storageAccounts/managementPolicies@2
               baseBlob: {
                 delete: {
                   daysAfterCreationGreaterThan: 90
+                }
+              }
+              version: {
+                delete: {
+                  daysAfterCreationGreaterThan: 1
                 }
               }
             }

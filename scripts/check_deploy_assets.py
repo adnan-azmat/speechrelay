@@ -546,6 +546,13 @@ def check_bicep(results: list[tuple[str, str]]) -> None:
             [lifecycle_prefix(prefix) for prefix in prefixes] if isinstance(prefixes, list) else []
         )
         delete = definition.get("actions", {}).get("baseBlob", {}).get("delete", {})
+        version_delete = definition.get("actions", {}).get("version", {}).get("delete", {})
+        # Versioning keeps a deleted blob's content as a previous version with
+        # no end date; the published deletion promise needs this rule (#46).
+        _check(
+            version_delete.get("daysAfterCreationGreaterThan") == 1,
+            f"{name} must delete previous versions one day after they become previous",
+        )
         _check(
             rule.get("enabled") is True
             and rule.get("type") == "Lifecycle"

@@ -1,5 +1,27 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-24 — Roll #239's worker fix; the #52/#53 capacity run may create a throwaway resource group
+
+**Owner decisions, asked at the end of the sixth session.**
+
+- **#239 rollout is approved for the next session:** publish the worker image
+  from dicon_serve `0380c7b` (or its descendant on `main`) through CI, then
+  redeploy with only the image changed after a what-if, following the
+  `sr240-image-cug` procedure. Then one fleet pass (both tiers, at most about
+  30 minutes and $0.35, then capacity 0): a session asking for 12345 s of
+  retention is refused as `validation`, and a normal recorded session still
+  works.
+- **The #52/#53 plan is approved** (workspace
+  `docs/planning/2026-09-24/capacity-52-53/PLAN.md`): one session may create a
+  throwaway resource group in the fleet's region holding three `F16als_v6`
+  VMs, one after another, with the production image and layout, plus one
+  `B2ts_v2` driver VM. Hard stop at 4 hours or $3, whichever comes first.
+  Delete the group the same day and report actual hours. The production
+  scale sets stay at capacity 0 during the run. The results are evidence
+  only; publishing a capacity figure or SLA needs a later decision.
+- Asked but not taken this session: the owner was not available for #130's
+  OAuth return during the session-6 fleet pass.
+
 ## 2026-09-24 — The legal rewrite is approved and published; deleted content no longer survives as blob versions
 
 **Owner decisions, in session.**

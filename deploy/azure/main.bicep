@@ -31,14 +31,13 @@ param keystoreTableName string = 'apikeys'
 param modelVersion string
 
 @description('''Immutable container image reference. Startup requires an @sha256:
-digest. Defaults to ACR Tasks tag cub, pushed 2026-09-07 from dicon_serve
-b06dc40, the first published image containing #87 entitlement enforcement and
-#99 content wiring. Its build gates passed: architecture amd64, 196/196
-constraint pins, and an in-image tier of 684 passed, 24 skipped, 27 deselected
+digest. Defaults to ACR Tasks tag cuf, pushed 2026-09-23 from dicon_serve
+bc9846e (CI run 35894312411), the first published image with the #233
+end-of-stream fix. Its build gates passed: architecture amd64, 196/196
+constraint pins, and an in-image tier of 744 passed, 26 skipped, 30 deselected
 (the deselected ones read the repository checkout an image does not carry).
-It is UNPROVEN as a service: no model load, audio, or WebSocket -- see
-docs/DEPLOYMENT.md.''')
-param containerImage string = 'speechrelayacr.azurecr.io/dicon-serve@sha256:5507c1f7947c1f64d1a3299416fc6862e74ad12e439df4f7a1985536c9f3dc55'
+The fleet ran cub (5507c1f7...) before it -- see docs/DEPLOYMENT.md.''')
+param containerImage string = 'speechrelayacr.azurecr.io/dicon-serve@sha256:63ab7c43db52901330d28f7c577c8aaabf7408dc206e9b5182f92c4ded5f5002'
 
 @description('Existing private Azure Container Registry containing containerImage. Defaults to speechrelayacr, the only registry this project has (Basic, centralindia, admin user and anonymous pull both disabled).')
 param containerRegistryName string = 'speechrelayacr'

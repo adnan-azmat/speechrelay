@@ -103,6 +103,10 @@ KEYSTORE_CAPABLE_IMAGE_DIGESTS = {
     # content wiring. UNPROVEN as a service: no model load, no audio, no
     # WebSocket.
     "sha256:5507c1f7947c1f64d1a3299416fc6862e74ad12e439df4f7a1985536c9f3dc55",
+    # ACR Tasks push `cuf`, 2026-09-23, from dicon_serve bc9846e (CI run
+    # 35894312411): amd64, 196/196 pins, in-image tier 744 passed / 26 skipped
+    # / 30 deselected. First published image with the #233 end-of-stream fix.
+    "sha256:63ab7c43db52901330d28f7c577c8aaabf7408dc206e9b5182f92c4ded5f5002",
 }
 
 # Total Regional vCPUs is the binding Azure limit and counts every family, so a

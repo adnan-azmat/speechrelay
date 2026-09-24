@@ -19,9 +19,15 @@ from pydantic import (
     Field,
     StrictBool,
     computed_field,
+    field_validator,
 )
 
 PROTOCOL_VERSION = "1.0"
+
+# The only periods stored content can have: each maps to a blob lifecycle tier
+# (content_ship.TIERS) and is a choice control lists. Any other value would be
+# recorded but never shipped, shown to its owner or expired by tier (#239).
+RETENTION_TIERS_SECONDS = (604800, 2592000, 7776000)
 
 
 class StrictModel(BaseModel):
@@ -64,6 +70,14 @@ class SessionCreate(StrictModel):
     # input rejected by the strict model) must never enable recording.
     store_content: StrictBool | None = None
     retention_seconds: int | None = None
+
+    @field_validator("retention_seconds")
+    @classmethod
+    def _known_retention(cls, value: int | None) -> int | None:
+        # Zero or less keeps its meaning of "do not record".
+        if value is not None and value > 0 and value not in RETENTION_TIERS_SECONDS:
+            raise ValueError("retention_seconds must be 604800, 2592000 or 7776000")
+        return value
 
 
 class WebSocketSessionCreate(SessionCreate):

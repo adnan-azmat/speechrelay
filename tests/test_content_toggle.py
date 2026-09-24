@@ -10,8 +10,14 @@ from starlette.websockets import WebSocketDisconnect
 from dicon_serve.service import server
 from dicon_serve.service.app import create_app
 from dicon_serve.service.config import ServiceConfig
+from dicon_serve.service.content_ship import TIERS
 from dicon_serve.service.engine import EchoEngine
-from dicon_serve.service.protocol import FinalTranscript, Mode, SessionCreate
+from dicon_serve.service.protocol import (
+    RETENTION_TIERS_SECONDS,
+    FinalTranscript,
+    Mode,
+    SessionCreate,
+)
 from dicon_serve.service.scheduler import Scheduler
 
 
@@ -38,9 +44,10 @@ def test_absent_or_false_store_content_writes_nothing(tmp_path, store_content):
 def test_true_store_content_clamps_retention_and_writes_cancelled_manifest(tmp_path, caplog):
     scheduler, engine, session = _create(
         tmp_path,
-        SessionCreate(mode=Mode.MT, store_content=True, retention_seconds=99999999),
+        SessionCreate(mode=Mode.MT, store_content=True, retention_seconds=7776000),
+        content_max_retention_seconds=2592000,
     )
-    assert session.content_retention_seconds == 7776000
+    assert session.content_retention_seconds == 2592000
     assert any(record.message == "content.retention_clamped" for record in caplog.records)
     scheduler._cancel(
         OrderedDict([(session.session_id, session)]),
@@ -61,6 +68,29 @@ def test_non_positive_retention_disables_content(tmp_path, retention):
     assert not session.store_content
     scheduler._content_recorder.shutdown()
     assert not list(tmp_path.iterdir())
+
+
+def test_retention_tiers_match_the_lifecycle_tiers():
+    assert set(RETENTION_TIERS_SECONDS) == set(TIERS)
+
+
+def test_unlisted_retention_is_refused_before_a_session_exists(tmp_path):
+    app = create_app(
+        EchoEngine,
+        ServiceConfig(
+            batch_wait_ms=1, drain_timeout_seconds=0.01, content_spool_path=str(tmp_path)
+        ),
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/sessions",
+            json={"mode": "mt_asr", "store_content": True, "retention_seconds": 12345},
+        )
+        active = client.portal.call(app.state.scheduler.stats)["active_sessions"]
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation"
+    assert active == 0
 
 
 def test_disabled_worker_refuses_http_content_request_without_creating_session():

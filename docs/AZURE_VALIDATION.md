@@ -1896,3 +1896,31 @@ deployed image, which does not have the #233 end-of-stream fix.
   five `session.created`, matching the five sessions. The deployed image
   predates the `session.completed` log line.
 - Evidence: the workspace's `docs/planning/2026-09-23/session-tail/`.
+
+## 30. The #233 fix rolled to the fleet and checked live — 2026-09-24
+
+**Not a capacity measurement.** One client, one session at a time.
+
+- Approved (DECISIONS 2026-09-23, "Roll the #233 fix to the fleet"; the
+  in-session answers are in the 2026-09-24 entry).
+- **Image:** CI run 35894312411 (ACR `cuf`) pushed
+  `dicon-serve@sha256:63ab7c43db52901330d28f7c577c8aaabf7408dc206e9b5182f92c4ded5f5002`
+  from `bc9846e`. The first attempt (run 35893157483) failed its in-image test
+  step on a test that read `docs/`, which the image does not carry; fixed in
+  `bc9846e`.
+- **Roll:** deployment `sr234-image-cuf` at capacity 0, the 2026-09-07
+  deployment's parameters with only the image changed, on the template as
+  then deployed (`ef80747^`). `what-if` beforehand: no creation or deletion,
+  ingress resources untouched.
+- **Up 01:33:11Z, down 02:18:18Z — 45 min 7 s, about $0.51.** Both scale sets
+  confirmed at 0 instances; the 59-minute safety timer was then stopped.
+- Three website sessions ending in continuous speech, headless from a session
+  file the owner saved (deleted after the pass). Every worker logged
+  `session.completed` — the line only this image has — with `end_of_stream`
+  and finalization 1.26, 1.38 and 1.38 s, no slow consumer.
+- **Tails:** each live transcript's last 10 s matches the fixed engine's
+  decode of exactly the audio that session sent (Slurm 14073): 0 of 18, 26 and
+  25 words missing. One session ended inside a word ("nowadays"); two ended
+  within 40 ms of the next word's start.
+- Worker logs were saved with `scripts/capture_worker_logs.sh` before
+  scale-in. Evidence: the workspace's `docs/planning/2026-09-24/rollout/`.

@@ -1,5 +1,31 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-24 — #234 rollout: the owner's answers in session, and a production data edit
+
+**Owner decisions, asked in session.**
+
+- The owner saved a fresh session file and approved using it, in the same
+  one-hour pass, for #167's signed-in dashboard checks as well as #234.
+- When Claude Code's permission check blocked the CI publish, the owner
+  approved it and the fleet commands in session.
+- **A one-off production data edit.** The playground's daily limit is a
+  rolling 24 hours per account (`token/route.ts`), and the previous day's
+  pass still filled it, so no session could run. The owner instructed that
+  the window be reset for their account. Five `api_keys.created_at` values
+  (that account's playground keys from 2026-09-23 15:46–15:54Z) were moved
+  back one day. Nothing else was changed: grants, charges and the lifetime
+  allowance are as they were, and a second account in the same window was
+  left alone. The production connection string was pulled with
+  `vercel env pull` into a private scratch file, never printed, and deleted
+  after the update. This covers that one edit only. Production data edits
+  otherwise keep needing their own ask.
+
+**Engineering choice recorded here because it bounds the deploy:** the fleet
+was rolled with the template as last deployed (`ef80747^`) and only the image
+changed. `main`'s storage lifecycle policy (`ef80747`), which applies to the
+whole storage account that also holds the models, has never been deployed.
+Deploying it is its own change, not part of an image rollout.
+
 ## 2026-09-23 — Roll the #233 fix to the fleet, with a one-hour live check (#234)
 
 **Owner decision, asked in session.** The owner approved, for the next

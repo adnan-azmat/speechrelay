@@ -142,3 +142,9 @@ Test configs admit one session; use a fresh `create_app` per asserted request.
 
 **Compare a cut stream with the same cut followed by silence, not with the uncut decode.**
 A word cut in half is rightly heard differently from the whole word, so an uncut reference fails even a correct engine (#233, Slurm 13979).
+
+**An image rollout redeploys the whole template, so diff it against the last deployment first.**
+`main.bicep` on `main` can carry resources never deployed (2026-09-24: the account-wide lifecycle policy from `ef80747`). Reuse the last deployment's parameters, run `az deployment group what-if`, and deploy the template as last deployed if anything else would change (#234).
+
+**A website run cannot say where in the recording it ended.**
+The page drops audio played before its socket opens and sends frames slightly faster than wall time, so a cut estimated from the page trace lands late. Decode `audio_seconds` of the recording over a grid of start offsets and keep the best match (workspace `docs/planning/2026-09-24/rollout/`).

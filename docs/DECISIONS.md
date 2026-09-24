@@ -1,5 +1,16 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-24 — Every site follows the centred layout
+
+**Owner decision, asked at the end of the session.** After www, docs and play
+were aligned to one centred column, the owner was asked whether the dashboard
+could keep its wide chrome. The answer: "if everything is centred in our
+website we should follow it." Control's pages move to the centred layout,
+signed-out pages at the card's measure and dashboard pages at the width their
+tables need, with header, content and footer on the same edges. The owner
+also removed the header's Product link on 2026-09-24, because the lock-up
+already links home.
+
 ## 2026-09-24 — Reviewed workspace skills are tracked
 
 **Owner decision, asked in session.** The owner asked for agent-agnostic

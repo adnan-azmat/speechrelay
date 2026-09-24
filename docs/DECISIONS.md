@@ -1,5 +1,20 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-24 — A test-only login route for agent checks
+
+**Owner decision, asked in session**, with a dedicated GitHub account plus a
+saved session file offered as the recommended alternative. Agents will sign in
+through a test-only login route on control, so they can run signed-in checks
+without the owner. Because it adds an authentication path to production, the
+design is written first and needs the owner's approval, and it must pass a
+security review before deployment. It must be off unless its secret is set,
+sign in only one isolated test user, refuse cross-site requests and look like
+404 to anyone without the secret. Tracked in the issue filed that day.
+
+Live-check results the same day: #164 was closed on the owner's instruction
+and #170 passed live. #129 and #130 are partly verified; the rest needs the
+fleet up. The owner deferred #201 and #189.
+
 ## 2026-09-24 — Unblocking round: storage release, legal drafting, CSP, soak, payments
 
 **Owner decisions, asked after the session.**

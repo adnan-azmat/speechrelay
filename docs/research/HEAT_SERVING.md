@@ -35,7 +35,7 @@ Actual incremental serving owner with live released Nemotron on CPU and original
 int8 ASR is working. It is an experimental engine and local process adapter,
 not wired to HTTP/public admission. Defaults and shared checkouts are unchanged.
 
-Seven real sessions in jobs 14503/14504/14535 passed retained-event checks:
+Ten real sessions in jobs 14503/14504/14535 passed retained-event checks:
 partials append monotonically, finals match all published words in order, each
 speaker final occurs once and each session completes. Initial ordering defects
 were corrected with per-speaker publication watermarks and pending-word ownership.

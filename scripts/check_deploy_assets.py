@@ -111,6 +111,10 @@ KEYSTORE_CAPABLE_IMAGE_DIGESTS = {
     # 35991660369): amd64, 196/196 pins, in-image tier 744 passed / 26 skipped
     # / 30 deselected. First image with the #240 closing-handshake fix.
     "sha256:3963afc260a96d891d23d28f690b0a82b1e7ae02468bd9d29cd00f59080bbc65",
+    # ACR Tasks push `cuh`, 2026-09-24, from dicon_serve b10a2cf (CI run
+    # 36027665978): amd64, 196/196 pins, in-image tier 746 passed / 26 skipped
+    # / 30 deselected. First image with the #239 retention-period check.
+    "sha256:9517c8220fcc778dde92ebe102194bf446f913f6a6723f2a04a0adfa9018a0a4",
 }
 
 # Total Regional vCPUs is the binding Azure limit and counts every family, so a

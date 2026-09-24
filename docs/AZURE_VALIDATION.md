@@ -1924,3 +1924,28 @@ deployed image, which does not have the #233 end-of-stream fix.
   within 40 ms of the next word's start.
 - Worker logs were saved with `scripts/capture_worker_logs.sh` before
   scale-in. Evidence: the workspace's `docs/planning/2026-09-24/rollout/`.
+
+## 31. #239 rolled to the fleet, and the #93 acceptance pass — 2026-09-24
+
+**Not a capacity measurement.** One client; the busy check held four idle
+sessions.
+
+- Approved (DECISIONS 2026-09-24, "Roll #239's worker fix…" and "The
+  overnight session builds #93 launch readiness…").
+- **Image:** CI run 36027665978 (ACR `cuh`) pushed
+  `dicon-serve@sha256:9517c8220fcc778dde92ebe102194bf446f913f6a6723f2a04a0adfa9018a0a4`
+  from `b10a2cf`: amd64, 196/196 pins, in-image tier 746 passed / 26 skipped /
+  30 deselected.
+- **Roll:** deployment `sr239-image-cuh` at capacity 0 with the parameters of
+  `sr107-versions` and only the image changed; the template was unchanged
+  since that deployment. `what-if`: 12 Modify entries of the known platform
+  noise, no Create or Delete. Both worker containers then ran `9517c822…`
+  (`docker inspect`, read-only run-command).
+- **Up 16:45:18Z, down 17:01:23Z — 16 min 5 s, about $0.18.** Both scale
+  sets confirmed at 0 instances; public `/ready` 530 afterwards.
+- A session asking to store for 12345 s got `error` `validation`
+  (retryable false) and close 4400. Recorded sessions still complete
+  (`end_of_stream`, about 25 s each) and appear in history.
+- Host cap: four sessions admitted, the fifth refused `overload` / 1013, and
+  a new session was accepted 0.7 s after the four were released.
+- Evidence: the workspace's `docs/planning/2026-09-25/launch-93/`.

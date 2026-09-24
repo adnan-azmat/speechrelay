@@ -1,5 +1,21 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-24 — Legal rewrite: governing law and a liability cap wait for the merchant of record
+
+**Owner decisions, asked at the end of the fifth session**, on the #46/#47
+draft (workspace `docs/planning/2026-09-24/legal-draft/DRAFT.md`).
+
+- **Governing law and venue are deferred** until the owner chooses a merchant
+  of record for payments; that provider's terms will shape them.
+- **A cap on direct liability is decided with the merchant of record too.**
+  Until then the Terms keep only the exclusion of indirect loss.
+- **The rest of the rewrite still ships** as the storage release's last commit
+  once the owner approves the words, without a governing-law clause.
+- **One more bounded fleet pass is approved for the next session** (both tiers,
+  at most about an hour and $0.70, then capacity 0): the refused-playground
+  page (#240), the history link (#189) live, and the owner's OAuth return
+  (#130) if the owner is available.
+
 ## 2026-09-24 — #240: roll the closing-handshake fix, and the test account's exemption is set
 
 **Owner decisions, asked in session** (fifth session of the day).

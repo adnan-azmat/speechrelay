@@ -1,0 +1,526 @@
+{
+  "14503": [
+    {
+      "args": {
+        "seconds": 400.0,
+        "sessions": 1,
+        "arm": "baseline",
+        "output": "/home3/adnan/exp/DiCoN_multistream20260924/serving/result_14503_baseline.json",
+        "index": "/home3/adnan/exp/DiCoN_multistream20260924/round2/full_test/index.json",
+        "device": "cpu"
+      },
+      "job_id": "14503",
+      "host": "node01",
+      "git_sha": "c1731b0fe9ee210c1631dae2f400c29e70144938",
+      "git_dirty": false,
+      "affinity": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "wall_seconds": 370.93812736775726,
+      "parent_cpu_seconds": 545.991715974,
+      "diarizer_cpu_seconds": 916.0838405769999,
+      "total_cpu_seconds": 1462.075556551,
+      "parent_peak_rss_kib": 2794588,
+      "diarizer_peak_rss_kib": 2261668,
+      "max_rows": 6,
+      "overflow_frames": 0,
+      "unknown_words": 0,
+      "max_owner_frames": 375,
+      "audio_seconds": 366.750125,
+      "scope": "Incremental actual serving owner, live released N3D worker and int8 ASR. Synchronized 320ms arrival replay; queue lag simulated from measured service times. No HTTP, admission controller, network or public server integration.",
+      "source_report": "/home3/adnan/exp/DiCoN_multistream20260924/serving/result_14503_baseline.json",
+      "lag_samples": {
+        "60": 0.24934430403634877,
+        "120": 1.547153492979703,
+        "180": 2.89966059699654,
+        "239": 5.689929179940378,
+        "360": 28.29961246071383
+      },
+      "final_lag": 33.023544932559105,
+      "scores": [
+        {
+          "session": "session_0",
+          "cut_id": "full_MTG_30881",
+          "tcpwer": {
+            "errors": 421,
+            "length": 1423,
+            "rate": 0.29585382993675335
+          },
+          "cpwer": {
+            "errors": 411,
+            "length": 1423,
+            "rate": 0.2888264230498946
+          }
+        }
+      ]
+    },
+    {
+      "args": {
+        "seconds": 400.0,
+        "sessions": 1,
+        "arm": "heat4",
+        "output": "/home3/adnan/exp/DiCoN_multistream20260924/serving/result_14503_heat4.json",
+        "index": "/home3/adnan/exp/DiCoN_multistream20260924/round2/full_test/index.json",
+        "device": "cpu",
+        "cores": 8,
+        "core_offset": 0,
+        "meeting_offset": 0,
+        "barrier": null,
+        "worker_id": "0"
+      },
+      "job_id": "14503",
+      "host": "node01",
+      "decode_started_monotonic": 3726819.2755575,
+      "git_sha": "dd6334ef68575ba7986ac2f404d65e6ddceafedd",
+      "git_dirty": false,
+      "affinity": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "wall_seconds": 357.1162273976952,
+      "parent_cpu_seconds": 445.285873943,
+      "diarizer_cpu_seconds": 1005.895585836,
+      "total_cpu_seconds": 1451.181459779,
+      "parent_peak_rss_kib": 2778780,
+      "diarizer_peak_rss_kib": 2253012,
+      "max_rows": 4,
+      "overflow_frames": 0,
+      "unknown_words": 6,
+      "max_owner_frames": 375,
+      "audio_seconds": 366.750125,
+      "scope": "Incremental actual serving owner, live released N3D worker and int8 ASR. Synchronized 320ms arrival replay; queue lag simulated from measured service times. No HTTP, admission controller, network or public server integration.",
+      "source_report": "/home3/adnan/exp/DiCoN_multistream20260924/serving/result_14503_heat4.json",
+      "lag_samples": {
+        "60": 0.4983637075498635,
+        "120": 3.4053731464035764,
+        "180": 5.75075467579066,
+        "239": 5.959082141201947,
+        "360": 3.2617765428684606
+      },
+      "final_lag": 5.527081312511086,
+      "scores": [
+        {
+          "session": "session_0",
+          "cut_id": "full_MTG_30881",
+          "tcpwer": {
+            "errors": 441,
+            "length": 1423,
+            "rate": 0.30990864371047083
+          },
+          "cpwer": {
+            "errors": 432,
+            "length": 1423,
+            "rate": 0.303583977512298
+          }
+        }
+      ]
+    }
+  ],
+  "14504": [
+    {
+      "args": {
+        "seconds": 120.0,
+        "sessions": 2,
+        "arm": "baseline",
+        "output": "/home3/adnan/exp/DiCoN_multistream20260924/serving/result_14504_baseline.json",
+        "index": "/home3/adnan/exp/DiCoN_multistream20260924/round2/full_test/index.json",
+        "device": "cpu"
+      },
+      "job_id": "14504",
+      "host": "node01",
+      "git_sha": "c1731b0fe9ee210c1631dae2f400c29e70144938",
+      "git_dirty": false,
+      "affinity": [
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35
+      ],
+      "wall_seconds": 158.3320287950337,
+      "parent_cpu_seconds": 241.971187958,
+      "diarizer_cpu_seconds": 447.316595181,
+      "total_cpu_seconds": 689.2877831390001,
+      "parent_peak_rss_kib": 3048944,
+      "diarizer_peak_rss_kib": 2507884,
+      "max_rows": 11,
+      "overflow_frames": 0,
+      "unknown_words": 0,
+      "max_owner_frames": 375,
+      "audio_seconds": 120.0,
+      "scope": "Incremental actual serving owner, live released N3D worker and int8 ASR. Synchronized 320ms arrival replay; queue lag simulated from measured service times. No HTTP, admission controller, network or public server integration.",
+      "source_report": "/home3/adnan/exp/DiCoN_multistream20260924/serving/result_14504_baseline.json",
+      "lag_samples": {
+        "60": 10.969914333224295
+      },
+      "final_lag": 49.209983036331835,
+      "scores": [
+        {
+          "session": "session_0",
+          "cut_id": "full_MTG_30881",
+          "tcpwer": {
+            "errors": 112,
+            "length": 391,
+            "rate": 0.2864450127877238
+          },
+          "cpwer": {
+            "errors": 110,
+            "length": 391,
+            "rate": 0.2813299232736573
+          }
+        },
+        {
+          "session": "session_1",
+          "cut_id": "full_MTG_30929",
+          "tcpwer": {
+            "errors": 215,
+            "length": 489,
+            "rate": 0.4396728016359918
+          },
+          "cpwer": {
+            "errors": 192,
+            "length": 489,
+            "rate": 0.39263803680981596
+          }
+        }
+      ]
+    },
+    {
+      "args": {
+        "seconds": 120.0,
+        "sessions": 2,
+        "arm": "heat4",
+        "output": "/home3/adnan/exp/DiCoN_multistream20260924/serving/result_14504_heat4.json",
+        "index": "/home3/adnan/exp/DiCoN_multistream20260924/round2/full_test/index.json",
+        "device": "cpu"
+      },
+      "job_id": "14504",
+      "host": "node01",
+      "git_sha": "e3b7ea0040041cdbbd9c66683d40b4907a3f1e55",
+      "git_dirty": false,
+      "affinity": [
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35
+      ],
+      "wall_seconds": 169.7290223799646,
+      "parent_cpu_seconds": 239.89225507000003,
+      "diarizer_cpu_seconds": 509.04322167699996,
+      "total_cpu_seconds": 748.935476747,
+      "parent_peak_rss_kib": 3089628,
+      "diarizer_peak_rss_kib": 2523568,
+      "max_rows": 8,
+      "overflow_frames": 0,
+      "unknown_words": 3,
+      "max_owner_frames": 375,
+      "audio_seconds": 120.0,
+      "scope": "Incremental actual serving owner, live released N3D worker and int8 ASR. Synchronized 320ms arrival replay; queue lag simulated from measured service times. No HTTP, admission controller, network or public server integration.",
+      "source_report": "/home3/adnan/exp/DiCoN_multistream20260924/serving/result_14504_heat4.json",
+      "lag_samples": {
+        "60": 18.83347697699442
+      },
+      "final_lag": 57.61004681950436,
+      "scores": [
+        {
+          "session": "session_0",
+          "cut_id": "full_MTG_30881",
+          "tcpwer": {
+            "errors": 141,
+            "length": 391,
+            "rate": 0.36061381074168797
+          },
+          "cpwer": {
+            "errors": 139,
+            "length": 391,
+            "rate": 0.3554987212276215
+          }
+        },
+        {
+          "session": "session_1",
+          "cut_id": "full_MTG_30929",
+          "tcpwer": {
+            "errors": 198,
+            "length": 489,
+            "rate": 0.4049079754601227
+          },
+          "cpwer": {
+            "errors": 175,
+            "length": 489,
+            "rate": 0.35787321063394684
+          }
+        }
+      ]
+    }
+  ],
+  "14535": [
+    {
+      "args": {
+        "seconds": 240.0,
+        "sessions": 1,
+        "arm": "baseline",
+        "output": "/home3/adnan/exp/DiCoN_multistream20260924/serving/result_14535_baseline_0.json",
+        "index": "/home3/adnan/exp/DiCoN_multistream20260924/round2/full_test/index.json",
+        "device": "cpu",
+        "cores": 4,
+        "core_offset": 0,
+        "meeting_offset": 0,
+        "barrier": "/home3/adnan/exp/DiCoN_multistream20260924/serving/barrier_14535_baseline",
+        "worker_id": "0"
+      },
+      "job_id": "14535",
+      "host": "node02",
+      "decode_started_monotonic": 3726920.905547481,
+      "git_sha": "dd6334ef68575ba7986ac2f404d65e6ddceafedd",
+      "git_dirty": false,
+      "affinity": [
+        28,
+        29,
+        30,
+        31
+      ],
+      "wall_seconds": 311.8187762130983,
+      "parent_cpu_seconds": 298.624676399,
+      "diarizer_cpu_seconds": 523.033402707,
+      "total_cpu_seconds": 821.6580791060001,
+      "parent_peak_rss_kib": 2811172,
+      "diarizer_peak_rss_kib": 2274924,
+      "max_rows": 6,
+      "overflow_frames": 0,
+      "unknown_words": 0,
+      "max_owner_frames": 375,
+      "audio_seconds": 240.0,
+      "scope": "Incremental actual serving owner, live released N3D worker and int8 ASR. Synchronized 320ms arrival replay; queue lag simulated from measured service times. No HTTP, admission controller, network or public server integration.",
+      "source_report": "/home3/adnan/exp/DiCoN_multistream20260924/serving/result_14535_baseline_0.json",
+      "lag_samples": {
+        "60": 5.289579857159396,
+        "120": 28.903593660965555,
+        "180": 55.921907587926825,
+        "239": 78.9260276953876
+      },
+      "final_lag": 83.8204772124812,
+      "scores": [
+        {
+          "session": "session_0",
+          "cut_id": "full_MTG_30881",
+          "tcpwer": {
+            "errors": 292,
+            "length": 950,
+            "rate": 0.30736842105263157
+          },
+          "cpwer": {
+            "errors": 283,
+            "length": 950,
+            "rate": 0.29789473684210527
+          }
+        }
+      ]
+    },
+    {
+      "args": {
+        "seconds": 240.0,
+        "sessions": 1,
+        "arm": "baseline",
+        "output": "/home3/adnan/exp/DiCoN_multistream20260924/serving/result_14535_baseline_1.json",
+        "index": "/home3/adnan/exp/DiCoN_multistream20260924/round2/full_test/index.json",
+        "device": "cpu",
+        "cores": 4,
+        "core_offset": 4,
+        "meeting_offset": 1,
+        "barrier": "/home3/adnan/exp/DiCoN_multistream20260924/serving/barrier_14535_baseline",
+        "worker_id": "1"
+      },
+      "job_id": "14535",
+      "host": "node02",
+      "decode_started_monotonic": 3726920.906571935,
+      "git_sha": "dd6334ef68575ba7986ac2f404d65e6ddceafedd",
+      "git_dirty": false,
+      "affinity": [
+        32,
+        33,
+        34,
+        35
+      ],
+      "wall_seconds": 316.6946823252365,
+      "parent_cpu_seconds": 313.695909898,
+      "diarizer_cpu_seconds": 529.059001415,
+      "total_cpu_seconds": 842.754911313,
+      "parent_peak_rss_kib": 2873012,
+      "diarizer_peak_rss_kib": 2417588,
+      "max_rows": 7,
+      "overflow_frames": 0,
+      "unknown_words": 0,
+      "max_owner_frames": 375,
+      "audio_seconds": 240.0,
+      "scope": "Incremental actual serving owner, live released N3D worker and int8 ASR. Synchronized 320ms arrival replay; queue lag simulated from measured service times. No HTTP, admission controller, network or public server integration.",
+      "source_report": "/home3/adnan/exp/DiCoN_multistream20260924/serving/result_14535_baseline_1.json",
+      "lag_samples": {
+        "60": 8.515948061272496,
+        "120": 31.027518965359775,
+        "180": 56.661976355966175,
+        "239": 83.46429322902114
+      },
+      "final_lag": 88.38919850956648,
+      "scores": [
+        {
+          "session": "session_0",
+          "cut_id": "full_MTG_30929",
+          "tcpwer": {
+            "errors": 427,
+            "length": 1004,
+            "rate": 0.4252988047808765
+          },
+          "cpwer": {
+            "errors": 399,
+            "length": 1004,
+            "rate": 0.39741035856573703
+          }
+        }
+      ]
+    },
+    {
+      "args": {
+        "seconds": 240.0,
+        "sessions": 1,
+        "arm": "heat4",
+        "output": "/home3/adnan/exp/DiCoN_multistream20260924/serving/result_14535_heat4_0.json",
+        "index": "/home3/adnan/exp/DiCoN_multistream20260924/round2/full_test/index.json",
+        "device": "cpu",
+        "cores": 4,
+        "core_offset": 0,
+        "meeting_offset": 0,
+        "barrier": "/home3/adnan/exp/DiCoN_multistream20260924/serving/barrier_14535_heat4",
+        "worker_id": "0"
+      },
+      "job_id": "14535",
+      "host": "node02",
+      "decode_started_monotonic": 3727312.983909729,
+      "git_sha": "dd6334ef68575ba7986ac2f404d65e6ddceafedd",
+      "git_dirty": false,
+      "affinity": [
+        28,
+        29,
+        30,
+        31
+      ],
+      "wall_seconds": 261.8590733380988,
+      "parent_cpu_seconds": 201.426884764,
+      "diarizer_cpu_seconds": 489.971342533,
+      "total_cpu_seconds": 691.398227297,
+      "parent_peak_rss_kib": 3002184,
+      "diarizer_peak_rss_kib": 2526464,
+      "max_rows": 4,
+      "overflow_frames": 0,
+      "unknown_words": 3,
+      "max_owner_frames": 375,
+      "audio_seconds": 240.0,
+      "scope": "Incremental actual serving owner, live released N3D worker and int8 ASR. Synchronized 320ms arrival replay; queue lag simulated from measured service times. No HTTP, admission controller, network or public server integration.",
+      "source_report": "/home3/adnan/exp/DiCoN_multistream20260924/serving/result_14535_heat4_0.json",
+      "lag_samples": {
+        "60": 3.4881239915452866,
+        "120": 12.670638259667896,
+        "180": 22.470951016545285,
+        "239": 31.77928410863504
+      },
+      "final_lag": 35.82575860915705,
+      "scores": [
+        {
+          "session": "session_0",
+          "cut_id": "full_MTG_30881",
+          "tcpwer": {
+            "errors": 302,
+            "length": 950,
+            "rate": 0.3178947368421053
+          },
+          "cpwer": {
+            "errors": 294,
+            "length": 950,
+            "rate": 0.3094736842105263
+          }
+        }
+      ]
+    },
+    {
+      "args": {
+        "seconds": 240.0,
+        "sessions": 1,
+        "arm": "heat4",
+        "output": "/home3/adnan/exp/DiCoN_multistream20260924/serving/result_14535_heat4_1.json",
+        "index": "/home3/adnan/exp/DiCoN_multistream20260924/round2/full_test/index.json",
+        "device": "cpu",
+        "cores": 4,
+        "core_offset": 4,
+        "meeting_offset": 1,
+        "barrier": "/home3/adnan/exp/DiCoN_multistream20260924/serving/barrier_14535_heat4",
+        "worker_id": "1"
+      },
+      "job_id": "14535",
+      "host": "node02",
+      "decode_started_monotonic": 3727312.984783629,
+      "git_sha": "dd6334ef68575ba7986ac2f404d65e6ddceafedd",
+      "git_dirty": false,
+      "affinity": [
+        32,
+        33,
+        34,
+        35
+      ],
+      "wall_seconds": 261.54751783795655,
+      "parent_cpu_seconds": 207.415372633,
+      "diarizer_cpu_seconds": 488.33317253800004,
+      "total_cpu_seconds": 695.748545171,
+      "parent_peak_rss_kib": 2783564,
+      "diarizer_peak_rss_kib": 2260132,
+      "max_rows": 4,
+      "overflow_frames": 0,
+      "unknown_words": 2,
+      "max_owner_frames": 375,
+      "audio_seconds": 240.0,
+      "scope": "Incremental actual serving owner, live released N3D worker and int8 ASR. Synchronized 320ms arrival replay; queue lag simulated from measured service times. No HTTP, admission controller, network or public server integration.",
+      "source_report": "/home3/adnan/exp/DiCoN_multistream20260924/serving/result_14535_heat4_1.json",
+      "lag_samples": {
+        "60": 4.871179806888108,
+        "120": 13.924443441014745,
+        "180": 23.254887676686053,
+        "239": 31.31885826595132
+      },
+      "final_lag": 35.27455600727353,
+      "scores": [
+        {
+          "session": "session_0",
+          "cut_id": "full_MTG_30929",
+          "tcpwer": {
+            "errors": 432,
+            "length": 1004,
+            "rate": 0.4302788844621514
+          },
+          "cpwer": {
+            "errors": 399,
+            "length": 1004,
+            "rate": 0.39741035856573703
+          }
+        }
+      ]
+    }
+  ]
+}

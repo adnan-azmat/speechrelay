@@ -19,7 +19,7 @@ read -r -d '' SCRIPT <<EOF || true
 for c in \$(docker ps -a --format '{{.Names}}' | grep '^dicon-serve-'); do
   echo "== \$c"
   docker logs --since $SINCE "\$c" 2>&1 \
-    | grep -E '"event":"(session\.|worker\.|drain|backpressure)|coalesc|overflow|"level":"(warning|error)"' \
+    | grep -E '"event":"(session\.|websocket\.|worker\.|drain|backpressure)|coalesc|overflow|"level":"(warning|error)"' \
     | cut -c1-400 >/tmp/dicon-capture
   cat /tmp/dicon-capture
   # Output past the limit is cut from the front, so totals go last.

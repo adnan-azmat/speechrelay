@@ -73,7 +73,7 @@ policy, not a measured SLO. Delivery of that alert is not set up yet; see
 | `/ready` 503, or control says `down` while ingress is up | no worker is ready: starting, draining or crashed | wait out a start; otherwise read the logs (below) and replace the worker instance (0 → 1) |
 | sessions refused `overload`, page says "All sessions are busy" | the host holds four sessions | expected; nothing to do. A fifth is refused before any audio and a slot frees within a second of a session ending (measured 0.7 s, 2026-09-24) |
 | control health `behind` (HTTP 503) | production Neon is behind the deployed code's migrations (#198) | apply the pending migration, which needs the owner's authorization |
-| a worker instance is lost mid-session | its sessions end; live state is never migrated | nothing to recover: the page says "Connection lost. Your session cannot be resumed; please start another." and a new session goes to a working host |
+| a worker instance is lost mid-session | its sessions end; live state is never migrated | nothing to recover: the page says "Connection lost. Your session cannot be resumed; please start another." and a new session goes to a working host. A scale-in is not a loss: it drains first (see "Close a window") |
 
 Worker automatic repairs are off (`enableWorkerAutomaticRepairs=false`), so a
 dead worker VM is not replaced by itself.
@@ -92,11 +92,17 @@ scale-in. Save them first:
    az vmss scale -g speechrelay-dev -n dicon-workers --new-capacity 0
    ```
 
-   A session still running is cut off, and the page shows the connection-lost
-   message. There is no graceful drain on this path: scale-in deletes the
-   instance, and whether the guest's `drain-dicon` stop hook runs first has
-   not been checked. Close when the logs show no session open, or accept that
-   one may be cut.
+   Scale-in shuts the guest down, and the `drain-dicon` stop hook runs first
+   (measured 2026-09-25, #92: worker tier scaled in with one session open and
+   ingress still up). The client got `drain.notice` 13 s after the scale-in
+   request, then, 45 s later (`DICON_DRAIN_TIMEOUT_SECONDS`),
+   `session.completed` with reason `cancelled`, an `error` `not_ready`
+   ("inference worker is stopping") and close 1013. The scale-in command
+   returned 82 s after it was issued. So a running session is still ended,
+   but it is told first and keeps what it transcribed. With ingress scaled
+   first, as above, the public path may go before the drain reaches the
+   client (not measured), so close when the logs show no session open, or
+   scale the workers first when a session must end cleanly.
 3. Confirm: both scale sets report 0 instances
    (`az vmss list-instances … --query "length(@)"`), `/ready` answers 530, and
    `readiness_probe.py --window closed` exits 0.

@@ -1,5 +1,35 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-25 — Roll out the #245 and #246 worker fixes; the owner attends the next session
+
+**Owner decisions, asked at the end of the eighth session** (#244 and #243
+verified live and closed; #245 fixed and verified offline, dicon_serve
+`dfc0dae`; #246 filed from the live allowance check).
+
+- **Rollout approved (#245, #246):** the next session publishes the worker
+  image through CI from a dicon_serve `main` that carries the #245 selector
+  fix and the #246 fix, then redeploys with only the image changed after a
+  `what-if`, ingress at 0, following the `sr239-image-cuh` procedure. Then
+  one fleet window of at most about 90 minutes (about $1): a two-socket
+  check on one playground token for #246 and a 3600 s two-speaker soak
+  through production as the #238 test user to close #245. Capacity returns
+  to 0 and the hours are reported.
+- **#236: keep the session bounds and key format public.** API.md gains the
+  default session bounds and the `srk_<16>_<32>` key format with their code
+  sources, and the docs keep publishing them.
+- **The owner attends the next session**, so #130's OAuth return, the live
+  cross-account check at control and the mailbox confirmation can run in the
+  same fleet window.
+
+## 2026-09-25 — Each handoff names three to five tasks, by size
+
+**Owner, during the eighth session:** "from next session, the handoff should
+have at least 3 tasks (if big work) or 4 (if medium work) or 5 (if small
+work)." This replaces "2 to 5 tasks" from "Session size and question timing
+(owner, 2026-09-15, during #103)"; question timing is unchanged. The workspace
+doctor now enforces 3–5 tasks and no longer accepts fewer with a reason; the
+size judgement is the session's, written in the handoff.
+
 ## 2026-09-25 — A non-exempt test login for allowance checks; alerts and the operating model wait
 
 **Owner decisions, asked during the seventh session** (#93 readiness built,

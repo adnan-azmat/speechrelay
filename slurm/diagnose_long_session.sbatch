@@ -21,6 +21,7 @@ CLIP_SECONDS=${DICON_245_SECONDS:-3600}
 CLIP="$CLIP_DIR/mix_2spk_${CLIP_SECONDS}s"
 PYTHON=${DICON_245_PYTHON:-/home3/adnan/conda-envs/dicon-cpu/bin/python}
 cd /home3/adnan/repos/SpeechRelay/dicon_serve
+export PYTHONPATH=$PWD
 if [ ! -s "$CLIP.wav" ]; then
   "$PYTHON" scripts/make_multitalker_clip.py --speakers 2 --seconds "$CLIP_SECONDS" \
     --overlap-ratio 0.2 --seed 20260830 --out "$CLIP.wav"

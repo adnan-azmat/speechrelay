@@ -24,6 +24,14 @@
   nothing, close". #52 closes as measured. #53 closes after four concurrent
   3600 s sessions pass on `cuj` in a later window. Public copy stays
   qualitative.
+- **Confirmed at the session's close, and #41's channel chosen.** These
+  answers were given in a side conversation during the session; the owner
+  confirmed all of them at its close ("Yes, all correct"). For #41 the owner
+  approved the recommended build: a Cloudflare Worker on a cron trigger that
+  checks control's `/api/health` (and `api` `/ready` during a window) and
+  emails the owner's forwarding address through the existing Email Routing,
+  on Cloudflare's free tier, with the Cloudflare credentials already on this
+  machine and no GitHub Actions minutes.
 
 ## 2026-09-25 — Agents run live checks themselves; the mailboxes are monitored
 

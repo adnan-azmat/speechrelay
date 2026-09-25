@@ -102,6 +102,21 @@ def test_speaker_count_is_downstream_stable_and_late_speaker_can_replace():
     assert selector.update(late) == (1, 2)
 
 
+def test_a_speaker_moved_to_a_new_slot_replaces_its_silent_old_slot():
+    # #245: after a long session Sortformer moved one speaker to a new slot.
+    # The new slot must take over once the old one is silent, however much the
+    # old one said, and the admitted speaker who keeps talking must stay.
+    selector = SpeakerCountSelector(2, release_frames=250, replacement_margin_frames=38)
+    history = np.zeros((20_000, 4), dtype=np.float32)
+    history[::4, 0] = 0.9  # a quieter speaker, active a quarter of the time
+    history[:, 1] = 0.9
+    assert selector.update(history) == (0, 1)
+    moved = np.zeros((300, 4), dtype=np.float32)
+    moved[::4, 0] = 0.9
+    moved[:, 2] = 0.9
+    assert selector.update(moved) == (0, 2)
+
+
 def test_auto_speaker_count_admits_evidence_without_four_row_floor():
     selector = SpeakerCountSelector("auto", min_evidence_frames=2)
     probs = np.array([[0.9, 0, 0, 0], [0.9, 0, 0, 0]], dtype=np.float32)

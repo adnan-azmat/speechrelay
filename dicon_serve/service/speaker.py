@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -15,16 +16,27 @@ class SlotEvidence:
     consecutive_off: int = 0
     admitted: bool = False
     last_active_frame: int = -1
+    # Activity over the last `release_frames` frames, and its sum.
+    window: deque[bool] = field(default_factory=deque)
+    recent_frames: int = 0
 
 
 class SpeakerCountSelector:
     """Stable downstream slot selection; it does not constrain Sortformer.
 
     Slots earn admission through accumulated speech. At a fixed expected count,
-    already admitted identities are retained unless an unadmitted slot exceeds
-    the weakest admitted slot by ``replacement_margin_frames`` and the weakest
-    slot has also been inactive long enough. This preserves short early turns
-    while allowing a real late speaker to replace a spurious slot.
+    an admitted slot is kept until it has been silent for ``release_frames``
+    while an unadmitted slot spoke for ``replacement_margin_frames`` within that
+    same span; the slot released is the one silent longest. This keeps a short
+    early turn through brief third-slot noise and lets a real late speaker in.
+
+    Replacement once compared lifetime totals instead. When Sortformer moved a
+    speaker to a new slot 25 minutes into a session, the new slot had to out-talk
+    the old slot's whole history, so that speaker's words were lost for another
+    25 minutes, and the swap then evicted the speaker still talking (#245).
+    ``release_frames`` is 20 s rather than 10 s because on that soak clip 10 s
+    also swapped out the quieter speaker during ordinary pauses (nine swaps in
+    the hour against one), replayed from the recorded slot probabilities.
     """
 
     def __init__(
@@ -32,7 +44,7 @@ class SpeakerCountSelector:
         expected: ExpectedSpeakerCount,
         *,
         min_evidence_frames: int = 13,
-        release_frames: int = 125,
+        release_frames: int = 250,
         replacement_margin_frames: int = 38,
         threshold: float = 0.5,
     ):
@@ -51,12 +63,17 @@ class SpeakerCountSelector:
         for row in probs:
             for slot, value in enumerate(row):
                 evidence = self.slots[slot]
-                if value >= self.threshold:
+                active = bool(value >= self.threshold)
+                if active:
                     evidence.speech_frames += 1
                     evidence.consecutive_off = 0
                     evidence.last_active_frame = self.frame_index
                 else:
                     evidence.consecutive_off += 1
+                evidence.window.append(active)
+                evidence.recent_frames += active
+                if len(evidence.window) > self.release_frames:
+                    evidence.recent_frames -= evidence.window.popleft()
             self.frame_index += 1
         self._select()
         return self.selected
@@ -78,21 +95,21 @@ class SpeakerCountSelector:
         admitted = [i for i in eligible if self.slots[i].admitted]
         for i in sorted(
             (x for x in eligible if x not in admitted),
-            key=lambda x: (-self.slots[x].speech_frames, x),
+            key=lambda x: (-self.slots[x].recent_frames, -self.slots[x].speech_frames, x),
         ):
             if len(admitted) < limit:
                 self.slots[i].admitted = True
                 admitted.append(i)
                 continue
-            weakest = min(admitted, key=lambda x: (self.slots[x].speech_frames, -x))
-            old, new = self.slots[weakest], self.slots[i]
+            stale = max(admitted, key=lambda x: (self.slots[x].consecutive_off, -x))
+            old, new = self.slots[stale], self.slots[i]
             if (
                 old.consecutive_off >= self.release_frames
-                and new.speech_frames >= old.speech_frames + self.replacement_margin_frames
+                and new.recent_frames >= self.replacement_margin_frames
             ):
                 old.admitted = False
                 new.admitted = True
-                admitted.remove(weakest)
+                admitted.remove(stale)
                 admitted.append(i)
 
 

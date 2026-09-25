@@ -18,6 +18,9 @@
 
   This grant covers no write, no repair, no adoption, no deletion, no
   migration and no second run.
+  **Used on 2026-09-25 (fourteenth session), about 18:02Z:** one pass,
+  79 records, 2 pages, coverage `complete`. Aggregates are on #218. The
+  grant is spent.
 - **#93 stays parked** (closing reminder answered "Still parked").
 - **Recorded, not an owner decision:** as of speechrelay-control `6a19a1f`,
   the key store throws only an allowlisted `KeyStoreError` (#217).

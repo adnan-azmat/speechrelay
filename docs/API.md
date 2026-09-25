@@ -44,7 +44,10 @@ The bind default is `127.0.0.1`, and a worker **refuses to start** when
 development; a worker started that way logs an `error`-level
 `auth.disabled_on_routable_bind` event every start. This is one shared
 credential **per fleet**: SR-092 delivers it (Key Vault → `/etc/dicon/credential`
-→ `DICON_AUTH_HEADER_FILE`) and defines rotation. An SR-021 key-store token may
+→ `DICON_AUTH_HEADER_FILE`) and defines rotation. An SR-021 key-store token has the
+form `srk_<16>_<32>`: a 16-character key id and a 32-character secret, both
+drawn from `abcdefghijklmnopqrstuvwxyz234567` (`_ALPHABET`, `_KEY_ID_LENGTH`
+and `_SECRET_LENGTH` in `dicon_serve/service/keystore.py`). It may
 optionally carry a TTL and an explicit set of `asr` and/or `admin` scopes; both
 are off unless the issuer asks for them, so a durable API key still never
 expires. An empty scope set means unrestricted, for backward compatibility with
@@ -354,6 +357,19 @@ large enrollment headers are fragile and privacy-sensitive. Feed the file and
 enrollment incrementally through `/v1/stream` instead.
 
 ## Ordering, bounds and errors
+
+Default session bounds. Each is a `ServiceConfig` default in
+`dicon_serve/service/config.py`, read from the named variable by
+`dicon_serve/service/server.py`; a deployment may set different values.
+
+| bound | default | variable |
+| --- | --- | --- |
+| audio per session | 3600 s | `DICON_MAX_AUDIO_SECONDS` |
+| audio per message | 2 s | `DICON_MAX_CHUNK_SECONDS` |
+| audio waiting on the server before it pushes back | 8 s | `DICON_MAX_QUEUED_AUDIO_SECONDS` |
+| TS enrollment audio | 12 s | `DICON_MAX_ENROLLMENT_SECONDS` |
+| time with no audio before the session is ended | 30 s | `DICON_IDLE_TIMEOUT_SECONDS` |
+| undelivered events held per session | 128 | none (`max_pending_events`) |
 
 Audio is accepted atomically or rejected; it is never silently dropped.
 Replaceable partials may coalesce for a slow reader. Discovery, final, error and

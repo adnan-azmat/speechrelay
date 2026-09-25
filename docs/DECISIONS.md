@@ -1,5 +1,33 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-25 — Agents run live checks themselves; the mailboxes are monitored
+
+**Owner, in the ninth session** (the #245/#246 rollout window).
+
+- **Live checks are the agent's job.** Asked to run #130's OAuth return and
+  the cross-account check by hand, the owner answered "all this you create
+  test accounts and check yourself", then: "in future these kinda checks, do
+  yourself, no need to concern me with these. Make it work by yourself;
+  develop something good that can be used by you." Sessions therefore run
+  every live check the two test-login users (#238, #244) and a fleet window
+  can drive, with the workspace `live-checks` skill (`live.mjs`,
+  `fleet.sh`), and do not ask the owner to click through them. Only a
+  third-party screen no test account can pass (Google's or GitHub's own sign-in
+  page) is out of reach; the agent drives everything up to it and from its
+  stored callback onwards. Owner gates on deployment, exposure, spending,
+  legal wording and migrations are unchanged.
+- **#130 is accepted on the agent's run:** signed out from www to the
+  playground, its sign-in link, control's `/playground`, `/signin` with
+  callback `/playground`, Google (callback stored), then the test login and
+  the stored callback landing on the playground with Start microphone and a
+  transcribed session. The owner's 2026-09-24 OAuth sign-in from the
+  playground had already returned to the playground.
+- **The privacy and contact mailboxes are monitored** (owner's answer).
+- **#246's refusal is the retryable `overload`**, like every other admission
+  ceiling (the agent's choice within the approved proposal): the limit clears
+  when the key's live session ends. Two sockets routed to different worker
+  VMs are not covered; windows run one VM.
+
 ## 2026-09-25 — Roll out the #245 and #246 worker fixes; the owner attends the next session
 
 **Owner decisions, asked at the end of the eighth session** (#244 and #243

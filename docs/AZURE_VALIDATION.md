@@ -1976,3 +1976,30 @@ approval: workspace `docs/planning/2026-09-24/capacity-52-53/PLAN.md`
   playground's 300 s grants cannot reach it.
 - One clip, one run per machine, one SKU and image: nothing about
   four-speaker sessions, accuracy or other hardware.
+
+## 33. #245 and #246 rolled to the fleet, with a one-hour production soak — 2026-09-25
+
+**Not a capacity measurement.** One soak session beside short checks.
+
+- Approved (DECISIONS 2026-09-25, "Roll out the #245 and #246 worker fixes…").
+- **Image:** CI run 36089274812 (ACR `cuj`) pushed
+  `dicon-serve@sha256:3cb29e556c1ab3dd6079442ea5be09c1dbfc64a5881b8e0d235a114f41ba737a`
+  from `172af1a`: amd64, 196/196 pins, in-image tier 751 passed / 26 skipped /
+  34 deselected.
+- **Roll:** deployment `sr246-image-3cb` at capacity 0 with the parameters of
+  `sr239-image-cuh` and only the image changed (the template's only change
+  since was the default-image pin). `what-if`: 12 Modify entries of the known
+  platform noise, no Create or Delete. Both worker containers then ran
+  `3cb29e55…`.
+- **Up 03:22:36Z (ready 03:25:24Z), down 04:31:07Z — 68 min 31 s, about
+  $0.78.** Both scale sets at 0 instances; the closed-state probe passed.
+- **#246:** one limited-user token (300 s grant) on two sockets 2 s apart:
+  the second got `overload`, close 1013, before any audio and with no
+  session; the first was warned at 300 s and cancelled at 375 s.
+- **#245:** the 3600 s two-speaker soak clip (`bfcc333d…`) through
+  `api.speechrelay.online` as the exempt test user, 3501 s streamed, lag flat
+  (slope 1e-6 s/s). Second reference speaker's words per 5 minutes from minute
+  25 on: 400, 428, 476, 521, 396, 473 (18–60 with `cuh` on 2026-09-24); it
+  continues as `speaker_2` from minute 25. First speaker unchanged.
+- Evidence: the workspace's `docs/planning/2026-09-25/rollout-245-246/`.
+

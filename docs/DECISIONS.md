@@ -1,5 +1,32 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-25 — #41's monitor is live on an owner-supplied Workers token; #53 passes
+
+**Owner, in the eleventh session.**
+
+- **Cloudflare credentials for #41.** The session's settings deny reading
+  `dicon_serve/.env`, so the owner copied its Cloudflare tokens into private
+  files under `~/.config/speechrelay/cf/` (mode 600) with commands that print
+  only byte counts. Tested with read-only calls, none can write a Worker:
+  `cloudflare_token` and `cf_zonesettings` are zone-scoped, `cf_t2` reads
+  scripts only, and `cf_t3` is an account token that reads scripts and Email
+  Routing but whose uploads are refused. The owner then supplied a user token
+  with Workers rights ("this is the token I trust you"), pasted in chat, and
+  the agent deployed with it. Because it passed through the conversation, the
+  closing question recommends deleting or rolling it; the Worker keeps running
+  without it.
+- **Cloudflare account setting.** The first upload needed the account's
+  `workers.dev` subdomain, which did not exist; the agent registered
+  `speechrelay` (free, no traffic). The monitor itself has
+  `workers_dev = false` and no route, so nothing new is reachable.
+- **The alert path is proven.** A forced 404 on the control check mailed
+  "control down" and removing it mailed "control recovered"; the owner
+  confirmed both arrived ("Both arrived"). #41 closes.
+- **#53 passes and closes under the 2026-09-25 rule** (publish nothing): four
+  concurrent 3600 s two-speaker sessions on `cuj`, one window, lag and memory
+  flat, speaker rule passing in every session (workspace
+  `docs/planning/2026-09-25/soak-53/`).
+
 ## 2026-09-25 — #41 gets a free monitor the agent sets up; #93 is parked with reminders
 
 **Owner, in the tenth session**, answering the owner-blocked questions.

@@ -12,9 +12,11 @@
   scripts only, and `cf_t3` is an account token that reads scripts and Email
   Routing but whose uploads are refused. The owner then supplied a user token
   with Workers rights ("this is the token I trust you"), pasted in chat, and
-  the agent deployed with it. Because it passed through the conversation, the
-  closing question recommends deleting or rolling it; the Worker keeps running
-  without it.
+  the agent deployed with it. Asked at the close whether to delete or roll it,
+  since its value is in the conversation log, the owner chose **"Keep as is"**:
+  it stays valid and saved at `~/.config/speechrelay/cf/workers` (mode 600)
+  for later redeploys. Never print it or copy it anywhere else.
+- **#93 stays parked** (closing reminder answered "Still parked").
 - **Cloudflare account setting.** The first upload needed the account's
   `workers.dev` subdomain, which did not exist; the agent registered
   `speechrelay` (free, no traffic). The monitor itself has

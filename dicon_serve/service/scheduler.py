@@ -810,6 +810,15 @@ class Scheduler:
             self.metrics.inc("session_rejections")
             self.metrics.inc("per_key_session_rejections")
             raise Overloaded("per-key session limit reached")
+        # A quota-bearing key gets one live session (#246). Its balance is
+        # checked at admission and charged later, so each concurrent session
+        # would otherwise see the same balance and run to its own grace cutoff:
+        # one 300 s playground grant opened on two sockets streamed 750 s.
+        quota_key = key_id if principal_kind == "key" and quota_audio_seconds is not None else None
+        if quota_key is not None and any(session.key_id == quota_key for session in active):
+            self.metrics.inc("session_rejections")
+            self.metrics.inc("per_key_session_rejections")
+            raise Overloaded("per-key session limit reached")
         if len(active) >= self.config.max_sortformer_sessions:
             self.metrics.inc("session_rejections")
             raise Overloaded("Sortformer-session admission limit reached")
@@ -844,8 +853,18 @@ class Scheduler:
         if request.mode is Mode.TS and enrolled_rows + 1 > self.config.max_enrolled_asr_rows:
             self.metrics.inc("session_rejections")
             raise Overloaded("enrolled ASR-row admission limit reached")
-        # Claimed last, so a cheaper rejection never burns a host slot. This is
-        # the only cross-process check: every other limit above is per worker.
+        # Claimed last, so a cheaper rejection never burns a host slot. These
+        # are the only cross-process checks: every other limit above is per
+        # worker. A lock or slot claimed for a session that is then refused or
+        # never inserted is dropped by the next `_sync_host_slots`.
+        if (
+            self._host_slots is not None
+            and quota_key is not None
+            and not self._host_slots.claim_key(quota_key)
+        ):
+            self.metrics.inc("session_rejections")
+            self.metrics.inc("per_key_session_rejections")
+            raise Overloaded("per-key session limit reached")
         if self._host_slots is not None and not self._host_slots.claim():
             self.metrics.inc("session_rejections")
             self.metrics.inc("host_slot_rejections")
@@ -916,7 +935,7 @@ class Scheduler:
         )
 
     def _sync_host_slots(self, sessions: OrderedDict[str, Session]) -> None:
-        """Hold exactly one host slot per live session.
+        """Hold exactly one host slot per live session, and each live quota key's lock.
 
         Claiming happens in `_create`; releasing happens only here. Both run on
         the sole model-owner thread, so a claim and its session insertion are
@@ -925,8 +944,17 @@ class Scheduler:
         """
         if self._host_slots is None:
             return
-        live = sum(1 for session in sessions.values() if not session.state.terminal)
-        self._host_slots.release_to(live)
+        live = [session for session in sessions.values() if not session.state.terminal]
+        self._host_slots.release_to(len(live))
+        self._host_slots.release_keys_except(
+            {
+                session.key_id
+                for session in live
+                if session.principal_kind == "key"
+                and session.quota_audio_seconds is not None
+                and session.key_id is not None
+            }
+        )
         self.metrics.set("host_slots_held", float(self._host_slots.held))
 
     def _enroll(

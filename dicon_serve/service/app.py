@@ -948,11 +948,11 @@ def _enforce_quota(principal: Principal) -> None:
 
     Consumption is written only when a session ends, so one admitted session
     can overrun its remaining credit until the in-stream grace cutoff cancels
-    it. Concurrent admissions can all observe
-    the same balance and overspend by their combined session lengths, while
-    the key-store verification cache (five seconds by default) and storage
-    propagation can leave that observed balance stale. This bounds abuse; it
-    is not a hard spending limit.
+    it. Concurrent admissions would all observe the same balance, so the
+    scheduler admits one live session per quota-bearing key on a host (#246);
+    sessions on different hosts, the key-store verification cache (five
+    seconds by default) and storage propagation can still leave the observed
+    balance stale. This bounds abuse; it is not a hard spending limit.
     """
     # Fleet and unauthenticated operational principals never represent a
     # customer balance, even when a key store is configured beside them.

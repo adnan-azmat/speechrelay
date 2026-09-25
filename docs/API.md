@@ -203,6 +203,14 @@ quota, the server emits one `quota.warning` with `quota_audio_seconds`,
 grace threshold, then cancels with reason `quota exhausted`. The 1.25 grace
 multiplier is a chosen policy value, not a measurement.
 
+A quota-bearing issued key has one live session at a time on a worker host.
+Creating a second session while the first is live is refused with the
+retryable `overload` error before any audio is accepted; once the first session
+ends, the key can create another. The balance is checked when a session is
+created and charged as audio is processed, so this stops concurrent sessions
+from all spending the same balance. Keys without a quota, and the fleet
+credential, are not limited this way.
+
 Attaching to an already-created session on `/v1/sessions/{session_id}/stream`
 is deliberately not quota-checked, unlike the three creation paths: the session
 was already admitted under a quota, and refusing an established stream would

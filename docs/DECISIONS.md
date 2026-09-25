@@ -1,5 +1,28 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-25 — #35 closes without SDK or accuracy pages; the sign-in text is centred; #93 stays parked
+
+**Owner, in the twelfth session.**
+
+- **#35 closes (owner chose "Close #35").** The documentation site is done
+  without SDK docs and without an accuracy-expectations page. SDK docs follow
+  #26 if an SDK is ever built, and no accuracy page is published: the bar on
+  MT and TS accuracy claims for the AMD serving hosts stands (SR-091; the
+  2026-09-07 TS entry). The limits page now states English only
+  (speechrelay-docs `cede4dc`).
+- **The sign-in page centres its text, not its panel** (owner request during
+  the session). The panel keeps the full column width; its contents keep the
+  26rem measure, centred (speechrelay-control `ffd240b`).
+- **#93 stays parked** (closing reminder answered "Still parked").
+- **How #228's owner decision (2026-09-24: build-time hashes, enforced, no
+  report endpoint) was applied.** www, docs and play enforce the strict script
+  policy through a per-page CSP `<meta>` holding each prerendered page's inline
+  script hashes. The shared `scripts/csp-hashes.mjs` writes it as the build's
+  Next adapter, then hands off to Vercel's adapter. Control has no
+  prerendered HTML to hash (every page renders per request, `private,
+  no-store`), so it enforces the same policy with a per-request nonce from
+  `src/proxy.ts`, which costs no caching. No report endpoint exists.
+
 ## 2026-09-25 — #41's monitor is live on an owner-supplied Workers token; #53 passes
 
 **Owner, in the eleventh session.**

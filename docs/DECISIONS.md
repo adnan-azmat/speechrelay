@@ -1,5 +1,30 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-25 — #41 gets a free monitor the agent sets up; #93 is parked with reminders
+
+**Owner, in the tenth session**, answering the owner-blocked questions.
+
+- **#41: a free external monitor, set up by the agent end to end.** "Free
+  external monitor … I want you to do it all by yourself, if you can handle
+  creds for me too. approved." The agent may create a zero-cost monitor that
+  watches control's `/api/health` and, during windows, `api` `/ready`, and
+  emails the owner's mailbox on failure. It may use the credentials already on
+  this machine (never printed or committed). Any recurring cost, a paid tier
+  or a new third-party account that needs the owner's own identity is still a
+  question for the owner. This supersedes "no alert channel for now"
+  (2026-09-25, seventh session).
+- **#93: parked; remind the owner.** "Park it. Keep reminding me. I am still
+  thinking of the best way to serve our live traffic." Launch, the operating
+  model and exposure stay the owner's. Every session's closing questions
+  carry a one-line reminder of #93 until the owner decides. This replaces
+  "ask again only when the owner raises it".
+- **#52 and #53: publish no capacity or session-length figure.** Shown the
+  results (three machines holding four 900 s sessions; the `cuh` hour failing
+  speaker identity and the `cuj` hour passing), the owner chose "publish
+  nothing, close". #52 closes as measured. #53 closes after four concurrent
+  3600 s sessions pass on `cuj` in a later window. Public copy stays
+  qualitative.
+
 ## 2026-09-25 — Agents run live checks themselves; the mailboxes are monitored
 
 **Owner, in the ninth session** (the #245/#246 rollout window).

@@ -1,5 +1,27 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-25 — One read-only inventory scan of the production key Table is authorized (#218); #93 stays parked
+
+**Owner, in the thirteenth session.**
+
+- **#218: one read-only scan is authorized** (owner chose "Yes, one read-only
+  scan"). The next session may run control's `scanKeyInventory`
+  (speechrelay-control `96396d5`) once against the production key Table to
+  prove paging and continuation against real Azure, which the offline tests
+  cannot. Conditions:
+  - It uses control's existing connection string, pulled into a private
+    scratch file and deleted after use, and never printed.
+  - It sends GETs only.
+  - It records aggregate counts only: records by shape, revoked, expired and
+    playground, plus pages, stop reason and coverage. Never key ids or record
+    contents.
+
+  This grant covers no write, no repair, no adoption, no deletion, no
+  migration and no second run.
+- **#93 stays parked** (closing reminder answered "Still parked").
+- **Recorded, not an owner decision:** as of speechrelay-control `6a19a1f`,
+  the key store throws only an allowlisted `KeyStoreError` (#217).
+
 ## 2026-09-25 — #35 closes without SDK or accuracy pages; the sign-in text is centred; #93 stays parked
 
 **Owner, in the twelfth session.**

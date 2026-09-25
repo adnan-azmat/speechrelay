@@ -54,6 +54,7 @@ Routing, launch commands, worktree isolation, and the wait/kill and review rules
 | `ruff check .` and `ruff format --check .` | lint and formatting (two named exclusions in `pyproject.toml`) |
 | `python scripts/check_text_hygiene.py --base <sha> --head HEAD` | changed-file hygiene: final newline, trailing whitespace, tab indentation, Ruff on changed Python; never rewrites |
 | `python -m pytest tests/test_session_doctor.py tests/test_check_text_hygiene.py -q` | the governance tests CI runs in its own job |
+| `node --test deploy/monitor/monitor.test.mjs` | the external monitor's logic (#41; `deploy/monitor/README.md`) |
 | `python scripts/check_deploy_assets.py` | offline deploy-asset checks (needs `az` with Bicep, and `cloudflared`) |
 | `python scripts/session_doctor.py --json --probe-github` | read-only readiness report; anything it cannot verify is unknown or stale, never success |
 

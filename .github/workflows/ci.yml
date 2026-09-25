@@ -61,6 +61,9 @@ jobs:
           python scripts/check_text_hygiene.py --base "$base" --head '${{ github.sha }}'
       - name: Focused governance tests
         run: python -m pytest tests/test_session_doctor.py tests/test_check_text_hygiene.py -q
+      # The runner's preinstalled Node; the monitor has no dependencies (#41).
+      - name: Monitor worker tests
+        run: node --test deploy/monitor/monitor.test.mjs
 
   fast-tier:
     name: Fast test tier

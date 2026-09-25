@@ -4,7 +4,7 @@
 Drives the serving engine over a clip in 0.32 s chunks, as a two-speaker MT
 session does, and records per minute: each reference speaker's speech, each
 diarizer slot's active frames, the selector's admitted slots and evidence, and
-the final words under each label. The per-frame slot probabilities are saved
+the committed words under each label. The per-frame slot probabilities are saved
 beside the report so selector policies can be replayed without the models.
 
     python scripts/diagnose_long_session.py --artifact A --sortformer S \
@@ -117,13 +117,14 @@ def minute_table(sidecar: dict, decoded: dict, audio_s: float) -> list[dict]:
                 "words": {},
             }
         )
+    # Partials carry `audio_end_s` in session time; word timestamps are
+    # relative to the row, which is wrong for a row admitted late.
     for _, event in decoded["events"]:
-        if event.kind != "final":
+        if event.kind != "partial" or not event.payload["appended"]:
             continue
-        for word in event.payload["_words"]:
-            row = rows[min(minutes - 1, int(word.start // 60))]
-            label = event.payload["speaker"]
-            row["words"][label] = row["words"].get(label, 0) + 1
+        row = rows[min(minutes - 1, int(event.payload["audio_end_s"] // 60))]
+        label = event.payload["speaker"]
+        row["words"][label] = row["words"].get(label, 0) + len(event.payload["appended"])
     return rows
 
 

@@ -27,6 +27,10 @@
   ceiling (the agent's choice within the approved proposal): the limit clears
   when the key's live session ends. Two sockets routed to different worker
   VMs are not covered; windows run one VM.
+- **#93 launch: not yet** (asked at the end of the session, with every
+  acceptance item passed live). The operating model (windows, about $0.68 an
+  hour, or always on, about $500 a month) and the launch approval stay with the
+  owner; #93 stays blocked, and the next session works the review queue.
 
 ## 2026-09-25 — Roll out the #245 and #246 worker fixes; the owner attends the next session
 

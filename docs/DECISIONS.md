@@ -1,5 +1,38 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-27 — #217's second scan, the nine stale keys, and N3 precision before rollout
+
+**Owner decisions, asked at the end of the seventeenth session** (2026-09-26,
+UTC), after cutover steps 3a and 4 landed and the one authorized scan ran.
+
+- **One more cutover scan is authorized, on the same terms as 2026-09-26.**
+  The first scan's `checkDatabaseKeys` pass covered the whole table (drift 0,
+  in flight 0), but its inventory stopped after one call: the resume refused
+  Azure's opaque continuation marker (fixed in control `3a628b9`, offline
+  only), so the orphan check covered 40 rows. The second scan proves the
+  resume live and completes the orphan check; its findings are revoked with a
+  Merge of `revoked_at` only, through the fence.
+- **The nine stale projections are revoked through the fence.** Nine
+  `key_projections` rows are `active` with no store row: playground keys
+  issued 2026-08-31 16:13Z–18:03Z whose grants are `released`. They cannot
+  authenticate. `requestRevocation` then `completeRevocations` for exactly
+  those key ids, which writes nine revocation-only rows (Merge of
+  `revoked_at`), so the database and the store agree and `checkDatabaseKeys`
+  reports no missing key.
+- **N3 + 800 ms goes to the fleet (#251), after an int8 measurement.** The
+  owner wants the #249 low-latency setting with the new diarizer in service:
+  publish the image and model bundle, make it the fleet's pinned image, run a
+  capacity check and one playground session through production. **First,
+  measure N3 int8 against fp32** on Slurm (speed, cpWER, DER); the owner picks
+  the diarizer precision from those numbers before the rollout. The ASR stays
+  per-channel int8 with fp32 decoder and joint, unchanged.
+
+Not covered: any other store write, a third scan, raising ingress outside a
+test window, a published capacity or latency figure, or a precision choice
+made without the owner.
+
+Affected: #217, #218, #249, #251.
+
 ## 2026-09-26 — #217's cutover: variable scopes narrowed, one scan with revocation; #93 stays parked
 
 **Owner decisions, asked at the end of the sixteenth session**, after the

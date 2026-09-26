@@ -5954,3 +5954,13 @@ must review, verify and merge; this session must not merge or deploy. Nominal
 buffer settings do not establish live word latency.
 
 Independent review and merge task: https://github.com/adnan-azmat/speechrelay/issues/249.
+
+## 2026-09-27: Complete review, Azure verification and merge (#249)
+
+The owner now authorizes this session to review, verify and merge the prepared
+N3/800 ms branch, including use of an Azure VM for up to one hour. This
+supersedes the earlier instruction to leave merging to another session.
+Validation may use an isolated temporary VM; stop/deallocate or delete it
+within the one-hour limit and verify cleanup. Do not roll out the live fleet.
+Record the review honestly as a separate self-review pass, not independent
+approval. Preserve the ASR checkpoint, decoder, quantization and dependency pins.

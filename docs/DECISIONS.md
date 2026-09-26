@@ -1,5 +1,12 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-25 — #93 stays parked (fourteenth session)
+
+**Owner, in the fourteenth session.** The closing reminder was answered
+"Still parked". Nothing else was asked: the next session's tasks (#99's sweep
+read, #218's reverse reconciliation, #217's cleanup-intent and quiescence
+proposals) need no owner input.
+
 ## 2026-09-25 — One read-only inventory scan of the production key Table is authorized (#218); #93 stays parked
 
 **Owner, in the thirteenth session.**

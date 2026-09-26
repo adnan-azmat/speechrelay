@@ -130,3 +130,26 @@ def test_main_passes_configured_websocket_ping_timeout(monkeypatch, environment,
     assert called["ws_ping_timeout"] == expected
     # sansio closes TCP before the client can answer the close frame (#240).
     assert called["ws"] == "websockets"
+
+
+def test_eight_diarizer_slots_keep_four_asr_limit_and_admit_late_slot():
+    import numpy as np
+
+    from dicon_serve.service.speaker import SpeakerCountSelector
+
+    selector = SpeakerCountSelector(
+        "auto",
+        n_slots=8,
+        max_speakers=4,
+        min_evidence_frames=1,
+        release_frames=2,
+        replacement_margin_frames=2,
+    )
+    first = np.zeros((2, 8), dtype=np.float32)
+    first[:, :4] = 1
+    assert selector.update(first) == (0, 1, 2, 3)
+    later = np.zeros((2, 8), dtype=np.float32)
+    later[:, [1, 2, 3, 7]] = 1
+    assert selector.update(later) == (1, 2, 3, 7)
+    with pytest.raises(ValueError, match="slot probabilities"):
+        selector.update(np.zeros((1, 4)))

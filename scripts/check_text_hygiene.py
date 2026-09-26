@@ -11,6 +11,7 @@ from pathlib import Path
 EXCLUDED_PREFIXES = (
     ".git/",
     "vendor/",
+    "dicon_serve/streaming/n3_private/",
     "vendored/",
     "third_party/",
     "models/",

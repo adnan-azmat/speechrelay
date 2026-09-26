@@ -8,9 +8,8 @@
 and `out["timing"]` breaks the wall time down by stage so a regression is
 attributable.
 
-**Every default in `PipelineConfig` was measured against an alternative and
-won.** The comment above each one says what the alternative cost. Do not change
-them casually — several look free and are not (see `docs/DECISIONS.md`).
+Defaults follow the owner-approved serving profile in `docs/DECISIONS.md`.
+Historical performance measurements do not establish capacity for a new diarizer.
 """
 
 from __future__ import annotations
@@ -56,11 +55,9 @@ class PipelineConfig:
     sortformer_nemo: str | None = None
 
     # --- ASR --------------------------------------------------------------- #
-    #: Encoder attention context [left, right]. Right context is lookahead:
-    #: 13 frames = 1.12 s. Shortening it is worse on BOTH axes — 70,6 costs
-    #: +0.58 pp cpWER and 70,1 costs +1.76 pp *and* raises RTF 4.7x, because
-    #: shorter chunks mean more steps per second at nearly fixed cost per step.
-    att_context: list[int] = field(default_factory=lambda: [70, 13])
+    #: Ten 80 ms encoder frames per chunk: 800 ms nominal input buffering.
+    #: The ASR checkpoint, decoder and quantization are unchanged.
+    att_context: list[int] = field(default_factory=lambda: [70, 9])
     #: Dynamic per-channel int8 for the ASR encoder. Measured accuracy-neutral
     #: (+0.04 pp cpWER end to end over 25,736 reference words) for 1.37x speed.
     quantize_asr: bool = False
@@ -81,19 +78,14 @@ class PipelineConfig:
     #: costs +0.58 pp cpWER / +1.39 pp DER. It is 14x more expensive per point
     #: than quantizing the ASR. Exposed only so the measurement is reproducible.
     quantize_diar: bool = False
-    #: Streaming cadence. A diarizer step costs ~135 ms of fixed overhead
-    #: whatever it covers, so the shipped 6-frame chunk pays 2.1 steps per audio
-    #: second. chunk 12 / right context 4 is 1.9x faster AND better DER than the
-    #: shipped 6/7 preset, for +0.24 s latency.
-    diar_chunk_len: int = 12
-    diar_left_context: int = 1
-    diar_right_context: int = 4
-    #: PAST context, so shrinking it looks free — it is not. fifo_len=40 cut RTF
-    #: 20% at 99.45% frame agreement, and cost +11.1 pp DER on AMI, almost
-    #: entirely speaker CONFUSION (2.74 -> 13.07). Frame agreement is blind to
-    #: identity swaps. Keep NVIDIA's 188.
-    diar_fifo_len: int = 188
-    diar_spkcache_len: int = 188
+    #: N3 chunk8/right2: (8 + 2) * 80 ms = 800 ms input buffering.
+    diar_chunk_len: int = 8
+    diar_left_context: int = 0
+    diar_right_context: int = 2
+    #: Past speaker history does not add lookahead.
+    diar_fifo_len: int = 264
+    diar_spkcache_len: int = 264
+    diar_spkcache_update_period: int = 222
     diar_threshold: float = 0.5
     #: How Sortformer posteriors condition FDDT. `hard` is the historical path;
     #: `soft` retains confidence; `sharp` applies the symmetric gamma transform.
@@ -222,7 +214,8 @@ class Pipeline:
             spkcache_len=cfg.diar_spkcache_len,
             # NeMo requires chunk_len <= update_period <= fifo_len + chunk_len.
             spkcache_update_period=max(
-                cfg.diar_chunk_len, min(144, cfg.diar_fifo_len + cfg.diar_chunk_len)
+                cfg.diar_chunk_len,
+                min(cfg.diar_spkcache_update_period, cfg.diar_fifo_len + cfg.diar_chunk_len),
             ),
         )
         self.load_diar_s = time.perf_counter() - t0
@@ -394,18 +387,10 @@ class Pipeline:
 
     @property
     def algorithmic_latency_s(self) -> float:
-        """Diarizer lookahead + ASR lookahead. These ADD; they do not overlap.
+        """Conservative sum of nominal buffers for the serial mask/ASR pipeline.
 
-        The ASR is not waiting for audio, it is waiting for the MASK: FDDT
-        injects the mask at every encoder layer, so the mask is an input the
-        encoder needs before it can compute anything for a frame. The ASR window
-        slides over the mask timeline, which already lags audio by the diarizer's
-        lookahead:
-
-            newest mask frame = T - 1.28 ;  newest ASR frame = T - 1.28 - 1.12
-
-        Getting max() instead of sum() would mean letting the mask lag — an
-        architectural change with unknown accuracy cost, not a config flag.
+        This excludes frontend framing, scheduling, computation and token emission;
+        it is not a measured end-to-end word latency.
         """
         return (
             self.diarizer.algorithmic_latency_s

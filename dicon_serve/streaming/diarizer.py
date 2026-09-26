@@ -1,9 +1,9 @@
 """Streaming speaker diarization: NVIDIA Sortformer -> per-speaker STNO masks.
 
-`nvidia/diar_streaming_sortformer_4spk-v2.1` (117.7M params) runs in its native
+`nvidia/Nemotron-3-Diarization` runs in its native
 cache-aware streaming mode — a compressed speaker cache, a FIFO of recent
 frames, and the current chunk — and emits a sigmoid activity probability per
-speaker *slot* at 12.5 Hz. Up to four slots; no enrollment, no speaker names.
+speaker *slot* at 12.5 Hz. Eight internal slots; the serving admission limit remains four speakers.
 
 Turning that into ASR conditioning has two steps:
 
@@ -32,7 +32,8 @@ from dicon_serve.streaming.alignment import StnoAligner
 #: Sortformer emits one frame per 80 ms — the same grid as the ASR encoder.
 SORTFORMER_FRAME_HZ = 12.5
 
-DEFAULT_SORTFORMER_REPO = "nvidia/diar_streaming_sortformer_4spk-v2.1"
+DEFAULT_SORTFORMER_REPO = "nvidia/Nemotron-3-Diarization"
+DEFAULT_N3_REVISION = "f667ed73aee57d40cc39428eb768b4fd87a0a29e"
 
 
 def resolve_sortformer_nemo(
@@ -42,12 +43,14 @@ def resolve_sortformer_nemo(
     import os
 
     hub = Path(hf_home or os.environ.get("HF_HOME", "~/.cache/huggingface")).expanduser() / "hub"
-    pattern = f"models--{repo.replace('/', '--')}/snapshots/*/*.nemo"
+    revision = DEFAULT_N3_REVISION if repo == DEFAULT_SORTFORMER_REPO else "*"
+    pattern = f"models--{repo.replace('/', '--')}/snapshots/{revision}/*.nemo"
     matches = sorted(hub.glob(pattern))
     if not matches:
         raise FileNotFoundError(
             f"no cached diarizer under {hub}/{pattern}. Run "
-            f"`huggingface-cli download {repo}` or pass --sortformer-nemo."
+            f"`huggingface-cli download {repo}"
+            f"{' --revision ' + revision if revision != '*' else ''}` or pass --sortformer-nemo."
         )
     return matches[-1]
 
@@ -197,18 +200,7 @@ def fill_short_negative_gaps(mask: np.ndarray, max_gap_frames: int) -> np.ndarra
 class SortformerStreamingStno:
     """Online slot-based diarization, one session at a time.
 
-    Cadence defaults are **not** NVIDIA's shipped voice-agent preset. A diarizer
-    step costs ~135 ms of largely fixed overhead regardless of how much audio it
-    covers, so the shipped 6-frame chunk pays 2.1 steps per second of audio.
-    Doubling `chunk_len` to 12 halves the step rate (RTF 0.278 -> 0.145) and
-    trimming right context from 7 to 4 gives most of the latency back: net
-    +0.24 s latency for a 1.9x speedup, and **better** DER (see below).
-
-    | chunk:right_ctx | latency | RTF   | AMI DER | NSF<=4spk DER |
-    |-----------------|---------|-------|---------|---------------|
-    | 6:1             | 0.56 s  | 0.291 | 27.12%  | 25.65%        |
-    | 12:1            | 1.04 s  | 0.169 | 34.96%  | 23.03%        |
-    | **12:4**        | 1.28 s  | 0.167 | **24.83%** | **19.73%**  |
+    N3 defaults use chunk8/right2, or 800 ms nominal input buffering.
 
     Two consumption modes:
       - `slot_probs_for_audio(audio)` — whole-utterance causal run. The internal
@@ -222,33 +214,28 @@ class SortformerStreamingStno:
         aligner: StnoAligner,
         device: str = "cpu",
         nemo_path: Path | None = None,
-        chunk_len: int = 12,
-        chunk_left_context: int = 1,
-        chunk_right_context: int = 4,
-        fifo_len: int = 188,
-        spkcache_len: int = 188,
-        spkcache_update_period: int = 144,
+        chunk_len: int = 8,
+        chunk_left_context: int = 0,
+        chunk_right_context: int = 2,
+        fifo_len: int = 264,
+        spkcache_len: int = 264,
+        spkcache_update_period: int = 222,
         threshold: float = 0.5,
         min_on_s: float = 0.0,
         fill_gap_s: float = 0.0,
         mask_mode: str = "hard",
         soft_gamma: float = 1.0,
     ):
-        from nemo.collections.asr.models import SortformerEncLabelModel
+        from dicon_serve.streaming.n3_backend import load_diarizer
 
         path = Path(nemo_path) if nemo_path else resolve_sortformer_nemo()
-        self.model = SortformerEncLabelModel.restore_from(str(path), map_location=device)
+        self.model = load_diarizer(path, device=device)
         self.model.eval()
 
         m = self.model.sortformer_modules
         m.chunk_len = int(chunk_len)
         m.chunk_left_context = int(chunk_left_context)
         m.chunk_right_context = int(chunk_right_context)
-        # fifo_len is PAST context, so shrinking it looks free — it is not. At
-        # fifo_len=40 the AMI DER goes 24.83% -> 35.95%, essentially all speaker
-        # CONFUSION (2.74 -> 13.07). The FIFO is the model's short-term speaker
-        # memory; starving it makes it lose track of WHO spoke while still
-        # detecting THAT someone spoke. Keep NVIDIA's 188.
         m.fifo_len = int(fifo_len)
         m.spkcache_len = int(spkcache_len)
         m.spkcache_update_period = int(spkcache_update_period)

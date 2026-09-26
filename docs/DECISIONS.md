@@ -5933,3 +5933,24 @@ point is implemented so the service matches the measurement.
 `dicon_serve/service/target_evidence.py`; see the entry near the top of this
 file. On the 3000 recorded traces the canonical gate admits 1900 correct / 224
 wrong / 276 rejected / 2 absent.
+
+
+## 2026-09-27: N3 and 800 ms nominal serving defaults (owner request)
+
+The owner requested replacing SF v2.1 with released
+`nvidia/Nemotron-3-Diarization`, with 800 ms nominal buffering in both
+diarizer and ASR. N3 uses chunk8/right2, cache/FIFO264 and update222;
+ASR uses [70,9]. This supersedes the historical12:4 and [70,13] defaults.
+It is a custom800 ms configuration, not an NVIDIA recommended named preset.
+
+Keep the served ASR checkpoint/artifact, per-channel int8 policy, RNNT decoder,
+blank bias, FDDT, enrollment and two-row forward ceiling unchanged. N3 has
+eight internal slots; retain the public four-speaker capacity limit and include
+all internal slots in other-speaker conditioning. The ASR NeMo/Torch pins must
+not change. Historical SF capacity/accuracy numbers do not establish N3 capacity.
+
+Implementation is isolated on defaults/n3-800ms-review. Another coding session
+must review, verify and merge; this session must not merge or deploy. Nominal
+buffer settings do not establish live word latency.
+
+Independent review and merge task: https://github.com/adnan-azmat/speechrelay/issues/249.

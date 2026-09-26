@@ -47,19 +47,24 @@ class SpeakerCountSelector:
         release_frames: int = 250,
         replacement_margin_frames: int = 38,
         threshold: float = 0.5,
+        n_slots: int = 4,
+        max_speakers: int = 4,
     ):
         self.expected = expected
         self.min_evidence_frames = min_evidence_frames
         self.release_frames = release_frames
         self.replacement_margin_frames = replacement_margin_frames
         self.threshold = threshold
-        self.slots = [SlotEvidence() for _ in range(4)]
+        if not 1 <= max_speakers <= n_slots:
+            raise ValueError("speaker limit must fit the diarizer slot count")
+        self.max_speakers = max_speakers
+        self.slots = [SlotEvidence() for _ in range(n_slots)]
         self.frame_index = 0
 
     def update(self, probabilities: np.ndarray) -> tuple[int, ...]:
         probs = np.asarray(probabilities, dtype=np.float32)
-        if probs.ndim != 2 or probs.shape[1] != 4:
-            raise ValueError(f"slot probabilities must be (T,4), got {probs.shape}")
+        if probs.ndim != 2 or probs.shape[1] != len(self.slots):
+            raise ValueError(f"slot probabilities must be (T,{len(self.slots)}), got {probs.shape}")
         for row in probs:
             for slot, value in enumerate(row):
                 evidence = self.slots[slot]
@@ -86,12 +91,12 @@ class SpeakerCountSelector:
         eligible = [
             i for i, e in enumerate(self.slots) if e.speech_frames >= self.min_evidence_frames
         ]
-        if self.expected == "auto":
+        if self.expected == "auto" and len(self.slots) <= self.max_speakers:
             for i in eligible:
                 self.slots[i].admitted = True
             return
 
-        limit = int(self.expected)
+        limit = self.max_speakers if self.expected == "auto" else int(self.expected)
         admitted = [i for i in eligible if self.slots[i].admitted]
         for i in sorted(
             (x for x in eligible if x not in admitted),

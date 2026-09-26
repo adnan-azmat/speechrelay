@@ -392,7 +392,7 @@ def test_pipeline_transcribes_and_is_faster_than_real_time(audio):
     assert any(s["text"] for s in out["speakers"]), "no speaker produced any text"
     assert out["timing"]["realtime_capable"], out["timing"]
     # Latency is set by the two lookaheads and must not drift silently.
-    assert out["config"]["algorithmic_latency_s"] == pytest.approx(2.40, abs=0.05)
+    assert out["config"]["algorithmic_latency_s"] == pytest.approx(1.60, abs=0.05)
 
 
 def test_stream_ending_mid_speech_keeps_its_last_word(audio):

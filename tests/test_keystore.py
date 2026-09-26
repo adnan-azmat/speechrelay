@@ -54,6 +54,23 @@ def test_file_round_trip_and_record_is_safe(tmp_path):
     ]
 
 
+def test_file_revocation_entry_reads_as_no_key_and_survives_rewrites(tmp_path):
+    # The control plane's file store revokes a key it never published by
+    # writing only key_id and revoked_at (#217): a fence, not a key.
+    path = tmp_path / "keys.json"
+    fence = {"key_id": "f" * 16, "revoked_at": "2026-09-26T09:30:00.000000+00:00"}
+    path.write_text(json.dumps([fence]), encoding="utf-8")
+
+    async def check():
+        store = FileKeyStore(path, track_last_used=False)
+        assert await store.verify("srk_" + "f" * 16 + "_" + "a" * 32) is None
+        issued = await store.issue(label="after")
+        assert [record.key_id for record in await store.list_keys()] == [issued.record.key_id]
+
+    run(check())
+    assert fence in json.loads(path.read_text(encoding="utf-8"))
+
+
 def test_consumption_accumulates_and_old_file_records_keep_unlimited_defaults(tmp_path):
     async def check():
         path = tmp_path / "keys.json"
@@ -151,7 +168,7 @@ def test_cache_ttl_and_table_point_read(tmp_path):
             except KeyError:
                 raise Missing() from None
 
-        def upsert_entity(self, entity, mode):
+        def create_entity(self, entity):
             self.values[(entity["PartitionKey"], entity["RowKey"])] = dict(entity)
 
         def update_entity(self, entity, mode):
@@ -161,7 +178,7 @@ def test_cache_ttl_and_table_point_read(tmp_path):
                 raise Missing()
             self.values[key].update(entity)
 
-        def list_entities(self, query_filter):
+        def query_entities(self, query_filter):
             raise AssertionError("verification must not scan")
 
     async def check():
@@ -215,7 +232,7 @@ def test_table_consumption_etags_make_interleaved_writes_exact():
             entity["odata.etag"] = str(self.etags[key])
             return entity
 
-        def upsert_entity(self, entity, mode):
+        def create_entity(self, entity):
             key = (entity["PartitionKey"], entity["RowKey"])
             self.values[key] = dict(entity)
             self.etags[key] = self.etags.get(key, 0) + 1
@@ -285,7 +302,7 @@ def test_table_consumption_exhaustion_raises_after_bounded_collisions():
             entity["odata.etag"] = "one"
             return entity
 
-        def upsert_entity(self, entity, mode):
+        def create_entity(self, entity):
             self.values[(entity["PartitionKey"], entity["RowKey"])] = dict(entity)
 
         def update_entity(self, entity, mode, *, etag, match_condition):
@@ -327,7 +344,7 @@ def test_table_consumption_without_an_etag_fails_loudly():
         def get_entity(self, *, partition_key, row_key):
             return dict(self.values[(partition_key, row_key)])
 
-        def upsert_entity(self, entity, mode):
+        def create_entity(self, entity):
             self.values[(entity["PartitionKey"], entity["RowKey"])] = dict(entity)
 
         def update_entity(self, *args, **kwargs):
@@ -356,7 +373,7 @@ def test_table_consumption_merge_preserves_key_fields_and_token():
             entity["odata.etag"] = str(self.etags[key])
             return entity
 
-        def upsert_entity(self, entity, mode):
+        def create_entity(self, entity):
             key = (entity["PartitionKey"], entity["RowKey"])
             self.values[key] = dict(entity)
             self.etags[key] = 1
@@ -426,7 +443,7 @@ def test_expiry_scopes_and_project_round_trip_on_file_and_table_backends(tmp_pat
         def get_entity(self, *, partition_key, row_key):
             return self.values[(partition_key, row_key)]
 
-        def upsert_entity(self, entity, mode):
+        def create_entity(self, entity):
             self.values[(entity["PartitionKey"], entity["RowKey"])] = dict(entity)
 
     async def check():
@@ -907,14 +924,14 @@ def test_table_merge_last_used_cannot_unrevoke_a_key():
             except KeyError:
                 raise Missing() from None
 
-        def upsert_entity(self, entity, mode):
+        def create_entity(self, entity):
             self.values[(entity["PartitionKey"], entity["RowKey"])] = dict(entity)
 
         def update_entity(self, entity, mode):
             assert mode == "merge"
             self.values[(entity["PartitionKey"], entity["RowKey"])].update(entity)
 
-        def list_entities(self, query_filter):
+        def query_entities(self, query_filter):
             return []
 
     async def check():

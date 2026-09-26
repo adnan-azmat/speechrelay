@@ -356,7 +356,7 @@ class FileKeyStore(_CachingKeyStore):
         if not self.path.exists():
             return {}
         raw = json.loads(await asyncio.to_thread(self.path.read_text, encoding="utf-8"))
-        return {item["key_id"]: _decode(item) for item in raw}
+        return {stored.record.key_id: stored for stored in map(_decode, raw) if stored is not None}
 
     async def _write(self, keys: dict[str, _StoredKey]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -384,11 +384,16 @@ class FileKeyStore(_CachingKeyStore):
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
                 try:
                     raw = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else []
-                    keys = {item["key_id"]: _decode(item) for item in raw}
+                    keys = {stored.record.key_id: stored
+                            for stored in map(_decode, raw) if stored is not None}
+                    # Revocation-only entries are written back untouched: they
+                    # are the control plane's fence against a late create (#217).
+                    fences = [item for item in raw if _decode(item) is None]
                     result = change(keys)
                     if result is not False:
                         data = json.dumps(
-                            [_encode(item) for item in keys.values()], separators=(",", ":"))
+                            fences + [_encode(item) for item in keys.values()],
+                            separators=(",", ":"))
                         fd, temp = tempfile.mkstemp(
                             dir=self.path.parent, prefix=".keystore-", text=True)
                         try:
@@ -503,10 +508,14 @@ class TableKeyStore(_CachingKeyStore):
             if getattr(exc, "status_code", None) == 404:
                 return None
             raise
-        return _decode(entity), _entity_etag(entity)
+        stored = _decode(entity)
+        return None if stored is None else (stored, _entity_etag(entity))
 
     async def _put(self, stored: _StoredKey) -> None:
-        await asyncio.to_thread(self._table.upsert_entity, _entity(stored), mode="replace")
+        # Insert, never replace: a Replace upsert would overwrite a revocation
+        # row the control plane left for this key id, and un-revoke it (#217).
+        # An existing row fails the call with 409.
+        await asyncio.to_thread(self._table.create_entity, _entity(stored))
 
     async def _revoke(self, key_id: str, when: datetime) -> bool:
         stored = await self._get(key_id)
@@ -556,9 +565,11 @@ class TableKeyStore(_CachingKeyStore):
             f"{_CONSUMPTION_MAX_ATTEMPTS} attempts")
 
     async def list_keys(self) -> list[KeyRecord]:
-        entities = await asyncio.to_thread(lambda: list(self._table.list_entities(
+        # ``query_filter`` belongs to ``query_entities``; ``list_entities``
+        # hands unknown keywords to the HTTP transport, which rejects them.
+        entities = await asyncio.to_thread(lambda: list(self._table.query_entities(
             query_filter="PartitionKey eq 'apikey'")))
-        return [_decode(entity).record for entity in entities]
+        return [stored.record for stored in map(_decode, entities) if stored is not None]
 
 
 def _validated_limit(value: float | None, name: str) -> float | None:
@@ -627,7 +638,15 @@ def _entity(stored: _StoredKey) -> dict[str, Any]:
     return {"PartitionKey": _PARTITION, "RowKey": stored.record.key_id, **_encode(stored)}
 
 
-def _decode(value: dict[str, Any]) -> _StoredKey:
+def _decode(value: dict[str, Any]) -> _StoredKey | None:
+    """Decode a stored key, or None for a row that holds no key material.
+
+    The control plane revokes a key it never managed to publish by merging
+    only ``revoked_at`` (#217), so such a row is a fence against a late create,
+    not a key, and must read as no usable key rather than raise.
+    """
+    if value.get("salt") is None and value.get("digest") is None:
+        return None
     record = KeyRecord(
         value["key_id"], value["label"], _unstamp(value["created_at"]),
         _unstamp(value.get("revoked_at")), _unstamp(value.get("last_used_at")),

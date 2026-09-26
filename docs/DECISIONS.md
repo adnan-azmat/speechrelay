@@ -5964,3 +5964,17 @@ Validation may use an isolated temporary VM; stop/deallocate or delete it
 within the one-hour limit and verify cleanup. Do not roll out the live fleet.
 Record the review honestly as a separate self-review pass, not independent
 approval. Preserve the ASR checkpoint, decoder, quantization and dependency pins.
+
+
+## 2026-09-27: Reuse the existing fleet for UI/backend verification (#249)
+
+The owner clarified that verification should reuse the existing Azure VM and
+requested an end-to-end UI/backend test with the new models and settings.
+Temporarily stage the candidate on the existing worker scale set and open the
+existing ingress for the test, within the original one-hour total window.
+Preserve the VMSS model and published model bundle; scale both tiers back to
+zero after verification. Delete the mistakenly created temporary VM and group.
+This supersedes the preceding temporary-VM-only verification wording.
+
+The owner also requested an always-on hosting/options comparison. That is a
+planning request, not approval of a recurring spend or permanent deployment.

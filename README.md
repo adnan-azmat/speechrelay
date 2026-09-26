@@ -3,7 +3,7 @@
 Transcribe a meeting with several people talking at once, **who said what**,
 **in real time**, on **CPU only**. No GPU, no VRAM, no cloud call.
 
-Real output, two people talking over each other for 33 seconds, 16 cores:
+Historical SF v2.1 output, two people talking over each other for 33 seconds, 16 cores:
 
 ```
 $ python -m dicon_serve --wav meeting.wav --nemo-path se_dicon.nemo --quantize
@@ -78,11 +78,11 @@ see [`docs/ACCURACY.md`](docs/ACCURACY.md).
 Two models in a pipeline:
 
 ```
-audio ──► streaming Sortformer ──► STNO masks ──► DiCoN encoder + RNNT ──► text
-          (nvidia/diar_streaming_    4 channels    (nemotron-speech-        per
-           Nemotron-3-Diarization)     per speaker    streaming-en-0.6b        speaker
-           117.7M, fp32                             + FDDT + enrollment)
-                                                    752.6M, int8
+audio ──► Nemotron-3 diarizer ──► STNO masks ──► DiCoN encoder + RNNT ──► text
+          nvidia/                 4 channels    nemotron-speech-        per
+          Nemotron-3-Diarization   per speaker   streaming-en-0.6b       speaker
+          fp32                                  + FDDT + enrollment
+                                                752.6M, int8
 ```
 
 The diarizer says *where* each speaker is active. That is turned into a
@@ -140,7 +140,7 @@ Two checkpoints, neither shipped in this repo.
 # 1. the ASR: SE-DiCoN-en (3.0 GB)
 huggingface-cli download Adnan256/SE-DiCoN-en se_dicon.nemo --local-dir /srv/models
 
-# 2. the diarizer: streaming Sortformer (471 MB); found via the HF cache
+# 2. the diarizer: released N3; found via the pinned HF cache snapshot
 huggingface-cli download nvidia/Nemotron-3-Diarization --revision f667ed73aee57d40cc39428eb768b4fd87a0a29e
 ```
 

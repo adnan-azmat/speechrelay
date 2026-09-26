@@ -1,0 +1,216 @@
+{
+  "date": "2026-09-27",
+  "source_commit": "d5206e8",
+  "build": "Derived from existing production image; only package replaced, no dependencies installed/upgraded",
+  "base_image": "sha256:3cb29e556c1ab3dd6079442ea5be09c1dbfc64a5881b8e0d235a114f41ba737a",
+  "worker": "Existing dicon-workers instance 25, Standard_F16als_v6, centralindia",
+  "diarizer_revision": "f667ed73aee57d40cc39428eb768b4fd87a0a29e",
+  "diarizer_sha256": "867c53f552998f772e5b5e5c082962ae85ee7ca5669c2bc17d7f615133d4e96d",
+  "ui": {
+    "status": "passed",
+    "keyboardFocus": true,
+    "pageErrors": [],
+    "completed": {
+      "type": "session.completed",
+      "session_id": "25c93df60a704b7084a06a06047e7ea9",
+      "request_id": "1e07aae2388c48358175d0e43f198837",
+      "seq": 61,
+      "audio_seconds": 45.3501875,
+      "reason": "end_of_stream"
+    },
+    "errors": [],
+    "finals": 2,
+    "speakers": [
+      "speaker_0",
+      "speaker_1"
+    ],
+    "close": {
+      "code": 1000,
+      "reason": "session completed"
+    },
+    "speaker_labels_checked": true
+  },
+  "backend": {
+    "results": [
+      {
+        "mode": "mt_asr",
+        "port": 8000,
+        "completed": {
+          "type": "session.completed",
+          "session_id": "14536b77a73f40b795acb242c8d57c42",
+          "request_id": "a6767a0b37d24ab4844942b8f46d416f",
+          "seq": 167,
+          "audio_seconds": 120.0108125,
+          "reason": "end_of_stream"
+        },
+        "finals": 2,
+        "speakers": [
+          "speaker_0",
+          "speaker_1"
+        ],
+        "errors": [],
+        "sender_errors": [],
+        "input_seconds": 120.0108125,
+        "elapsed_seconds": 122.93,
+        "ts_enrollment_seconds": null,
+        "passed": true
+      },
+      {
+        "mode": "ts_asr",
+        "port": 8001,
+        "completed": {
+          "type": "session.completed",
+          "session_id": "1e22f5f7824f4efdb38761f21b503c47",
+          "request_id": "f548714b49bf412b91edda14d07b05d8",
+          "seq": 22,
+          "audio_seconds": 30.0049375,
+          "reason": "end_of_stream"
+        },
+        "finals": 1,
+        "speakers": [
+          "target"
+        ],
+        "errors": [],
+        "sender_errors": [],
+        "input_seconds": 30.0049375,
+        "elapsed_seconds": 32.052,
+        "ts_enrollment_seconds": 12,
+        "passed": true
+      }
+    ],
+    "unauthorized_metadata_status": 401,
+    "scope": "WebSocket lifecycle and transcript smoke; TS enrollment repeats six clean seconds, not an accuracy or capacity benchmark."
+  },
+  "metadata": [
+    {
+      "port": 8000,
+      "path": "/ready",
+      "body": {
+        "ready": true,
+        "reason": null,
+        "ApplicationHealthState": "Healthy"
+      }
+    },
+    {
+      "port": 8000,
+      "path": "/v1/metadata",
+      "body": {
+        "ready": true,
+        "asr": "SE-DiCoN-en",
+        "diarizer": "Nemotron-3-Diarization",
+        "latency_s": 1.6,
+        "att_context": [
+          70,
+          9
+        ],
+        "diar_chunk": [
+          8,
+          2
+        ],
+        "blank_bias": 0.5,
+        "asr_manifest_torch": "2.6.0+cpu",
+        "asr_sha256": "32e7ef5975fa877c6be2e946816fd359ed41b9fe17a16c9a693a72141b2bb198"
+      }
+    },
+    {
+      "port": 8001,
+      "path": "/ready",
+      "body": {
+        "ready": true,
+        "reason": null,
+        "ApplicationHealthState": "Healthy"
+      }
+    },
+    {
+      "port": 8001,
+      "path": "/v1/metadata",
+      "body": {
+        "ready": true,
+        "asr": "SE-DiCoN-en",
+        "diarizer": "Nemotron-3-Diarization",
+        "latency_s": 1.6,
+        "att_context": [
+          70,
+          9
+        ],
+        "diar_chunk": [
+          8,
+          2
+        ],
+        "blank_bias": 0.5,
+        "asr_manifest_torch": "2.6.0+cpu",
+        "asr_sha256": "32e7ef5975fa877c6be2e946816fd359ed41b9fe17a16c9a693a72141b2bb198"
+      }
+    }
+  ],
+  "production": {
+    "asr_files_unchanged": true,
+    "asr_files": [
+      {
+        "file": "manifest.json",
+        "sha256": "d04d98bccac0c505824353d6530a7e3f0c39c088dc2ae3dc328d6b95384df6b9"
+      },
+      {
+        "file": "model_config.yaml",
+        "sha256": "ab9bda6af86f420d30abe769da3bdfc2f7db4123dd12f4c17b772ca12057efe7"
+      },
+      {
+        "file": "model_int8.pt",
+        "sha256": "32e7ef5975fa877c6be2e946816fd359ed41b9fe17a16c9a693a72141b2bb198"
+      },
+      {
+        "file": "tokenizer/26b131bdef564f2cbe451e9219efcbab_tokenizer.vocab",
+        "sha256": "4d03b9547566cfa752f0300e8a5bdf5cbbede0f27048038ef88cefde14774a3a"
+      },
+      {
+        "file": "tokenizer/5f463a58a6f9401796aae466cbf12f7d_vocab.txt",
+        "sha256": "ae61c9b743cb47c04ce6fb130444210646ed0f40c953c77ee1855185960af94f"
+      },
+      {
+        "file": "tokenizer/e8dc9587bf16427491071501d9080e4e_tokenizer.model",
+        "sha256": "07d4e5a63840a53ab2d4d106d2874768143fb3fbdd47938b3910d2da05bfb0a9"
+      }
+    ],
+    "containers": [
+      {
+        "name": "/dicon-serve-0",
+        "image": "sha256:aa876acb2e2e787dd68265d3aa1fe9ce688ecc2e2bd696827123cc49aaddfa90",
+        "running": true,
+        "oom_killed": false,
+        "cpuset": "0,1,2,3,4,5,6,7",
+        "memory_limit_bytes": 6442450944
+      },
+      {
+        "name": "/dicon-serve-1",
+        "image": "sha256:aa876acb2e2e787dd68265d3aa1fe9ce688ecc2e2bd696827123cc49aaddfa90",
+        "running": true,
+        "oom_killed": false,
+        "cpuset": "8,9,10,11,12,13,14,15",
+        "memory_limit_bytes": 6442450944
+      }
+    ],
+    "error_logs": {
+      "/dicon-serve-0": [],
+      "/dicon-serve-1": []
+    }
+  },
+  "fast_tests": {
+    "passed": 801,
+    "skipped": 16
+  },
+  "ruff_lint": "passed",
+  "ruff_format": "passed",
+  "scope": "Live UI/backend compatibility and lifecycle. No new cpWER, measured word-latency, sustained capacity or high-availability claim. VMSS desired image and published model bundle unchanged.",
+  "cleanup": {
+    "closed_utc": "2026-09-26T17:46:16Z",
+    "total_window_seconds": 1282.22,
+    "window_hours": 0.3562,
+    "worker_instances": 0,
+    "ingress_instances": 0,
+    "closed_readiness_probe": "passed",
+    "temporary_group_deleted": true,
+    "temporary_review_blobs_deleted": true,
+    "compute_cost_upper_estimate_usd": 0.44,
+    "cost_scope": "Conservative estimate treating both the original fleet and mistakenly provisioned temporary VM as up for the whole window; actual compute should be lower. Excludes storage/network and tax."
+  }
+}

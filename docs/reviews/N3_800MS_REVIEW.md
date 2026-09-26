@@ -2,8 +2,11 @@
 
 Review task: https://github.com/adnan-azmat/speechrelay/issues/249
 
-Owner request, 2026-09-27: implement the change here; another coding session
-reviews, verifies and merges it. Do not deploy as part of this task.
+Owner request, 2026-09-27: implement the change, then perform a separate
+self-review, verify on the existing Azure fleet within one hour, and merge.
+This supersedes the original request to hand review to another session.
+Temporary public UI/backend verification is authorized; an enduring fleet
+rollout is not part of this task.
 
 ## Decided scope
 
@@ -20,7 +23,7 @@ reviews, verifies and merges it. Do not deploy as part of this task.
   Retain eight internal slots, all of them in other-speaker masks, while the
   public service still admits at most four speakers. Preserve compression flags
   when packing, splitting and snapshotting independent session caches.
-- No deployment, cloud resource, API speaker-limit or dependency-pin changes.
+- No enduring deployment, API speaker-limit or dependency-pin changes.
 
 ## Review acceptance and falsification
 
@@ -41,12 +44,13 @@ reviews, verifies and merges it. Do not deploy as part of this task.
    numbers and research MLC cpWER are not new serving capacity measurements.
 7. Merge only after acceptance; report any issue instead of weakening checks.
 
-## Deployment follow-up (not this review task)
+## Enduring deployment follow-up
 
 An existing mounted `sortformer.nemo` remains an explicit override. A future
 model-bundle rollout must replace that file with the released N3 checkpoint and
 regenerate SHA256SUMS while preserving `se_dicon_int8/` byte-for-byte. See
-`deploy/azure/README.md`. No running service has been changed by this branch.
+`deploy/azure/README.md`. The candidate was temporarily tested on the existing
+fleet, but its desired image and published model bundle remain unchanged.
 
 ## Checks performed before handoff
 
@@ -79,3 +83,53 @@ committed scripts. All checks passed; see `n3_800ms_evidence.json` for artifact
 and runtime fingerprints, scope and numerical differences. The committed fast
 suite passed801 tests with16 model-dependent skips. The following handoff commit
 only adds receipts and corrects documentation/copyright comments.
+
+
+## Separate self-review and live Azure verification
+
+The final functional diff was reviewed against
+`64ef09e6674fb8df460743dcaef027433291e5c2`. ASR checkpoint, decoder,
+quantization, dependency pins, batch ceiling and enrollment behavior were
+preserved. N3 checkpoint loading is strict; the private adaptation has native
+probability parity evidence through cache compression. Review found stale
+SF model identification in the README diagram/download comment and corrected
+those descriptions. No runtime fix was needed after the live test.
+
+A candidate image was built on the existing F16als_v6 worker from clean source
+`d5206e8`, on top of the existing pinned production image, replacing only the
+package with `pip install --no-deps --no-build-isolation`. The runtime remained
+Torch 2.6.0+cpu with the original NeMo/dependency environment. Both containers
+kept their original CPU/memory limits, authentication, mounts and settings.
+Only the temporary host diarizer file changed to the SHA-verified pinned N3
+checkpoint. All six production ASR artifact files matched before and after.
+
+- Both actual backends reported SE-DiCoN-en, N3, ASR context [70,9],
+  diarizer [8,2], blank bias 0.5 and 1.6 s conservative combined buffer estimate.
+- The real production playground, signed in through the exempt test account,
+  streamed 45.3501875 seconds from Chromium's file-backed microphone. It showed
+  two speakers, received two nonempty final transcripts, completed normally and
+  closed with 1000. No browser errors or server error events occurred.
+- Keyboard start worked. Streaming and completed screenshots were inspected at
+  1440, 768 and 375 px. These check responsive rendering, not physical mobile audio.
+- Direct backend MT streamed 120.0108125 seconds including an unaligned final
+  tail; TS streamed 30.0049375 seconds with 12-second enrollment. Both emitted
+  nonempty finals and reported exact input durations and normal completion.
+  TS enrollment repeated six clean seconds; this is a lifecycle check, not
+  target-speaker accuracy validation.
+- An unauthenticated metadata request returned 401. Both containers remained
+  running without OOM or structured error-level logs. The built package
+  included the private source license and provenance.
+- Self-review reran the fast suite: 801 passed, 16 skipped; Ruff lint/format
+  passed. The adjacent `n3_azure_e2e.json` contains machine-readable receipts.
+
+Screenshots, the browser trace, backend test driver and hosting comparison are
+in the workspace at `docs/planning/2026-09-27/n3-249/`. This proves live
+compatibility on the production runtime/artifact. It does not measure cpWER,
+word latency, sustained concurrent capacity or transparent session recovery.
+
+Cleanup verified: worker and ingress instance counts returned to zero; the
+closed-window readiness probe passed. Temporary review blobs and the mistakenly
+created standalone VM/resource group were deleted. The whole window was
+21.37 minutes (0.3562 hours), with a conservative compute
+estimate below $0.45 before storage/network charges. The next fleet start still
+uses the previously published image/model bundle until an enduring rollout.

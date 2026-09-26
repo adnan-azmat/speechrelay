@@ -1,5 +1,44 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-27 — A demo window on N3 fp32; eight speakers through HEAT4; measure on the cluster
+
+**Owner requests in the seventeenth session** (2026-09-26 22:50Z onwards).
+
+- **Demo window (one-off).** The owner asked for the fleet to be brought up to
+  show the playground to friends, for four hours (opened 22:59:51Z; the
+  safety timer closes it at 03:02Z), with the released
+  Nemotron-3-Diarization in fp32 and the backend and frontend checked first.
+  N3 was staged on the running worker only (candidate image built from core
+  `9ebdea7` on the production image, #249's procedure); the VMSS model and the
+  published bundle are unchanged, so the next scale-up runs the old image.
+  Staging blobs were uploaded with the account key and deleted after use.
+  Evidence: workspace `docs/planning/2026-09-27/n3-demo/`. The playground
+  stays at two speakers for this demo.
+- **Target: up to eight speakers per session, at most four overlapping,**
+  using N3 fp32 and the HEAT4 ASR (DiCoN_NTU `research/heat-sot-refine-20260925`,
+  selected checkpoint from job 14673; serving prototype in dicon_serve
+  `research/heat4-serving-20260924`, not merged). First test whether one
+  session runs in real time; keep the HEAT4 ASR in fp32 if it does, otherwise
+  int8.
+- **Measure on the cluster, not Azure.** The diarizer's quantization choice,
+  resource use (CPU, memory) and accuracy are measured through Slurm here.
+  This replaces the Azure part of #251's measurement step; the fleet
+  rollout still follows the owner's precision choice.
+- **Quantized N3 candidates (owner asked the agent to choose).** Measured
+  first: our own PyTorch per-channel int8 of N3 on the same streaming code.
+  The only third-party build worth measuring is an ONNX export of N3's
+  streaming step (cache and FIFO as inputs) with per-channel int8 MatMuls
+  (`s0undy/nemotron-3-diarization-onnx-int8`, derived from
+  `beshkenadze/nemotron-3-diarization-onnx`), against its own fp32 step, and
+  only after verifying its hash, licence and cache semantics. GGUF, MLX,
+  Core ML and LiteRT builds are for other runtimes or hardware and are out.
+
+Not covered: a permanent fleet image change, raising the playground's
+speaker limit in production, or any published capacity, latency or speaker
+figure.
+
+Affected: #251, #196, #249.
+
 ## 2026-09-27 — #217's second scan, the nine stale keys, and N3 precision before rollout
 
 **Owner decisions, asked at the end of the seventeenth session** (2026-09-26,

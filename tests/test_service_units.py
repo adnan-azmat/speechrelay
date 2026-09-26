@@ -221,7 +221,10 @@ def test_model_owner_entry_points_run_in_inference_mode():
 
     engine = object.__new__(RealStreamingEngine)
     engine._final_padding_samples = 0
-    engine.config = SimpleNamespace(slot_min_evidence_frames=2)
+    engine.config = SimpleNamespace(
+        slot_min_evidence_frames=2, pipeline=SimpleNamespace(max_speakers=4)
+    )
+    engine.pipeline = SimpleNamespace(diarizer=SimpleNamespace(n_slots=8))
     engine.sessions = {}
     engine._generation = 0
     engine.diarizer = SimpleNamespace(

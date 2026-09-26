@@ -67,7 +67,7 @@ class AsrBatchScheduler:
         self,
         model,
         *,
-        att_context_size: Sequence[int] = (70, 13),
+        att_context_size: Sequence[int] = (70, 9),
         device: str = "cpu",
         max_batch_rows: int = 24,
     ):

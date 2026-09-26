@@ -5933,3 +5933,48 @@ point is implemented so the service matches the measurement.
 `dicon_serve/service/target_evidence.py`; see the entry near the top of this
 file. On the 3000 recorded traces the canonical gate admits 1900 correct / 224
 wrong / 276 rejected / 2 absent.
+
+
+## 2026-09-27: N3 and 800 ms nominal serving defaults (owner request)
+
+The owner requested replacing SF v2.1 with released
+`nvidia/Nemotron-3-Diarization`, with 800 ms nominal buffering in both
+diarizer and ASR. N3 uses chunk8/right2, cache/FIFO264 and update222;
+ASR uses [70,9]. This supersedes the historical12:4 and [70,13] defaults.
+It is a custom800 ms configuration, not an NVIDIA recommended named preset.
+
+Keep the served ASR checkpoint/artifact, per-channel int8 policy, RNNT decoder,
+blank bias, FDDT, enrollment and two-row forward ceiling unchanged. N3 has
+eight internal slots; retain the public four-speaker capacity limit and include
+all internal slots in other-speaker conditioning. The ASR NeMo/Torch pins must
+not change. Historical SF capacity/accuracy numbers do not establish N3 capacity.
+
+Implementation is isolated on defaults/n3-800ms-review. Another coding session
+must review, verify and merge; this session must not merge or deploy. Nominal
+buffer settings do not establish live word latency.
+
+Independent review and merge task: https://github.com/adnan-azmat/speechrelay/issues/249.
+
+## 2026-09-27: Complete review, Azure verification and merge (#249)
+
+The owner now authorizes this session to review, verify and merge the prepared
+N3/800 ms branch, including use of an Azure VM for up to one hour. This
+supersedes the earlier instruction to leave merging to another session.
+Validation may use an isolated temporary VM; stop/deallocate or delete it
+within the one-hour limit and verify cleanup. Do not roll out the live fleet.
+Record the review honestly as a separate self-review pass, not independent
+approval. Preserve the ASR checkpoint, decoder, quantization and dependency pins.
+
+
+## 2026-09-27: Reuse the existing fleet for UI/backend verification (#249)
+
+The owner clarified that verification should reuse the existing Azure VM and
+requested an end-to-end UI/backend test with the new models and settings.
+Temporarily stage the candidate on the existing worker scale set and open the
+existing ingress for the test, within the original one-hour total window.
+Preserve the VMSS model and published model bundle; scale both tiers back to
+zero after verification. Delete the mistakenly created temporary VM and group.
+This supersedes the preceding temporary-VM-only verification wording.
+
+The owner also requested an always-on hosting/options comparison. That is a
+planning request, not approval of a recurring spend or permanent deployment.

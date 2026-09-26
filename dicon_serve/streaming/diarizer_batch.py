@@ -63,17 +63,17 @@ class BatchedSortformerStreamingStno:
         aligner: StnoAligner,
         device: str = "cpu",
         nemo_path: Path | None = None,
-        chunk_len: int = 12,
-        chunk_left_context: int = 1,
-        chunk_right_context: int = 4,
-        fifo_len: int = 188,
-        spkcache_len: int = 188,
-        spkcache_update_period: int = 144,
+        chunk_len: int = 8,
+        chunk_left_context: int = 0,
+        chunk_right_context: int = 2,
+        fifo_len: int = 264,
+        spkcache_len: int = 264,
+        spkcache_update_period: int = 222,
     ):
-        from nemo.collections.asr.models import SortformerEncLabelModel
+        from dicon_serve.streaming.n3_backend import load_diarizer
 
         path = Path(nemo_path) if nemo_path else resolve_sortformer_nemo()
-        self.model = SortformerEncLabelModel.restore_from(str(path), map_location=device)
+        self.model = load_diarizer(path, device=device)
         self.model.eval()
         # The NeMo path intended for real streams whose cache, FIFO and chunk
         # lengths differ within a batch. A runtime inference choice, not a
@@ -356,15 +356,14 @@ class SortformerBatchScheduler:
     immediately after, so an idle session costs nothing that tick.
     """
 
-    #: Diarizer and ASR run on different clocks — 12 diarizer frames is 0.96 s,
-    #: the ASR chunk is 1.12 s. Recorded here so accidental lockstep scheduling
-    #: is visible in review.
-    asr_tick_seconds = 1.12
+    #: N3 emits eight 80 ms frames per tick; ASR buffers ten frames.
+    asr_tick_seconds = 0.8
 
     _STATE_FIELDS = (
         "spkcache",
         "spkcache_lengths",
         "spkcache_preds",
+        "spkcache_compressed",
         "fifo",
         "fifo_lengths",
         "mean_sil_emb",

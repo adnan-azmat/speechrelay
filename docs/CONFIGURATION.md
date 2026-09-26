@@ -4,12 +4,10 @@ Model settings live in `PipelineConfig`; operational limits live in the typed
 `ServiceConfig`. The CLI is a compatibility wrapper. The production entrypoint
 maps validated environment values into both configurations.
 
-The defaults are the conservative, backward-compatible production baseline.
-They reproduce the configuration already scored at the current `12:4`
-Sortformer cadence. An evidence-backed target-speaker accuracy profile is also
-available; use the table in §6 rather than mixing its knobs blindly. Before
-changing anything else, check
-[`DECISIONS.md`](DECISIONS.md).
+The owner-requested defaults use released Nemotron-3-Diarization and 800 ms
+nominal input buffering for both diarizer and ASR. This is not a measured
+end-to-end latency or a new capacity claim. ASR weights, precision and decoding
+are unchanged. See [`DECISIONS.md`](DECISIONS.md).
 
 ```python
 from dicon_serve import Pipeline, PipelineConfig
@@ -56,7 +54,7 @@ The ASR checkpoint is also found via `$DICON_NEMO_PATH` if no path is given.
 
 | setting | default | notes |
 |---|---|---|
-| `att_context` | `[70, 13]` | left/right attention context in encoder frames. Right context is lookahead: 13 frames × 80 ms = **1.12 s**. **Do not shorten it** — `70,6` costs +0.58 pp cpWER *and* `70,1` costs +1.76 pp **and** raises RTF 4.7x |
+| `att_context` | `[70, 9]` | ten encoder frames per chunk: **800 ms nominal buffering** |
 | `quantize_asr` | `False` | dynamic per-channel int8. **Turn this on** (`--quantize`): 1.37x faster, measured accuracy-neutral (+0.04 pp cpWER end to end). Implied by `prequant_artifact` |
 | `quant_keep_fp32` | `()` | dotted-name substrings to hold at fp32. Nothing needs it on this checkpoint |
 | `batched` | `True` | all ready rows in one encoder pass. fp32 is bit-equivalent to separate rows; dynamic-int8 activation scaling is cohort-dependent and needs corpus WER equivalence |
@@ -67,19 +65,20 @@ The ASR checkpoint is also found via `$DICON_NEMO_PATH` if no path is given.
 
 | setting | default | notes |
 |---|---|---|
-| `diar_chunk_len` | `12` | frames per streaming step. NVIDIA ships 6; 12 halves the step rate for nearly the same per-step cost |
-| `diar_right_context` | `4` | lookahead frames. `12:4` gives **better** DER than the shipped `6:7` *and* 1.9x the speed. Cutting to `12:1` costs +10.1 pp DER |
-| `diar_left_context` | `1` | |
-| `diar_fifo_len` | `188` | **do not shrink.** `40` cut RTF 20% at 99.45% frame agreement and cost **+11.1 pp DER**, almost all speaker confusion |
-| `diar_spkcache_len` | `188` | NVIDIA's default |
+| `diar_chunk_len` | `8` | N3 chunk frames at 80 ms each |
+| `diar_right_context` | `2` | N3 lookahead frames |
+| `diar_left_context` | `0` | N3 feature stacking needs no extra convolution history |
+| `diar_fifo_len` | `264` | past context; does not add lookahead |
+| `diar_spkcache_len` | `264` | past speaker cache |
+| `diar_spkcache_update_period` | `222` | frames transferred from FIFO during cache update |
 | `diar_threshold` | `0.5` | slot activity threshold |
 | `diar_mask_mode` | `hard` | values sent to FDDT: thresholded `hard`, raw posterior `soft`, or symmetric power transform `sharp`. This does **not** change slot selection, which remains hard at `diar_threshold` |
-| `diar_soft_gamma` | `1.0` | exponent for `sharp`: `<1` flattens confidence toward 0.5, `>1` sharpens it. Historical gamma `0.7` gains at cadence `6:7` did not transfer to the current `12:4` pipeline; ignored by `hard` and `soft` |
-| `quantize_diar` | `False` | **leave off.** int8 gives *no* speedup and costs +0.58 pp cpWER / +1.39 pp DER |
+| `diar_soft_gamma` | `1.0` | exponent for `sharp`: `<1` flattens confidence toward 0.5, `>1` sharpens it. Historical gamma `0.7` gains at cadence `6:7` did not transfer to the historical SF `12:4` pipeline; ignored by `hard` and `soft` |
+| `quantize_diar` | `False` | **leave off.** Historical SF v2.1 int8 gave no speedup and cost +0.58 pp cpWER / +1.39 pp DER; N3 is unmeasured |
 | `min_active_s` | `1.0` | a slot must speak this long to earn an ASR stream. A spurious slot burned 0.136 RTF to emit zero words |
-| `max_speakers` | `4` | the diarizer's hard slot limit |
+| `max_speakers` | `4` | served speaker limit; N3 retains eight internal slots |
 
-Diarizer latency is `(chunk_len + right_context) / 12.5` = **1.28 s** at the
+Diarizer latency is `(chunk_len + right_context) / 12.5` = **0.80 s** at the
 defaults.
 
 ## 4. Process

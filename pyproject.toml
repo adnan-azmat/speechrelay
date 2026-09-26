@@ -34,6 +34,9 @@ dicon-serve-api = "dicon_serve.service.entrypoint:main"
 [tool.setuptools.packages.find]
 include = ["dicon_serve*"]
 
+[tool.setuptools.package-data]
+"dicon_serve.streaming.n3_private" = ["PROVENANCE.json", "LICENSE"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
@@ -54,6 +57,8 @@ line-length = 100
 # the hygiene gate passes the path explicitly on the command line, which is
 # how `scripts/check_text_hygiene.py` invokes ruff.
 exclude = [
+    # Private NVIDIA inference source: provenance and local adaptations are recorded.
+    "dicon_serve/streaming/n3_private",
     "dicon_serve/model/encoder.py",
     # `dicon_serve/service/keystore.py` is vendored BYTE-FOR-BYTE into
     # `speechrelay-control/interop/dicon_serve_keystore.py` and pinned by

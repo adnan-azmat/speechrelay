@@ -3,7 +3,7 @@
 Transcribe a meeting with several people talking at once, **who said what**,
 **in real time**, on **CPU only**. No GPU, no VRAM, no cloud call.
 
-Real output, two people talking over each other for 33 seconds, 16 cores:
+Historical SF v2.1 output, two people talking over each other for 33 seconds, 16 cores:
 
 ```
 $ python -m dicon_serve --wav meeting.wav --nemo-path se_dicon.nemo --quantize
@@ -37,16 +37,20 @@ is 7.07 GB here because this run restored the `.nemo` directly; the
 pre-quantized artifact peaks at 3.80 GB. Errors like "nondoom" for "Mount Doom"
 are the model's, on heavily overlapped audio.)
 
+The performance measurements below are historical SF v2.1 results. N3 capacity,
+RTF, accuracy and live latency require fresh validation; only the buffer defaults
+have changed in the configuration row.
+
 | | |
 |---|---|
 | **Real-time factor** | **0.31** for 2 speakers on 16 physical cores |
-| **Algorithmic latency** | **2.40 s** (1.28 s diarizer + 1.12 s ASR) |
+| **Algorithmic latency** | **800 ms per model input buffer** (N3 + ASR; live latency unmeasured) |
 | **Memory** | **2.63 GB** after production load/warm-up; 3.07 GB after one MT session and 3.98 GB at the end of the TS capacity campaign |
 | **Measured service capacity** | **4 MT sessions / 1 enrolled TS session** per 16-physical-core worker; historical 24/16 values are component batch rows, not sessions (see [`DEPLOYMENT.md`](docs/DEPLOYMENT.md#3-capacity)) |
 | **Measured live admission** | **4 MT or 1 TS session** per 16-physical-core worker; see workload-specific limits below |
 | **Accuracy cost of int8** | **+0.04 pp** cpWER against full fp32 |
 | **Startup** | **21.1 s** warm-cache service readiness; **63.2 s** in the final capacity campaigns, showing shared-storage sensitivity |
-| **Speakers** | up to 4 per session (the diarizer's slot limit) |
+| **Speakers** | up to 4 served per session; N3 retains 8 internal slots |
 | **Language** | English |
 
 Measured on a 2019 Xeon Gold 6238R. A 2021 Ice Lake part is ~1.8x faster at
@@ -74,11 +78,11 @@ see [`docs/ACCURACY.md`](docs/ACCURACY.md).
 Two models in a pipeline:
 
 ```
-audio ──► streaming Sortformer ──► STNO masks ──► DiCoN encoder + RNNT ──► text
-          (nvidia/diar_streaming_    4 channels    (nemotron-speech-        per
-           sortformer_4spk-v2.1)     per speaker    streaming-en-0.6b        speaker
-           117.7M, fp32                             + FDDT + enrollment)
-                                                    752.6M, int8
+audio ──► Nemotron-3 diarizer ──► STNO masks ──► DiCoN encoder + RNNT ──► text
+          nvidia/                 4 channels    nemotron-speech-        per
+          Nemotron-3-Diarization   per speaker   streaming-en-0.6b       speaker
+          fp32                                  + FDDT + enrollment
+                                                752.6M, int8
 ```
 
 The diarizer says *where* each speaker is active. That is turned into a
@@ -136,8 +140,8 @@ Two checkpoints, neither shipped in this repo.
 # 1. the ASR: SE-DiCoN-en (3.0 GB)
 huggingface-cli download Adnan256/SE-DiCoN-en se_dicon.nemo --local-dir /srv/models
 
-# 2. the diarizer: streaming Sortformer (471 MB); found via the HF cache
-huggingface-cli download nvidia/diar_streaming_sortformer_4spk-v2.1
+# 2. the diarizer: released N3; found via the pinned HF cache snapshot
+huggingface-cli download nvidia/Nemotron-3-Diarization --revision f667ed73aee57d40cc39428eb768b4fd87a0a29e
 ```
 
 Then either point at the `.nemo` directly, or build the fast-loading artifact
@@ -292,7 +296,7 @@ already has the measurement. Several knobs that look free are not.
 ## Credit and provenance
 
 * ASR backbone: [`nvidia/nemotron-speech-streaming-en-0.6b`](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b)
-* Diarizer: [`nvidia/diar_streaming_sortformer_4spk-v2.1`](https://huggingface.co/nvidia/diar_streaming_sortformer_4spk-v2.1)
+* Diarizer: [`nvidia/Nemotron-3-Diarization`](https://huggingface.co/nvidia/Nemotron-3-Diarization)
 * FDDT and the enrollment block are ports from DiCoW / SE-DiCoW (TS-ASR-Whisper)
 * Fine-tuned checkpoint: [`Adnan256/SE-DiCoN-en`](https://huggingface.co/Adnan256/SE-DiCoN-en)
 

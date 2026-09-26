@@ -243,17 +243,18 @@ def test_blank_bias_only_shifts_the_blank_logit():
     torch.testing.assert_close(model.joint.joint_net(x), torch.tensor([[1.0, 2.0, 3.0, 4.0]]))
 
 
-def test_defaults_are_the_measured_deployment_config():
+def test_defaults_follow_owner_n3_800ms_profile():
     """The defaults ARE the recommendation. Changing one should be deliberate."""
     from dicon_serve.pipeline import PipelineConfig
     from dicon_serve.service.config import ServiceConfig
 
     cfg = PipelineConfig(nemo_path="a.nemo")
-    assert cfg.att_context == [70, 13]  # 1.12 s ASR lookahead
-    assert (cfg.diar_chunk_len, cfg.diar_right_context) == (12, 4)  # 1.28 s
-    assert cfg.diar_fifo_len == 188  # NVIDIA's; 40 costs +11.1 pp DER
+    assert cfg.att_context == [70, 9]  # 800 ms nominal ASR buffer
+    assert (cfg.diar_chunk_len, cfg.diar_right_context) == (8, 2)  # 800 ms
+    assert cfg.diar_fifo_len == cfg.diar_spkcache_len == 264
+    assert cfg.diar_spkcache_update_period == 222
     assert cfg.quantize_diar is False  # int8 diarizer: no speed, -accuracy
-    assert cfg.diar_mask_mode == "hard"  # best general/meeting 12:4 default
+    assert cfg.diar_mask_mode == "hard"  # preserve hard MT conditioning
     assert cfg.diar_soft_gamma == 1.0
     assert cfg.blank_bias == 0.0
     assert cfg.batched is True
@@ -354,3 +355,19 @@ def test_error_logs_carry_a_traceback_but_client_errors_do_not():
         assert "manifest.json" not in str(safe)
     # A validation error is deliberately passed through so callers can fix it.
     assert isinstance(_safe_error(InvalidRequest("chunk too large")), InvalidRequest)
+
+
+def test_default_diarizer_resolution_does_not_select_another_snapshot(tmp_path):
+    from dicon_serve.streaming.diarizer import DEFAULT_N3_REVISION, resolve_sortformer_nemo
+
+    snapshots = tmp_path / "hub/models--nvidia--Nemotron-3-Diarization/snapshots"
+    other = snapshots / "ffffffffffffffffffffffffffffffffffffffff"
+    other.mkdir(parents=True)
+    (other / "other.nemo").touch()
+    with pytest.raises(FileNotFoundError, match=DEFAULT_N3_REVISION):
+        resolve_sortformer_nemo(hf_home=str(tmp_path))
+    released = snapshots / DEFAULT_N3_REVISION
+    released.mkdir()
+    checkpoint = released / "Nemotron-3-Diarization.nemo"
+    checkpoint.touch()
+    assert resolve_sortformer_nemo(hf_home=str(tmp_path)) == checkpoint

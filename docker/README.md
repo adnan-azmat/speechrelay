@@ -100,7 +100,7 @@ sbatch also writes a portable OCI archive.
 │   ├── model_config.yaml
 │   ├── model_int8.pt
 │   └── tokenizer/
-├── sortformer.nemo           # fp32 diar_streaming_sortformer_4spk-v2.1
+├── sortformer.nemo           # fp32 Nemotron-3-Diarization
 └── hf/                       # optional HF cache for non-explicit lookup
 ```
 
@@ -340,7 +340,7 @@ Both the `production` and `development` targets contain them. `NOTICE` names
 TS-ASR-Whisper (DiCoW / SE-DiCoW) and NeMo as the Apache-2.0 upstreams and lists
 the files in this repository that are modified derivatives of each, and it
 carries `Licensed by NVIDIA Corporation under the NVIDIA Open Model License` for
-`nemotron-speech-streaming-en-0.6b`, `diar_streaming_sortformer_4spk-v2.1` and
+`nemotron-speech-streaming-en-0.6b`, `Nemotron-3-Diarization` and
 the `SE-DiCoN-en` derivative. Do not publish an image or a source package
 without them — see [`../docs/LICENSING.md`](../docs/LICENSING.md) §7.
 

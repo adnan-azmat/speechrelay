@@ -318,8 +318,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--att",
-        default="70,13",
-        help="encoder att_context_size; shortening it costs accuracy AND speed",
+        default="70,9",
+        help="encoder left,right attention context; default 70,9 buffers 800 ms",
     )
     p.add_argument("--threads", type=int, default=16, help="torch thread budget in PHYSICAL cores")
     p.add_argument(

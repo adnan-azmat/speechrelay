@@ -29,7 +29,7 @@ claiming the next session can see unavailable work.
 
 ## Non-negotiable evidence and safety rules
 
-- Preserve measured defaults: exactly four Sortformer speaker slots; `max_asr_batch_rows = 2`; per-channel int8 for ASR only; diarizer, RNNT decoder, and joint stay fp32; `att_context=[70, 13]`; full 12-second TS enrollment; architecture-specific x86 FBGEMM artifacts; no arm64 artifact; diarizer cadence `12:4`, `fifo_len=188`, right context 4, `min_active_s=1.0`, and FDDT fusion on.
+- Preserve owner-approved serving defaults (N3 capacity remains unmeasured): eight internal N3 slots with at most four served speakers; `max_asr_batch_rows = 2`; per-channel int8 for ASR only; diarizer, RNNT decoder, and joint stay fp32; `att_context=[70, 9]`; full 12-second TS enrollment; architecture-specific x86 FBGEMM artifacts; no arm64 artifact; released N3 cadence `8:2`, `fifo_len=264`, speaker cache 264, update period 222, `min_active_s=1.0`, and FDDT fusion on.
 - Capacity claims need >=120-second sessions, flat lag, and measured worker layout. Do not extrapolate or turn a short/proxy result into accuracy, capacity, RTF, or deployment evidence.
 - No cloud resources, public exposure, network calls, sockets, credentials, or billable action without owner authorization. Never print tokens, credential contents, subscription IDs, tenant IDs, or environment values.
 - Heavy checkpoint tests and benchmarks go through Slurm, never a shared login node. The fast tier remains deterministic and model/network/sleep-free.

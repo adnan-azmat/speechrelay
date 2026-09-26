@@ -310,3 +310,15 @@ bootstrap binary must also be byte-reproducible.
 
 The template exposes no public IP or SSH rule. Use Azure Bastion/JIT through
 your established operations network if break-glass access is required.
+
+
+### N3 default migration (review branch, 2026-09-27)
+
+The model bundle's `sortformer.nemo` must now contain released
+`nvidia/Nemotron-3-Diarization` (checkpoint SHA-256
+`867c53f552998f772e5b5e5c082962ae85ee7ca5669c2bc17d7f615133d4e96d`).
+Retain the existing `se_dicon_int8/` bytes unchanged and regenerate bundle
+`SHA256SUMS`. Setting a new default repository does not replace an already
+mounted old `DICON_SORTFORMER_NEMO` file. An explicit old checkpoint remains
+an override, not an N3 deployment. Verify ready-event model identity.
+No image, bundle, or deployment was rolled out by this change.

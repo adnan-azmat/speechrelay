@@ -1,0 +1,15 @@
+{
+  "repository": "https://github.com/NVIDIA-NeMo/Speech",
+  "commit": "cf724ac337d1ebc7d0dda1e23fb80916f52927a5",
+  "source_sha256": {
+    "collections/asr/modules/transformer_encoder.py": "9df7cddd0a50ef0e8c78093644fb15987466475194380988e355bb241c4515dc",
+    "collections/asr/parts/packed_sequence.py": "6b927566c9f022ab0af4595c09c64729dfa8ec5bb939a4a3a659b5151e7323d3",
+    "collections/asr/modules/transformer_encoder_utils.py": "1de045b6db9671406ed37f236495085ef2394443aabfa84549f190e95890ef7a",
+    "collections/asr/modules/sortformer_modules.py": "ead9804248b45153a1abfbe54ba67fab3c1d418da904f025ade5500168e7ee7c",
+    "collections/asr/parts/submodules/subsampling.py": "ad9cdbff181ded2f896849317a975c3839c60e02a72c2cc19994b28ba56701d4",
+    "collections/asr/parts/submodules/multi_head_attention.py": "1588a3bbf87def7ff137d7481ddd4b70d774d2d07342c39cb42ed36177784096",
+    "core/classes/module.py": "57ddd73a82e89476bf607b79efc3a49fd38abb3ad9147de4dc899591dfbf54ca",
+    "collections/asr/models/sortformer_diar_models.py": "bd6624df8a0ad2edb3659592b3f711b6a093a0d801b364599fc95bc7361bb877"
+  },
+  "adaptations": "Private imports; TransformerEncoder only (no streaming-ASR class); selected inference methods and standalone component classes; no NeMo namespace replacement."
+}

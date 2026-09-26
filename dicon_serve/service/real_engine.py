@@ -175,7 +175,7 @@ class RealStreamingEngine:
         return {
             "backend": "pytorch",
             "asr": "SE-DiCoN-en",
-            "diarizer": "diar_streaming_sortformer_4spk-v2.1",
+            "diarizer": getattr(self.diarizer.model, "diarizer_name", "custom"),
             "speaker_matching": "Sortformer arrival-order cache prefilled by enrollment",
             "precision": "fp32 Sortformer; per-channel dynamic int8 ASR/enrollment",
             "algorithmic_latency_seconds": self.pipeline.algorithmic_latency_s,
@@ -235,7 +235,10 @@ class RealStreamingEngine:
             SpeakerCountSelector(
                 session.expected_num_speakers,
                 min_evidence_frames=self.config.slot_min_evidence_frames,
+                n_slots=self.pipeline.diarizer.n_slots,
+                max_speakers=self.config.pipeline.max_speakers,
             ),
+            probabilities=ProbabilityRing(slots=self.pipeline.diarizer.n_slots),
         )
         self.sessions[session.session_id] = state
         session.backend_state = state.generation

@@ -28,6 +28,7 @@ class _FakeSortformerModules:
                 "spkcache",
                 "spkcache_lengths",
                 "spkcache_preds",
+                "spkcache_compressed",
                 "fifo",
                 "fifo_lengths",
                 "mean_sil_emb",
@@ -272,7 +273,7 @@ class _FakeAsrModel:
         self.cfg = SimpleNamespace(decoding=SimpleNamespace(strategy="greedy_batch"))
         self.aligner = SimpleNamespace(frame_seconds=0.08)
         self._stno = self._stno_buffer = self._enroll_memories = None
-        self._dicon_streaming_att = [70, 13]
+        self._dicon_streaming_att = [70, 9]
 
     def to(self, _device):
         return self
@@ -425,3 +426,18 @@ def test_asr_fairness_skips_idle_without_starving_ready_rows():
     scheduler.submit(_asr_work(c))
     assert [event.row for event in scheduler.tick()] == [b]
     assert [event.row for event in scheduler.tick()] == [c]
+
+
+def test_n3_compression_state_is_per_session_and_snapshots_are_private():
+    scheduler = SortformerBatchScheduler(_fake_diarizer())
+    scheduler.add_session("old")
+    scheduler.add_session("new")
+    scheduler._states["old"].spkcache_compressed = torch.tensor([True])
+    scheduler._states["new"].spkcache_compressed = torch.tensor([False])
+    packed = scheduler._pack_states(["new", "old"])
+    assert packed.spkcache_compressed.tolist() == [False, True]
+    scheduler._split_states(["new", "old"], packed)
+    snapshot = scheduler.snapshot_session_state("old")
+    scheduler.restore_session_state("new", snapshot)
+    snapshot["spkcache_compressed"].fill_(False)
+    assert scheduler._states["new"].spkcache_compressed.item() is True

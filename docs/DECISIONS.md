@@ -1,5 +1,33 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-26 — #217's cutover: variable scopes narrowed, one scan with revocation; #93 stays parked
+
+**Owner decisions, asked at the end of the sixteenth session**, after the
+fence code was deployed (control `108c99f`, deployment
+`dpl_3HhindANFQeUCRv3sYwobXkPBsQd`, Ready 2026-09-26 09:25:53Z) and
+migration `0016` was applied.
+
+- **Quiescence step 3a is authorized.** On the Vercel project
+  `speechrelay-app`, `DATABASE_URL` and the `KEYSTORE_*` variables are scoped
+  to Production only, and the preview deployments that carry them are
+  deleted. Previews then run without the production database. Production
+  is never rolled back to a deployment older than the fence deployment
+  (control `docs/TRAPS.md`).
+- **One cutover scan is authorized, with revocation of its findings.** One
+  bounded, read-only scan of the production key table by #218's
+  `checkDatabaseKeys` and inventory, with bounds below the row count so the
+  resume path runs. A finding (a `revoked` projection the store still
+  accepts, or an unexpired, unrevoked credential labelled `project_orphan`
+  or `unmanaged`) is revoked with a Merge of `revoked_at` only, through the
+  fence's revoke path, and recorded on #217. It never creates, replaces or
+  reactivates a key, and it does not authorize any other store write.
+- **#93 stays parked**: the owner answered "Still parked" to the reminder.
+
+Not covered: any other Vercel setting, a store write beyond revoking the
+scan's findings, a second scan, or a worker deployment.
+
+Affected: #217, #218, #93.
+
 ## 2026-09-26 — Migration 0016 (`key_projections`) is authorized (#217); #93 stays parked
 
 **Owner decision, asked during the fifteenth session.** The owner authorized

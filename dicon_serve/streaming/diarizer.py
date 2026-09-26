@@ -12,10 +12,9 @@ Turning that into ASR conditioning has two steps:
    `other` is the union of the remaining slots, then pool it onto the encoder
    frame grid.
 
-**Precision note: do not quantize this model.** Measured on the real evaluation
-subset, int8 costs +0.58 pp cpWER end to end and +1.39 pp DER on AMI, for *no*
-speedup at all (0.243 -> 0.247 RTF). The diarizer is bound by per-step overhead,
-not by weight bandwidth. See `docs/DECISIONS.md`.
+**Precision note:** keep the diarizer fp32. Historical SF v2.1 measurements
+found no speed benefit from int8 and worse accuracy; those measurements are
+not N3 performance claims. See `docs/DECISIONS.md`.
 """
 
 from __future__ import annotations

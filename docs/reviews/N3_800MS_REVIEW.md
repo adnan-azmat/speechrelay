@@ -69,3 +69,13 @@ Reproduction scripts: `scripts/check_n3_backend.py` and
 login node. The native comparison needs the pinned NeMo Speech revision in
 PROVENANCE.json in its separate environment; the private path uses the unchanged
 serving environment. Compare matching NPZ arrays at atol2e-5/rtol1e-4.
+
+## Final clean-commit validation
+
+Slurm15758 completed successfully on commit
+`5bfe9cfd2af465b5d05689f4b63025b4f6f96a5f`, with a clean checkout before and
+after. It repeated the full serving smoke and native/private parity using the
+committed scripts. All checks passed; see `n3_800ms_evidence.json` for artifact
+and runtime fingerprints, scope and numerical differences. The committed fast
+suite passed801 tests with16 model-dependent skips. The following handoff commit
+only adds receipts and corrects documentation/copyright comments.

@@ -74,7 +74,7 @@ class PipelineConfig:
     fuse_fddt_layers: bool = True
 
     # --- diarizer ---------------------------------------------------------- #
-    #: fp32 ALWAYS. int8 on the diarizer buys no speed (0.243 -> 0.247 RTF) and
+    #: fp32 ALWAYS. Historical SF v2.1 int8 bought no speed (0.243 -> 0.247 RTF) and
     #: costs +0.58 pp cpWER / +1.39 pp DER. It is 14x more expensive per point
     #: than quantizing the ASR. Exposed only so the measurement is reproducible.
     quantize_diar: bool = False

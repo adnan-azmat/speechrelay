@@ -1,0 +1,127 @@
+{
+  "tested_commit": "5bfe9cfd2af465b5d05689f4b63025b4f6f96a5f",
+  "job": 15758,
+  "checkout_clean_before_and_after": true,
+  "serving": {
+    "passed": true,
+    "asr_artifact": "/home3/adnan/data/TS_ASR/cpu_eval_20260802/outputs/repo_readiness/prequant_current",
+    "diarizer": "/home3/adnan/.cache/huggingface/hub/models--nvidia--Nemotron-3-Diarization/blobs/867c53f552998f772e5b5e5c082962ae85ee7ca5669c2bc17d7f615133d4e96d",
+    "asr_context": [
+      70,
+      9
+    ],
+    "blank_bias": 0.5,
+    "require_artifact_hashes": false,
+    "asr_valid_out_len": 10,
+    "n3_slots": 8,
+    "served_speaker_cap": 4,
+    "diarizer_buffer_seconds": 0.8,
+    "mt_input_seconds": {
+      "meeting_a": 120.0108125,
+      "meeting_b": 121.0049375
+    },
+    "ts_enrollment_seconds": 12,
+    "event_counts": {
+      "meeting_a": 236,
+      "meeting_b": 72,
+      "target": 17
+    },
+    "wall_seconds": 148.97788692219183,
+    "scope": "Execution smoke only; repeated/reversed audio, legacy artifact permitted; no cpWER/capacity claim."
+  },
+  "parity": {
+    "features": {
+      "shape": [
+        1,
+        128,
+        112
+      ],
+      "max_abs": 0.0,
+      "mean_abs": 0.0,
+      "passed": true
+    },
+    "feature_lengths": {
+      "shape": [
+        1
+      ],
+      "max_abs": 0.0,
+      "mean_abs": 0.0,
+      "passed": true
+    },
+    "sync": {
+      "shape": [
+        1,
+        640,
+        8
+      ],
+      "max_abs": 6.984919309616089e-09,
+      "mean_abs": 6.298582488906135e-11,
+      "passed": true
+    },
+    "async": {
+      "shape": [
+        2,
+        640,
+        8
+      ],
+      "max_abs": 6.109476089477539e-07,
+      "mean_abs": 8.01668398331401e-10,
+      "passed": true
+    }
+  },
+  "parity_tolerance": {
+    "atol": 2e-05,
+    "rtol": 0.0001
+  },
+  "runtime": {
+    "nemo_version": "2.8.0rc0",
+    "direct_url_sha256": "2afa3fba8f3caed1cc5959ae3f3af6f73c04b757a788fc87d9b4cc8c8a8f3d85",
+    "vcs_commit": "8cad3a635a36782cb91571edcb4d1c4ec07b836e",
+    "archive_hash": null,
+    "python_environment": "/home3/adnan/conda-envs/dicon-cpu",
+    "torch_version_verified_by_smoke": "2.6.0+cu124"
+  },
+  "asr_artifact": {
+    "asr_artifact_path": "/home3/adnan/data/TS_ASR/cpu_eval_20260802/outputs/repo_readiness/prequant_current",
+    "manifest_sha256": "5d7c83ceb638669043d0a8fd91afb635b836c9d97c0baf9ba64db0f602dbaefe",
+    "files": {
+      "model_config.yaml": {
+        "sha256": "ab9bda6af86f420d30abe769da3bdfc2f7db4123dd12f4c17b772ca12057efe7",
+        "bytes": 20824
+      },
+      "model_int8.pt": {
+        "sha256": "32e7ef5975fa877c6be2e946816fd359ed41b9fe17a16c9a693a72141b2bb198",
+        "bytes": 1116878104
+      },
+      "manifest.json": {
+        "sha256": "5d7c83ceb638669043d0a8fd91afb635b836c9d97c0baf9ba64db0f602dbaefe",
+        "bytes": 966
+      }
+    },
+    "artifact_hash_enforcement": false,
+    "scope": "Existing legacy local artifact, loaded without modification. Not proof of deployed artifact equivalence.",
+    "torch_version_manifest": "2.6.0+cu124",
+    "source_nemo_manifest": "/home3/adnan/exp/DiCoN/se_dicon/se_dicon.nemo"
+  },
+  "vendor_provenance": {
+    "repository": "https://github.com/NVIDIA-NeMo/Speech",
+    "commit": "cf724ac337d1ebc7d0dda1e23fb80916f52927a5",
+    "source_sha256": {
+      "collections/asr/modules/transformer_encoder.py": "9df7cddd0a50ef0e8c78093644fb15987466475194380988e355bb241c4515dc",
+      "collections/asr/parts/packed_sequence.py": "6b927566c9f022ab0af4595c09c64729dfa8ec5bb939a4a3a659b5151e7323d3",
+      "collections/asr/modules/transformer_encoder_utils.py": "1de045b6db9671406ed37f236495085ef2394443aabfa84549f190e95890ef7a",
+      "collections/asr/modules/sortformer_modules.py": "ead9804248b45153a1abfbe54ba67fab3c1d418da904f025ade5500168e7ee7c",
+      "collections/asr/parts/submodules/subsampling.py": "ad9cdbff181ded2f896849317a975c3839c60e02a72c2cc19994b28ba56701d4",
+      "collections/asr/parts/submodules/multi_head_attention.py": "1588a3bbf87def7ff137d7481ddd4b70d774d2d07342c39cb42ed36177784096",
+      "core/classes/module.py": "57ddd73a82e89476bf607b79efc3a49fd38abb3ad9147de4dc899591dfbf54ca",
+      "collections/asr/models/sortformer_diar_models.py": "bd6624df8a0ad2edb3659592b3f711b6a093a0d801b364599fc95bc7361bb877"
+    },
+    "adaptations": "Private imports; TransformerEncoder only (no streaming-ASR class); selected inference methods and standalone component classes; no NeMo namespace replacement."
+  },
+  "scripts_sha256": {
+    "scripts/check_n3_serving.py": "04056afe25856bf07118e18eb5c0671f3f223484e171714c29d5c4c1b88e9bed",
+    "scripts/check_n3_backend.py": "b684e0e48d5f99f0d324b37889a3efdb47938449983df7f362efa14a3e86c80f"
+  },
+  "log": "/home3/adnan/DiCoN_NTU/reports/n3_clean_15758.log",
+  "scope": "CPU integration and numerical equivalence; not a production image, capacity, measured end-to-end latency, or cpWER proof. ASR legacy artifact hash enforcement disabled explicitly, original bytes unchanged."
+}

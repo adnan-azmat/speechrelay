@@ -141,7 +141,7 @@ Two checkpoints, neither shipped in this repo.
 huggingface-cli download Adnan256/SE-DiCoN-en se_dicon.nemo --local-dir /srv/models
 
 # 2. the diarizer: streaming Sortformer (471 MB); found via the HF cache
-huggingface-cli download nvidia/Nemotron-3-Diarization
+huggingface-cli download nvidia/Nemotron-3-Diarization --revision f667ed73aee57d40cc39428eb768b4fd87a0a29e
 ```
 
 Then either point at the `.nemo` directly, or build the fast-loading artifact

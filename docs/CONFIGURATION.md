@@ -74,7 +74,7 @@ The ASR checkpoint is also found via `$DICON_NEMO_PATH` if no path is given.
 | `diar_threshold` | `0.5` | slot activity threshold |
 | `diar_mask_mode` | `hard` | values sent to FDDT: thresholded `hard`, raw posterior `soft`, or symmetric power transform `sharp`. This does **not** change slot selection, which remains hard at `diar_threshold` |
 | `diar_soft_gamma` | `1.0` | exponent for `sharp`: `<1` flattens confidence toward 0.5, `>1` sharpens it. Historical gamma `0.7` gains at cadence `6:7` did not transfer to the historical SF `12:4` pipeline; ignored by `hard` and `soft` |
-| `quantize_diar` | `False` | **leave off.** int8 gives *no* speedup and costs +0.58 pp cpWER / +1.39 pp DER |
+| `quantize_diar` | `False` | **leave off.** Historical SF v2.1 int8 gave no speedup and cost +0.58 pp cpWER / +1.39 pp DER; N3 is unmeasured |
 | `min_active_s` | `1.0` | a slot must speak this long to earn an ASR stream. A spurious slot burned 0.136 RTF to emit zero words |
 | `max_speakers` | `4` | served speaker limit; N3 retains eight internal slots |
 

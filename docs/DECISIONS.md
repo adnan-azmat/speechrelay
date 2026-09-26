@@ -1,5 +1,30 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-26 — Migration 0016 (`key_projections`) is authorized (#217); #93 stays parked
+
+**Owner decision, asked during the fifteenth session.** The owner authorized
+applying control migration `0016_key_projections` to production Neon: one
+table, `key_projections` (a row per key id with surface, state
+`prepared`/`active`/`revoke_pending`/`revoked`, owner and project without
+foreign keys, a fixed revocation stamp and retry bookkeeping), two partial
+indexes, and a backfill from `api_keys` and `playground_grants`. The reviewed
+SQL is workspace `docs/planning/2026-09-26/cleanup-intent-217/0016_key_projections.sql`,
+proposed on #217 (comment 5843275885) with the quiescence protocol beside it.
+As for `0014` and `0015`, it is applied first, through the production
+environment pulled to a private scratch file deleted afterwards, and
+`/api/health` must answer 200 with the database `ahead` before any code whose
+journal includes it is pushed. The authorization covers this one migration:
+the table and indexes as drizzle-kit generates them from the schema, plus the
+reviewed backfill. A file that differs from the reviewed SQL in substance is
+reviewed again before it is applied. It does not authorize the cutover's
+Vercel variable-scope change or deletion of preview deployments, a live store
+write, or any other migration.
+
+#93 stays parked: the owner answered "Still parked" to the session's
+reminder.
+
+Affected: #217, #218, #93.
+
 ## 2026-09-25 — #93 stays parked (fourteenth session)
 
 **Owner, in the fourteenth session.** The closing reminder was answered

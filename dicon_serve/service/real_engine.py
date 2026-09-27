@@ -82,6 +82,7 @@ class _Transcript:
     # replaceable in-flight word.
     published_words: int = 0
     open_word: str = ""
+    time_origin_seconds: float = 0.0
 
     def commit(self, words: Sequence, open_word: str) -> dict | None:
         """Append committed words; return the partial delta to publish.
@@ -701,40 +702,43 @@ class RealStreamingEngine:
             transcript.mel_index += _cfg_value(self.asr.model.encoder.streaming_cfg.shift_size)
             transcript.frame_cursor += emission.emitted_frames
             transcript.started = True
-            # RNNT greedy output is monotonic, so a closed word never changes.
-            # The only revisable text is the word still being spelled.
-            open_word = "".join(emission.partial_tokens).replace("▁", "").strip()
-            speaker = "target" if state.mode is Mode.TS else f"speaker_{emission.row.slot}"
-            if emission.final:
-                transcript.words.extend(emission.words)
-                events[state.session_id].append(
-                    EngineEvent(
-                        "final",
-                        {
-                            "speaker": speaker,
-                            "text": " ".join(word.word for word in transcript.words),
-                            "start_s": 0.0,
-                            "end_s": state.received / 16_000,
-                            "target_confidence": None,
-                            "_words": list(transcript.words),
-                        },
-                    )
-                )
-                state.rows.pop(emission.row.slot, None)
-                continue
-            delta = transcript.commit(emission.words, open_word)
-            if delta is not None:
-                events[state.session_id].append(
-                    EngineEvent(
-                        "partial",
-                        {
-                            "speaker": speaker,
-                            **delta,
-                            "audio_end_s": transcript.frame_cursor / SORTFORMER_FRAME_HZ,
-                        },
-                    )
-                )
+            self._publish_emission(state, transcript, emission, events[state.session_id])
         return bool(emitted)
+
+    def _publish_emission(self, state, transcript, emission, events):
+        # RNNT greedy output is monotonic, so a closed word never changes.
+        # The only revisable text is the word still being spelled.
+        open_word = "".join(emission.partial_tokens).replace("▁", "").strip()
+        speaker = "target" if state.mode is Mode.TS else f"speaker_{emission.row.slot}"
+        if emission.final:
+            transcript.words.extend(emission.words)
+            events.append(
+                EngineEvent(
+                    "final",
+                    {
+                        "speaker": speaker,
+                        "text": " ".join(word.word for word in transcript.words),
+                        "start_s": 0.0,
+                        "end_s": state.received / 16_000,
+                        "target_confidence": None,
+                        "_words": list(transcript.words),
+                    },
+                )
+            )
+            state.rows.pop(emission.row.slot, None)
+            return
+        delta = transcript.commit(emission.words, open_word)
+        if delta is not None:
+            events.append(
+                EngineEvent(
+                    "partial",
+                    {
+                        "speaker": speaker,
+                        **delta,
+                        "audio_end_s": transcript.frame_cursor / SORTFORMER_FRAME_HZ,
+                    },
+                )
+            )
 
     def _tail_below_one_encoder_frame(
         self,
@@ -824,12 +828,7 @@ class RealStreamingEngine:
             return None
         end_frame = min(state.probabilities.end, transcript.frame_cursor + required)
         probs = state.probabilities.slice(transcript.frame_cursor, end_frame)
-        mode = "soft" if state.mode is Mode.TS else self.pipeline.cfg.diar_mask_mode
-        conditioned = slot_conditioning_from_probs(probs, mask_mode=mode)
-        target = conditioned[:, transcript.row.slot]
-        others = np.delete(conditioned, transcript.row.slot, axis=1)
-        other = others.max(axis=1)
-        stno = derive_stno_from_activity(target, other)
+        stno = self._conditioning(state, transcript, probs)
         if stno.shape[1] < required:
             padding = np.zeros((4, required - stno.shape[1]), dtype=np.float32)
             padding[0] = 1.0
@@ -843,6 +842,14 @@ class RealStreamingEngine:
             min(end_mel * hop, state.audio.end) / 16_000,
             is_last,
         )
+
+    def _conditioning(self, state, transcript, probs):
+        mode = "soft" if state.mode is Mode.TS else self.pipeline.cfg.diar_mask_mode
+        conditioned = slot_conditioning_from_probs(probs, mask_mode=mode)
+        target = conditioned[:, transcript.row.slot]
+        others = np.delete(conditioned, transcript.row.slot, axis=1)
+        other = others.max(axis=1)
+        return derive_stno_from_activity(target, other)
 
     # -------------------------------------------------------------- lifecycle
 

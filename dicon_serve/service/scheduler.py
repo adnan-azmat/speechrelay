@@ -822,11 +822,12 @@ class Scheduler:
         if len(active) >= self.config.max_sortformer_sessions:
             self.metrics.inc("session_rejections")
             raise Overloaded("Sortformer-session admission limit reached")
-        # `auto` must count as 4: it already reserves four ASR rows below, and
-        # exempting it would leave a hole through this cap. This applies to TS
-        # too because the diarizer processes every talker in the mix.
+        # Auto needs the full identity grant: four normally, eight for HEAT4.
+        # Recognition rows are a separate limit under HEAT4.
         declared = (
-            4 if request.expected_num_speakers == "auto" else int(request.expected_num_speakers)
+            self.config.speaker_identity_limit
+            if request.expected_num_speakers == "auto"
+            else int(request.expected_num_speakers)
         )
         if declared > self.config.max_speakers_per_session:
             self.metrics.inc("session_rejections")
@@ -843,6 +844,9 @@ class Scheduler:
                 4 if request.expected_num_speakers == "auto" else int(request.expected_num_speakers)
             )
         )
+        if self.config.asr_engine == "heat4" and request.mode is Mode.MT:
+            # Replacements can use every recognition stream even in a one-speaker session.
+            reserved_rows = 4
         if (
             sum(session.active_rows for session in active) + reserved_rows
             > self.config.max_asr_rows

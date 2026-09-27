@@ -46,6 +46,7 @@ def test_shipped_four_core_four_speaker_fleet_is_unchanged():
 
 def test_server_resolves_speakers_before_sessions(monkeypatch):
     captured = {}
+    monkeypatch.setenv("DICON_ASR_ENGINE", "dicon")
     monkeypatch.setenv("DICON_PREQUANT_ARTIFACT", "/tmp/prequant.pt")
     monkeypatch.setenv("DICON_THREADS", "8")
     monkeypatch.setenv("DICON_MAX_SPEAKERS_PER_SESSION", "2")

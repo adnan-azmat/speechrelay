@@ -34,7 +34,7 @@ from dicon_serve.service.keystore import (
 # sha256 of dicon_serve/service/keystore.py as vendored into speechrelay-control.
 # Last moved by #217: Table issuing inserts, and a revocation-only row reads as
 # no key.
-PINNED_KEYSTORE_SHA256 = "da4eccfc3196423af0065c4d1b7c0bd75e72a7386d8e9550620742f3d5de7a08"
+PINNED_KEYSTORE_SHA256 = "b89260fd7178ae9186db0414f96767e20334bc553660679e0accfb9b702d6ca9"
 
 _SOURCE = Path(keystore.__file__)
 

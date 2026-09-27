@@ -1,0 +1,149 @@
+"""Offline admission and artifact gates; real inference runs only under Slurm."""
+
+import asyncio
+import hashlib
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from dicon_serve.service.app import create_app
+from dicon_serve.service.config import ServiceConfig
+from dicon_serve.service.engine import EchoEngine
+from dicon_serve.service.heat_artifact import verify_heat4_artifact
+from dicon_serve.service.keystore import FileKeyStore
+
+
+def config(engine):
+    return ServiceConfig(
+        asr_engine=engine,
+        heat4_artifact="heat4.nemo" if engine == "heat4" else None,
+        max_speakers_per_session=8 if engine == "heat4" else 4,
+        max_asr_rows=4,
+        batch_wait_ms=1,
+        drain_timeout_seconds=0.01,
+    )
+
+
+@pytest.mark.parametrize("engine", ["dicon", "heat4"])
+@pytest.mark.parametrize("count", [5, 8, "auto"])
+def test_engine_gates_http_and_websocket_speaker_counts(engine, count):
+    app = create_app(EchoEngine, config(engine))
+    accepted = engine == "heat4" or count == "auto"
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/sessions", json={"mode": "mt_asr", "expected_num_speakers": count}
+        )
+        assert response.status_code == (200 if accepted else 422)
+        if accepted:
+            assert client.get("/v1/metadata").json()["limits"]["asr_engine"] == engine
+    with (
+        TestClient(create_app(EchoEngine, config(engine))) as client,
+        client.websocket_connect("/v1/stream", subprotocols=["dicon.v1"]) as ws,
+    ):
+        ws.send_json({"type": "session.create", "mode": "mt_asr", "expected_num_speakers": count})
+        event = ws.receive_json()
+        assert event["type"] == ("session.accepted" if accepted else "error")
+        if not accepted:
+            assert event["code"] == "validation"
+
+
+@pytest.mark.parametrize(
+    "engine,scope,count,accepted",
+    [
+        ("heat4", "speakers_8", 8, True),
+        ("heat4", "speakers_5", 5, True),
+        ("heat4", "speakers_5", "auto", False),
+        ("heat4", "speakers_08", 2, False),
+        ("heat4", "speakers_9", 2, False),
+        ("dicon", "speakers_8", 2, False),
+    ],
+)
+def test_engine_gates_entitlements(tmp_path, engine, scope, count, accepted):
+    store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
+    issued = asyncio.run(store.issue(label="fixture", scopes=("asr", "mode_mt", scope)))
+    with TestClient(create_app(EchoEngine, config(engine), store)) as client:
+        response = client.post(
+            "/v1/sessions",
+            json={"mode": "mt_asr", "expected_num_speakers": count},
+            headers={"Authorization": "Bearer " + issued.token},
+        )
+        assert response.status_code == (200 if accepted else 403)
+
+
+def test_manifest_hash_and_policy_are_required(tmp_path):
+    checkpoint = tmp_path / "heat4.nemo"
+    checkpoint.write_bytes(b"fixture weights")
+    manifest = {
+        "arm": "heat4",
+        "recognition_streams": 4,
+        "routing": "least_recent",
+        "attribution_anchor": "span",
+        "attribution_lookback_seconds": 1.28,
+        "sha256": hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
+    }
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest))
+    assert verify_heat4_artifact(str(checkpoint)) == checkpoint
+    checkpoint.write_bytes(b"changed weights")
+    with pytest.raises(ValueError, match="SHA256"):
+        verify_heat4_artifact(str(checkpoint))
+    manifest["routing"] = "first_free"
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="policy"):
+        verify_heat4_artifact(str(checkpoint))
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_heat_reserves_four_rows_even_for_small_expected_count(count):
+    from dataclasses import replace
+
+    cfg = replace(config("heat4"), max_asr_rows=2)
+    with TestClient(create_app(EchoEngine, cfg)) as client:
+        response = client.post(
+            "/v1/sessions", json={"mode": "mt_asr", "expected_num_speakers": count}
+        )
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "overload"
+
+
+def test_server_wires_explicit_heat_precision_without_default_artifact(monkeypatch):
+    from dicon_serve.service import heat_engine, server
+
+    for name in ("DICON_PREQUANT_ARTIFACT", "DICON_MAX_SPEAKERS_PER_SESSION"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DICON_ASR_ENGINE", "heat4")
+    monkeypatch.setenv("DICON_HEAT4_ARTIFACT", "heat4.nemo")
+    monkeypatch.setenv("DICON_HEAT4_PRECISION", "int8")
+    monkeypatch.setattr(server, "create_app", lambda factory, cfg, store: (factory(), cfg))
+    monkeypatch.setattr(server, "build_key_store_from_env", lambda _: None)
+    monkeypatch.setattr(heat_engine, "HeatStreamingEngine", lambda cfg: cfg)
+    engine, cfg = server.build_app_from_env()
+    assert cfg.max_speakers_per_session == 8
+    assert engine.pipeline.quantize_asr
+    assert not engine.pipeline.quantize_diar
+    assert engine.pipeline.nemo_path == "heat4.nemo"
+    assert engine.pipeline.prequant_artifact is None
+    assert engine.max_asr_batch_rows == 2
+
+
+def test_server_defaults_to_one_heat4_int8_session(monkeypatch):
+    from dicon_serve.service import heat_engine, server
+
+    for name in (
+        "DICON_ASR_ENGINE",
+        "DICON_HEAT4_PRECISION",
+        "DICON_MAX_SESSIONS",
+        "DICON_MAX_ASR_ROWS",
+        "DICON_MAX_SPEAKERS_PER_SESSION",
+        "DICON_PREQUANT_ARTIFACT",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DICON_HEAT4_ARTIFACT", "heat4.nemo")
+    monkeypatch.setattr(server, "create_app", lambda factory, cfg, store: (factory(), cfg))
+    monkeypatch.setattr(server, "build_key_store_from_env", lambda _: None)
+    monkeypatch.setattr(heat_engine, "HeatStreamingEngine", lambda cfg: cfg)
+    engine, cfg = server.build_app_from_env()
+    assert (cfg.asr_engine, cfg.heat4_precision) == ("heat4", "int8")
+    assert (cfg.max_sessions, cfg.max_asr_rows, cfg.max_speakers_per_session) == (1, 4, 8)
+    assert engine.pipeline.quantize_asr and not engine.pipeline.quantize_diar

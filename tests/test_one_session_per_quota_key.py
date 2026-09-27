@@ -35,9 +35,12 @@ def _issue(tmp_path: Path, quota: float | None):
         store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
         issued = await store.issue(label="grant")
         stored = await store._get(issued.record.key_id)
-        await store._put(
-            _StoredKey(
-                _replace(stored.record, quota_audio_seconds=quota), stored.salt, stored.digest
+        await store._mutate(
+            lambda keys: keys.__setitem__(
+                stored.record.key_id,
+                _StoredKey(
+                    _replace(stored.record, quota_audio_seconds=quota), stored.salt, stored.digest
+                ),
             )
         )
         return store, issued.token

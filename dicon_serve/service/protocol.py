@@ -84,6 +84,14 @@ class WebSocketSessionCreate(SessionCreate):
     type: Literal["session.create"] = "session.create"
 
 
+class HeatSessionCreate(SessionCreate):
+    expected_num_speakers: Literal["auto", 1, 2, 3, 4, 5, 6, 7, 8] = "auto"
+
+
+class HeatWebSocketSessionCreate(HeatSessionCreate):
+    type: Literal["session.create"] = "session.create"
+
+
 class SessionAccepted(StrictModel):
     session_id: str
     request_id: str
@@ -186,7 +194,7 @@ class FinalTranscript(EventBase):
 
 class SpeakerUpdate(EventBase):
     type: Literal["speaker.update"] = "speaker.update"
-    slot: int | None = Field(default=None, ge=0, le=3)
+    slot: int | None = Field(default=None, ge=0, le=7)
     speaker: str
     status: Literal["candidate", "admitted", "suppressed", "target_locked", "target_not_found"]
     confidence: float | None = Field(default=None, ge=-1, le=1)

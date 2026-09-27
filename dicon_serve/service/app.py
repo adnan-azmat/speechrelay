@@ -56,6 +56,8 @@ from dicon_serve.service.protocol import (
     EnrollmentSubmit,
     HandshakeError,
     HealthResponse,
+    HeatSessionCreate,
+    HeatWebSocketSessionCreate,
     MetadataResponse,
     Mode,
     Ping,
@@ -281,7 +283,9 @@ def create_app(
                 "max_sessions_with_enrollment": cfg.max_sessions_with_enrollment,
                 "max_audio_seconds": cfg.max_audio_seconds,
                 "max_enrollment_seconds": cfg.max_enrollment_seconds,
-                "expected_num_speakers": ["auto", 1, 2, 3, 4],
+                "asr_engine": cfg.asr_engine,
+                "expected_num_speakers": ["auto", *range(1, cfg.speaker_identity_limit + 1)],
+                "recognition_stream_limit": 4,
                 "max_speakers_per_session": cfg.max_speakers_per_session,
             },
         )
@@ -323,7 +327,6 @@ def create_app(
             stats = await scheduler.stats()
         return {"draining": True, "active_sessions": stats["active_sessions"]}
 
-    @app.post("/v1/sessions")
     async def create_session(
         connection: Request,
         request: SessionCreate,
@@ -346,6 +349,11 @@ def create_app(
             quota_consumed_at_admission=principal.consumed_audio_seconds,
             storage_surface=_storage_surface(principal),
         )
+
+    create_model = HeatSessionCreate if cfg.asr_engine == "heat4" else SessionCreate
+    ws_create = TypeAdapter(HeatWebSocketSessionCreate) if cfg.asr_engine == "heat4" else _WS_CREATE
+    create_session.__annotations__["request"] = create_model
+    app.post("/v1/sessions")(create_session)
 
     @app.websocket("/v1/sessions/{session_id}/stream")
     async def stream(
@@ -406,8 +414,8 @@ def create_app(
         session_id = None
         try:
             raw = await asyncio.wait_for(websocket.receive_text(), timeout=cfg.idle_timeout_seconds)
-            requested = _WS_CREATE.validate_json(raw)
-            create = SessionCreate.model_validate(requested.model_dump(exclude={"type"}))
+            requested = ws_create.validate_json(raw)
+            create = create_model.model_validate(requested.model_dump(exclude={"type"}))
             _enforce_entitlements(principal, create, scheduler)
             accepted = await scheduler.create(
                 create,
@@ -467,9 +475,11 @@ def create_app(
         _enforce_scope(principal, "asr")
         try:
             expected = "auto" if expected_num_speakers == "auto" else int(expected_num_speakers)
-            create = SessionCreate(mode=mode, expected_num_speakers=expected)
+            create = create_model(mode=mode, expected_num_speakers=expected)
         except (ValueError, ValidationError) as exc:
-            raise InvalidRequest("expected_num_speakers must be auto or 1..4") from exc
+            raise InvalidRequest(
+                f"expected_num_speakers must be auto or 1..{cfg.speaker_identity_limit}"
+            ) from exc
         _enforce_entitlements(principal, create, scheduler)
         upload_limit = int(cfg.max_audio_seconds * cfg.sample_rate * 4) + 1_000_000
         body = await _read_limited_body(request, upload_limit)
@@ -995,6 +1005,8 @@ def _enforce_entitlements(
     established unrestricted behavior for pre-existing capabilities, just as
     they do for route scopes. Content retention remains fail-closed.
     """
+    if scheduler.config.asr_engine == "heat4" and request.mode is not Mode.MT:
+        raise InvalidRequest("heat4 supports mt_asr only")
     # Content retention did not exist when unscoped keys were issued, so an
     # empty scope list cannot grant it. This follows the fail-closed direction
     # for malformed `speakers_*` scopes below. It applies only to issued keys:
@@ -1015,19 +1027,20 @@ def _enforce_entitlements(
     ):
         scheduler.metrics.inc("entitlement_rejections")
         raise Forbidden("token is not entitled to this mode")
-    # A `speakers_*` scope that is not one of the four valid names is a
+    # A `speakers_*` scope not supported by the configured engine is a
     # malformed grant, and it must fail CLOSED. Ignoring it would silently
     # leave the key unrestricted on speaker count -- an issuance typo such as
     # `speakers_10` would widen the grant instead of narrowing it, which is the
     # wrong direction for a security control.
     speaker_scopes = [scope for scope in principal.scopes if scope.startswith("speakers_")]
-    valid = {"speakers_1": 1, "speakers_2": 2, "speakers_3": 3, "speakers_4": 4}
+    limit = scheduler.config.speaker_identity_limit
+    valid = {f"speakers_{i}": i for i in range(1, limit + 1)}
     if any(scope not in valid for scope in speaker_scopes):
         scheduler.metrics.inc("entitlement_rejections")
         raise Forbidden("token carries a malformed speaker entitlement")
     speaker_limits = [valid[scope] for scope in speaker_scopes]
     declared_speakers = (
-        4 if request.expected_num_speakers == "auto" else int(request.expected_num_speakers)
+        limit if request.expected_num_speakers == "auto" else int(request.expected_num_speakers)
     )
     if speaker_limits and declared_speakers > min(speaker_limits):
         scheduler.metrics.inc("entitlement_rejections")

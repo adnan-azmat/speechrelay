@@ -1254,11 +1254,14 @@ def test_quota_refuses_keys_but_never_static_principals(tmp_path):
         store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
         issued = await store.issue(label="trial")
         stored = await store._get(issued.record.key_id)
-        await store._put(
-            _StoredKey(
-                _replace(stored.record, quota_audio_seconds=1.0, consumed_audio_seconds=1.0),
-                stored.salt,
-                stored.digest,
+        await store._mutate(
+            lambda keys: keys.__setitem__(
+                stored.record.key_id,
+                _StoredKey(
+                    _replace(stored.record, quota_audio_seconds=1.0, consumed_audio_seconds=1.0),
+                    stored.salt,
+                    stored.digest,
+                ),
             )
         )
         return store, issued
@@ -1323,11 +1326,14 @@ def test_expired_token_fails_authentication_before_scope(tmp_path):
         store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
         issued = await store.issue(label="expired", scopes=("asr",), ttl_seconds=1)
         stored = await store._get(issued.record.key_id)
-        await store._put(
-            _StoredKey(
-                _replace(stored.record, expires_at=stored.record.created_at),
-                stored.salt,
-                stored.digest,
+        await store._mutate(
+            lambda keys: keys.__setitem__(
+                stored.record.key_id,
+                _StoredKey(
+                    _replace(stored.record, expires_at=stored.record.created_at),
+                    stored.salt,
+                    stored.digest,
+                ),
             )
         )
         return store, issued
@@ -1649,6 +1655,7 @@ def test_websocket_throttle_honours_forwarded_header_from_a_trusted_peer():
 
 
 def test_throttle_trusted_peer_misconfiguration_is_refused(monkeypatch):
+    monkeypatch.setenv("DICON_ASR_ENGINE", "dicon")
     monkeypatch.setenv("DICON_PREQUANT_ARTIFACT", "/not-used-by-app-construction")
     monkeypatch.setenv("DICON_THROTTLE_TRUSTED_PEERS", "10.0.0.0/8,junk")
     with pytest.raises(ValueError, match="junk"):
@@ -1758,11 +1765,14 @@ def test_websocket_bearer_subprotocol_enforces_expiry_and_asr_scope(tmp_path):
         store = FileKeyStore(tmp_path / "keys.json", track_last_used=False)
         expired = await store.issue(label="expired", scopes=("asr",), ttl_seconds=1)
         stored = await store._get(expired.record.key_id)
-        await store._put(
-            _StoredKey(
-                _replace(stored.record, expires_at=stored.record.created_at),
-                stored.salt,
-                stored.digest,
+        await store._mutate(
+            lambda keys: keys.__setitem__(
+                stored.record.key_id,
+                _StoredKey(
+                    _replace(stored.record, expires_at=stored.record.created_at),
+                    stored.salt,
+                    stored.digest,
+                ),
             )
         )
         admin_only = await store.issue(label="admin", scopes=("admin",))

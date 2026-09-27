@@ -45,7 +45,9 @@ def resolve_checkpoint(path_or_glob: str | None = None) -> str:
     return matches[0]
 
 
-def load_dicon_model(nemo_path: str | None = None, map_location: str = "cpu"):
+def load_dicon_model(
+    nemo_path: str | None = None, map_location: str = "cpu", *, strict: bool = False
+):
     """Restore SE-DiCoN-en for inference.
 
     Dataset sections are blanked before construction. `restore_from` normally
@@ -75,7 +77,7 @@ def load_dicon_model(nemo_path: str | None = None, map_location: str = "cpu"):
         nemo_path,
         override_config_path=cfg,
         map_location=torch.device(map_location),
-        strict=False,
+        strict=strict,
     )
     model.eval()
     n_params = sum(p.numel() for p in model.parameters())

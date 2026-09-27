@@ -31,11 +31,20 @@ from dicon_serve.service.real_engine import (
 
 
 def build_app_from_env():
-    artifact = _required("DICON_PREQUANT_ARTIFACT")
+    # HEAT4 is the served default (owner, 2026-09-27): N3 fp32 identities
+    # routed onto four recognition rows, one session per worker, int8 ASR.
+    asr_engine = os.environ.get("DICON_ASR_ENGINE", "heat4")
+    if asr_engine not in {"dicon", "heat4"}:
+        raise ValueError("DICON_ASR_ENGINE must be dicon or heat4")
+    heat4_artifact = _required("DICON_HEAT4_ARTIFACT") if asr_engine == "heat4" else None
+    artifact = _required("DICON_PREQUANT_ARTIFACT") if asr_engine == "dicon" else None
     threads = _int("DICON_THREADS", 16)
     max_speakers, speaker_warning = resolve_max_speakers(
         threads, _optional_int("DICON_MAX_SPEAKERS_PER_SESSION")
     )
+    if asr_engine == "heat4":
+        max_speakers = _int("DICON_MAX_SPEAKERS_PER_SESSION", 8)
+        speaker_warning = None
     if speaker_warning is not None:
         logging.getLogger("dicon_serve.server").warning(
             "admission.speaker_width_unmeasured",
@@ -50,6 +59,11 @@ def build_app_from_env():
     max_sessions, admission_warning = resolve_max_sessions(
         threads, _optional_int("DICON_MAX_SESSIONS"), max_speakers
     )
+    if asr_engine == "heat4":
+        # One HEAT4 session kept real time only with every core of a 16-core
+        # worker (int8, Slurm 15856); eight cores lagged (15855).
+        max_sessions = _int("DICON_MAX_SESSIONS", 1)
+        admission_warning = None
     if admission_warning is not None:
         logging.getLogger("dicon_serve.server").warning(
             "admission.width_unmeasured",
@@ -65,6 +79,9 @@ def build_app_from_env():
     max_asr_rows, rows_warning = resolve_max_asr_rows(
         threads, _optional_int("DICON_MAX_ASR_ROWS"), max_sessions, max_speakers
     )
+    if asr_engine == "heat4":
+        max_asr_rows = _int("DICON_MAX_ASR_ROWS", 4 * max_sessions)
+        rows_warning = None
     if rows_warning is not None:
         logging.getLogger("dicon_serve.server").warning(
             "admission.rows_unreachable",
@@ -95,6 +112,11 @@ def build_app_from_env():
             },
         )
     service = ServiceConfig(
+        asr_engine=asr_engine,
+        heat4_artifact=heat4_artifact,
+        heat4_precision=(
+            os.environ.get("DICON_HEAT4_PRECISION", "int8") if asr_engine == "heat4" else "fp32"
+        ),
         max_sessions=max_sessions,
         max_sortformer_sessions=_int("DICON_MAX_SORTFORMER_SESSIONS", 4),
         max_speakers_per_session=max_speakers,
@@ -126,6 +148,8 @@ def build_app_from_env():
         **content_overrides,
     )
     pipeline = PipelineConfig(
+        nemo_path=heat4_artifact,
+        quantize_asr=asr_engine == "heat4" and service.heat4_precision == "int8",
         prequant_artifact=artifact,
         require_artifact_hashes=True,
         sortformer_nemo=os.environ.get("DICON_SORTFORMER_NEMO"),
@@ -145,9 +169,15 @@ def build_app_from_env():
         target_prefill_chunk_frames=_int("DICON_TARGET_PREFILL_CHUNK_FRAMES", 192),
         enrollment_cache_entries=_int("DICON_ENROLLMENT_CACHE_ENTRIES", 0),
     )
-    return create_app(
-        lambda: RealStreamingEngine(engine), service, build_key_store_from_env(os.environ)
-    )
+
+    def build_engine():
+        if service.asr_engine == "heat4":
+            from dicon_serve.service.heat_engine import HeatStreamingEngine
+
+            return HeatStreamingEngine(engine)
+        return RealStreamingEngine(engine)
+
+    return create_app(build_engine, service, build_key_store_from_env(os.environ))
 
 
 def build_key_store_from_env(env: Mapping[str, str]) -> KeyStore | None:

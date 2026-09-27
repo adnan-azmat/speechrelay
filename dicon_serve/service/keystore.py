@@ -375,7 +375,8 @@ class FileKeyStore(_CachingKeyStore):
                 raise
         await asyncio.to_thread(write)
 
-    async def _mutate(self, change: Callable[[dict[str, _StoredKey]], Any]) -> Any:
+    async def _mutate(self, change: Callable[[dict[str, _StoredKey]], Any],
+                      *, new_key_id: str | None = None) -> Any:
         """Hold a process-wide POSIX lock across read, modify, and replace."""
         def mutate() -> Any:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -384,6 +385,9 @@ class FileKeyStore(_CachingKeyStore):
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
                 try:
                     raw = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else []
+                    if new_key_id is not None and any(
+                            item.get("key_id") == new_key_id for item in raw):
+                        raise ValueError("key id already exists")
                     keys = {stored.record.key_id: stored
                             for stored in map(_decode, raw) if stored is not None}
                     # Revocation-only entries are written back untouched: they
@@ -419,7 +423,9 @@ class FileKeyStore(_CachingKeyStore):
 
     async def _put(self, stored: _StoredKey) -> None:
         async with self._lock:
-            await self._mutate(lambda keys: keys.__setitem__(stored.record.key_id, stored))
+            await self._mutate(
+                lambda keys: keys.__setitem__(stored.record.key_id, stored),
+                new_key_id=stored.record.key_id)
 
     async def _revoke(self, key_id: str, when: datetime) -> bool:
         def revoke(keys: dict[str, _StoredKey]) -> bool:

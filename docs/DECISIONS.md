@@ -1,5 +1,35 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-27 — HEAT4 with N3 is the served default: one session per worker, int8 ASR, eight identities
+
+**Owner decisions in the seventeenth session**, after the HEAT4 integration
+lane (Codex gpt-6-astra, reviewed and re-tested by the orchestrator) and its
+Slurm measurements (workspace `docs/planning/2026-09-27/heat4-integration/`).
+
+- **The served default is HEAT4 + N3.** The worker's default engine is
+  `heat4`: the released Nemotron-3-Diarization (revision `f667ed73`) in fp32
+  at the 800 ms profile, and the trained HEAT4 ASR (DiCoN_NTU job 14673). Up to
+  eight speaker identities per session, at most four recognized at once (four
+  ASR rows, batch ceiling two). `DICON_ASR_ENGINE=dicon` keeps the previous
+  engine, which is still the only one with TS.
+- **HEAT4's ASR runs in int8** (per channel; N3, decoder and joint stay fp32).
+  On the 24 held-out windows int8 scored 30.86% and fp32 31.11% tcpWER, a
+  difference within noise; int8 kept real time on 16 cores and fp32 did not
+  (Slurm 15853–15856, Intel Xeon Gold 6238R).
+- **One session per worker VM.** Only the 16-core layout kept real time; more
+  sessions need more VMs. The fleet's AMD CPU is not yet measured.
+- **The playground defaults to eight speakers** (control `PLAYGROUND_SPEAKERS`,
+  play `NEXT_PUBLIC_PLAYGROUND_MAX_SPEAKERS`, both default 8). A worker on the
+  old engine refuses such a grant, so every fleet window from now on needs the
+  HEAT4 image (#251) or the two variables set back to 2.
+- **Stage HEAT4 on the demo worker now** for the open window, tested first.
+
+Still open, and not waived: a matched quality gate against the previous
+engine, flat lag on the fleet's own CPU, and recovery of all eight identities.
+No capacity, latency or speaker figure is published.
+
+Affected: #251, #196, #249.
+
 ## 2026-09-27 — A demo window on N3 fp32; eight speakers through HEAT4; measure on the cluster
 
 **Owner requests in the seventeenth session** (2026-09-26 22:50Z onwards).

@@ -16,6 +16,7 @@ from dicon_serve.service.protocol import (
     Completed,
     ErrorEvent,
     FinalTranscript,
+    HeatSessionCreate,
     Mode,
     PartialTranscript,
     QuotaWarning,
@@ -100,7 +101,7 @@ def test_fixture_is_canonical_and_versioned_to_this_supplier_revision():
     fixture = ROOT / "speechrelay-contracts.json"
     value = json.loads(fixture.read_text())
     assert fixture.read_bytes() == canonical(value)
-    assert value["supplier_revision"] == "d802aefea5078d7c593c9bed1a3e39408422b248"
+    assert value["supplier_revision"] == "42b742db626ef8631c60b18cb9a4365bf18176f0"
     metadata_path = ROOT / "metadata.json"
     metadata = json.loads(metadata_path.read_text())
     assert metadata["supplier_git_revision"] == value["supplier_revision"]
@@ -205,6 +206,7 @@ def test_playground_issued_scopes_are_enforced_by_worker():
 
     class SchedulerStub:
         metrics = Metrics()
+        config = ServiceConfig()
 
     principal = Principal(kind="key", key_id="a" * 16, scopes=tuple(policy["issued_scopes"]))
     scheduler = SchedulerStub()
@@ -324,3 +326,26 @@ def test_stored_playground_manifest_is_what_the_recorder_writes(tmp_path):
     assert _recorded_playground_manifest(tmp_path) == pinned
     assert pinned["surface"] == "playground"
     assert pinned["project_id"] is not None
+
+
+def engine_policies():
+    return {
+        "dicon": {"expected_num_speakers": ["auto", 1, 2, 3, 4], "recognition_stream_limit": 4},
+        "heat4": {
+            "expected_num_speakers": ["auto", 1, 2, 3, 4, 5, 6, 7, 8],
+            "recognition_stream_limit": 4,
+        },
+    }
+
+
+def test_engine_contract_keeps_default_and_gates_eight_identities():
+    pinned = json.loads((ROOT / "speechrelay-contracts.json").read_text())["examples"][
+        "asr_engine_policies"
+    ]
+    assert pinned == engine_policies()
+    for engine, policy in pinned.items():
+        model = HeatSessionCreate if engine == "heat4" else SessionCreate
+        for count in policy["expected_num_speakers"]:
+            assert model(mode=Mode.MT, expected_num_speakers=count).expected_num_speakers == count
+    with pytest.raises(ValidationError):
+        SessionCreate(mode=Mode.MT, expected_num_speakers=8)

@@ -153,6 +153,7 @@ def test_disabled_worker_accepts_absent_or_false_content_request(store_content):
 
 
 def test_configured_spool_reaches_service_config_without_logging_its_value(monkeypatch, caplog):
+    monkeypatch.setenv("DICON_ASR_ENGINE", "dicon")
     monkeypatch.setenv("DICON_PREQUANT_ARTIFACT", "configured-artifact")
     monkeypatch.setenv("DICON_CONTENT_SPOOL", "configured-spool")
     create = Mock(return_value=object())

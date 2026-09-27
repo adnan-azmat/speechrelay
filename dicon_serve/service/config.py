@@ -276,8 +276,19 @@ class ServiceConfig:
     # Unset is per worker process; set is per host, never per fleet.
     auth_throttle_dir: str | None = None
     throttle_trusted_networks: tuple[IPv4Network | IPv6Network, ...] = field(init=False, repr=False)
+    asr_engine: str = "dicon"
+    heat4_artifact: str | None = None
+    heat4_precision: str = "fp32"
 
     def __post_init__(self) -> None:
+        if self.asr_engine not in {"dicon", "heat4"}:
+            raise ValueError("asr_engine must be dicon or heat4")
+        if self.asr_engine == "heat4" and not self.heat4_artifact:
+            raise ValueError("heat4_artifact is required for heat4")
+        if self.asr_engine == "heat4" and self.max_asr_batch_rows > 2:
+            raise ValueError("heat4 supports at most two rows per ASR batch")
+        if self.heat4_precision not in {"fp32", "int8"}:
+            raise ValueError("heat4_precision must be fp32 or int8")
         positive = {
             "max_sessions": self.max_sessions,
             "max_sortformer_sessions": self.max_sortformer_sessions,
@@ -323,9 +334,11 @@ class ServiceConfig:
             raise ValueError("content_default_retention_seconds must be positive")
         if (
             type(self.max_speakers_per_session) is not int
-            or not 1 <= self.max_speakers_per_session <= 4
+            or not 1 <= self.max_speakers_per_session <= self.speaker_identity_limit
         ):
-            raise ValueError("max_speakers_per_session must be between 1 and 4")
+            raise ValueError(
+                f"max_speakers_per_session must be between 1 and {self.speaker_identity_limit}"
+            )
         if self.sample_rate != 16_000:
             raise ValueError("the loaded checkpoints require 16 kHz audio")
         if self.max_enrolled_asr_rows > self.max_asr_rows:
@@ -354,6 +367,10 @@ class ServiceConfig:
                     f"invalid DICON_THROTTLE_TRUSTED_PEERS entry: {entry.strip()!r}"
                 ) from exc
         object.__setattr__(self, "throttle_trusted_networks", tuple(networks))
+
+    @property
+    def speaker_identity_limit(self) -> int:
+        return 8 if self.asr_engine == "heat4" else 4
 
     @property
     def accepted_auth_headers(self) -> tuple[str, ...]:

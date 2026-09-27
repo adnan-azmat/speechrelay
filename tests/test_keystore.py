@@ -975,3 +975,26 @@ def test_key_subcommand_requires_key_prefix(monkeypatch):
     with pytest.raises(SystemExit):
         cli.main(["list"])
     assert dispatched == [["list"]]
+
+
+@pytest.mark.parametrize("fenced", [False, True])
+def test_file_issue_refuses_raw_id_collision(tmp_path, monkeypatch, fenced):
+    path = tmp_path / "keys.json"
+    monkeypatch.setattr(keystore.secrets, "choice", lambda _: "f")
+
+    async def check():
+        store = FileKeyStore(path, track_last_used=False)
+        if fenced:
+            path.write_text(
+                json.dumps([{"key_id": "f" * 16, "revoked_at": "2026-09-26T09:30:00.000000+00:00"}])
+            )
+        else:
+            await store.issue(label="original")
+        original = path.read_bytes()
+        with pytest.raises(ValueError, match="already exists"):
+            await store.issue(label="collision")
+        assert path.read_bytes() == original
+        if fenced:
+            assert await store.verify("srk_" + "f" * 16 + "_" + "f" * 32) is None
+
+    run(check())

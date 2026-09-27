@@ -118,42 +118,46 @@ docs/AZURE_VALIDATION.md for what fleet shape (if any) has actually been
 measured; only single-host capacity is evidenced today.''')
 param vmSku string = 'Standard_F16als_v6'
 
+@allowed([
+  'heat4'
+  'dicon'
+])
+@description('''ASR engine the workers run. heat4 is the served default (owner,
+2026-09-27): N3 fp32 with the pre-quantized HEAT4 int8 ASR from the bundle's
+heat4_int8/, up to eight speakers, MT only, one session per 16-core VM (two
+concurrent sessions lagged to 21.5 s on worker 26). It requires workersPerVm=1,
+which the heat4LayoutGuard below enforces and the worker refuses to start
+without. dicon is the rollback: pass it with workersPerVm=2, workerCores=8 and
+maxSpeakersPerSession=2, the layout measured for it.''')
+param asrEngine string = 'heat4'
+
 @minValue(2)
 @description('''Worker width in WHOLE PHYSICAL CORES. Must fit vmSku: an Azure
 SKU's vCPU count is not always its physical-core count. This is the width of
-ONE worker; the default places two 8-core workers on a 16-physical-core VM.
-Drives both
---cpuset-cpus and DICON_THREADS, which have to agree. The floor is 2: a 1-core
-worker measured 28.36 s lag p99 with dropped connections
-(docs/AZURE_VALIDATION.md).''')
-param workerCores int = 8
+ONE worker; the default gives one HEAT4 worker every core of a 16-core VM
+(Slurm 15856: 8 cores lagged, 16 kept up). Drives both --cpuset-cpus and
+DICON_THREADS, which have to agree. The floor is 2: a 1-core worker measured
+28.36 s lag p99 with dropped connections (docs/AZURE_VALIDATION.md).''')
+param workerCores int = 16
 
 @minValue(1)
 @maxValue(8)
-@description('''Workers started on each VM. Owner decision (2026-08-30): the
-go-live fleet shape is two 8-core workers per 16-core VM with a 2-speaker cap,
-carrying six concurrent 2-speaker sessions (AZURE_VALIDATION.md §23: 2.58 s
-lag p99, 0.06 s drift, FLAT, 94.7% host CPU) against four for 4x4. On AMD
-sr-mt-01 (Standard_F16als_v6, EPYC 9V74), 150 s four-speaker sessions measured:
-2x8, 2 sessions, 1.85 s lag p99, 0.090 s drift, 45.2% host CPU (FLAT); 4x4, 4
-sessions, 2.26 s lag p99, 0.206 s drift, 76.4% host CPU (MARGINAL); 8x2
-COLLAPSED (4 of 8 workers died). workersPerVm * workerCores must not exceed
-the SKU's PHYSICAL core count.''')
-param workersPerVm int = 2
+@description('''Workers started on each VM. HEAT4 serves one session per VM, so
+it runs one worker (the default). The dicon rollback layout is two 8-core
+workers with a 2-speaker cap (owner, 2026-08-30; AZURE_VALIDATION.md §23).
+workersPerVm * workerCores must not exceed the SKU's PHYSICAL core count.''')
+param workersPerVm int = 1
 
 @minValue(1)
-@maxValue(4)
+@maxValue(8)
 @description('''Maximum speakers a session on this fleet may declare, passed to
-the worker as DICON_MAX_SPEAKERS_PER_SESSION. This is not a comfort setting: it
-is half of the admission key. dicon_serve/service/config.py keys measured
-capacity by (worker cores, speaker cap), and an 8-core worker carries THREE
-2-speaker sessions but only ONE 4-speaker session (AZURE_VALIDATION.md §25 and
-§18). Declaring 2 here plus the #58 host budget holds a 16-core VM at four
-sessions: three per worker is permitted, but the host total is capped at four.
-Leaving it at the worker's permissive default of 4 would admit two. Sortformer has exactly
-four speaker slots, so 4 is the ceiling. check_deploy_assets.py asserts that
-(workerCores, maxSpeakersPerSession) is a MEASURED point.''')
-param maxSpeakersPerSession int = 2
+the worker as DICON_MAX_SPEAKERS_PER_SESSION. HEAT4 serves up to eight (N3 has
+eight identities, four recognized at once). For the dicon rollback this is half
+of the admission key: config.py keys measured capacity by (worker cores,
+speaker cap), an 8-core worker carries THREE 2-speaker sessions but only ONE
+4-speaker session (AZURE_VALIDATION.md §25 and §18), and 4 is its ceiling.
+check_deploy_assets.py asserts the default layout.''')
+param maxSpeakersPerSession int = 8
 
 @description('''Number of warm worker instances. Defaults to one instance, the
 go-live posture the owner chose: a single on-demand VM the owner starts and
@@ -224,11 +228,20 @@ var cloudflaredSha256 = 'fcfb02b575a52ca1af2e3267af4e1517bcdeb30ac48c834c69abaed
 // created. check_deploy_assets.py asserts this guard exists in the compiled
 // ARM.
 var tunnelGuard = [true][enableCloudflareTunnel && (empty(tunnelId) || empty(tunnelHostname)) ? 1 : 0]
+// Fails the deployment (index out of range) before any VM boots a HEAT4 layout
+// that could admit two sessions per VM; the worker would refuse it at start.
+var heat4LayoutGuard = [true][asrEngine == 'heat4' && workersPerVm != 1 ? 1 : 0]
+// A cap, not a reservation. The HEAT4 demo ran in a 24 GiB container; the
+// pre-quantized artifact peaked at 2.86 GiB RSS on Slurm (15895-15897). The
+// dicon workers keep the 6 GiB measured for two of them per VM.
+var workerMemory = asrEngine == 'heat4' ? '24g' : '6g'
 var ingressCloudInitPinned = replace(replace(ingressCloudInitTemplate,
   '__CLOUDFLARED_VERSION__', cloudflaredVersion),
   '__CLOUDFLARED_SHA256__', cloudflaredSha256)
-var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
+var cloudInit = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
   cloudInitTemplate,
+  '__ASR_ENGINE__', asrEngine),
+  '__WORKER_MEMORY__', workerMemory),
   '__MODEL_URL__', modelUrl),
   '__CONTAINER_IMAGE__', containerImage),
   '__REGISTRY_SERVER__', registry.properties.loginServer),
@@ -419,7 +432,7 @@ resource ingressIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-
   location: location
 }
 
-resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = {
+resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-03-01' = if (heat4LayoutGuard) {
   name: '${prefix}-workers'
   location: location
   zones: ['1', '2']

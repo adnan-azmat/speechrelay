@@ -98,6 +98,7 @@ write_files:
           continue
         fi
         if test -f /srv/dicon/models/se_dicon_int8/manifest.json \
+            && test -f /srv/dicon/models/heat4_int8/manifest.json \
             && test -f /srv/dicon/models/sortformer.nemo \
             && test -f /srv/dicon/models/SHA256SUMS; then
           provisioned=1
@@ -120,6 +121,7 @@ write_files:
         exit 1
       fi
       test -f /srv/dicon/models/se_dicon_int8/manifest.json
+      test -f /srv/dicon/models/heat4_int8/manifest.json
       test -f /srv/dicon/models/sortformer.nemo
       test -f /srv/dicon/models/SHA256SUMS
       (cd /srv/dicon/models && sha256sum -c SHA256SUMS)
@@ -181,11 +183,14 @@ write_files:
       #   arms deliberately omit them so that a missing ENV fails the gate
       #   instead of being masked.
       # size=768m: NeMo's restore_from untars the whole sortformer.nemo into
-      #   TMPDIR (471,356,465 B = 449.5 MiB extracted). The archive itself is
-      #   streamed from the :ro mount and is not copied in. 768m is a cap, not
-      #   a reservation, so the headroom costs nothing until it is used.
-      # Do not shrink --memory 6g: peak cgroup charge during the diarizer
-      #   restore is ~3.94 GB with this tmpfs live.
+      #   TMPDIR (Sortformer v2.1 extracted to 449.5 MiB; N3's archive is
+      #   198,676,480 B). The archive itself is streamed from the :ro mount and
+      #   is not copied in. 768m is a cap, not a reservation. It is far too
+      #   small for a HEAT4 .nemo restore (2.47 GB, OSError at start on
+      #   2026-09-27), which is why HEAT4 ships pre-quantized as heat4_int8/.
+      # --memory is 6g for each of the two dicon workers (peak cgroup charge
+      #   during the diarizer restore ~3.94 GB) and 24g for the one HEAT4
+      #   worker (main.bicep's workerMemory).
       #
       # DICON_HOST AND THE CREDENTIAL ARE A PAIR, and both are set below.
       # DICON_HOST=0.0.0.0 is what ends the split brain this template used to
@@ -241,7 +246,7 @@ write_files:
       # DICON_WORKERS_PER_VM is a layout fact the worker cannot otherwise
       # learn, so it is passed below.
       exec docker run --rm --name dicon-serve-$worker_index --network host \
-        --cpuset-cpus "$cpuset" --memory 6g --read-only \
+        --cpuset-cpus "$cpuset" --memory __WORKER_MEMORY__ --read-only \
         --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=768m \
         --group-add 2000 \
         -v /srv/dicon/models:/models:ro \
@@ -259,6 +264,8 @@ write_files:
         -e DICON_HOST_SLOT_DIR=/var/lib/dicon/slots \
         -e DICON_AUTH_THROTTLE_DIR=/var/lib/dicon/auth-throttle \
         -e DICON_WORKERS_PER_VM="$workers_per_vm" \
+        -e DICON_ASR_ENGINE=__ASR_ENGINE__ \
+        -e DICON_HEAT4_ARTIFACT=/models/heat4_int8 \
         -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
         -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo \
         -e DICON_PORT="$port" \

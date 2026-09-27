@@ -144,6 +144,7 @@ EXPECTED_PARAMETERS = {
     "sshPublicKey",
     "location",
     "vmSku",
+    "asrEngine",
     "workerCores",
     "workersPerVm",
     "maxSpeakersPerSession",
@@ -197,9 +198,11 @@ SENTINELS = {
     "__CONTAINER_IMAGE__": "registry.example.invalid/dicon-serve@sha256:" + "0" * 64,
     "__REGISTRY_SERVER__": "registry.example.invalid",
     "__TENANT_ID__": "22222222-2222-2222-2222-222222222222",
-    "__WORKER_CORES__": "8",
-    "__WORKERS_PER_VM__": "2",
-    "__MAX_SPEAKERS_PER_SESSION__": "2",
+    "__WORKER_CORES__": "16",
+    "__WORKERS_PER_VM__": "1",
+    "__MAX_SPEAKERS_PER_SESSION__": "8",
+    "__ASR_ENGINE__": "heat4",
+    "__WORKER_MEMORY__": "24g",
     "__KEYSTORE_TABLE_ENDPOINT__": "https://storageexampleinvalid.table.core.windows.net",
     "__KEYSTORE_TABLE_NAME__": "apikeys",
     "__INGRESS_SUBNET_PREFIX__": "10.42.2.0/24",
@@ -1111,14 +1114,15 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     )
     _check(bool(start_dicon), "cloud-init.yaml has no /usr/local/sbin/start-dicon")
     _check(
-        "workers_per_vm=2" in _render_worker() and "worker_cores=8" in _render_worker(),
-        "rendered worker defaults must be workers_per_vm=2 and worker_cores=8",
+        "workers_per_vm=1" in _render_worker() and "worker_cores=16" in _render_worker(),
+        "rendered worker defaults must be workers_per_vm=1 and worker_cores=16",
     )
     rendered_start_dicon = _write_file(
         _parsed_cloud_config(_render_worker(), "worker render"), "/usr/local/sbin/start-dicon"
     )
     artifact_paths = (
         "/srv/dicon/models/se_dicon_int8/manifest.json",
+        "/srv/dicon/models/heat4_int8/manifest.json",
         "/srv/dicon/models/sortformer.nemo",
         "/srv/dicon/models/SHA256SUMS",
     )
@@ -1250,7 +1254,7 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     )
     _check(
         '-e DICON_WORKERS_PER_VM="$workers_per_vm"' in start_dicon
-        and "workers_per_vm=2" in rendered_start_dicon,
+        and "workers_per_vm=1" in rendered_start_dicon,
         "the host budget is keyed by (workers_per_vm, cores, speaker cap) and "
         "without this the worker cannot resolve it and leaves the budget OFF",
     )
@@ -1287,16 +1291,20 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
         workers_per_vm = parameters["workersPerVm"]["defaultValue"]
         max_speakers = parameters["maxSpeakersPerSession"]["defaultValue"]
         instance_count = parameters["instanceCount"]["defaultValue"]
+        # HEAT4's layout is one measured point, one session per 16-core VM
+        # (DECISIONS 2026-09-27); the worker hard-codes it and refuses any
+        # other, so it is not a MEASURED_MAX_SESSIONS entry.
         _check(
-            (worker_cores, max_speakers) in measured,
-            f"template declares fleet layout ({worker_cores}, {max_speakers}) "
-            "with no measured capacity point; capacity in this project is "
-            "never extrapolated",
+            parameters["asrEngine"]["defaultValue"] == "heat4",
+            "the template must default to the served engine, heat4",
         )
         _check(
-            workers_per_vm == 2 and worker_cores == 8 and max_speakers == 2 and instance_count == 1,
-            "go-live fleet shape must default to two 8-core workers, a "
-            "2-speaker cap, and one instance",
+            workers_per_vm == 1
+            and worker_cores == 16
+            and max_speakers == 8
+            and instance_count == 1,
+            "go-live fleet shape must default to one 16-core HEAT4 worker, an "
+            "8-speaker cap, and one instance",
         )
         worker_sku = parameters["vmSku"]["defaultValue"]
         ingress_sku = parameters["ingressVmSku"]["defaultValue"]
@@ -1385,13 +1393,11 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
                 "table key store is wired and the pinned image is recorded as carrying the SDK",
             )
         )
-        sessions_per_worker = measured[(worker_cores, max_speakers)]
         results.append(
             (
                 "PASS",
-                f"go-live fleet shape: two 8-core workers with a "
-                f"2-speaker cap, {workers_per_vm} x {sessions_per_worker} = "
-                f"{workers_per_vm * sessions_per_worker} sessions per VM at "
+                f"go-live fleet shape: one {worker_cores}-core HEAT4 worker with an "
+                f"{max_speakers}-speaker cap, one session per VM at "
                 f"{instance_count} instance(s)",
             )
         )
@@ -1451,6 +1457,16 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
         "container name and DICON_PORT must be derived from worker_index",
     )
     results.append(("PASS", "container name and port are derived from the worker index"))
+    # An image-only rollout of HEAT4 failed at start (REVIEW-2, #251): the
+    # engine, its pre-quantized artifact and its memory cap travel together.
+    _check(
+        "-e DICON_ASR_ENGINE=heat4" in rendered_start_dicon
+        and "-e DICON_HEAT4_ARTIFACT=/models/heat4_int8" in rendered_start_dicon
+        and "--memory 24g" in rendered_start_dicon,
+        "rendered worker must run HEAT4 from the pre-quantized heat4_int8 "
+        "directory with its 24g memory cap",
+    )
+    results.append(("PASS", "rendered worker runs HEAT4 from heat4_int8 with a 24g cap"))
 
     template_unit = _write_file(cloud_config, "/etc/systemd/system/dicon-serve@.service")
     provision_unit = _write_file(cloud_config, "/etc/systemd/system/dicon-provision.service")
@@ -1464,10 +1480,10 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
         and "Requires=docker.service dicon-provision.service" in template_unit
         and "ExecStart=/usr/local/sbin/start-dicon --provision" in provision_unit
         and any(
-            "seq 0 $((2 - 1))" in entry and "dicon-serve@${worker_index}.service" in entry
+            "seq 0 $((1 - 1))" in entry and "dicon-serve@${worker_index}.service" in entry
             for entry in runcmd_text
         ),
-        "dicon-serve@ template must depend on one-shot provisioning and enable instances 0..1",
+        "dicon-serve@ template must depend on one-shot provisioning and enable instance 0",
     )
     results.append(("PASS", "systemd template starts indexed workers after one-shot provisioning"))
 
@@ -1500,6 +1516,8 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
         "__WORKER_CORES__",
         "__WORKERS_PER_VM__",
         "__MAX_SPEAKERS_PER_SESSION__",
+        "__ASR_ENGINE__",
+        "__WORKER_MEMORY__",
         "__KEYSTORE_TABLE_ENDPOINT__",
         "__KEYSTORE_TABLE_NAME__",
         "__IDENTITY_CLIENT_ID__",

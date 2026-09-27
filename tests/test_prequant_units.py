@@ -255,7 +255,7 @@ def test_builder_emits_a_sanitized_config_and_manifest(tmp_path: Path, monkeypat
 
     fake_loading = types.ModuleType("dicon_serve.model.loading")
     fake_loading.resolve_checkpoint = lambda path: path
-    fake_loading.load_dicon_model = lambda path, map_location="cpu": _FakeModel(cfg)
+    fake_loading.load_dicon_model = lambda path, map_location="cpu", strict=False: _FakeModel(cfg)
     # Injected rather than imported: the real module pulls in NeMo, which the
     # fast tier does not otherwise pay for (SR-081).
     monkeypatch.setitem(sys.modules, "dicon_serve.model.loading", fake_loading)

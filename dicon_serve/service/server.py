@@ -14,6 +14,8 @@ import uvicorn
 from dicon_serve.pipeline import PipelineConfig
 from dicon_serve.service.app import create_app
 from dicon_serve.service.config import (
+    HOST_SLOT_DIR_ENV,
+    WORKERS_PER_VM_ENV,
     ServiceConfig,
     content_config_from_env,
     host_slot_config_from_env,
@@ -65,6 +67,11 @@ def build_app_from_env():
         # worker (int8, Slurm 15856); eight cores lagged (15855).
         max_sessions = _int("DICON_MAX_SESSIONS", 1)
         admission_warning = None
+        # The measured layout is one session per 16-core VM: two concurrent
+        # sessions lagged to 21.5 s on the fleet. A raised cap or a second
+        # worker container would each admit a second session, so refuse both.
+        if max_sessions != 1 or os.environ.get(WORKERS_PER_VM_ENV, "").strip() not in {"", "1"}:
+            raise ValueError("HEAT4 serves one session per VM: DICON_MAX_SESSIONS=1 and one worker")
     if admission_warning is not None:
         logging.getLogger("dicon_serve.server").warning(
             "admission.width_unmeasured",
@@ -99,6 +106,14 @@ def build_app_from_env():
     host_slot_overrides, host_slot_warning = host_slot_config_from_env(
         os.environ, threads, max_speakers
     )
+    if asr_engine == "heat4":
+        # Hold the same one-session budget at host level, so a container
+        # started beside this one on the shared slot directory is refused too.
+        slot_dir = os.environ.get(HOST_SLOT_DIR_ENV, "").strip()
+        host_slot_overrides = (
+            {"host_slot_dir": slot_dir, "host_max_sessions": 1} if slot_dir else {}
+        )
+        host_slot_warning = None
     content_overrides = content_config_from_env(os.environ)
     if host_slot_warning is not None:
         logging.getLogger("dicon_serve.server").warning(

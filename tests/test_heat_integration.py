@@ -185,3 +185,43 @@ def test_server_loads_a_heat4_directory_as_prequantized_int8(monkeypatch, precis
     assert engine.pipeline.prequant_artifact == "/models/heat4_int8"
     assert engine.pipeline.nemo_path is None
     assert not engine.pipeline.quantize_asr and engine.pipeline.require_artifact_hashes
+
+
+def _build_heat4_from_env(monkeypatch, **env):
+    from dicon_serve.service import heat_engine, server
+
+    for name in (
+        "DICON_ASR_ENGINE",
+        "DICON_MAX_SESSIONS",
+        "DICON_WORKERS_PER_VM",
+        "DICON_HOST_SLOT_DIR",
+        "DICON_HOST_MAX_SESSIONS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DICON_HEAT4_ARTIFACT", "heat4.nemo")
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(server, "create_app", lambda factory, cfg, store: (factory(), cfg))
+    monkeypatch.setattr(server, "build_key_store_from_env", lambda _: None)
+    monkeypatch.setattr(heat_engine, "HeatStreamingEngine", lambda cfg: cfg)
+    return server.build_app_from_env()[1]
+
+
+@pytest.mark.parametrize(
+    "env", [{"DICON_MAX_SESSIONS": "2"}, {"DICON_WORKERS_PER_VM": "2", "DICON_THREADS": "8"}]
+)
+def test_heat4_refuses_a_layout_that_admits_two_sessions_per_vm(monkeypatch, env):
+    with pytest.raises(ValueError, match="one session per VM"):
+        _build_heat4_from_env(monkeypatch, **env)
+
+
+def test_heat4_holds_one_session_on_the_shared_host_slots(monkeypatch, tmp_path):
+    # A stale host ceiling must not widen the HEAT4 budget either.
+    cfg = _build_heat4_from_env(
+        monkeypatch,
+        DICON_WORKERS_PER_VM="1",
+        DICON_HOST_SLOT_DIR=str(tmp_path),
+        DICON_HOST_MAX_SESSIONS="3",
+    )
+    assert (cfg.max_sessions, cfg.host_max_sessions) == (1, 1)
+    assert cfg.host_slot_dir == str(tmp_path)

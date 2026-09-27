@@ -157,76 +157,80 @@ def test_four_speaker_measurement_recorded_with_caveats() -> None:
     )
 
 
-# -------------------------------------------------------- 4. four slots
-_FOUR_SLOT_PATTERNS = [
-    "5 speaker",
-    "five speaker",
-    "8 speaker",
-    "eight speaker",
-    "5 speakers",
-    "six speakers",
-]
-
-
-# The owner decided on 2026-09-18 that a future release carries one to eight
-# speakers in one audio, and that it waits for a different diarizer (#196).
-# The decisions record has to be able to write that down, so the phrase is
-# allowed in that one file, and only while the file still carries the
-# condition: Sortformer has four slots, and nothing may promise eight on it.
+# ------------------------------------------------------ 4. speaker limits
+# Invariant 1, re-expressed for HEAT4 (#254). Since 2026-09-27 the served
+# engine is HEAT4 with N3: up to eight speaker identities, four recognized at
+# once. The `dicon` engine (Sortformer, or N3 with four rows) still serves at
+# most four. So a claim of five to eight speakers is true only about HEAT4 or
+# N3, and a claim of more than eight is true about nothing we serve. A claim
+# is judged with the Markdown section it sits in (the whole file for code):
+# the section must name HEAT4 or N3. Hyphenated forms ("eight-speaker") count;
+# the guard this replaced missed them. "16 speaker-rows" is a row count.
+_OVER_FOUR = re.compile(r"\b(?:five|six|seven|eight|[5-8])[ -]speakers?\b(?!-)", re.I)
+_OVER_EIGHT = re.compile(
+    r"\b(?:nine|ten|eleven|twelve|sixteen|9|[1-9]\d)[ -]speakers?\b(?!-)", re.I
+)
+_HEAT4_CONTEXT = re.compile(r"heat4|\bn3\b|nemotron-3", re.I)
+# The decisions record keeps superseded decisions (the 2026-09-18 "one to
+# eight speakers waits for a different diarizer"), so only the eight-speaker
+# ceiling applies to it.
 _DECISION_RECORD = DOCS_DIR / "DECISIONS.md"
-_EIGHT_SPEAKER_CONDITION = "waits for a different diarizer"
+_SKIPPED_SUFFIXES = {".nemo", ".pt", ".bin", ".pyc"}
+
+
+def _speaker_claim_violations(text: str, *, markdown: bool, record: bool = False) -> list[str]:
+    sections = re.split(r"(?m)^(?=#{1,6} )", text) if markdown else [text]
+    found = []
+    for section in sections:
+        found += [f"more than eight: '{m.group(0)}'" for m in _OVER_EIGHT.finditer(section)]
+        if record or _HEAT4_CONTEXT.search(section):
+            continue
+        found += [
+            f"more than four outside HEAT4: '{m.group(0)}'" for m in _OVER_FOUR.finditer(section)
+        ]
+    return found
+
+
+@pytest.mark.parametrize(
+    ("text", "allowed"),
+    [
+        ("## 34. Rollout\n\nHEAT4 serves up to eight speakers per session.", True),
+        ("The N3 diarizer tracks eight speakers.", True),
+        ("## 17. Layouts\n\n`4x4` is 16 speaker-rows at four speakers.", True),
+        ("## 17. Layouts\n\nSortformer serves up to eight speakers.", False),
+        ("## Pricing\n\nAn eight-speaker session costs the same.", False),
+        ("## HEAT4 notes\n\n## Serving\n\nThe worker takes 6 speakers.", False),
+        ("## HEAT4\n\nHEAT4 carries sixteen speakers.", False),
+    ],
+)
+def test_speaker_claim_rule(text: str, allowed: bool) -> None:
+    # The first two lines are the records the old guard refused (AZURE_VALIDATION
+    # §34 had to be reworded, core 91b061b); the fifth is one it let through.
+    assert (not _speaker_claim_violations(text, markdown=True)) is allowed
 
 
 @requires_repo_docs
-def test_sortformer_four_speaker_slots_never_contradicted() -> None:
-    assert _EIGHT_SPEAKER_CONDITION in _read_text(_DECISION_RECORD).lower(), (
-        "docs/DECISIONS.md may say a future release carries eight speakers "
-        "only while it also records what that waits for; without the "
-        "condition the exemption below would let a bare claim through"
-    )
+def test_speaker_limits_never_contradicted() -> None:
     offenders: list[str] = []
-    # Every markdown document under docs/ and every file under dicon_serve/
-    # must not claim more than four speaker slots. Case-insensitive exact
-    # phrase match on the six patterns above; this is invariant 1, and the
-    # decisions record checked above is its only exemption — Sortformer has
-    # exactly 4 slots.
     for base in (DOCS_DIR, DICON_SERVE_DIR):
         for path in base.rglob("*"):
-            if not path.is_file() or path == _DECISION_RECORD:
+            if not path.is_file() or path.suffix in _SKIPPED_SUFFIXES:
                 continue
-            # Only inspect text-like files; ignore binary blobs.
-            if path.suffix not in {
-                ".md",
-                ".py",
-                ".rst",
-                ".txt",
-                ".yaml",
-                ".yml",
-                ".toml",
-                ".cfg",
-                ".ini",
-                ".json",
-            }:
-                # Still check files without suffix that are clearly docs/code,
-                # but skip compiled artifacts.
-                if path.suffix in {".nemo", ".pt", ".bin", ".pyc"}:
-                    continue
-                # Fall back to trying to read as text for unknown suffixes in
-                # dicon_serve (e.g. extensionless) — if it fails, skip.
-                try:
-                    text = _read_text(path)
-                except Exception:
-                    continue
-            else:
+            try:
                 text = _read_text(path)
-            lowered = text.lower()
-            for pat in _FOUR_SLOT_PATTERNS:
-                if pat.lower() in lowered:
-                    rel = path.relative_to(REPO_ROOT)
-                    offenders.append(f"{rel}: '{pat}'")
+            except (UnicodeDecodeError, OSError):
+                continue
+            rel = path.relative_to(REPO_ROOT)
+            offenders += [
+                f"{rel}: {v}"
+                for v in _speaker_claim_violations(
+                    text, markdown=path.suffix == ".md", record=path == _DECISION_RECORD
+                )
+            ]
     assert not offenders, (
-        "invariant 1 violated — Sortformer has exactly 4 speaker slots, "
-        "but these files claim more than four: " + "; ".join(offenders)
+        "invariant 1 violated: the dicon engine serves at most four speakers, "
+        "HEAT4 with N3 at most eight (four recognized at once); these claims "
+        "break that: " + "; ".join(offenders)
     )
 
 

@@ -237,8 +237,14 @@ def _sanitize_export_config(cfg) -> None:
         cfg.pop("dicon_data", None)
 
 
-def build_prequant_artifact(nemo_path: str, artifact_dir: str) -> dict:
-    """Restore, quantize, fuse and persist a CPU-loadable artifact, once."""
+def build_prequant_artifact(
+    nemo_path: str, artifact_dir: str, *, heat4_policy: dict | None = None
+) -> dict:
+    """Restore, quantize, fuse and persist a CPU-loadable artifact, once.
+
+    `heat4_policy` marks a HEAT4 export: it is restored strictly, as serving
+    restores it, and its routing policy is recorded for the loader to check.
+    """
     out = Path(artifact_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     if any(out.iterdir()):
@@ -251,7 +257,7 @@ def build_prequant_artifact(nemo_path: str, artifact_dir: str) -> dict:
     nemo_path = resolve_checkpoint(nemo_path)
 
     t0 = time.perf_counter()
-    model = load_dicon_model(nemo_path, map_location="cpu")
+    model = load_dicon_model(nemo_path, map_location="cpu", strict=heat4_policy is not None)
     restore_s = time.perf_counter() - t0
 
     t0 = time.perf_counter()
@@ -289,6 +295,8 @@ def build_prequant_artifact(nemo_path: str, artifact_dir: str) -> dict:
         "quantization": quant_report,
         "fusion": fusion_report,
     }
+    if heat4_policy is not None:
+        manifest["heat4"] = dict(heat4_policy)
     manifest["files"] = {
         str(path.relative_to(out)): {
             "bytes": path.stat().st_size,

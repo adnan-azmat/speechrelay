@@ -8,7 +8,7 @@ import numpy as np
 
 from dicon_serve.pipeline import Pipeline
 from dicon_serve.service.engine import EngineEvent
-from dicon_serve.service.heat_artifact import verify_heat4_artifact
+from dicon_serve.service.heat_artifact import verify_heat4_artifact, verify_heat4_prequant
 from dicon_serve.service.protocol import Mode
 from dicon_serve.service.real_engine import RealStreamingEngine, _LiveState
 from dicon_serve.service.speaker import SpeakerCountSelector
@@ -23,6 +23,19 @@ class HeatPipeline(Pipeline):
         from dicon_serve.model.loading import load_dicon_model
 
         began = time.perf_counter()
+        if self.cfg.prequant_artifact:
+            from dicon_serve.prequant import load_prequant_artifact
+
+            path = verify_heat4_prequant(self.cfg.prequant_artifact)
+            model = load_prequant_artifact(
+                str(path),
+                self.cfg.device,
+                quantized_engine=self.cfg.prequant_engine,
+                fuse_fddt_layers=self.cfg.fuse_fddt_layers,
+                require_hashes=self.cfg.require_artifact_hashes,
+            )
+            self.load_asr_s = time.perf_counter() - began
+            return model.eval()
         path = verify_heat4_artifact(self.cfg.nemo_path)
         model = load_dicon_model(str(path), map_location=self.cfg.device, strict=True)
         self.load_asr_s = time.perf_counter() - began

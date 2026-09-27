@@ -22,6 +22,7 @@ from dicon_serve.service.config import (
     resolve_max_speakers,
     validate_auth_credential,
 )
+from dicon_serve.service.heat_artifact import is_heat4_prequant
 from dicon_serve.service.keystore import FileKeyStore, KeyStore, TableKeyStore
 from dicon_serve.service.logging import configure_logging
 from dicon_serve.service.real_engine import (
@@ -147,10 +148,17 @@ def build_app_from_env():
         **host_slot_overrides,
         **content_overrides,
     )
+    # A HEAT4 directory is the pre-quantized int8 build, loaded without the
+    # .nemo restore that overflowed the serving container's /tmp (#251).
+    heat4_prequant = asr_engine == "heat4" and is_heat4_prequant(heat4_artifact)
+    if heat4_prequant and service.heat4_precision != "int8":
+        raise ValueError("a pre-quantized HEAT4 artifact serves int8 only")
     pipeline = PipelineConfig(
-        nemo_path=heat4_artifact,
-        quantize_asr=asr_engine == "heat4" and service.heat4_precision == "int8",
-        prequant_artifact=artifact,
+        nemo_path=None if heat4_prequant else heat4_artifact,
+        quantize_asr=(
+            asr_engine == "heat4" and not heat4_prequant and service.heat4_precision == "int8"
+        ),
+        prequant_artifact=heat4_artifact if heat4_prequant else artifact,
         require_artifact_hashes=True,
         sortformer_nemo=os.environ.get("DICON_SORTFORMER_NEMO"),
         threads=threads,

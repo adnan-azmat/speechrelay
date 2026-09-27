@@ -28,6 +28,11 @@ def main() -> int:
     p.add_argument("--nemo", required=True, help="path to se_dicon.nemo")
     p.add_argument("--out", required=True, help="artifact directory to create")
     p.add_argument(
+        "--heat4",
+        action="store_true",
+        help="the checkpoint is a HEAT4 export; verify its manifest and record its policy",
+    )
+    p.add_argument(
         "--engine",
         choices=("x86", "fbgemm", "onednn", "qnnpack"),
         help="quantized backend to pack for (default: torch's own)",
@@ -40,7 +45,13 @@ def main() -> int:
         torch.backends.quantized.engine = args.engine
 
     t0 = time.perf_counter()
-    manifest = build_prequant_artifact(args.nemo, args.out)
+    heat4_policy = None
+    if args.heat4:
+        from dicon_serve.service.heat_artifact import HEAT4_POLICY, verify_heat4_artifact
+
+        verify_heat4_artifact(args.nemo)
+        heat4_policy = HEAT4_POLICY
+    manifest = build_prequant_artifact(args.nemo, args.out, heat4_policy=heat4_policy)
     print(json.dumps(manifest, indent=2))
     print(
         f"\nbuilt {args.out} in {time.perf_counter() - t0:.1f}s "

@@ -147,3 +147,41 @@ def test_server_defaults_to_one_heat4_int8_session(monkeypatch):
     assert (cfg.asr_engine, cfg.heat4_precision) == ("heat4", "int8")
     assert (cfg.max_sessions, cfg.max_asr_rows, cfg.max_speakers_per_session) == (1, 4, 8)
     assert engine.pipeline.quantize_asr and not engine.pipeline.quantize_diar
+
+
+def test_prequantized_artifact_must_carry_the_heat4_policy(tmp_path):
+    from dicon_serve.service.heat_artifact import HEAT4_POLICY, verify_heat4_prequant
+
+    manifest = {"format": "dicon-serve-dynamic-int8", "heat4": dict(HEAT4_POLICY)}
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    assert verify_heat4_prequant(str(tmp_path)) == tmp_path
+    # An ordinary DiCoN int8 artifact has no HEAT4 policy and must not load as one.
+    del manifest["heat4"]
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="policy"):
+        verify_heat4_prequant(str(tmp_path))
+    manifest.update(format="nemo", heat4=dict(HEAT4_POLICY))
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="pre-quantized"):
+        verify_heat4_prequant(str(tmp_path))
+
+
+@pytest.mark.parametrize("precision", ["int8", "fp32"])
+def test_server_loads_a_heat4_directory_as_prequantized_int8(monkeypatch, precision):
+    from dicon_serve.service import heat_engine, server
+
+    for name in ("DICON_ASR_ENGINE", "DICON_PREQUANT_ARTIFACT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DICON_HEAT4_ARTIFACT", "/models/heat4_int8")
+    monkeypatch.setenv("DICON_HEAT4_PRECISION", precision)
+    monkeypatch.setattr(server, "create_app", lambda factory, cfg, store: (factory(), cfg))
+    monkeypatch.setattr(server, "build_key_store_from_env", lambda _: None)
+    monkeypatch.setattr(heat_engine, "HeatStreamingEngine", lambda cfg: cfg)
+    if precision == "fp32":
+        with pytest.raises(ValueError, match="int8 only"):
+            server.build_app_from_env()
+        return
+    engine, _ = server.build_app_from_env()
+    assert engine.pipeline.prequant_artifact == "/models/heat4_int8"
+    assert engine.pipeline.nemo_path is None
+    assert not engine.pipeline.quantize_asr and engine.pipeline.require_artifact_hashes

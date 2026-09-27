@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from dicon_serve.service.app import Principal, _enforce_entitlements, _storage_surface
 from dicon_serve.service.config import ServiceConfig
-from dicon_serve.service.errors import Forbidden
+from dicon_serve.service.errors import Forbidden, InvalidRequest
 from dicon_serve.service.keystore import KeyRecord
 from dicon_serve.service.protocol import (
     Completed,
@@ -101,7 +101,7 @@ def test_fixture_is_canonical_and_versioned_to_this_supplier_revision():
     fixture = ROOT / "speechrelay-contracts.json"
     value = json.loads(fixture.read_text())
     assert fixture.read_bytes() == canonical(value)
-    assert value["supplier_revision"] == "42b742db626ef8631c60b18cb9a4365bf18176f0"
+    assert value["supplier_revision"] == "24fe04c3ae9f375086c506d4e37a24f0d4555dc9"
     metadata_path = ROOT / "metadata.json"
     metadata = json.loads(metadata_path.read_text())
     assert metadata["supplier_git_revision"] == value["supplier_revision"]
@@ -206,27 +206,29 @@ def test_playground_issued_scopes_are_enforced_by_worker():
 
     class SchedulerStub:
         metrics = Metrics()
-        config = ServiceConfig()
+        config = ServiceConfig(asr_engine="heat4", heat4_artifact="heat4.nemo")
 
     principal = Principal(kind="key", key_id="a" * 16, scopes=tuple(policy["issued_scopes"]))
     scheduler = SchedulerStub()
     _enforce_entitlements(
-        principal, SessionCreate(mode=Mode.MT, expected_num_speakers=2), scheduler
+        principal, HeatSessionCreate(mode=Mode.MT, expected_num_speakers=8), scheduler
     )
-    with pytest.raises(Forbidden, match="token is not entitled to this mode"):
+    with pytest.raises(InvalidRequest, match="heat4 supports mt_asr only"):
         _enforce_entitlements(
-            principal,
-            SessionCreate(
-                mode=Mode.TS,
-                expected_num_speakers=2,  # Load-bearing: reaches the mode branch.
-            ),
-            scheduler,
+            principal, HeatSessionCreate(mode=Mode.TS, expected_num_speakers=2), scheduler
         )
-    with pytest.raises(Forbidden, match="token is not entitled to this speaker count"):
+
+    class OldEngineStub:
+        metrics = Metrics()
+        config = ServiceConfig()
+
+    # A worker still on the previous engine must refuse the eight-speaker
+    # playground grant outright, never read it as unrestricted.
+    with pytest.raises(Forbidden, match="malformed speaker entitlement"):
         _enforce_entitlements(
-            principal, SessionCreate(mode=Mode.MT, expected_num_speakers=3), scheduler
+            principal, SessionCreate(mode=Mode.MT, expected_num_speakers=2), OldEngineStub()
         )
-    recording = SessionCreate(mode=Mode.MT, expected_num_speakers=2, store_content=True)
+    recording = HeatSessionCreate(mode=Mode.MT, expected_num_speakers=2, store_content=True)
     _enforce_entitlements(principal, recording, scheduler)
     # An account whose retention is Off gets the same grant without
     # store_content, and the worker must then refuse to record.

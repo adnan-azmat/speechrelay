@@ -155,3 +155,4 @@ A row admitted late (a replaced slot) reports words from its own start, so bucke
 
 **A `--read-only` container needs a writable `/tmp` to import torch.**
 dill calls `tempfile.gettempdir()` at import. With no `/tmp`, every `dicon-content-ship` run exited 1 and recorded sessions never left the spool (#107, 2026-09-24). `check_deploy_assets.py` now guards the upload units; a new one-shot container needs the same `--tmpfs /tmp:`.
+The serving container's `/tmp` is a 768 MB tmpfs, and restoring a `.nemo` unpacks it there: the 2.47 GB HEAT4 export failed at start with `OSError`, and the container's auto-remove took the log with it (2026-09-27, #251). Size `/tmp` for any `.nemo` restore or ship a pre-extracted artifact, and debug a crashing start with auto-remove off.

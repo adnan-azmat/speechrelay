@@ -1,5 +1,28 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-27 — HEAT4 ships as a pre-quantized int8 artifact; one session per VM measured; front ends switched
+
+**Owner answers after the HEAT4 demo staging** (seventeenth session).
+
+- **The served HEAT4 model is a pre-quantized int8 artifact** with pinned
+  hashes, like `se_dicon_int8/`, built once from the fp32 export and
+  re-scored against load-time int8 (30.86% tcpWER on the 24 held-out
+  windows) before it replaces quantize-at-load. Not built yet.
+- **One session per 16-core VM, measured on the fleet** (worker instance 26,
+  Standard_F16als_v6): one 8-speaker session kept real time (lag p50 0.49 s,
+  max 1.43 s); two concurrent sessions lagged to 21.5 s. More sessions need
+  more VMs.
+- **The front ends switched now** (control `05c3f1e`, play `37bc687`: eight
+  speakers by default), with the #251 rollout as the next task: no fleet
+  window may open on the old image, which refuses every `speakers_8` grant.
+- **HEAT4 is MT only for now**; TS stays available only on a worker started
+  with `DICON_ASR_ENGINE=dicon`, to revisit when the API opens.
+
+The play consent line ("This playground handles two speakers per session")
+is owner-approved legal wording and was not changed; it waits for the owner.
+
+Affected: #251.
+
 ## 2026-09-27 — HEAT4 with N3 is the served default: one session per worker, int8 ASR, eight identities
 
 **Owner decisions in the seventeenth session**, after the HEAT4 integration

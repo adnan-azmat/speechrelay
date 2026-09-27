@@ -1,5 +1,35 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-27 — Overlapping speech shows as side-by-side lanes; HEAT4 is on the fleet; #217's cutover is recorded
+
+**Owner answer at the close of the eighteenth session (#252):** while two or
+more people talk at once, the playground shows each speaker's words in their
+own lane side by side (stacked on narrow screens), then returns to the single
+conversation. Nothing is merged into an invented order; copy and download
+keep every word in a defined order, and "Unknown speaker" words keep their own
+turn. Chosen over merging by timestamps and over leaving publication order.
+
+**Recorded in the same session (facts, not new authorizations):**
+
+- **#251 rolled out** under the 2026-09-27 HEAT4 decisions: image `cuk`
+  (`sha256:1f9987f8…`, core `5a78f51`), bundle
+  `dicon-serve/2026-09-27-heat4-amd64` with the pre-quantized `heat4_int8/`
+  (same words, speakers and timings as load-time int8 on all 24 held-out
+  windows), one 16-core worker per VM, deployment `sr251-heat4-cuk`, pinned in
+  core `e17d355`. A 14.5-minute window (about $0.17) passed an eight-speaker
+  backend session and a live playground session. The bundle was uploaded with
+  the storage account key through the owner's Owner role
+  (`az … --auth-mode key`), since the session identity holds no blob write
+  role; nothing else was written.
+- **#217's cutover is recorded.** The nine stale projections were revoked
+  through the fence (nine revocation-only rows) and the second authorized scan
+  completed: inventory resumed across three calls on real Azure, 94 records,
+  no live orphan; `checkDatabaseKeys` missing 0, drift 0. Both one-time grants
+  (the nine and the second scan) are spent. #217 and #218 stay open for
+  acceptance items that have no test yet (listed on each issue).
+
+Affected: #217, #218, #251, #252.
+
 ## 2026-09-27 — The playground consent line changes to eight speakers
 
 **Owner approval at the close of the seventeenth session:** the play consent

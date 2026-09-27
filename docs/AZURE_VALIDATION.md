@@ -2003,3 +2003,39 @@ approval: workspace `docs/planning/2026-09-24/capacity-52-53/PLAN.md`
   continues as `speaker_2` from minute 25. First speaker unchanged.
 - Evidence: the workspace's `docs/planning/2026-09-25/rollout-245-246/`.
 
+## 34. HEAT4 + N3 rolled to the fleet as one 16-core worker per VM — 2026-09-27
+
+**Not a capacity measurement.** One session at a time, one clip each.
+
+- Approved (DECISIONS 2026-09-27, "HEAT4 with N3 is the served default…" and
+  "HEAT4 ships as a pre-quantized int8 artifact…"; #251).
+- **Model bundle:** `dicon-serve/2026-09-27-heat4-amd64`: `se_dicon_int8/`
+  copied byte for byte from `2026-08-19-amd64`, `heat4_int8/` (built on Slurm
+  15861 by `scripts/build_prequant_artifact.py --heat4`; on the 24 held-out
+  windows it gave the same words, speakers and timings as load-time int8,
+  15895–15897), N3 as `sortformer.nemo` (`867c53f5…`), regenerated
+  `SHA256SUMS`; every hash checked on the worker.
+- **Image:** CI run 36294457782 (ACR `cuk`) pushed
+  `dicon-serve@sha256:1f9987f8f0e25c80c2f29e21e6960a029c63c5565018903fd835f4e63442e70e`
+  from `5a78f51`: amd64, 196/196 pins, in-image tier 789 passed / 26 skipped /
+  35 deselected.
+- **Roll:** deployment `sr251-heat4-cuk` at capacity 0: the parameters of
+  `sr246-image-3cb` plus the new bundle and image, `asrEngine=heat4`, one
+  16-core worker, an 8-speaker cap, and the Cloudflare tunnel parameters of
+  `sr-58-hostbudget` so the ingress upstream was re-rendered for port 8000
+  only. `what-if`: rule-8001, probe-8001 and the 8001 NSG rule deleted, the
+  rest known platform noise. The worker ran one container `dicon-serve-0`
+  (24 GiB, cores 0–15, `heat4`, `/models/heat4_int8`); ASR load 4.3 s, RSS
+  2.28 GB after load.
+- **Up 04:39:57Z (ready 04:43:42Z), down 04:54:27Z — 14.5 min, about $0.17.**
+  Both scale sets at 0 instances; the closed-state probe passed.
+- **Backend:** the synthetic eight-speaker 120 s clip through
+  `api.speechrelay.online` as the exempt test user, `expected_num_speakers` 8:
+  completed, no errors, client-observed lag p50 0.86 s, p99 1.19 s, max 1.83 s,
+  flat; seven of eight speakers returned (as on 2026-09-27's demo).
+- **Playground:** the same clip with 5 s of leading silence through
+  `play.speechrelay.online` in headless Chromium as the exempt user, started
+  from the keyboard: 125.3 s, `end_of_stream`, close 1000, no errors, five
+  speakers plus an `unknown` final, shown as "Unknown speaker".
+- Evidence: the workspace's `docs/planning/2026-09-27/rollout-251/`.
+

@@ -120,6 +120,10 @@ KEYSTORE_CAPABLE_IMAGE_DIGESTS = {
     # / 34 deselected. First image with #245's slot release and #246's
     # one-session-per-quota-key admission.
     "sha256:3cb29e556c1ab3dd6079442ea5be09c1dbfc64a5881b8e0d235a114f41ba737a",
+    # ACR Tasks push `cuk`, 2026-09-27, from dicon_serve 5a78f51 (CI run
+    # 36294457782): amd64, 196/196 pins, in-image tier 789 passed / 26 skipped
+    # / 35 deselected. First image serving HEAT4 + N3 from heat4_int8 (#251).
+    "sha256:1f9987f8f0e25c80c2f29e21e6960a029c63c5565018903fd835f4e63442e70e",
 }
 
 # Total Regional vCPUs is the binding Azure limit and counts every family, so a

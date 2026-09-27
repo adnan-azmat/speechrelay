@@ -129,6 +129,7 @@ async def one_session(
     readiness: asyncio.Queue[None],
     connect_delay_seconds: float = 0.0,
     record_partials: bool = False,
+    speakers: int = 2,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {
         "session_index": index,
@@ -163,7 +164,9 @@ async def one_session(
             proxy=None,
         ) as websocket:
             await websocket.send(
-                json.dumps({"type": "session.create", "mode": "mt_asr", "expected_num_speakers": 2})
+                json.dumps(
+                    {"type": "session.create", "mode": "mt_asr", "expected_num_speakers": speakers}
+                )
             )
             accepted = json.loads(await websocket.recv())
             if accepted.get("type") != "session.accepted":
@@ -316,6 +319,7 @@ def main() -> int:
     parser.add_argument("--bearer-subprotocol", default=os.environ.get("DICON_BEARER"))
     parser.add_argument("--json", dest="json_path")
     parser.add_argument("--record-partials", action="store_true")
+    parser.add_argument("--speakers", type=int, default=2, help="expected_num_speakers to request")
     args = parser.parse_args()
     if args.sessions < 1 or args.min_seconds <= 0 or args.bucket_seconds <= 0:
         parser.error("--sessions, --min-seconds, and --bucket-seconds must be positive")
@@ -347,6 +351,7 @@ def main() -> int:
                     readiness,
                     connect_delay(i, args.connect_stagger_seconds),
                     args.record_partials,
+                    args.speakers,
                 )
             )
             for i in range(args.sessions)

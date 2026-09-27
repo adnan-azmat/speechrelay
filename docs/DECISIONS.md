@@ -1,5 +1,16 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-27 — Two experiments next: N3 int8, and HEAT4 on a GPU
+
+**Owner request after the eighteenth session's close.** Next session also
+measures (1) N3 int8 against the served fp32 N3 under HEAT4 (#255), and (2)
+how many real-time HEAT4 + N3 sessions one GPU carries and the cost per
+session against the one-session-per-16-core-VM CPU layout (#256). Both run on
+Slurm with research code; serving defaults stay unchanged. Not covered:
+creating GPU VMs, requesting quota, or any spend.
+
+Affected: #255, #256.
+
 ## 2026-09-27 — Overlapping speech shows as side-by-side lanes; HEAT4 is on the fleet; #217's cutover is recorded
 
 **Owner answer at the close of the eighteenth session (#252):** while two or

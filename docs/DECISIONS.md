@@ -1,5 +1,21 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-27 — SpeechRelay stays on CPU; the planned API price covers up to eight speakers
+
+**Owner answers at the close of the nineteenth session.**
+
+- **#256: stay on CPU.** SpeechRelay keeps serving on CPU. The owner asked
+  for the CPU and GPU performance difference to be explained from the Slurm
+  cluster, with no Azure usage, and will decide later whether a move to GPU is
+  needed. Not covered: any Azure GPU VM, quota request or spend.
+- **Planned API price wording (#253 follow-up, #30):** www and docs say the
+  planned API price covers every speaker count up to eight speakers (was "up
+  to 4"). Ordinary pricing copy; the price itself is unchanged.
+- **#255 (N3 int8):** no decision yet; the owner asked for the int8
+  trade-offs first. N3 stays fp32 meanwhile.
+
+Affected: #253, #255, #256, #30.
+
 ## 2026-09-27 — Two experiments next: N3 int8, and HEAT4 on a GPU
 
 **Owner request after the eighteenth session's close.** Next session also

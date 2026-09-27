@@ -141,6 +141,12 @@ Test configs admit one session; use a fresh `create_app` per asserted request.
 **The service refuses an artifact without file hashes; the old benchmark artifact is gone.**
 `server.py` loads with `require_artifact_hashes=True`, and `prequant_current` has none, while the `dicon_serve_prod_20260805/.../run-617810` path the benchmark sbatch files name no longer exists. Build one with `slurm/build_cpu_artifact.sbatch` (about 3 min; 2026-09-23: `session_tail/artifact/run-13969`) and run its venv's Python.
 
+**The thread count changes every HEAT4 window's words.**
+The same arm at 8 and at 16 threads produced different hypotheses in all 24 held-out windows and moved tcpWER by 0.78 pp (#255, Slurm 15934–15941). Compare arms at one thread count, both in one job, and read a difference under about a point across layouts as noise.
+
+**The serving code assumes the CPU in places a GPU run finds one at a time.**
+#256 (workspace `docs/planning/2026-09-27/gpu-heat4/`): `PipelineConfig` refuses another device; FDDT's fusion check and `_prepare_asr_work`'s STNO build CPU tensors; the schedulers compare `torch.device` values, so `"cuda"` fails against `cuda:0`; N3's compiled `flex_attention` does not lower for a batch of two on CUDA with torch 2.6, and on Turing (RTX 8000, T4) it needs more shared memory than the card has. Fix these in research code first; the service stays CPU-only.
+
 **Compare a cut stream with the same cut followed by silence, not with the uncut decode.**
 A word cut in half is rightly heard differently from the whole word, so an uncut reference fails even a correct engine (#233, Slurm 13979).
 

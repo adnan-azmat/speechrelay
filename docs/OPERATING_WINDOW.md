@@ -7,12 +7,15 @@ back (#92, #93). Written 2026-09-24 from the commands used in that day's
 passes; each step says whether it was exercised.
 
 The fleet is **two VM scale sets in `speechrelay-dev`, `centralindia`**:
-`dicon-workers` (one `Standard_F16als_v6`, two worker containers, a host cap
-of four two-speaker sessions) and `dicon-ingress` (one `Standard_B2ts_v2`
+`dicon-workers` (one `Standard_F16als_v6` running one HEAT4 worker, which
+serves one session at a time since #251) and `dicon-ingress` (one `Standard_B2ts_v2`
 running `cloudflared` for `api.speechrelay.online`). Both sit at capacity 0
 outside a window. Nothing starts them automatically: no scheduler, no
 autoscaler, and no Azure credential in the control plane or on Vercel.
 Raising the ingress tier is what makes the worker path public.
+The subscription's regional quota in `centralindia` is 20 vCPUs (read
+2026-09-27, #256), so a second 16-core worker does not fit beside the ingress
+VM until that quota is raised.
 
 ## Cost
 

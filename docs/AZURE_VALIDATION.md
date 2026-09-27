@@ -2032,7 +2032,7 @@ approval: workspace `docs/planning/2026-09-24/capacity-52-53/PLAN.md`
 - **Backend:** the synthetic eight-speaker 120 s clip through
   `api.speechrelay.online` as the exempt test user, `expected_num_speakers` 8:
   completed, no errors, client-observed lag p50 0.86 s, p99 1.19 s, max 1.83 s,
-  flat; seven of eight speakers returned (as on 2026-09-27's demo).
+  flat; seven of the eight source voices returned (as in the demo).
 - **Playground:** the same clip with 5 s of leading silence through
   `play.speechrelay.online` in headless Chromium as the exempt user, started
   from the keyboard: 125.3 s, `end_of_stream`, close 1000, no errors, five

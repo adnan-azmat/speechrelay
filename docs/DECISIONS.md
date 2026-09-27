@@ -1,5 +1,19 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-27 — The playground consent line changes to eight speakers
+
+**Owner approval at the close of the seventeenth session:** the play consent
+line may change, next session, from "This playground handles two speakers per
+session." to **"This playground handles up to eight speakers per session, four
+at a time."** Only that sentence changes; the rest of the consent paragraph
+(sign-in, audio sent to SpeechRelay, 30-day retention, storage choices, "Tell
+anyone else you record.") stays word for word. Where the same two-speaker
+statement appears in www or docs copy, it is ordinary copy and follows the
+same eight-speaker wording. The privacy policy, terms and DPA are not changed
+by this approval.
+
+Affected: #251.
+
 ## 2026-09-27 — HEAT4 ships as a pre-quantized int8 artifact; one session per VM measured; front ends switched
 
 **Owner answers after the HEAT4 demo staging** (seventeenth session).

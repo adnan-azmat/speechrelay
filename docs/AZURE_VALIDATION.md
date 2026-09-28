@@ -2039,3 +2039,46 @@ approval: workspace `docs/planning/2026-09-24/capacity-52-53/PLAN.md`
   speakers plus an `unknown` final, shown as "Unknown speaker".
 - Evidence: the workspace's `docs/planning/2026-09-27/rollout-251/`.
 
+
+## 35. The optimised CPU pipeline on the fleet, and what two sessions do — 2026-09-28
+
+**Change (#258, core `6c63d5d`, image `cum` `sha256:bf54b3ee…`, CI run
+36385960579).** N3's CPU attention as dense masked matrix products instead of
+eager FlexAttention, the HEAT4 ASR's cached positional projections and greedy
+decoding on raw logits (all exact on the Slurm held-out windows), and HEAT4's
+N3 FIFO 192 with update period 200 (owner, 2026-09-28). Deployed as
+`sr258-stack-cum` with `sr251-heat4-cuk`'s parameters and only the image
+changed, at capacity 0; `what-if` showed only its usual noise.
+
+**Window 06:42:48Z–07:56:28Z (73.7 min, about $0.84), closed, both tiers 0,
+probe closed: pass.** Worker instance 28, Standard_F16als_v6, **AMD EPYC
+9V74**, image `cum` confirmed.
+
+Engine alone, in a one-off container of the serving image on cores 0–15
+(workspace `docs/planning/2026-09-28/fleet-258/vmconc.py`): N copies of a
+600 s eight-speaker clip (the synthetic 120 s clip five times), lockstep, audio
+in real time and work queued behind it.
+
+| sessions | compute per audio s | queue lag p50 / p99 / max | slope s/s | verdict |
+|---|---|---|---|---|
+| 1 | 0.53 | 0.21 / 0.58 / 3.1 s | 0.0001 | real time |
+| 2 | 0.92 | 0.46 / 2.73 / 3.7 s | 0.0002 | real time, about 8% headroom |
+| 3 | 1.42 | 123 / 246 / 248 s | 0.42 | collapses |
+
+Through the service and `api.speechrelay.online` (exempt test token,
+`soak_concurrent.py`, eight speakers requested, 600 s each):
+
+- **One session:** lag p50 0.77 s, p99 2.49 s, max 3.76 s, slope 0, completed,
+  no errors, close 1000.
+- **Two sessions** (test only: the worker restarted on this instance with the
+  one-session guard lifted in a mounted copy of `server.py` and
+  `DICON_MAX_SESSIONS=2`; image and template unchanged; the instance was
+  deleted at scale-in): both completed with no errors, but lag **rose
+  steadily** from 1.6–2.1 s in the first minute to about 53 s in the last
+  (slope 0.093 s/s). **Two sessions do not hold through the service** on this
+  CPU, although the engine alone did: the service's scheduler, WebSocket
+  handling and unaligned sessions add work the lockstep test does not see.
+
+The served layout stays one session per VM. `/ready` answered 504 for a few
+minutes while the test worker was being started; the #41 monitor may have
+mailed "api down" and "recovered". No capacity figure is published.

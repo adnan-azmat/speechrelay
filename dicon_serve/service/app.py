@@ -76,6 +76,9 @@ from dicon_serve.service.scheduler import (
 
 _CLIENT_MESSAGE = TypeAdapter(ClientMessage)
 _WS_CREATE = TypeAdapter(WebSocketSessionCreate)
+# Set by the ingress on the upgrades it can still send to another worker
+# (deploy/azure/cloud-init-ingress.yaml).
+UPSTREAM_RETRY_HEADER = "x-speechrelay-upstream-retry"
 
 
 @dataclass
@@ -407,6 +410,7 @@ def create_app(
             )
             _enforce_quota(principal)
             _enforce_scope(principal, "asr")
+            _refuse_for_upstream_retry(websocket, scheduler)
         except ServiceError as exc:
             await _deny_websocket(websocket, exc)
             return
@@ -790,7 +794,14 @@ async def _deny_websocket(websocket: WebSocket, exc: ServiceError) -> None:
     carried verbatim by both uvicorn WebSocket implementations, so the status
     and body below are what the client actually reads.
     """
-    status = 403 if isinstance(exc, Forbidden) else 402 if isinstance(exc, QuotaExhausted) else 401
+    if isinstance(exc, (Overloaded, NotReady)):
+        # nginx retries another worker on a 503 upgrade; it cannot retry once
+        # a worker has answered 101.
+        status = 503
+    else:
+        status = (
+            403 if isinstance(exc, Forbidden) else 402 if isinstance(exc, QuotaExhausted) else 401
+        )
     _log_refusal("upgrade", exc.code, exc.retryable)
     body = json.dumps(
         {"error": {"code": exc.code, "message": str(exc), "retryable": exc.retryable}}
@@ -817,6 +828,22 @@ async def _deny_websocket(websocket: WebSocket, exc: ServiceError) -> None:
         await websocket.send_denial_response(response)
     except RuntimeError:  # server without the extension
         await websocket.close(code=4401, reason="unauthorized")
+
+
+def _refuse_for_upstream_retry(websocket: WebSocket, scheduler: Scheduler) -> None:
+    """Refuse the upgrade of a worker that cannot take a session, so the ingress retries.
+
+    Only the ingress's first tries carry the header; its last try omits it, so
+    a client still gets the `overload` frame when every worker is full (#82).
+    """
+    if websocket.headers.get(UPSTREAM_RETRY_HEADER) != "1":
+        return
+    if not scheduler.ready:
+        scheduler.metrics.inc("upstream_retry_refusals")
+        raise NotReady("worker is not ready")
+    if scheduler.at_session_limit():
+        scheduler.metrics.inc("upstream_retry_refusals")
+        raise Overloaded("active-session limit reached")
 
 
 def _websocket_credential(websocket: WebSocket) -> str | None:

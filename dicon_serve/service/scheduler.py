@@ -382,6 +382,17 @@ class Scheduler:
             self._session_owners.pop(session_id, None)
             self._resume_buffers.pop(session_id, None)
 
+    def at_session_limit(self) -> bool:
+        """Whether this worker's live sessions already fill ``max_sessions``.
+
+        Read from the transport mailboxes without waiting for the model-owner
+        thread, so it can miss a create still in flight; `_create` stays the
+        binding check. It only lets the ingress try another worker (#82).
+        """
+        with self._event_lock:
+            live = sum(1 for sid in self._event_queues if sid not in self._terminal_mailboxes)
+        return live >= self.config.max_sessions
+
     def claim(self, session_id: str, owner: tuple[str, str | None] | None = None) -> bool:
         """Atomically grant one live transport ownership of a session mailbox."""
         with self._event_lock:

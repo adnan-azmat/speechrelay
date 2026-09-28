@@ -1791,7 +1791,7 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
 
     workers_per_vm = int(SENTINELS["__WORKERS_PER_VM__"])
     upstream_servers = re.findall(
-        r"^\s*server 10\.42\.1\.10:(\d+);\s*$", nginx_config, re.MULTILINE
+        r"^\s*server 10\.42\.1\.10:(\d+) max_fails=0;\s*$", nginx_config, re.MULTILINE
     )
     expected_ports = [str(8000 + index) for index in range(workers_per_vm)]
     _check(
@@ -1816,6 +1816,28 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     results.append(
         ("PASS", "nginx uses least_conn with WebSocket proxying and a 3600 s read timeout")
     )
+
+    # #82: shared least_conn counters, and a full worker's 503 retried on the
+    # next one, with an unmarked last try so the client keeps its frame.
+    blocks = dict(re.findall(r"^\s*location ([^{]+?) \{(.*?)^\s*\}", nginx_config, re.M | re.S))
+    stream, last_try = blocks.get("= /v1/stream", ""), blocks.get("@stream_last_try", "")
+    _check(
+        "zone speech_relay_workers " in nginx_config
+        and all(
+            "proxy_pass http://speech_relay_workers;" in block
+            and "proxy_set_header Upgrade $http_upgrade;" in block
+            and "proxy_read_timeout 3600s;" in block
+            for block in (blocks.get("/", ""), stream, last_try)
+        )
+        and "proxy_set_header X-SpeechRelay-Upstream-Retry 1;" in stream
+        and "proxy_next_upstream error timeout http_503;" in stream
+        and "proxy_intercept_errors on;" in stream
+        and "error_page 503 = @stream_last_try;" in stream
+        and 'proxy_set_header X-SpeechRelay-Upstream-Retry "";' in last_try,
+        "nginx must share least_conn counters in a zone and retry a 503 on /v1/stream "
+        "with a marked first try and an unmarked last try",
+    )
+    results.append(("PASS", "nginx retries a full worker's 503 upgrade on another worker"))
 
     _check(
         "proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;" in nginx_config

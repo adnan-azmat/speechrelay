@@ -65,30 +65,50 @@ write_files:
         '' close;
       }
 
+      # Without a shared zone each nginx process counts connections on its
+      # own, so simultaneous connects all pick the same "least" worker (#82).
+      # max_fails=0: a full worker's 503 must not mark it down, or every
+      # route, /ready included, answers 502 while both are full.
       upstream speech_relay_workers {
+        zone speech_relay_workers 64k;
         least_conn;
       EOF
         for i in $(seq 0 $((__WORKERS_PER_VM__ - 1))); do
-          printf '  server __LOAD_BALANCER_IP__:%s;\n' "$((8000 + i))"
+          printf '  server __LOAD_BALANCER_IP__:%s max_fails=0;\n' "$((8000 + i))"
         done
-        cat <<'EOF'
+        proxy='
+          proxy_http_version 1.1;
+          proxy_set_header Host $host;
+          proxy_set_header Upgrade $http_upgrade;
+          proxy_set_header Connection $connection_upgrade;
+          # Preserve Cloudflare'"'"'s client address for the worker throttle bucket.
+          proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+          proxy_buffering off;
+          proxy_read_timeout 3600s;
+          proxy_send_timeout 3600s;
+          proxy_pass http://speech_relay_workers;'
+        cat <<EOF
       }
 
       server {
         listen 127.0.0.1:8080;
         server_name _;
 
-        location / {
-          proxy_http_version 1.1;
-          proxy_set_header Host $host;
-          proxy_set_header Upgrade $http_upgrade;
-          proxy_set_header Connection $connection_upgrade;
-          # Preserve Cloudflare's client address for the worker throttle bucket.
-          proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
-          proxy_buffering off;
-          proxy_read_timeout 3600s;
-          proxy_send_timeout 3600s;
-          proxy_pass http://speech_relay_workers;
+        location / {$proxy
+        }
+
+        # A full worker refuses a marked upgrade with 503 before answering
+        # 101, so nginx can try the next one. The last try goes unmarked and
+        # its worker sends the client the usual \`overload\` frame (#82).
+        location = /v1/stream {$proxy
+          proxy_set_header X-SpeechRelay-Upstream-Retry 1;
+          proxy_next_upstream error timeout http_503;
+          proxy_intercept_errors on;
+          error_page 503 = @stream_last_try;
+        }
+
+        location @stream_last_try {$proxy
+          proxy_set_header X-SpeechRelay-Upstream-Retry "";
         }
       }
       EOF

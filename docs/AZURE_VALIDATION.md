@@ -2154,3 +2154,50 @@ playground session showed #252's side-by-side lanes (#260). Known residual:
 two users starting at the same instant can both reach one worker, and one is
 refused before audio while the other worker is free (#82). Evidence: workspace
 `docs/planning/2026-09-28/fleet-2x8/`. No capacity figure is published.
+
+## 38. A full worker's upgrade is retried on the other worker; a 3600 s pair on 2×8 — 2026-09-28
+
+**Change (#82, core `2872cfc`, image `cuq` `sha256:a9d231dd…`, CI run
+36433954230; 196/196 pins, in-image tier 811 passed / 26 skipped / 35
+deselected).** nginx keeps its `least_conn` counters in a shared `zone`, and
+on `/v1/stream` marks its tries with `X-SpeechRelay-Upstream-Retry`. A worker
+that is full or not ready refuses a marked upgrade with 503 before 101, and
+nginx tries the other worker. The last try is unmarked, so with every worker
+full the client still gets `overload` and close 1013. `max_fails=0` keeps a
+full worker from being marked down. Deployed as `sr82-cuq`: `sr259-2x8-cup`'s
+parameters with the new image; `what-if` matched an unchanged redeploy exactly
+(the image and the ingress config live in customData, which `what-if` does not
+show).
+
+**Window 14:25:11Z–16:37:53Z (2 h 12.7 min, about $1.50; it also carried an
+owner demo), closed, probe closed: pass.** The ingress's `nginx -T` showed
+the new config with `worker_processes auto` on 2 vCPUs.
+
+- **#82:** 10 rounds of two simultaneous connects through
+  `api.speechrelay.online`, exempt test token: 20/20 admitted, 10 on each
+  worker, no rejection. With both workers busy, a further pair got `overload`
+  and 1013; each worker counted 2 upgrade refusals and 1 create refusal, and
+  `/ready` stayed 200. Locally, with real nginx and two one-session echo
+  workers, the old config admitted 32/40 burst connects and the new one 40/40.
+- **#261, two concurrent 3600 s HEAT4 sessions** asking for eight speakers (`mix_2spk_3600s`,
+  one per worker, 15:34–16:34Z). A first attempt at 14:33Z was stopped after
+  32 minutes to free the fleet for the demo and is not scored.
+
+| session | lag p50 / p99 / max | slope after 30 s | first / final minute median | lag stalls over 10 s |
+|---|---|---|---|---|
+| 0 | 1.60 / 23.96 / 29.11 s | −0.0004 s/s | 0.88 / 1.61 s | four (minutes 5, 15, 20, 40; peaks 16.7–29.1 s) |
+| 1 | 0.97 / 1.74 / 3.58 s | +0.0001 s/s | 0.67 / 1.00 s | none |
+
+Both completed with `end_of_stream`, no errors, no coalesced partials, no
+slow consumer. Neither drifts: each settles by minute 5–10 (session 0 near
+1.6 s, session 1 near 1.0 s) and stays there. Word counts per 5 minutes are
+identical in the two sessions, and both pass #245's second-speaker rule in
+every bucket. Container `memory.peak` 1.90 and 2.00 GB (cgroup peak, not
+comparable with §37's RSS). **The first/final-minute gate fails for both**
+(+0.73 s and +0.33 s over a first minute that is still warming up), and
+session 0's stalls are unexplained. The client ran on the shared login node;
+the workers' cumulative engine time also includes the stopped attempt and the
+demo, so engine headroom for this pair was not measured. #261 stays open for
+a rerun with per-worker time series. Evidence: workspace
+`docs/planning/2026-09-28/burst-82/` and `soak-261/`. No capacity figure is
+published.

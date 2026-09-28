@@ -136,6 +136,10 @@ KEYSTORE_CAPABLE_IMAGE_DIGESTS = {
     # 36416153221): amd64, 196/196 pins, in-image tier 810 passed / 26 skipped
     # / 35 deselected. HEAT4 as two 8-core workers per VM (#259).
     "sha256:b9c9c9b60d4f8fc93d4619c27fffeb5f05ad7738eee1744afb6c47bd00f3a9b6",
+    # ACR Tasks push `cuq`, 2026-09-28, from dicon_serve 2872cfc (CI run
+    # 36433954230): amd64, 196/196 pins, in-image tier 811 passed / 26 skipped
+    # / 35 deselected. A full worker refuses the ingress's marked upgrade (#82).
+    "sha256:a9d231dd4b48f4e2944f1b6f8066bacbc1f26e90a06550b42769a95fd422209b",
 }
 
 # Total Regional vCPUs is the binding Azure limit and counts every family, so a

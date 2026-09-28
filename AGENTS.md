@@ -120,6 +120,9 @@ Read them to diagnose; never copy them into an issue, commit or handoff.
 **Raising the ingress tier is public exposure; the worker tier is not.**
 `api.speechrelay.online` resolves to the Cloudflare tunnel; only capacity 0 keeps it unreachable. Every test deploy passes `ingressInstanceCount=0`.
 
+**nginx counts upstream connections per process unless the upstream has a `zone`.**
+Without `zone`, simultaneous WebSocket connects handled by different nginx processes each saw both workers idle and picked the same one; locally 8 of 40 two-client bursts lost a session (#82). Keep the zone, and keep `max_fails=0`: a full worker answers the ingress's marked upgrade with 503, which would otherwise mark it down and turn `/ready` into 502 while both are full.
+
 **`check_deploy_assets.py` guards the template's default image digest, not what a deployment passes.**
 Adding a digest to `KEYSTORE_CAPABLE_IMAGE_DIGESTS` claims its build passed the pins; check image build dates against the commit before spending compute.
 
@@ -136,7 +139,7 @@ Under load `governance_tests` records `unknown`; run the governance test files d
 Consumers track `metadata.json` and `speechrelay-contracts.json` only; copying the schema leaves an untracked file.
 
 **A second request on an open `TestClient` gets 503.** (unverified 2026-09-17)
-Test configs admit one session; use a fresh `create_app` per asserted request.
+Test configs admit one session; use a fresh `create_app` per asserted request. A session closed through `TestClient` is released asynchronously, so a connect straight after it on a one-session config can still be refused `overload` (#82, 2026-09-28).
 
 **The service refuses an artifact without file hashes; the old benchmark artifact is gone.**
 `server.py` loads with `require_artifact_hashes=True`, and `prequant_current` has none, while the `dicon_serve_prod_20260805/.../run-617810` path the benchmark sbatch files name no longer exists. Build one with `slurm/build_cpu_artifact.sbatch` (about 3 min; 2026-09-23: `session_tail/artifact/run-13969`) and run its venv's Python.

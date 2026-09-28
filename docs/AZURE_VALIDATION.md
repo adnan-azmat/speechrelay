@@ -2117,3 +2117,40 @@ image and template unchanged; the instance was deleted at scale-in. **Two
 sessions still do not hold through the service**; fewer model threads made
 it worse. The served layout stays one session per VM. No capacity figure is
 published.
+
+## 37. Two 8-core HEAT4 workers per VM: two sessions hold — 2026-09-28
+
+**Change (#259, core `1cdc2ba`, image `cup` `sha256:b9c9c9b6…`, CI run
+36416153221: amd64, 196/196 pins, in-image tier 810 passed).** The worker
+accepts HEAT4 as one session per worker with one worker per VM, or two
+workers of at most 8 threads; the host slot budget follows the worker count;
+two HEAT4 workers get a 12g memory cap each. Why: one session on 8 cores keeps
+pace with 16 on Slurm (24 held-out windows, 16242–16245: pipeline RTF 0.4012
+vs 0.4017, tcpWER 30.41 vs 31.19%, within the thread-count noise; workspace
+`docs/planning/2026-09-28/engine-259/`), while two sessions sharing one
+16-core worker fell behind (§36). N3 fp32, unchanged. Deployed as
+`sr259-2x8-cup`: `sr259-cun`'s parameters with `workersPerVm=2`,
+`workerCores=8` and the new image; `what-if` differed from an unchanged
+redeploy only in the second port's NSG and load-balancer rules.
+
+**Window 11:44:23Z–12:08:24Z (24.0 min, about $0.27), closed, probe closed:
+pass.** AMD EPYC 9V74, `dicon-serve-0` and `dicon-serve-1` both healthy on
+`cup`. Two concurrent 600 s eight-speaker sessions (the 120 s clip five
+times) through `api.speechrelay.online`, exempt test token; nginx placed one
+on each worker:
+
+| session | lag p50 / p99 / max | slope after 30 s | first / final minute median | engine s per audio s | queue delay |
+|---|---|---|---|---|---|
+| 0 | 0.75 / 1.11 / 4.87 s | −0.0001 s/s | 0.65 / 0.76 s | 0.576 | all 1,878 ≤ 0.1 s |
+| 1 | 0.77 / 0.89 / 1.92 s | +0.0001 s/s | 0.67 / 0.75 s | 0.566 | all 1,878 ≤ 0.1 s |
+
+Every REVIEW-3 gate passes for both sessions: slope ≤0.001 s/s, final-minute
+median within 0.25 s of the first minute, queue p99 ≤1 s, and 42–43%
+processing headroom (engine time from `scheduler_batch_seconds_sum`). Peak RSS
+3.06 and 3.13 GB. Both completed, no errors. By the owner's conditional
+approval (DECISIONS 2026-09-28), **two sessions per VM is the served layout**;
+the template defaults to it. Also in the window: one live eight-speaker
+playground session showed #252's side-by-side lanes (#260). Known residual:
+two users starting at the same instant can both reach one worker, and one is
+refused before audio while the other worker is free (#82). Evidence: workspace
+`docs/planning/2026-09-28/fleet-2x8/`. No capacity figure is published.

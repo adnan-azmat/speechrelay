@@ -1,7 +1,8 @@
 # HEAT4 serving integration
 
 HEAT4 is the served default (owner, 2026-09-27, DECISIONS): N3 fp32 with the
-HEAT4 ASR in int8, MT only, one session per 16-core VM. With no engine variables
+HEAT4 ASR in int8, MT only, one session per worker; since #259 two 8-core
+workers per VM (AZURE_VALIDATION §37). With no engine variables
 set the server behaves as:
 
 ```text

@@ -31,14 +31,13 @@ param keystoreTableName string = 'apikeys'
 param modelVersion string
 
 @description('''Immutable container image reference. Startup requires an @sha256:
-digest. Defaults to ACR Tasks tag cun, pushed 2026-09-28 from dicon_serve
-28da53e (CI run 36399853586): the #258 optimised CPU pipeline with #259's
-review fixes, the decoder's CPU exit and the scheduler's early full-cohort
-collection. Its build gates passed: architecture amd64, 196/196 constraint
-pins, and an in-image tier of 808 passed, 26 skipped, 35 deselected. The
-fleet ran cum (bf54b3ee...) before it -- see docs/AZURE_VALIDATION.md
-section 36.''')
-param containerImage string = 'speechrelayacr.azurecr.io/dicon-serve@sha256:25cec9375ba3be4ddf9b387aefdde898a9c4413d1c87ce402796d30b296f78a6'
+digest. Defaults to ACR Tasks tag cup, pushed 2026-09-28 from dicon_serve
+1cdc2ba (CI run 36416153221): cun's pipeline with HEAT4 allowed as two 8-core
+workers per VM (#259). Its build gates passed: architecture amd64, 196/196
+constraint pins, and an in-image tier of 810 passed, 26 skipped, 35 deselected.
+The fleet ran cun (25cec937...) before it -- see docs/AZURE_VALIDATION.md
+section 37.''')
+param containerImage string = 'speechrelayacr.azurecr.io/dicon-serve@sha256:b9c9c9b60d4f8fc93d4619c27fffeb5f05ad7738eee1744afb6c47bd00f3a9b6'
 
 @description('Existing private Azure Container Registry containing containerImage. Defaults to speechrelayacr, the only registry this project has (Basic, centralindia, admin user and anonymous pull both disabled).')
 param containerRegistryName string = 'speechrelayacr'
@@ -124,10 +123,10 @@ param vmSku string = 'Standard_F16als_v6'
 ])
 @description('''ASR engine the workers run. heat4 is the served default (owner,
 2026-09-27): N3 fp32 with the pre-quantized HEAT4 int8 ASR from the bundle's
-heat4_int8/, up to eight speakers, MT only, one session per worker: one
-16-core worker per VM (the default), or workersPerVm=2 with workerCores=8
-(#259: two sessions sharing one worker fell behind; one session on 8 cores
-keeps pace with 16). The heat4LayoutGuard below refuses anything else, and so
+heat4_int8/, up to eight speakers, MT only, one session per worker: two
+8-core workers per VM, two sessions (the default since #259: flat on the fleet,
+AZURE_VALIDATION section 37), or one 16-core worker (workersPerVm=1,
+workerCores=16). The heat4LayoutGuard below refuses anything else, and so
 does the worker at start. dicon is the rollback: pass it with workersPerVm=2, workerCores=8 and
 maxSpeakersPerSession=2, the layout measured for it.''')
 param asrEngine string = 'heat4'
@@ -135,19 +134,19 @@ param asrEngine string = 'heat4'
 @minValue(2)
 @description('''Worker width in WHOLE PHYSICAL CORES. Must fit vmSku: an Azure
 SKU's vCPU count is not always its physical-core count. This is the width of
-ONE worker; the default gives one HEAT4 worker every core of a 16-core VM
-(Slurm 15856: 8 cores lagged, 16 kept up). Drives both --cpuset-cpus and
+ONE worker; the default gives each of two HEAT4 workers half of a 16-core VM
+(#259: one session on 8 cores keeps pace with 16 since #258). Drives both --cpuset-cpus and
 DICON_THREADS, which have to agree. The floor is 2: a 1-core worker measured
 28.36 s lag p99 with dropped connections (docs/AZURE_VALIDATION.md).''')
-param workerCores int = 16
+param workerCores int = 8
 
 @minValue(1)
 @maxValue(8)
 @description('''Workers started on each VM. HEAT4 serves one session per worker:
-one 16-core worker (the default) or two 8-core workers. The dicon rollback layout is two 8-core
+two 8-core workers (the default) or one 16-core worker. The dicon rollback layout is two 8-core
 workers with a 2-speaker cap (owner, 2026-08-30; AZURE_VALIDATION.md §23).
 workersPerVm * workerCores must not exceed the SKU's PHYSICAL core count.''')
-param workersPerVm int = 1
+param workersPerVm int = 2
 
 @minValue(1)
 @maxValue(8)

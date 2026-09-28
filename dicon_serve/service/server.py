@@ -62,16 +62,22 @@ def build_app_from_env():
     max_sessions, admission_warning = resolve_max_sessions(
         threads, _optional_int("DICON_MAX_SESSIONS"), max_speakers
     )
+    heat4_workers = 1
     if asr_engine == "heat4":
-        # One HEAT4 session kept real time only with every core of a 16-core
-        # worker (int8, Slurm 15856); eight cores lagged (15855).
+        # One HEAT4 session per worker: two sessions sharing one 16-core
+        # worker fell behind on the fleet (0.060 s/s with image cun, #259),
+        # while one session on 8 cores keeps pace with 16 since #258/#259
+        # (24 windows, Slurm 16242-16245). So a VM runs one worker, or two
+        # workers of at most 8 threads each; anything else is refused.
         max_sessions = _int("DICON_MAX_SESSIONS", 1)
         admission_warning = None
-        # The measured layout is one session per 16-core VM: two concurrent
-        # sessions lagged to 21.5 s on the fleet. A raised cap or a second
-        # worker container would each admit a second session, so refuse both.
-        if max_sessions != 1 or os.environ.get(WORKERS_PER_VM_ENV, "").strip() not in {"", "1"}:
-            raise ValueError("HEAT4 serves one session per VM: DICON_MAX_SESSIONS=1 and one worker")
+        workers = os.environ.get(WORKERS_PER_VM_ENV, "").strip() or "1"
+        if max_sessions != 1 or workers not in {"1", "2"} or (workers == "2" and threads > 8):
+            raise ValueError(
+                "HEAT4 serves one session per worker: DICON_MAX_SESSIONS=1 and one worker, "
+                "or two workers of at most 8 threads"
+            )
+        heat4_workers = int(workers)
     if admission_warning is not None:
         logging.getLogger("dicon_serve.server").warning(
             "admission.width_unmeasured",
@@ -107,11 +113,11 @@ def build_app_from_env():
         os.environ, threads, max_speakers
     )
     if asr_engine == "heat4":
-        # Hold the same one-session budget at host level, so a container
-        # started beside this one on the shared slot directory is refused too.
+        # Hold the host to one session per worker, so an extra container
+        # started on the shared slot directory is refused too.
         slot_dir = os.environ.get(HOST_SLOT_DIR_ENV, "").strip()
         host_slot_overrides = (
-            {"host_slot_dir": slot_dir, "host_max_sessions": 1} if slot_dir else {}
+            {"host_slot_dir": slot_dir, "host_max_sessions": heat4_workers} if slot_dir else {}
         )
         host_slot_warning = None
     content_overrides = content_config_from_env(os.environ)

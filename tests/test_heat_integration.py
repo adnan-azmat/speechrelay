@@ -214,11 +214,27 @@ def _build_heat4_from_env(monkeypatch, **env):
 
 
 @pytest.mark.parametrize(
-    "env", [{"DICON_MAX_SESSIONS": "2"}, {"DICON_WORKERS_PER_VM": "2", "DICON_THREADS": "8"}]
+    "env",
+    [
+        {"DICON_MAX_SESSIONS": "2"},
+        {"DICON_WORKERS_PER_VM": "2", "DICON_THREADS": "16"},
+        {"DICON_WORKERS_PER_VM": "3", "DICON_THREADS": "4"},
+    ],
 )
-def test_heat4_refuses_a_layout_that_admits_two_sessions_per_vm(monkeypatch, env):
-    with pytest.raises(ValueError, match="one session per VM"):
+def test_heat4_refuses_more_than_one_session_per_worker_or_oversized_workers(monkeypatch, env):
+    with pytest.raises(ValueError, match="one session per worker"):
         _build_heat4_from_env(monkeypatch, **env)
+
+
+def test_heat4_two_eight_core_workers_share_a_two_session_host_budget(monkeypatch, tmp_path):
+    cfg = _build_heat4_from_env(
+        monkeypatch,
+        DICON_WORKERS_PER_VM="2",
+        DICON_THREADS="8",
+        DICON_HOST_SLOT_DIR=str(tmp_path),
+        DICON_HOST_MAX_SESSIONS="3",
+    )
+    assert (cfg.max_sessions, cfg.host_max_sessions) == (1, 2)
 
 
 def test_heat4_holds_one_session_on_the_shared_host_slots(monkeypatch, tmp_path):

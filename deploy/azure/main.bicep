@@ -124,10 +124,11 @@ param vmSku string = 'Standard_F16als_v6'
 ])
 @description('''ASR engine the workers run. heat4 is the served default (owner,
 2026-09-27): N3 fp32 with the pre-quantized HEAT4 int8 ASR from the bundle's
-heat4_int8/, up to eight speakers, MT only, one session per 16-core VM (two
-concurrent sessions lagged to 21.5 s on worker 26). It requires workersPerVm=1,
-which the heat4LayoutGuard below enforces and the worker refuses to start
-without. dicon is the rollback: pass it with workersPerVm=2, workerCores=8 and
+heat4_int8/, up to eight speakers, MT only, one session per worker: one
+16-core worker per VM (the default), or workersPerVm=2 with workerCores=8
+(#259: two sessions sharing one worker fell behind; one session on 8 cores
+keeps pace with 16). The heat4LayoutGuard below refuses anything else, and so
+does the worker at start. dicon is the rollback: pass it with workersPerVm=2, workerCores=8 and
 maxSpeakersPerSession=2, the layout measured for it.''')
 param asrEngine string = 'heat4'
 
@@ -142,8 +143,8 @@ param workerCores int = 16
 
 @minValue(1)
 @maxValue(8)
-@description('''Workers started on each VM. HEAT4 serves one session per VM, so
-it runs one worker (the default). The dicon rollback layout is two 8-core
+@description('''Workers started on each VM. HEAT4 serves one session per worker:
+one 16-core worker (the default) or two 8-core workers. The dicon rollback layout is two 8-core
 workers with a 2-speaker cap (owner, 2026-08-30; AZURE_VALIDATION.md §23).
 workersPerVm * workerCores must not exceed the SKU's PHYSICAL core count.''')
 param workersPerVm int = 1
@@ -229,12 +230,14 @@ var cloudflaredSha256 = 'fcfb02b575a52ca1af2e3267af4e1517bcdeb30ac48c834c69abaed
 // ARM.
 var tunnelGuard = [true][enableCloudflareTunnel && (empty(tunnelId) || empty(tunnelHostname)) ? 1 : 0]
 // Fails the deployment (index out of range) before any VM boots a HEAT4 layout
-// that could admit two sessions per VM; the worker would refuse it at start.
-var heat4LayoutGuard = [true][asrEngine == 'heat4' && workersPerVm != 1 ? 1 : 0]
+// other than one worker, or two workers of at most 8 cores; the worker would
+// refuse it at start.
+var heat4LayoutGuard = [true][asrEngine == 'heat4' && (workersPerVm > 2 || (workersPerVm == 2 && workerCores > 8)) ? 1 : 0]
 // A cap, not a reservation. The HEAT4 demo ran in a 24 GiB container; the
 // pre-quantized artifact peaked at 2.86 GiB RSS on Slurm (15895-15897). The
-// dicon workers keep the 6 GiB measured for two of them per VM.
-var workerMemory = asrEngine == 'heat4' ? '24g' : '6g'
+// dicon workers keep the 6 GiB measured for two of them per VM; two HEAT4
+// workers split the VM's 32 GiB.
+var workerMemory = asrEngine == 'heat4' ? (workersPerVm == 1 ? '24g' : '12g') : '6g'
 var ingressCloudInitPinned = replace(replace(ingressCloudInitTemplate,
   '__CLOUDFLARED_VERSION__', cloudflaredVersion),
   '__CLOUDFLARED_SHA256__', cloudflaredSha256)

@@ -15,10 +15,10 @@ import json
 import os
 import sys
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 
-import numpy as np
-
-from dicon_serve.pipeline import Pipeline, PipelineConfig
+if TYPE_CHECKING:
+    import numpy as np
 
 
 def _keystore_parser() -> argparse.ArgumentParser:
@@ -383,6 +383,11 @@ def main(argv=None) -> int:
     if raw_argv and raw_argv[0] == "content":
         return _content_command(raw_argv[1:])
     args = build_parser().parse_args(raw_argv)
+    # Imported here, not at module level: the usage and content ship units run
+    # this CLI every 5 minutes on the worker VMs, and importing torch and the
+    # model stack there took CPU from the serving worker (#265).
+    from dicon_serve.pipeline import Pipeline, PipelineConfig
+
     if args.prequant_engine and not args.prequant_artifact:
         raise SystemExit("--prequant-engine requires --prequant-artifact")
 

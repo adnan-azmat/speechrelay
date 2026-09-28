@@ -2045,7 +2045,7 @@ approval: workspace `docs/planning/2026-09-24/capacity-52-53/PLAN.md`
 **Change (#258, core `6c63d5d`, image `cum` `sha256:bf54b3ee…`, CI run
 36385960579).** N3's CPU attention as dense masked matrix products instead of
 eager FlexAttention, the HEAT4 ASR's cached positional projections and greedy
-decoding on raw logits (all exact on the Slurm held-out windows), and HEAT4's
+decoding on raw logits (the same words on the 24 Slurm held-out windows), and HEAT4's
 N3 FIFO 192 with update period 200 (owner, 2026-09-28). Deployed as
 `sr258-stack-cum` with `sr251-heat4-cuk`'s parameters and only the image
 changed, at capacity 0; `what-if` showed only its usual noise.
@@ -2056,8 +2056,10 @@ probe closed: pass.** Worker instance 28, Standard_F16als_v6, **AMD EPYC
 
 Engine alone, in a one-off container of the serving image on cores 0–15
 (workspace `docs/planning/2026-09-28/fleet-258/vmconc.py`): N copies of a
-600 s eight-speaker clip (the synthetic 120 s clip five times), lockstep, audio
-in real time and work queued behind it.
+600 s eight-speaker clip (the synthetic 120 s clip five times), lockstep, with
+simulated real-time arrivals (a virtual clock; the harness does not pace) and
+work queued behind them. "Compute per audio s" is engine seconds per second
+of stream, all sessions together.
 
 | sessions | compute per audio s | queue lag p50 / p99 / max | slope s/s | verdict |
 |---|---|---|---|---|
@@ -2076,8 +2078,10 @@ Through the service and `api.speechrelay.online` (exempt test token,
   deleted at scale-in): both completed with no errors, but lag **rose
   steadily** from 1.6–2.1 s in the first minute to about 53 s in the last
   (slope 0.093 s/s). **Two sessions do not hold through the service** on this
-  CPU, although the engine alone did: the service's scheduler, WebSocket
-  handling and unaligned sessions add work the lockstep test does not see.
+  CPU, although the engine alone stayed flat (and failed the stricter gates
+  of workspace REPORT.md: 0.92 > 0.85, p99 2.7 > 1 s). Why is a hypothesis
+  tested in #259: serialized pushes build a backlog outside the scheduler's
+  queue, unaligned sessions split batches, and every batch waited 8 ms.
 
 The served layout stays one session per VM. `/ready` answered 504 for a few
 minutes while the test worker was being started; the #41 monitor may have

@@ -117,13 +117,16 @@ def _dense_masked_attention(q, k, v, key_mask):
     """SpeechRelay CPU path: attention over valid keys, written out.
 
     Eager CPU FlexAttention spent most of N3's time on masks and dispatch;
-    this computes the same scores and gave bit-identical N3 probabilities on
-    24 held-out windows while cutting N3's CPU time by 59% (workspace
-    docs/planning/2026-09-28/n3-efficiency/).
+    this computes the same scores and gave N3 probabilities identical to six
+    decimals on 24 held-out windows while cutting N3's CPU time by 59%
+    (workspace docs/planning/2026-09-28/n3-efficiency/). A row with no valid
+    key attends to nothing and gives zeros, as FlexAttention's safe softmax
+    does, instead of the NaN a plain softmax over only -inf would give.
     """
     scores = (q @ k.transpose(-2, -1)) * (q.size(-1) ** -0.5)
     scores = scores.masked_fill(~key_mask, float("-inf"))
-    return torch.softmax(scores, dim=-1) @ v
+    out = torch.softmax(scores, dim=-1) @ v
+    return out.masked_fill(~key_mask.any(dim=-1, keepdim=True), 0.0)
 
 
 def _make_padding_mod(lengths):
@@ -1089,11 +1092,16 @@ class TransformerEncoder(nn.Module):
 
         B, T, _ = x.shape
         if (
+            # Only the measured case: N3's RoPE full attention in fp32
+            # inference on the CPU, with this class's padding-only mask.
             self.dense_cpu_attention
             and x.device.type == "cpu"
+            and x.dtype == torch.float32
+            and not self.training
             and self.attn_mode == "full"
             and self.causal_tail_len == 0
-            and self.self_attention_model != "rel_pos"
+            and self.self_attention_model == "rope"
+            and type(self)._build_mask_mod is TransformerEncoder._build_mask_mod
         ):
             # Padding is the only mask here, so a key mask replaces the block mask.
             block_mask = (torch.arange(T, device=x.device)[None, :] < length[:, None])[:, None, None, :]

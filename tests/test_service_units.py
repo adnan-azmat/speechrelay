@@ -1002,16 +1002,21 @@ def test_non_droppable_stop_discards_collected_audio_with_full_control_queue():
         gate = threading.Event()
         gate.set()
 
-        def _collect_commands(self):
+        def _collect_commands(self, *args):
             self.gate.wait()
-            return super()._collect_commands()
+            return super()._collect_commands(*args)
 
     async def scenario():
         engine = EchoEngine()
-        scheduler = GatedScheduler(lambda: engine, ServiceConfig(batch_wait_ms=100))
+        scheduler = GatedScheduler(lambda: engine, ServiceConfig(batch_wait_ms=100, max_sessions=2))
         await scheduler.start()
         accepted = await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1))
         await scheduler.start_stream(accepted.session_id)
+        # A second, silent streaming session keeps the owner waiting for its
+        # cohort after taking the first session's audio (#259 ends the wait
+        # early only once every streaming session has supplied audio).
+        silent = await scheduler.create(SessionCreate(mode=Mode.MT, expected_num_speakers=1))
+        await scheduler.start_stream(silent.session_id)
         scheduler.gate.clear()
         await asyncio.sleep(0.12)
         push = asyncio.create_task(
@@ -3117,3 +3122,28 @@ def test_a_finished_session_logs_how_it_ended(caplog):
     assert record.fields["finalization_seconds"] >= 0
     assert record.fields["partials_coalesced"] == 0
     assert record.fields["slow_consumer"] is False
+
+
+def _queued(kind, session_id):
+    return _Command(kind, session_id, None, concurrent.futures.Future())
+
+
+def test_collection_ends_once_every_streaming_session_has_supplied_audio():
+    # #259: each connection has one audio push in flight, so once every
+    # streaming session has one queued, waiting for more cannot grow the batch.
+    scheduler = Scheduler(EchoEngine, ServiceConfig(batch_wait_ms=400, max_sessions=2))
+    scheduler._commands.put_nowait(_queued(_Kind.AUDIO, "a"))
+    scheduler._commands.put_nowait(_queued(_Kind.FINISH, "b"))
+    began = time.monotonic()
+    commands = scheduler._collect_commands({"a", "b"})
+    assert [c.session_id for c in commands] == ["a", "b"]
+    assert time.monotonic() - began < 0.2
+
+
+def test_collection_waits_for_a_missing_streaming_session():
+    scheduler = Scheduler(EchoEngine, ServiceConfig(batch_wait_ms=300, max_sessions=2))
+    scheduler._commands.put_nowait(_queued(_Kind.AUDIO, "a"))
+    began = time.monotonic()
+    commands = scheduler._collect_commands({"a", "b"})
+    assert [c.session_id for c in commands] == ["a"]
+    assert time.monotonic() - began >= 0.25

@@ -567,7 +567,13 @@ class Scheduler:
                     self._stop_sessions(sessions, engine, {}, set(), {})
                     break
                 self._sync_host_slots(sessions)
-                commands = self._collect_commands()
+                commands = self._collect_commands(
+                    {
+                        sid
+                        for sid, session in sessions.items()
+                        if session.state is SessionState.STREAMING
+                    }
+                )
                 if not commands:
                     self._expire_idle(sessions, engine)
                     self._enforce_quota_grace(sessions, engine)
@@ -743,7 +749,18 @@ class Scheduler:
                 self._cancel(sessions, engine, sid, "shutdown")
         self._reject_queued_commands()
 
-    def _collect_commands(self) -> list[_Command]:
+    def _collect_commands(
+        self, streaming: frozenset[str] | set[str] = frozenset()
+    ) -> list[_Command]:
+        """The next batch of commands, controls first.
+
+        A batch waits up to `batch_wait_ms` for more audio so sessions share
+        model calls, but each connection has at most one audio push in flight
+        (the WebSocket loop awaits it), so once every streaming session has
+        supplied audio or a finish, waiting longer cannot grow the batch and
+        only delays it (#259; workspace docs/planning/2026-09-28/n3-efficiency/
+        review-3/REVIEW-3.md). Commands already queued are still taken.
+        """
         controls: list[_Command] = []
         while True:
             try:
@@ -757,6 +774,13 @@ class Scheduler:
         except queue.Empty:
             return []
         commands = [first]
+        missing = set(streaming)
+
+        def supplied(command: _Command) -> None:
+            if command.kind in (_Kind.AUDIO, _Kind.FINISH):
+                missing.discard(command.session_id)
+
+        supplied(first)
         deadline = time.monotonic() + self.config.batch_wait_ms / 1000.0
         while len(commands) < self.config.max_sessions * 4:
             try:
@@ -764,13 +788,22 @@ class Scheduler:
                 continue
             except queue.Empty:
                 pass
+            if streaming and not missing:
+                try:
+                    command = self._commands.get_nowait()
+                except queue.Empty:
+                    break
+                commands.append(command)
+                continue
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
             try:
-                commands.append(self._commands.get(timeout=remaining))
+                command = self._commands.get(timeout=remaining)
             except queue.Empty:
                 break
+            commands.append(command)
+            supplied(command)
         return commands
 
     def _create(

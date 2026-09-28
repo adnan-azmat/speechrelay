@@ -21,6 +21,8 @@ PINNED = {
     "cache_aware_stream_step": "c20c22303c30430a",
     "conformer_stream_step": "424dae6e65a44a80",
     "hypothesis_merge": "d111e27c91686618",
+    # dicon_serve/model/asr_fast_paths.py rewrites this loop for its CPU exit.
+    "label_loop_torch_impl": "3967205a352d6172",
 }
 
 PINNED_NEMO_VERSION = "2.8.0rc0"
@@ -34,6 +36,9 @@ def test_nemo_api_pins():
     from nemo.collections.asr.modules.conformer_encoder import ConformerEncoder
     from nemo.collections.asr.parts.mixins.mixins import ASRModuleMixin
     from nemo.collections.asr.parts.mixins.streaming import StreamingEncoder
+    from nemo.collections.asr.parts.submodules.transducer_decoding.rnnt_label_looping import (
+        GreedyBatchedRNNTLabelLoopingComputer,
+    )
     from nemo.collections.asr.parts.utils.rnnt_utils import Hypothesis
 
     actual = {
@@ -43,6 +48,14 @@ def test_nemo_api_pins():
         "cache_aware_stream_step": _h(StreamingEncoder.cache_aware_stream_step),
         "conformer_stream_step": _h(ASRModuleMixin.conformer_stream_step),
         "hypothesis_merge": _h(Hypothesis.merge_),
+        # The pinned source is NeMo's, even after asr_fast_paths has rewritten it.
+        "label_loop_torch_impl": _h(
+            getattr(
+                GreedyBatchedRNNTLabelLoopingComputer.torch_impl,
+                "_speechrelay_original",
+                GreedyBatchedRNNTLabelLoopingComputer.torch_impl,
+            )
+        ),
     }
     mismatches = {k: (PINNED[k], v) for k, v in actual.items() if PINNED[k] != v}
     assert not mismatches, (

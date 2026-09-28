@@ -6,9 +6,10 @@
 `docs/planning/2026-09-28/n3-efficiency/`; advisory by Codex gpt-6-astra).
 
 - **Ship the exact stack:** N3's attention on the CPU as dense masked matrix
-  products instead of eager FlexAttention (bit-identical probabilities, 59%
-  less N3 time), the HEAT4 ASR's cached positional projections and greedy
-  decoding on raw logits (same words in 24/24 held-out windows). On 24
+  products instead of eager FlexAttention (N3 probabilities identical to six
+  decimals, 59% less N3 time), the HEAT4 ASR's cached positional projections
+  and greedy decoding on raw logits (same words in 24/24 held-out windows;
+  a rounding tie can in principle resolve differently, REVIEW-3). On 24
   windows the whole pipeline needed 34% less compute.
 - **"Include FIFO 192 too":** HEAT4's N3 FIFO becomes 192 frames with update
   period 200 (N3 about 8% cheaper; tcpWER 31.64 → 31.19%, DER proxy 21.58 →

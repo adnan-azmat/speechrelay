@@ -24,7 +24,7 @@ def _encoder(**overrides):
     return TransformerEncoder(**{**options, **overrides}).eval()
 
 
-@pytest.mark.parametrize("lengths", [[23, 23], [23, 9], [1, 17]])
+@pytest.mark.parametrize("lengths", [[23, 23], [23, 9], [1, 17], [0, 9], [0, 0]])
 def test_dense_cpu_attention_matches_flex_attention(lengths):
     encoder = _encoder()
     x = torch.randn(len(lengths), max(lengths), 64)
@@ -33,9 +33,10 @@ def test_dense_cpu_attention_matches_flex_attention(lengths):
         dense, _ = encoder(audio_signal=x, length=length, bypass_pre_encode=True)
         encoder.dense_cpu_attention = False
         flex, _ = encoder(audio_signal=x, length=length, bypass_pre_encode=True)
-    for row, n in enumerate(lengths):
-        # Padded frames are never read downstream; valid frames must agree.
-        torch.testing.assert_close(dense[row, :, :n], flex[row, :, :n], rtol=0, atol=1e-5)
+    # Every frame, padding included: N3 upsamples by convolution before it
+    # masks, so padded frames reach valid outputs. Empty rows must not be NaN.
+    assert not dense.isnan().any()
+    torch.testing.assert_close(dense, flex, rtol=0, atol=1e-5)
 
 
 def test_dense_path_is_not_used_where_it_would_change_the_maths():
@@ -49,6 +50,11 @@ def test_dense_path_is_not_used_where_it_would_change_the_maths():
         with torch.inference_mode():
             _encoder(causal_tail_len=4)(audio_signal=x, length=length, bypass_pre_encode=True)
             _encoder(attn_mode="causal")(audio_signal=x, length=length, bypass_pre_encode=True)
+            _encoder(self_attention_model="abs_pos")(
+                audio_signal=x, length=length, bypass_pre_encode=True
+            )
+            _encoder().bfloat16()(audio_signal=x.bfloat16(), length=length, bypass_pre_encode=True)
+        _encoder().train()(audio_signal=x, length=length, bypass_pre_encode=True)
         assert calls == []
         with torch.inference_mode():
             _encoder()(audio_signal=x, length=length, bypass_pre_encode=True)
@@ -75,6 +81,12 @@ def test_cached_projection_reuses_only_an_equal_input():
     with torch.enable_grad():
         cached.train()(a)
     assert len(calls) == 4  # training and grad bypass the cache
+    assert not cached._cache  # and train() drops what was cached
+    cached.eval()
+    with torch.inference_mode(), torch.autocast("cpu", dtype=torch.bfloat16):
+        cached(a)
+        cached(a)
+    assert len(calls) == 6  # autocast bypasses it too
 
 
 def test_install_caches_every_positional_projection_and_returns_logits():
@@ -97,3 +109,30 @@ def test_install_caches_every_positional_projection_and_returns_logits():
         type(m.linear_pos.inner) is torch.nn.Linear for m in model if isinstance(m, Attention)
     )
     assert model.joint.log_softmax is False
+
+
+def test_logits_argmax_can_differ_from_log_softmax_only_within_rounding():
+    # The contract of decoding on raw logits: the same argmax in exact
+    # arithmetic, but two outputs within float rounding may resolve the other
+    # way after log-softmax (REVIEW-3's counterexample, 2**-26 apart).
+    logits = torch.zeros(1025)
+    logits[1] = 2.0**-26
+    assert int(logits.argmax()) == 1
+    assert int(logits.log_softmax(-1).argmax()) == 0
+    logits[1] = 1e-3
+    assert int(logits.log_softmax(-1).argmax()) == int(logits.argmax()) == 1
+
+
+def test_label_loop_cpu_exit_installs_once_over_the_pinned_source():
+    from nemo.collections.asr.parts.submodules.transducer_decoding.rnnt_label_looping import (
+        GreedyBatchedRNNTLabelLoopingComputer as Computer,
+    )
+
+    from dicon_serve.model.asr_fast_paths import _install_label_loop_cpu_exit
+
+    _install_label_loop_cpu_exit()
+    patched = Computer.torch_impl
+    _install_label_loop_cpu_exit()
+    assert Computer.torch_impl is patched
+    assert patched._speechrelay_cpu_exit
+    assert not getattr(patched._speechrelay_original, "_speechrelay_cpu_exit", False)

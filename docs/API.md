@@ -53,16 +53,18 @@ are off unless the issuer asks for them, so a durable API key still never
 expires. An empty scope set means unrestricted, for backward compatibility with
 keys issued before scopes existed. Besides the route scopes `asr` and `admin`,
 a token may carry entitlement scopes that narrow what sessions it may create:
-`mode_mt` and `mode_ts`, `speakers_1` through `speakers_4`, and
-`store_content`. The worker enforces them on all three creation transports —
+`mode_mt` and `mode_ts`, `speakers_1` up to the engine's speaker limit
+(`speakers_8` on HEAT4, the served engine; `speakers_4` on the `dicon`
+engine), and `store_content`. The worker enforces them on all three creation transports —
 `POST /v1/sessions`, `WS /v1/stream` and `POST /v1/transcriptions` — after the
 `asr` scope check and before admission; they are not a client-side restriction.
 A token carrying any `mode_*` scope may create sessions only in the modes it
 names. `expected_num_speakers` is capped at the smallest `speakers_N` scope the
-token carries, and `"auto"` counts as four speakers, because the scheduler
-already reserves four ASR rows for it; exempting it would leave a hole straight
-through the cap. A `speakers_*` name outside `speakers_1`..`speakers_4` is a
-malformed grant and fails closed: the request is refused rather than treated as
+token carries, and `"auto"` counts as the engine's whole limit (eight speakers
+on HEAT4, four on `dicon`), because an `auto` session may admit that many
+identities; exempting it would leave a hole straight through the cap. A
+`speakers_*` name above the engine's limit (`speakers_5` on a `dicon` worker,
+`speakers_9` anywhere) is a malformed grant and fails closed: the request is refused rather than treated as
 unrestricted, so an issuance typo narrows a grant instead of widening it.
 `store_content: true` requires the `store_content` scope; a worker with no
 content spool configured refuses `store_content: true` regardless. An empty
@@ -76,7 +78,7 @@ closes with `4400`. `"forbidden"` is published in the cross-repo contract's
 `code` field. The control plane also issues `surface_playground` on playground
 tokens. It narrows nothing: the worker reads it from the verified key record,
 and it makes any content recorded under that token owned by the playground key
-rather than by a project. Nothing a client sends can select it. Playground tokens carry `asr`, `mode_mt`, `speakers_2` and
+rather than by a project. Nothing a client sends can select it. Playground tokens carry `asr`, `mode_mt`, `speakers_8` and
 `surface_playground`, and `store_content` only while storage is live and the
 account's retention setting is not Off. An expired token
 fails authentication with 401; a valid token missing a route's required scope receives 403. Per-project
@@ -165,10 +167,21 @@ example-client path.
 }
 ```
 
-`mode` is `mt_asr` or `ts_asr`; the expected count is `auto` or an integer 1--4.
-It caps downstream slot admission and ASR rows. Sortformer still evaluates all
-four neural slots. TS-ASR always reserves one enrollment-prefilled target slot;
-the expected count does not change that one-row target policy.
+What a session may ask for depends on the worker's engine, which
+`/v1/metadata` reports as `limits.asr_engine` beside the accepted
+`limits.expected_num_speakers`:
+
+- **HEAT4** (the served default): `mode` must be `mt_asr`, and the expected
+  count is `auto` or an integer 1--8. A session holds up to eight speaker
+  identities and recognizes at most four at once (`recognition_stream_limit`);
+  `auto` means up to eight identities. Every HEAT4 session reserves four
+  recognition streams whatever count it declares, because a quiet speaker's
+  stream can be handed to a new one.
+- **`dicon`** (the rollback engine): `mode` is `mt_asr` or `ts_asr`, and the
+  expected count is `auto` or an integer 1--4. It caps downstream slot
+  admission and ASR rows. The diarizer still evaluates all four neural slots.
+  TS-ASR always reserves one enrollment-prefilled target slot; the expected
+  count does not change that one-row target policy.
 
 The response contains stable `session_id`, `request_id`, initial lifecycle state
 and `websocket_url`. Admission may return a retryable 503 overload response.

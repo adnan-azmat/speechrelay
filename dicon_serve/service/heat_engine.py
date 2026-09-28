@@ -19,6 +19,13 @@ from dicon_serve.streaming.timeline import ProbabilityRing
 
 
 class HeatPipeline(Pipeline):
+    def __init__(self, cfg):
+        super().__init__(cfg)
+        if cfg.device == "cpu":
+            from dicon_serve.model.asr_fast_paths import install
+
+            install(self.model)
+
     def _load_asr(self):
         from dicon_serve.model.loading import load_dicon_model
 

@@ -113,6 +113,19 @@ class TransformerEncoderConfig:
     rotary_fraction: float = 1.0
 
 
+def _dense_masked_attention(q, k, v, key_mask):
+    """SpeechRelay CPU path: attention over valid keys, written out.
+
+    Eager CPU FlexAttention spent most of N3's time on masks and dispatch;
+    this computes the same scores and gave bit-identical N3 probabilities on
+    24 held-out windows while cutting N3's CPU time by 59% (workspace
+    docs/planning/2026-09-28/n3-efficiency/).
+    """
+    scores = (q @ k.transpose(-2, -1)) * (q.size(-1) ** -0.5)
+    scores = scores.masked_fill(~key_mask, float("-inf"))
+    return torch.softmax(scores, dim=-1) @ v
+
+
 def _make_padding_mod(lengths):
     """Mask out padding positions based on per-sample lengths."""
 
@@ -380,8 +393,13 @@ class MultiHeadAttention(nn.Module):
         if self._uses_rel_pos:
             score_mod, q = self._build_rel_pos_score_mod(q, pos_emb)
 
-        attn_fn = _transformer_utils._get_flex_attention(q)
-        out = attn_fn(q, k, v, block_mask=block_mask, score_mod=score_mod)
+        if isinstance(block_mask, torch.Tensor):
+            # A boolean (B, 1, 1, T) key mask: the dense CPU path chosen by
+            # TransformerEncoder.forward_internal, which never uses it with a score_mod.
+            out = _dense_masked_attention(q, k, v, block_mask)
+        else:
+            attn_fn = _transformer_utils._get_flex_attention(q)
+            out = attn_fn(q, k, v, block_mask=block_mask, score_mod=score_mod)
         out = out.transpose(1, 2).contiguous().view(B, T, self.d_model)
         return self.out_proj(out)
 
@@ -928,6 +946,9 @@ class TransformerEncoder(nn.Module):
         self.attn_mode = attn_mode
         self.causal_tail_len = causal_tail_len
         self.causal_tail_block_size = causal_tail_block_size
+        # SpeechRelay: the dense CPU attention path in forward_internal; False
+        # restores eager FlexAttention (the reference in the parity test).
+        self.dense_cpu_attention = True
 
         if subsampling == 'feature_stacking':
             self.pre_encode = FeatureStacking(subsampling_factor, feat_in, d_model)
@@ -1067,8 +1088,18 @@ class TransformerEncoder(nn.Module):
         x = self.embed_norm(x)
 
         B, T, _ = x.shape
-        mask_mod = self._build_mask_mod(length)
-        block_mask = create_block_mask(mask_mod, B=B, H=1, Q_LEN=T, KV_LEN=T, device=x.device)
+        if (
+            self.dense_cpu_attention
+            and x.device.type == "cpu"
+            and self.attn_mode == "full"
+            and self.causal_tail_len == 0
+            and self.self_attention_model != "rel_pos"
+        ):
+            # Padding is the only mask here, so a key mask replaces the block mask.
+            block_mask = (torch.arange(T, device=x.device)[None, :] < length[:, None])[:, None, None, :]
+        else:
+            mask_mod = self._build_mask_mod(length)
+            block_mask = create_block_mask(mask_mod, B=B, H=1, Q_LEN=T, KV_LEN=T, device=x.device)
         # For ``abs_pos`` the positional information is already baked into ``x``, so we don't
         # need to thread ``pos_emb`` through each layer; only ``rel_pos`` consumes it.
         layer_pos_emb = pos_emb if self.self_attention_model == "rel_pos" else None

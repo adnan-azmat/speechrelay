@@ -1,5 +1,30 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-28 — The optimised CPU pipeline ships, with FIFO 192; the fleet test is authorized
+
+**Owner answers after the N3 efficiency study** (workspace
+`docs/planning/2026-09-28/n3-efficiency/`; advisory by Codex gpt-6-astra).
+
+- **Ship the exact stack:** N3's attention on the CPU as dense masked matrix
+  products instead of eager FlexAttention (bit-identical probabilities, 59%
+  less N3 time), the HEAT4 ASR's cached positional projections and greedy
+  decoding on raw logits (same words in 24/24 held-out windows). On 24
+  windows the whole pipeline needed 34% less compute.
+- **"Include FIFO 192 too":** HEAT4's N3 FIFO becomes 192 frames with update
+  period 200 (N3 about 8% cheaper; tcpWER 31.64 → 31.19%, DER proxy 21.58 →
+  20.69%, within noise; words differ in 19/24 windows). The `dicon` engine
+  keeps 264/222.
+- **Azure is authorized to test it** ("feel free to pull up azure if needed to
+  test once you know the most optimal setup"): build and publish the image,
+  deploy the worker tier at ingress capacity 0, and open a fleet window to
+  measure one, two and three sessions on one F16als_v6; capacity returns to 0
+  with hours reported. **Not covered:** changing one session per VM in
+  production, which stays the owner's decision after the fleet evidence.
+- Measured on the cluster, not yet on the fleet's AMD CPU: two sessions keep
+  real time on 16 Intel cores with the attention change alone; three do not.
+
+Affected: #258.
+
 ## 2026-09-27 — SpeechRelay stays on CPU; the planned API price covers up to eight speakers
 
 **Owner answers at the close of the nineteenth session.**

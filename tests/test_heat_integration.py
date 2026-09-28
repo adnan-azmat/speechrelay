@@ -147,6 +147,12 @@ def test_server_defaults_to_one_heat4_int8_session(monkeypatch):
     assert (cfg.asr_engine, cfg.heat4_precision) == ("heat4", "int8")
     assert (cfg.max_sessions, cfg.max_asr_rows, cfg.max_speakers_per_session) == (1, 4, 8)
     assert engine.pipeline.quantize_asr and not engine.pipeline.quantize_diar
+    # Owner, 2026-09-28: HEAT4's N3 FIFO is 192 frames, update period 200.
+    assert (engine.pipeline.diar_fifo_len, engine.pipeline.diar_spkcache_update_period) == (
+        192,
+        200,
+    )
+    assert engine.pipeline.diar_spkcache_len == 264
 
 
 def test_prequantized_artifact_must_carry_the_heat4_policy(tmp_path):

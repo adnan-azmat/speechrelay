@@ -11,5 +11,5 @@
     "core/classes/module.py": "57ddd73a82e89476bf607b79efc3a49fd38abb3ad9147de4dc899591dfbf54ca",
     "collections/asr/models/sortformer_diar_models.py": "bd6624df8a0ad2edb3659592b3f711b6a093a0d801b364599fc95bc7361bb877"
   },
-  "adaptations": "Private imports; TransformerEncoder only (no streaming-ASR class); selected inference methods and standalone component classes; no NeMo namespace replacement."
+  "adaptations": "Private imports; TransformerEncoder only (no streaming-ASR class); selected inference methods and standalone component classes; no NeMo namespace replacement. SpeechRelay 2026-09-28: a dense CPU attention path in transformer_encoder.py (TransformerEncoder.dense_cpu_attention, _dense_masked_attention) for padding-only full attention; FlexAttention unchanged elsewhere."
 }

@@ -185,6 +185,10 @@ async def one_session(
                     result["close_code"] = exc.code
                 await capture_close_code(websocket, result)
                 return result
+            # Not a secret (a session id is a public identifier); it ties this
+            # session to the worker log that created it, so a stall in one
+            # session can be traced to one worker (#261).
+            result["session_id"] = accepted.get("session_id")
             readiness.put_nowait(None)
             await start_gate.wait()
             await websocket.send(json.dumps({"type": "stream.start"}))
@@ -405,8 +409,8 @@ def main() -> int:
     for result in results:
         values = [s["latency_s"] for s in result["samples"]]
         print(
-            f"session {result['session_index']}: close={result['close_code']} "
-            f"samples={len(values)} "
+            f"session {result['session_index']} ({result.get('session_id')}): "
+            f"close={result['close_code']} samples={len(values)} "
             f"p50={percentile(values, 50)} p90={percentile(values, 90)} "
             f"p99={percentile(values, 99)} "
             f"max={max(values) if values else None} gaps={result['gaps']} "

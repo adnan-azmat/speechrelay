@@ -1,5 +1,29 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-28 — N3 stays fp32; two 8-core HEAT4 workers per VM may be served if they pass the gates
+
+**Owner answers at session 20's close.**
+
+- **#255: keep N3 in fp32 and close #255.** N3 int8 was about 19% faster per
+  N3 step and worse on every accuracy estimate (tcpWER +0.6 to +1.2 pp, DER
+  proxy +0.5 pp; intervals include zero), and a faster diarizer alone does not
+  make two sessions fit a VM (workspace `docs/planning/2026-09-27/n3-int8/`).
+- **#259: conditional approval of the 2×8 layout.** Cutting the engine's
+  per-step work gave at most 2–3% (workspace
+  `docs/planning/2026-09-28/engine-259/`), so the next lever is two HEAT4
+  workers of 8 cores each per F16als_v6 (`workersPerVm=2`, `workerCores=8`).
+  If a fleet test of that layout passes every REVIEW-3 gate — each of two
+  concurrent sessions with lag slope ≤0.001 s/s, final-minute median ≤
+  first-minute + 0.25 s, queue p99 ≤1 s, at least 15% processing headroom —
+  and 8-core word quality on the 24 held-out windows is within the
+  thread-count noise of the 16-core baseline, a session may make it the
+  served layout (two playground sessions per VM), reporting the numbers. If
+  any gate fails, one session per VM stays. The standing fleet rules apply
+  (ingress capacity 0 during tests, capacity back to 0, hours reported); no
+  capacity figure is published.
+
+Affected: #255, #259.
+
 ## 2026-09-28 — The optimised CPU pipeline ships, with FIFO 192; the fleet test is authorized
 
 **Owner answers after the N3 efficiency study** (workspace

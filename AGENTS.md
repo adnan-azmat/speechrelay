@@ -124,7 +124,7 @@ Read them to diagnose; never copy them into an issue, commit or handoff.
 Without `zone`, simultaneous WebSocket connects handled by different nginx processes each saw both workers idle and picked the same one; locally 8 of 40 two-client bursts lost a session (#82). Keep the zone, and keep `max_fails=0`: a full worker answers the ingress's marked upgrade with 503, which would otherwise mark it down and turn `/ready` into 502 while both are full.
 
 **`az vmss run-command` returns only about the last 4 KB of a script's output.**
-A long output loses its start silently: `capture_worker_logs.sh` has saved only `dicon-serve-1` in both #261 runs (#266). Print small outputs, fetch large ones in pieces (workspace `docs/planning/2026-09-29/soak-261/fetch_samples.sh`), and put totals first.
+A long output loses its start silently: one run-command for both containers saved only `dicon-serve-1` in both #261 runs. `capture_worker_logs.sh` now runs one per container, fetches the compressed log in 3000-byte pieces and fails when the line count that arrived differs from the VM's (#266). Do the same for any new capture: small outputs, pieces, totals first.
 
 **`check_deploy_assets.py` guards the template's default image digest, not what a deployment passes.**
 Adding a digest to `KEYSTORE_CAPABLE_IMAGE_DIGESTS` claims its build passed the pins; check image build dates against the commit before spending compute.

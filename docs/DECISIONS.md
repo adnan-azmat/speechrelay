@@ -1,5 +1,42 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-28 — #45: a restore drill on a throwaway Neon branch comes next
+
+**Owner answer at session 22's close**, asked what should follow #265 and
+#266 once #87, #29, #99 and #261 closed: the #45 restore drill (the
+recommended option, chosen over turning on session resume (#81), publishing
+the status page (#36), or waiting for #93).
+
+Authorized, once, for the next session:
+
+- Create **one** Neon branch of the production database at a past point in
+  time (free plan, no spend), inside the existing Neon project. The copy never
+  leaves Neon: no dump to the cluster, a laptop or a repository.
+- Run read-only checks against the branch: migration level, row counts, and
+  whether the restored playground ledger and grants agree with the key store
+  (one read-only listing of the key table for that comparison, through the
+  existing bounded `scanKeyInventory`; no revocation or other store write).
+- Measure the restore time, write the restore runbook (#45) from what was
+  actually run, and **delete the branch in the same session**, confirming it
+  is gone.
+
+Not covered: writes to production, a second branch, Neon paid features,
+restoring anything into production, or keeping the branch. #44 (isolated
+previews) and the other #45 runbooks (overload, crash-loop, artifact hash,
+region outage) are not part of this grant.
+
+Affected: #45; STANDING "Still an explicit ask: … Neon" is satisfied for this
+branch only.
+
+**Access:** the owner saves a Neon API key to `~/.config/speechrelay/neon`
+(mode 600) in their own terminal; sessions read it without printing it.
+
+**Also next (owner, same close):** asked whether stored sessions and history
+are production grade in the UI, the owner added a production-grade UX review
+of the whole journey (record, history, session detail, download, delete,
+retention) with fixes to the next session: #267. The storage paths are
+verified live; the rendered end-to-end critique had not been done since #108.
+
 ## 2026-09-28 — Two HEAT4 sessions per VM is the goal; N3 fp32 if possible
 
 **Owner, after session 20's close:** "i would want u to have two sessions per

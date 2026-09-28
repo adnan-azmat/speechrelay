@@ -2201,3 +2201,27 @@ demo, so engine headroom for this pair was not measured. #261 stays open for
 a rerun with per-worker time series. Evidence: workspace
 `docs/planning/2026-09-28/burst-82/` and `soak-261/`. No capacity figure is
 published.
+
+## 39. #261 rerun passes every gate; #87 checks live; ship units bump worker 0 — 2026-09-28
+
+**Image `cuq` (`sha256:a9d231dd…`) on both workers, unchanged since §38. Window
+16:56:55Z–18:10:15Z (1 h 13 min, about $0.83), closed ingress first, capacity
+0/0, probe closed: pass.** Evidence: workspace `docs/planning/2026-09-29/`
+(`soak-261/`, `entitlements-87/`, `window/`).
+
+- **#261:** two concurrent 3600 s HEAT4 sessions (eight speakers requested,
+  `mix_2spk_3600s`, 17:03–18:03Z) with the client on a Slurm compute node.
+  Session 0 was on `dicon-serve-0`, session 1 on `dicon-serve-1`. Lag p50
+  0.69 / 0.69 s, p99 2.01 / 0.85 s, max 3.33 / 1.84 s. Slope +0.00002 s/s for
+  both, first/final-minute medians 0.66 / 0.72 s for both, no stall over 5 s,
+  #245's word rule in every bucket. A 5 s sampler on the VM showed each
+  worker using about 4.1 of its 8 cores, with no steal or interrupt time.
+  Worker 0's own partial latency bumped to 1.5–2.4 s at every one of the 13
+  ship-unit runs; worker 1 did not move; apart from those runs the workers
+  were identical (p99 703 / 713 ms). Cause: the ship units start the full
+  image and `cli.py` imports the model stack (#265). Memory was not sampled.
+- **#87:** TS create, a speaker count above the eight allowed, and `store_content` without the scope
+  refused on `/v1/stream`, `POST /v1/sessions` and `POST /v1/transcriptions`.
+  Another account's attach to a live session is byte-identical to an unknown
+  id (one `session_ownership_rejections` on the worker holding it). Resume is
+  disabled on the fleet. The admin routes answer 403 to a playground token.

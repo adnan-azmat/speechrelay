@@ -1,5 +1,17 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-28 — Two HEAT4 sessions per VM is the goal; N3 fp32 if possible
+
+**Owner, after session 20's close:** "i would want u to have two sessions per
+vm heat4 and n3 (f32 if possible)". The target is two concurrent HEAT4
+sessions per F16als_v6. N3 stays fp32 when the fp32 layout passes the gates of
+the entry below; only if fp32 cannot pass may N3 int8 (#255's measurements:
+about 19% faster per N3 step, tcpWER +0.6 to +1.2 pp, DER proxy +0.5 pp) be
+measured on the fleet and served, reported with its accuracy cost. Standing
+fleet rules apply.
+
+Affected: #259, #255.
+
 ## 2026-09-28 — N3 stays fp32; two 8-core HEAT4 workers per VM may be served if they pass the gates
 
 **Owner answers at session 20's close.**

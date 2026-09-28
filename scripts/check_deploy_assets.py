@@ -128,6 +128,10 @@ KEYSTORE_CAPABLE_IMAGE_DIGESTS = {
     # 36385960579): amd64, 196/196 pins, in-image tier 802 passed / 26 skipped
     # / 35 deselected. First image with the optimised CPU pipeline (#258).
     "sha256:bf54b3eeba15046ec923c02751fe56038ffad0122d74403656b28ea5142f8de3",
+    # ACR Tasks push `cun`, 2026-09-28, from dicon_serve 28da53e (CI run
+    # 36399853586): amd64, 196/196 pins, in-image tier 808 passed / 26 skipped
+    # / 35 deselected. #259's review fixes, decoder CPU exit, early collection.
+    "sha256:25cec9375ba3be4ddf9b387aefdde898a9c4413d1c87ce402796d30b296f78a6",
 }
 
 # Total Regional vCPUs is the binding Azure limit and counts every family, so a

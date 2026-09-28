@@ -2086,3 +2086,34 @@ Through the service and `api.speechrelay.online` (exempt test token,
 The served layout stays one session per VM. `/ready` answered 504 for a few
 minutes while the test worker was being started; the #41 monitor may have
 mailed "api down" and "recovered". No capacity figure is published.
+
+## 36. Review fixes, decoder CPU exit and early collection on the fleet — 2026-09-28
+
+**Change (#259, core `28da53e`, image `cun` `sha256:25cec937…`, CI run
+36399853586).** From the Codex review (workspace
+`docs/planning/2026-09-28/n3-efficiency/review-3/REVIEW-3.md`): N3's dense
+attention returns zeros for an empty row and is taken only for fp32 RoPE
+inference; the positional cache is bypassed under autocast and cleared on
+`train()`; the RNNT label loop leaves once no row is active on the CPU; the
+scheduler stops collecting once every streaming session has supplied audio.
+On Slurm: the same words, speakers and word times as `6c63d5d` in 24/24
+held-out windows; through the in-process scheduler (two sessions, Xeon 6132,
+ABBA) decoder time about −23% and engine time −1 to −4%. Deployed as
+`sr259-cun` (parameters of `sr258-stack-cum`, only the image changed).
+
+**Window 09:11:31Z–09:53:16Z (41.7 min, about $0.47), closed, probe closed:
+pass.** Instance 29, AMD EPYC 9V74. Through `api.speechrelay.online`, 600 s
+eight-speaker sessions (the 120 s clip five times), exempt test token:
+
+| run | lag p50 / p99 / max | slope s/s | outcome |
+|---|---|---|---|
+| 1 session, served configuration | 0.75 / 2.65 / 3.33 s | 0.0002 | flat, completed |
+| 2 sessions, test worker, 16 threads | 17–18 / 33–36 / 38 s | 0.060 | rising (was 0.093 with `cum`, §35), both completed |
+| 2 sessions, test worker, 14 threads | 27–30 / 72–74 / 74 s | 0.16 | rising; both closed 1011 near 470 s of audio, no worker error logged |
+
+The two-session runs lifted the one-session guard on that instance only
+(a patched copy of `server.py` mounted into site-packages, `DICON_MAX_SESSIONS=2`);
+image and template unchanged; the instance was deleted at scale-in. **Two
+sessions still do not hold through the service**; fewer model threads made
+it worse. The served layout stays one session per VM. No capacity figure is
+published.

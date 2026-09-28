@@ -2225,3 +2225,27 @@ published.
   Another account's attach to a live session is byte-identical to an unknown
   id (one `session_ownership_rejections` on the worker holding it). Resume is
   disabled on the fleet. The admin routes answer 403 to a playground token.
+
+## 40. Ship units without the model stack (image `cur`); worker logs whole — 2026-09-28
+
+**Image `cur` (`sha256:66c0212e…`, core `c1d8520`, CI run 36470195500)
+deployed as `sr265-cur` at capacity 0 with `sr82-cuq`'s parameters and only
+the image changed; `what-if` matched an unchanged redeploy exactly (64
+entries each). Window 19:48:14Z–20:29:34Z (41 min, about $0.47), closed
+ingress first, capacity 0/0, probe closed: pass.** Evidence: workspace
+`docs/planning/2026-09-29/window-265/` and `ship-265/`.
+
+- **#265:** one ship dry-run on a compute node (Slurm 16534): 1.81 → 0.08 CPU
+  seconds and about 400 → 23 MB RSS; torch is no longer imported. On the
+  fleet, two concurrent 1200 s HEAT4 sessions (one per worker, client on a
+  compute node, both `end_of_stream`, flat) ran across four ship runs. Each
+  worker's own partial latency within 20 s of a ship run peaked at
+  585–650 ms (worker 0) and 582–650 ms (worker 1), against medians of
+  619 / 618 ms away from them; CPU outside both workers at ship times was
+  0.00–0.02 cores. On `cuq` (§39) worker 0 reached 1.5–2.4 s with 0.4–0.7
+  cores outside. The content ship unit still uploads: a recorded playground
+  session reached history after the 19:58 run.
+- **#266:** `capture_worker_logs.sh` saved both containers whole: 3 of 3 and
+  5 of 5 filtered lines (140 and 142 in the container logs), the same counts
+  an independent `docker logs | wc -l` on the VM gave, and a run forced into
+  200-byte pieces produced byte-identical files.

@@ -140,6 +140,10 @@ KEYSTORE_CAPABLE_IMAGE_DIGESTS = {
     # 36433954230): amd64, 196/196 pins, in-image tier 811 passed / 26 skipped
     # / 35 deselected. A full worker refuses the ingress's marked upgrade (#82).
     "sha256:a9d231dd4b48f4e2944f1b6f8066bacbc1f26e90a06550b42769a95fd422209b",
+    # ACR Tasks push `cur`, 2026-09-28, from dicon_serve c1d8520 (CI run
+    # 36470195500): amd64, 196/196 pins, in-image tier 812 passed / 26 skipped
+    # / 35 deselected. The ship units no longer import the model stack (#265).
+    "sha256:66c0212e91f973b9cb2e02a26235af61a2d249d48e1e476706c169a245903bc2",
 }
 
 # Total Regional vCPUs is the binding Azure limit and counts every family, so a

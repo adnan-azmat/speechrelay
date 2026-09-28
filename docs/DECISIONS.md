@@ -1,5 +1,25 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-28 — #45 waits a session for its key; #267 covers past recordings end to end
+
+**Owner answers during session 23.**
+
+- **#45 is deferred to the next session** (owner's choice when asked at the
+  start, since `~/.config/speechrelay/neon` did not exist). The 2026-09-28
+  grant below carries over unchanged and still needs that key file.
+- **Mid-session request:** "complete the api (if makes sense now) and
+  playground for perfect UI / UX and other related changes to view past
+  recordings, transcripts etc." Taken as #267's scope: the playground's result
+  screen, dashboard history, the session page (transcript, audio, downloads,
+  delete) and the control routes behind them. A key-authenticated API for
+  stored sessions was not built, because API access and key issuance stay
+  closed ("2026-09-18 — API keys wait for the API"); the dashboard's own
+  session routes gained what the pages needed (`has_audio`,
+  `has_transcript`). Session 23 found that HEAT4 stores one final per
+  speaker for the whole session, so a stored transcript cannot show turns or
+  times as the playground does; that is a worker and contract change, filed
+  as its own issue.
+
 ## 2026-09-28 — #45: a restore drill on a throwaway Neon branch comes next
 
 **Owner answer at session 22's close**, asked what should follow #265 and

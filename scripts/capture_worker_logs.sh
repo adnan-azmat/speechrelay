@@ -15,7 +15,9 @@ GROUP=${1:?resource group}
 OUT=${2:?output directory}
 SINCE=${3:-3h}
 VMSS=dicon-workers
-PIECE=3000
+# Base64 bytes per run-command; well under the ~4 KB limit. Overridable so a
+# live check can force the multi-piece path on a small log.
+PIECE=${CAPTURE_PIECE_BYTES:-3000}
 mkdir -p "$OUT"
 
 # Prints only the script's stdout; run-command wraps it in [stdout]/[stderr].

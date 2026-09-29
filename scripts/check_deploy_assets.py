@@ -144,6 +144,11 @@ KEYSTORE_CAPABLE_IMAGE_DIGESTS = {
     # 36470195500): amd64, 196/196 pins, in-image tier 812 passed / 26 skipped
     # / 35 deselected. The ship units no longer import the model stack (#265).
     "sha256:66c0212e91f973b9cb2e02a26235af61a2d249d48e1e476706c169a245903bc2",
+    # ACR Tasks push `cus`, 2026-09-29, from dicon_serve 69c0ed4 (host run of
+    # scripts/acr_build.sh --push while Actions was billing-blocked): amd64,
+    # 196/196 pins, in-image tier 815 passed / 26 skipped / 35 deselected.
+    # Stored sessions keep the conversation's turns (#268).
+    "sha256:33d1eb6082752d5628f5abf22dd0a446515474468390b8440026ca69022d8793",
 }
 
 # Total Regional vCPUs is the binding Azure limit and counts every family, so a

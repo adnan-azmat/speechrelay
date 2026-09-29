@@ -2249,3 +2249,24 @@ ingress first, capacity 0/0, probe closed: pass.** Evidence: workspace
   5 of 5 filtered lines (140 and 142 in the container logs), the same counts
   an independent `docker logs | wc -l` on the VM gave, and a run forced into
   200-byte pieces produced byte-identical files.
+
+## 41. Stored sessions keep their turns (image `cus`) — 2026-09-29
+
+**Image `cus` (`sha256:33d1eb60…`, core `69c0ed4`) deployed as `sr268-cus`
+at capacity 0 with `sr265-cur`'s parameters and only the image changed;
+`what-if` matched an unchanged redeploy (22 entries each, identical after
+payloads). Actions was refusing jobs for billing, so the image was built by
+the same `scripts/acr_build.sh --push` ACR Task from the clean `69c0ed4`
+checkout (run `cus`, 4 min 47 s), after the fast tier, governance, hygiene and
+deploy-asset checks passed locally. Window 02:23:20Z–02:36:58Z (13 min 38 s,
+about $0.16), closed ingress first, capacity 0/0, probe closed: pass.**
+Evidence: workspace `docs/planning/2026-09-29/window-268/` and
+`turns-270/live/`.
+
+- **#268:** one 75 s playground session in a real browser (exempt test
+  user, two-speaker mix with overlap) stored 2 `transcript.final` and 32
+  `transcript.turn` lines. Control's text download of the stored session,
+  with its start times removed, is byte-identical to the playground's own
+  download of the same session (1435 characters, five "Speaking at the same
+  time" stretches). The session reached history about 4.7 min after it
+  ended (ship timer).

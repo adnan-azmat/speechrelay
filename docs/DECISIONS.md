@@ -19,6 +19,12 @@
   speaker for the whole session, so a stored transcript cannot show turns or
   times as the playground does; that is a worker and contract change, filed
   as its own issue.
+- **Next session (owner, at session 23's close):** #268 (the worker stores
+  turn-level transcripts) and #269 (history sync budget), with #270 (the
+  session page renders those turns) split from #268 so the session has three
+  tasks. **#45 goes back to the queue**, chosen over running it first; its
+  2026-09-28 grant stays valid for whichever later session runs it, and still
+  needs the key file.
 
 ## 2026-09-28 — #45: a restore drill on a throwaway Neon branch comes next
 

@@ -1,5 +1,29 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-29 — Images may be built from the host while Actions is blocked; next: play from a turn
+
+**Owner answers at the end of session 24.**
+
+- **Publishing a worker image while GitHub Actions is billing-blocked (owner,
+  asked after the fact):** "Yes, while blocked." A session may run the same
+  `scripts/acr_build.sh --push` ACR Task from the host, from a clean `main`
+  commit that is pushed, only after the fast tier, governance, hygiene and
+  deploy-asset checks pass locally, and records the digest and the build
+  gates as CI would (in the template comment, `check_deploy_assets.py` and
+  AZURE_VALIDATION). Session 24 built image `cus` (core `69c0ed4`) this way
+  under the 2026-09-07 standing ACR-push grant. Once Actions runs again, the
+  CI publish job is again the only publisher (DECISIONS 2026-09-16, #43).
+  Deployment rules are unchanged: worker tier at ingress 0 under the standing
+  fleet rule.
+- **Next session's work:** the owner chose the recommended group that builds
+  on #268/#270: #271 (stored turns carry the words' session-time span), #272
+  (the session page plays the recording from a turn), #273 (a drained or
+  cancelled session keeps its turns, seen live), with #45 first.
+- **#45:** the owner will save `~/.config/speechrelay/neon` (mode 600) before
+  the next session; the 2026-09-28 grant is unchanged.
+- #268, #269 and #270 closed in session 24 with live evidence (workspace
+  `docs/planning/2026-09-29/turns-270/`, `history-269/`, `window-268/`).
+
 ## 2026-09-28 — #45 waits a session for its key; #267 covers past recordings end to end
 
 **Owner answers during session 23.**

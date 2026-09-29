@@ -101,7 +101,7 @@ def test_fixture_is_canonical_and_versioned_to_this_supplier_revision():
     fixture = ROOT / "speechrelay-contracts.json"
     value = json.loads(fixture.read_text())
     assert fixture.read_bytes() == canonical(value)
-    assert value["supplier_revision"] == "40a04678e5faa38800d08b57fc995ba75709cc8a"
+    assert value["supplier_revision"] == "69c0ed4c4057bd017da34d9519795f1423807d04"
     metadata_path = ROOT / "metadata.json"
     metadata = json.loads(metadata_path.read_text())
     assert metadata["supplier_git_revision"] == value["supplier_revision"]

@@ -8,6 +8,7 @@ from enum import Enum
 from typing import Any
 
 from dicon_serve.service.protocol import ExpectedSpeakerCount, Mode
+from dicon_serve.service.turns import TurnLog
 
 
 class SessionState(str, Enum):
@@ -81,6 +82,8 @@ class Session:
     # succeeds and all worker-side gates have been resolved.
     store_content: bool = False
     content_retention_seconds: int = 0
+    # The conversation stored beside the finals (#268); set with store_content.
+    turns: TurnLog | None = None
     # Same-instance reattach retains this accumulating total. Cross-instance
     # resume (#66) is not solved here, so it is outside this dedupe guarantee.
     usage_record_seq: int = 0

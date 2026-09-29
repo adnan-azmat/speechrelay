@@ -84,6 +84,18 @@ account's retention setting is not Off. An expired token
 fails authentication with 401; a valid token missing a route's required scope receives 403. Per-project
 scoping and revocation-within-seconds under load remain open.
 
+A session recorded with `store_content` stores `transcript.jsonl`: every
+`transcript.final` wire event, then, when the session ends, one
+`transcript.turn` line per turn in spoken order (`speaker`, `text`, `start_s`,
+`end_s`, with `session_id` and `request_id`; #268). Turns are built from the
+partials the way the playground shows them: consecutive committed words of one
+speaker form a turn, and `start_s` and `end_s` are the `audio_end_s` of the
+partials that started and last extended it, so they are session time and
+follow the speech by the partial latency. A cancelled session has no finals but
+keeps its turns. Sessions stored before #268 have finals only.
+`contracts/v1` `stored_transcript_source` and `stored_transcript_lines` pin one
+example.
+
 Browsers cannot set an `Authorization` header on a WebSocket. For
 `/v1/stream`, they may instead offer `bearer.<token>` in the
 `Sec-WebSocket-Protocol` list alongside the required `dicon.v1`, for example

@@ -37,6 +37,7 @@ from dicon_serve.service.host_slots import HostSlotPool
 from dicon_serve.service.metrics import Metrics
 from dicon_serve.service.protocol import Mode, SessionAccepted, SessionCreate
 from dicon_serve.service.session import Session, SessionState
+from dicon_serve.service.turns import TurnLog
 from dicon_serve.service.usage import UsageJournal
 
 
@@ -960,6 +961,7 @@ class Scheduler:
             if retention > 0:
                 session.store_content = True
                 session.content_retention_seconds = retention
+                session.turns = TurnLog()
                 self._content_recorder.open(session, sample_rate=self.config.sample_rate)
         sessions[sid] = session
         self.metrics.inc("sessions_created")
@@ -1354,6 +1356,12 @@ class Scheduler:
 
     def _emit(self, session: Session, kind: str, payload: dict) -> None:
         if kind == "completed" and session.store_content and self._content_recorder is not None:
+            # Turns go last: a final can still extend or correct them (#268).
+            for turn in session.turns.lines() if session.turns is not None else ():
+                self._content_recorder.transcript(
+                    session,
+                    {"session_id": session.session_id, "request_id": session.request_id, **turn},
+                )
             self._content_recorder.close(
                 session, sample_rate=self.config.sample_rate, reason=payload.get("reason")
             )
@@ -1404,10 +1412,14 @@ class Scheduler:
             "seq": session.next_event_seq(),
             **payload,
         }
+        if kind == "partial" and session.store_content and session.turns is not None:
+            session.turns.partial(event)
         if kind == "final" and session.store_content and self._content_recorder is not None:
             # Store the wire event, not the payload: stored transcript readers
             # depend on `type` and the contracts/v1 stored_transcript_lines pin (#102).
             self._content_recorder.transcript(session, event)
+            if session.turns is not None:
+                session.turns.final(event)
         if self.config.resume_enabled:
             # The ring records every emitted event with its seq, whether or not
             # the mailbox later coalesces or drops it — a client that missed a

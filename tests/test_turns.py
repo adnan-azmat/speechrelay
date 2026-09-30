@@ -80,7 +80,9 @@ def test_a_word_held_back_from_the_last_turn_does_not_move_the_next_one():
         partial("speaker_1", 2, 1, ["will", "as", "the"], 113.28),
         [(105.9, 106.0), (110.2, 110.5), (110.5, 110.8)],
     )
-    log.partial(partial("speaker_1", 3, 4, ["winds", "that"], 113.92), [(112.1, 112.4), (112.4, 112.6)])
+    log.partial(
+        partial("speaker_1", 3, 4, ["winds", "that"], 113.92), [(112.1, 112.4), (112.4, 112.6)]
+    )
     log.partial(partial("speaker_0", 3, 5, ["i"], 131.6), [(109.84, 109.92)])
     spans = [(line.get("speech_start_s"), line.get("speech_end_s")) for line in log.lines()]
     # A turn that is nothing but a late word keeps the time it was spoken.

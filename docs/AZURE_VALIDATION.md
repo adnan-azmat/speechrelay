@@ -2310,3 +2310,41 @@ Evidence: workspace `docs/planning/2026-09-30/` (`turns-271/`,
   (#275). That drain makes the #41 monitor mail "api down" and then "api
   recovered"; the mails were not checked from here.
 
+
+## 43. Recordings ship at shutdown; last words no longer wait (image `cux`) — 2026-09-30
+
+**Image `cux` (`sha256:f7cb9c40…`, core `c3244ca`) deployed as `sr275-cux`
+at capacity 0 with `sr271-cuv`'s parameters and only the image changed, on
+the template that adds `dicon-spool-flush.service` (core `7ffebf7`, #275).
+`what-if` matched an unchanged redeploy of the previous template (22 entries
+each, identical after payloads; `customData`, which carries the image and the
+new unit, is masked by what-if). Actions was refusing jobs for billing, so the
+image was built by `scripts/acr_build.sh --push` from a clean, pushed `main`
+after the fast tier, governance, hygiene and deploy-asset checks passed
+locally (amd64, 196/196 pins, in-image tier 821 passed, 26 skipped, 35
+deselected). `cuw` (`7ffebf7`, #275 only) was built first and never deployed.
+Window 08:41:11Z–09:06:10Z (24 min 59 s, about $0.28), closed ingress first,
+capacity 0/0, probe closed: pass.** Evidence: workspace
+`docs/planning/2026-09-30/` (`flush-275/`, `held-274/live/`, `window-275/`).
+
+- **#274:** the #271 turns clip (128 s, two speakers taking turns with 2 s
+  pauses) streamed over the worker WebSocket as the exempt test user. Each
+  run's last word was published 1.77 to 2.44 s after the run ended (14 of 15
+  runs matched; the last run's final word was recognised differently), none
+  over 3 s. On `cuv` the same clip held "no" 21 s and "continually" 36 s.
+  Offline replay (Slurm 17626) gave the same 2.44 s maximum on this clip.
+- **#275:** session A (the same recording, ended normally at 08:50:11Z) was
+  kept in the spool by stopping `dicon-content-ship.timer` 30 s before it
+  would have fired; session B (a playground browser session) was streaming
+  when the workers were scaled in at 08:52:14Z with ingress up. A probe unit
+  on the worker answered the ingress VM once a second through the shutdown:
+  it began 08:52:19Z with 2 sessions in the spool; the idle worker stopped at
+  08:52:21Z; the page got `drain.notice` at 08:52:20Z and `cancelled` at
+  08:53:07Z; worker 0 stopped and the flush ran at 08:53:06–07Z, when all six
+  blobs of A and B were written (the flush's usage upload at 08:53:07Z); the
+  spool was then empty. Both sessions are in history with their audio (A
+  129.0 s, 12 turns and 2 finals; B 90.6 s, 5 turns). The probe unit held the
+  shutdown on purpose; the VM kept answering until 09:02:19Z, 600 s after the
+  shutdown began, and the scale-in call returned at 09:04:34Z. The drain made
+  the #41 monitor mail "api down" and then "api recovered"; the mails were not
+  checked from here.

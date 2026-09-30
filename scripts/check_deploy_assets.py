@@ -155,6 +155,13 @@ KEYSTORE_CAPABLE_IMAGE_DIGESTS = {
     # Stored turns carry their words' spoken span (#271). `cut` (52f2f4f) and
     # `cuu` (f3853b5) were intermediate builds of #271, superseded the same day.
     "sha256:5eab01cd08e94c4452824996ee73ccda519135f1997904f7c0c8b06b328b46cc",
+    # ACR Tasks push `cux`, 2026-09-30, from dicon_serve c3244ca (host run of
+    # scripts/acr_build.sh --push while Actions was billing-blocked): amd64,
+    # 196/196 pins, in-image tier 821 passed / 26 skipped / 35 deselected.
+    # A speaker's last word no longer waits for their next word (#274), and
+    # `ship --wait` serves the shutdown flush (#275). `cuw` (7ffebf7, #275
+    # only) was built the same day and never deployed.
+    "sha256:f7cb9c4089afdd47b39f767abfcf746bb9cbd1056bf4356828a0d10f812fd6c0",
 }
 
 # Total Regional vCPUs is the binding Azure limit and counts every family, so a

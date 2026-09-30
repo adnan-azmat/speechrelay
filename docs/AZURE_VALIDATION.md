@@ -2383,3 +2383,47 @@ workspace `docs/planning/2026-09-30/soak-276/` and `drill-277/`.
   3-second check about once every 5 s, and one request took 36.25 s. The
   private load balancer's probe marks the dead port down, its connections then
   go unanswered, and nginx has no `proxy_connect_timeout` (default 60 s).
+
+## 45. The ingress fails over in seconds; late word pieces dropped (image `cuy`) — 2026-09-30
+
+**Image `cuy` (`sha256:86aaf37c…`, core `6d31920`) deployed as `sr278-cuy`
+at capacity 0 with `sr275-cux`'s parameters and only the image changed, on
+the template whose ingress nginx sets `proxy_connect_timeout 2s` in every
+location (#278). `what-if` matched an unchanged redeploy of the previous
+template (22 entries each, identical after payloads; `customData`, which
+carries the image and the nginx config, is masked). Built by
+`scripts/acr_build.sh --push` from a clean, pushed `main` after the fast
+tier, governance, hygiene and deploy-asset checks passed locally (Actions
+billing-blocked): amd64, 196/196 pins, in-image tier 822 passed, 26 skipped,
+35 deselected. Window 16:16:51Z–16:37:15Z (20 min 24 s, about $0.23), closed
+ingress first, capacity 0/0, probe closed: pass.** Both containers ran `cuy`;
+the ingress's rendered config carried the directive in `location /`,
+`= /v1/stream` and `@stream_last_try`, and `nginx -t` passed. Evidence:
+workspace `docs/planning/2026-09-30/ingress-278/`.
+
+- **#278:** `docker kill dicon-serve-1` twice with ingress up and no session
+  open; worker 1 was ready again after 39.6 s both times and worker 0 stayed
+  200. During the second kill `probe.py` sent a public `/ready` every second
+  and a public `/v1/stream` `session.create` every 5 s. From the kill until
+  10 s after worker 1 was back, 49 `/ready` answered 200 in at most 2.49 s
+  and 10 `/v1/stream` starts were all `session.accepted` in at most 3.57 s
+  (connection open 2.32–2.96 s on the three slow ones). The slow answers,
+  from 11.7 s to 55.7 s after the kill, are the 2 s timeout plus a normal
+  answer (the other 94 `/ready` and 19 stream starts, sent before the kill or
+  over 56 s after it: at most 1.09 s and
+  1.75 s). The ingress's `error.log` recorded `upstream timed out … while
+  connecting to upstream`. In the first kill the same stream probe (17
+  starts) peaked at 1.77 s; its `/ready` probe was refused 403 at Cloudflare's
+  edge for Python's default user agent and is not counted, and a separate
+  `curl` with a 3 s limit missed twice (23 s and 32 s after the kill). On
+  `cux` (§44) one request waited 36.25 s.
+- **#82 unchanged:** three concurrent 120 s sessions from a compute node
+  (Slurm 17850): two completed (close 1000, 186 partials, identical words,
+  lag flat) and the third was refused `overload` with 1013.
+- **#279:** the #271 turns clip over the worker WebSocket as the exempt test
+  user: each run's last word published within 2.44 s of the run's end (14 of
+  15 runs matched, the last recognised differently, as on `cux`), none over
+  3 s, no lone word piece; the 251 published words, speakers and times are
+  identical to `cux`'s run of the same clip. The fragment itself is rare
+  (four in an hour) and was verified on the offline 3600 s replay (workspace
+  `docs/planning/2026-09-30/idle-279/`, Slurm 17838): none, against four.

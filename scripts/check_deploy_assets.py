@@ -162,6 +162,11 @@ KEYSTORE_CAPABLE_IMAGE_DIGESTS = {
     # `ship --wait` serves the shutdown flush (#275). `cuw` (7ffebf7, #275
     # only) was built the same day and never deployed.
     "sha256:f7cb9c4089afdd47b39f767abfcf746bb9cbd1056bf4356828a0d10f812fd6c0",
+    # ACR Tasks push `cuy`, 2026-09-30, from dicon_serve 6d31920 (host run of
+    # scripts/acr_build.sh --push while Actions was billing-blocked): amd64,
+    # 196/196 pins, in-image tier 822 passed / 26 skipped / 35 deselected.
+    # A word's piece arriving after HEAT4's idle close is dropped (#279).
+    "sha256:86aaf37c8187d3b33c5027f98dc0ba865cbd1b3475cab27081aa7ad97a94a74f",
 }
 
 # Total Regional vCPUs is the binding Azure limit and counts every family, so a

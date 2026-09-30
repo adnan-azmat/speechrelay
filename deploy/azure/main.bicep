@@ -31,16 +31,16 @@ param keystoreTableName string = 'apikeys'
 param modelVersion string
 
 @description('''Immutable container image reference. Startup requires an @sha256:
-digest. Defaults to ACR Tasks tag cux, pushed 2026-09-30 from dicon_serve
-c3244ca by scripts/acr_build.sh --push on the host (Actions was refusing jobs
-for billing): cuv's pipeline, and a speaker's last word is published about a
-second after they stop instead of when they next speak (#274). This
-template's dicon-spool-flush unit ships recordings once more at shutdown
-(#275) and needs an image with `ship --wait`. Its build gates passed:
-architecture amd64, 196/196 constraint pins, and an in-image tier of 821
-passed, 26 skipped, 35 deselected. The fleet ran cuv (5eab01cd...) before it
--- see docs/AZURE_VALIDATION.md section 43.''')
-param containerImage string = 'speechrelayacr.azurecr.io/dicon-serve@sha256:f7cb9c4089afdd47b39f767abfcf746bb9cbd1056bf4356828a0d10f812fd6c0'
+digest. Defaults to ACR Tasks tag cuy, pushed 2026-09-30 from dicon_serve
+6d31920 by scripts/acr_build.sh --push on the host (Actions was refusing jobs
+for billing): cux's pipeline, and a piece of a word arriving after HEAT4's
+idle close is dropped instead of published as a word of its own (#279). This
+template's ingress gives up on a silent worker after 2 s (#278) and its
+dicon-spool-flush unit needs an image with `ship --wait` (#275). Its build
+gates passed: architecture amd64, 196/196 constraint pins, and an in-image
+tier of 822 passed, 26 skipped, 35 deselected. The fleet ran cux
+(f7cb9c40...) before it -- see docs/AZURE_VALIDATION.md section 45.''')
+param containerImage string = 'speechrelayacr.azurecr.io/dicon-serve@sha256:86aaf37c8187d3b33c5027f98dc0ba865cbd1b3475cab27081aa7ad97a94a74f'
 
 param containerRegistryName string = 'speechrelayacr'
 

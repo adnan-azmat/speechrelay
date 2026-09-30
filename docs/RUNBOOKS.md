@@ -78,15 +78,16 @@ per worker, completed normally with identical output. Worker automatic repairs a
 (`enableWorkerAutomaticRepairs=false`), so nothing replaces a looping VM.
 
 **What users see.** While one worker loops, the other still serves: half the
-capacity, and new sessions may be refused `overload`. **A connection the
-ingress sends to the dead worker can hang instead of failing over**
-(exercised 2026-09-30, #277): from about 15 s after the kill, once the private
-load balancer's probe marks that port down, its connections go unanswered,
-and nginx has no `proxy_connect_timeout`, so it waits (60 s by default)
-before trying the other worker. The public `/ready` failed a 3-second check
-about once every 5 s for about 30 s in each drill, and one request sent 18 s
-after a kill took 36.25 s to answer, returning when the worker came back.
-The next session's fix is tracked in the queue. With both looping,
+capacity, and new sessions may be refused `overload`. Once the private load
+balancer's probe marks the dead worker's port down (about 15 s after it
+dies), its connections go unanswered; the ingress gives up on one after its
+2 s `proxy_connect_timeout` and tries the other worker (#278). Exercised
+2026-09-30 on `cuy` (AZURE_VALIDATION §45): during a restart every public
+`/ready` answered 200 within 2.49 s and every `/v1/stream` session start was
+accepted within 3.57 s, the slow ones being the 2 s timeout plus a normal
+answer, from about 12 s after the kill until about 16 s after the worker
+was ready again. Before the timeout (#277, `cux`) one request waited 36.25 s.
+With both looping,
 `/ready` answers 503 (ingress up, no worker ready), control reports the fleet
 `down`, and the #41 monitor mails "api down".
 

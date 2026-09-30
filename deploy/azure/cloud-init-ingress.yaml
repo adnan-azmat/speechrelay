@@ -84,6 +84,11 @@ write_files:
           # Preserve Cloudflare'"'"'s client address for the worker throttle bucket.
           proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
           proxy_buffering off;
+          # While a worker restarts, the load balancer probe leaves its port
+          # silent rather than refusing, and nginx waited its default 60 s
+          # before trying the other worker (36 s measured, #278). A connect to
+          # the in-VNet balancer takes milliseconds.
+          proxy_connect_timeout 2s;
           proxy_read_timeout 3600s;
           proxy_send_timeout 3600s;
           proxy_pass http://speech_relay_workers;'

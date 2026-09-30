@@ -1913,6 +1913,24 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
     )
     results.append(("PASS", "nginx retries a full worker's 503 upgrade on another worker"))
 
+    # #278: a restarting worker's port goes silent behind the balancer, so every
+    # route needs a short connect timeout and must move on after it.
+    def connect_timeout_moves_on(block: str) -> bool:
+        connect = re.search(r"^\s*proxy_connect_timeout\s+(\d+)s;", block, re.M)
+        next_upstream = re.findall(r"^\s*proxy_next_upstream\s+([^;]*);", block, re.M)
+        return (
+            connect is not None
+            and int(connect.group(1)) <= 5
+            and all("timeout" in value.split() for value in next_upstream)
+        )
+
+    _check(
+        all(connect_timeout_moves_on(block) for block in (blocks.get("/", ""), stream, last_try)),
+        "every nginx location needs proxy_connect_timeout of at most 5s and must retry "
+        "the next worker on timeout",
+    )
+    results.append(("PASS", "nginx gives up a silent worker within 5 s and tries the next one"))
+
     _check(
         "proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;" in nginx_config
         and re.search(r"(?i)X-Forwarded-|X-Real-IP", enabled_raw) is None,

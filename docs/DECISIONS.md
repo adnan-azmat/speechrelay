@@ -1,5 +1,27 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-30 — #276 closes with its four fragments tracked in #279; next: #279, #278, #196
+
+**Owner answers at the end of session 27.**
+
+- **#276 is closed on its evidence** (the recommended option). The 3600 s
+  soak on `cux` passed lag, #245's word rule and word latency (p99 2.77 s,
+  5 words over 3 s); the idle word close split 4 of about 10,900 words into
+  fragments, reproducible offline (AZURE_VALIDATION §44). The fix is #279,
+  verified on the offline 3600 s replay and a short live check, with no second
+  hour-long soak. Rejected: keeping #276 open for a re-soak after #279.
+- **Next session's work, in order** (the recommended option): #279 (stop the
+  idle close publishing continuation pieces as words), #278 (a short
+  `proxy_connect_timeout` on the ingress so a restarting worker costs seconds,
+  not up to 60 s), both shipped as one host-built image and template rollout
+  at capacity 0 and checked in one window by repeating #277's drill, then
+  #196's close-out (its eight-speaker questions are answered by HEAT4 and
+  #253). Rejected for now: #278 alone with the image unchanged, and switching
+  to the API-opening work (#71, #262, #22, #23).
+- Session 27 closed #277 (worker restart 39.6–44.8 s; a local hash mismatch
+  heals on the next start) and #45 (the key-store and usage restore path in
+  `docs/RESTORE.md`, no new backup), and found #278 in the drill.
+
 ## 2026-09-30 — The key-store and usage restore path adds no backup for now; next: #276, #277, #45
 
 **Owner answer at the end of session 26.**

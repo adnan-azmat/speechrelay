@@ -5,6 +5,8 @@ closes a window in which the playground can transcribe, what to check, what it
 costs, what to do when something known goes wrong, and how to roll each layer
 back (#92, #93). Written 2026-09-24 from the commands used in that day's
 passes; each step says whether it was exercised.
+Overload, a worker crash-loop, an artifact hash mismatch and a region outage
+have their own runbooks in `RUNBOOKS.md` (#45).
 
 The fleet is **two VM scale sets in `speechrelay-dev`, `centralindia`**:
 `dicon-workers` (one `Standard_F16als_v6` running two 8-core HEAT4 workers,

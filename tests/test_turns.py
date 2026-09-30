@@ -74,10 +74,17 @@ def test_a_word_held_back_from_the_last_turn_does_not_move_the_next_one():
         partial("speaker_0", 2, 2, ["no", "needed", "to"], 31.36),
         [(10.4, 10.6), (29.4, 29.8), (29.8, 30.0)],
     )
-    log.partial(partial("speaker_1", 2, 1, ["energy"], 131.6), [(125.84, 125.92)])
+    # "will" lagged its turn by about 5 s; the first two words here are
+    # published 1.5 s later than the rest, which is ordinary.
+    log.partial(
+        partial("speaker_1", 2, 1, ["will", "as", "the"], 113.28),
+        [(105.9, 106.0), (110.2, 110.5), (110.5, 110.8)],
+    )
+    log.partial(partial("speaker_1", 3, 4, ["winds", "that"], 113.92), [(112.1, 112.4), (112.4, 112.6)])
+    log.partial(partial("speaker_0", 3, 5, ["i"], 131.6), [(109.84, 109.92)])
     spans = [(line.get("speech_start_s"), line.get("speech_end_s")) for line in log.lines()]
     # A turn that is nothing but a late word keeps the time it was spoken.
-    assert spans == [(5.2, 5.9), (12.96, 13.2), (29.4, 30.0), (125.84, 125.92)]
+    assert spans == [(5.2, 5.9), (12.96, 13.2), (29.4, 30.0), (110.2, 112.6), (109.84, 109.92)]
 
 
 def test_a_cancelled_session_stores_the_turns_it_had(tmp_path):

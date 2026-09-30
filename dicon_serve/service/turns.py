@@ -15,9 +15,10 @@ word times are row-relative, so its turns have no speech span.
 
 HEAT4 holds a speaker's last word or two until that speaker talks again, then
 publishes them with the new turn: live (2026-09-30), such stragglers were
-spoken 8 to 36 s before the rest of their turn, so the plain earliest word put
-a turn's start in the previous one. The span leaves out a word published more
-than `STRAGGLER_S` later, after it ended, than the turn's typical word.
+spoken 5 to 36 s before the rest of their turn (#274), so the plain earliest
+word put a turn's start in the previous one. The span leaves out a word
+published more than `STRAGGLER_S` later, after it ended, than the turn's
+typical word.
 """
 
 from __future__ import annotations
@@ -25,9 +26,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-# Words of one turn published together differ in lag by at most a few seconds;
-# the stragglers seen live lagged their turn by 8 s or more.
-STRAGGLER_S = 5.0
+# Live (2026-09-30), words of one turn differed in lag by about a second, and a
+# held-back word lagged its turn by 5 to 36 s.
+STRAGGLER_S = 3.0
 
 
 @dataclass

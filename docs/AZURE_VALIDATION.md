@@ -2348,3 +2348,38 @@ capacity 0/0, probe closed: pass.** Evidence: workspace
   shutdown began, and the scale-in call returned at 09:04:34Z. The drain made
   the #41 monitor mail "api down" and then "api recovered"; the mails were not
   checked from here.
+
+## 44. A 3600 s soak on `cux`, and the crash and hash-mismatch drills — 2026-09-30
+
+**Image `cux` (core `c3244ca`, the template default), one `F16als_v6` with two
+8-core workers, no deployment. Window 09:52:12Z–11:13:17Z (81 min 5 s, about
+$0.92), closed ingress first, capacity 0/0, probe closed: pass.** Evidence:
+workspace `docs/planning/2026-09-30/soak-276/` and `drill-277/`.
+
+- **#276, one 3600 s two-speaker session** through `api.speechrelay.online`
+  (`mix_2spk_3600s`, HEAT4 with eight speakers requested, client on a compute node,
+  09:56:41Z–10:56:46Z, on `dicon-serve-0`): lag p50 0.72 s, p99 0.88 s, max
+  1.58 s, slope +0.00002 s/s, first/final minute median 0.69/0.75 s, no
+  partial over 5 s; #245's word rule in every 5-minute bucket. Scored per word
+  against the LibriSpeech forced alignments, words were published p50 2.12 s
+  and p99 2.77 s after they ended, 5 genuine words over 3 s (at most 3.69 s).
+  The idle word close (#274) split **4 words** of about 10,900 into fragments
+  (`ing`, `ly`); an offline replay of the whole clip reproduces them, and
+  without the idle close gives none but 425 words over 3 s late against 5
+  (Slurm 17671/17672). Follow-up #279. One run, one clip: evidence, not a
+  published long-session figure.
+- **#277, worker crash:** `docker kill dicon-serve-1` with no session open,
+  three times. systemd restarted the unit after 5 s, the start re-copied the
+  whole 2.2 GB bundle in about 2 s and passed the hash check 14 s after the
+  kill, and the worker was ready 39.6, 44.8 and 39.6 s after it. Worker 0 kept
+  answering `/ready` 200 throughout, and afterwards two concurrent 120 s
+  sessions, one per worker, completed with identical output.
+- **#277, local hash mismatch:** one byte of `se_dicon_int8/manifest.json`
+  changed on the VM made the host `sha256sum -c` report `FAILED` for that file
+  and exit 1; the worker's restart re-copied the bundle over it before the
+  check, so the file healed and the worker started normally.
+- **Ingress during a worker restart (#278):** from about 15 s after a kill
+  until shortly after the worker returned, the public `/ready` missed a
+  3-second check about once every 5 s, and one request took 36.25 s. The
+  private load balancer's probe marks the dead port down, its connections then
+  go unanswered, and nginx has no `proxy_connect_timeout` (default 60 s).

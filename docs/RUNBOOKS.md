@@ -6,7 +6,8 @@ artifact fails its hash check, or the Azure region is out (#45). Written
 `docs/OPERATING_WINDOW.md` actually do. Each step says whether it was
 **exercised** (with the date and evidence) or is **read from the code** and has
 never been run. Opening and closing a window, logs and rolling back each layer
-are in `OPERATING_WINDOW.md`; restoring the database is `RESTORE.md`.
+are in `OPERATING_WINDOW.md`; restoring the database, the key store and the
+usage journals is `RESTORE.md`.
 
 Every step below keeps the standing rules: capacity back to 0 with hours
 reported, `ingressInstanceCount` stays 0 in any deployment, no new cloud

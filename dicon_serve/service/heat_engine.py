@@ -49,6 +49,9 @@ class HeatPipeline(Pipeline):
         return model.eval()
 
 
+HEAT4_IDLE_CLOSE_FRAMES = 13
+
+
 @dataclass
 class _HeatState:
     router: CausalActivityRouter
@@ -82,6 +85,12 @@ class HeatStreamingEngine(RealStreamingEngine):
         super().__init__(config, pipeline=pipeline or HeatPipeline(config.pipeline))
         if self.diarizer.diarizer.n_slots != 8:
             raise ValueError("HEAT4 requires the eight-slot N3 diarizer")
+        # A speaker's last word stayed open until their next word, 5-36 s later
+        # (#274). Close it after 13 decoded frames (1.04 s) with no new piece.
+        # Replayed offline (workspace docs/planning/2026-09-30/held-274/): pieces
+        # of one word were at most 8 frames apart, 6 split a word, and 10 or 13
+        # published every word within 2.64 s with the same final text.
+        self.asr.idle_close_frames = HEAT4_IDLE_CLOSE_FRAMES
 
     def metadata(self):
         return {

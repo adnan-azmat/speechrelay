@@ -1,5 +1,6 @@
 """Model-free HEAT ownership and serving lifecycle checks."""
 
+import inspect
 from types import SimpleNamespace
 
 import numpy as np
@@ -141,3 +142,20 @@ def test_final_keeps_published_order_when_word_start_times_tie():
     obj._finish_if_ready(state, events)
     assert events[0].payload["text"] == "first second"
     assert sum(event.kind == "completed" for event in events) == 1
+
+
+def test_heat4_closes_a_speakers_last_word_while_the_dicon_engine_does_not(monkeypatch):
+    # #274: HEAT4 enables the idle close; the rollback engine keeps the old rule.
+    from dicon_serve.service.real_engine import RealStreamingEngine
+    from dicon_serve.streaming.asr_batch import AsrBatchScheduler
+
+    def fake_init(self, config, *, pipeline=None):
+        self.asr = AsrBatchScheduler.__new__(AsrBatchScheduler)
+        self.asr.idle_close_frames = None
+        self.diarizer = SimpleNamespace(diarizer=SimpleNamespace(n_slots=8))
+
+    monkeypatch.setattr(RealStreamingEngine, "__init__", fake_init)
+    config = SimpleNamespace(max_asr_batch_rows=2, pipeline=SimpleNamespace(quantize_diar=False))
+    assert HeatStreamingEngine(config, pipeline=object()).asr.idle_close_frames == 13
+    default = inspect.signature(AsrBatchScheduler).parameters["idle_close_frames"].default
+    assert default is None

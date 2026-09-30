@@ -61,15 +61,32 @@ three refused presses; a refused attempt does not use up a free session
 ## Worker crash-loop
 
 **What it is.** `dicon-serve@<n>.service` has `Restart=always` and
-`RestartSec=5`, so a worker that exits is started again forever (read from the
-code). Each start re-runs `start-dicon`: credential fetch, registry login and
-the model copy (60 attempts, 10 s apart), `sha256sum -c SHA256SUMS`, then the
+`RestartSec=5`, so a worker that exits is started again forever. Each start
+re-runs `start-dicon`: credential fetch, registry login and the full model
+copy (60 attempts, 10 s apart), `sha256sum -c SHA256SUMS`, then the
 container, which loads the models and warms up before `/ready` turns 200
-(95 s to about 3 min measured on a fresh VM). Worker automatic repairs are off
+(95 s to about 3 min on a fresh VM, which also pulls the image).
+**Exercised 2026-09-30 (#277)**, three times on `cux` with `docker kill
+dicon-serve-1` and no session open (workspace
+`docs/planning/2026-09-30/drill-277/`): systemd restarted the unit 5 s after
+the kill, `azcopy` re-copied all 14 files (2.2 GB) in about 2 s, the hash
+check and image check were done 14 s after the kill, and worker 1's `/ready`
+was 200 again after 39.6, 44.8 and 39.6 s. Worker 0's own `/ready` stayed 200
+throughout, although the copy rewrote the model files under its read-only
+mount (it holds them in memory), and two concurrent sessions afterwards, one
+per worker, completed normally with identical output. Worker automatic repairs are off
 (`enableWorkerAutomaticRepairs=false`), so nothing replaces a looping VM.
 
 **What users see.** While one worker loops, the other still serves: half the
-capacity, and new sessions may be refused `overload`. With both looping,
+capacity, and new sessions may be refused `overload`. **A connection the
+ingress sends to the dead worker can hang instead of failing over**
+(exercised 2026-09-30, #277): from about 15 s after the kill, once the private
+load balancer's probe marks that port down, its connections go unanswered,
+and nginx has no `proxy_connect_timeout`, so it waits (60 s by default)
+before trying the other worker. The public `/ready` failed a 3-second check
+about once every 5 s for about 30 s in each drill, and one request sent 18 s
+after a kill took 36.25 s to answer, returning when the worker came back.
+The next session's fix is tracked in the queue. With both looping,
 `/ready` answers 503 (ingress up, no worker ready), control reports the fleet
 `down`, and the #41 monitor mails "api down".
 
@@ -96,7 +113,9 @@ capacity, and new sessions may be refused `overload`. With both looping,
    (`OPERATING_WINDOW.md`), ingress first. A looping worker costs the same as
    a working one.
 
-Not exercised: no crash-loop has been induced on the fleet.
+Exercised 2026-09-30 as a single crash, not a loop: the restart path above
+ran three times; a start that keeps failing (the classification in step 2)
+has not been induced.
 
 ## Artifact hash mismatch
 
@@ -105,7 +124,15 @@ Not exercised: no crash-loop has been induced on the fleet.
 - On the host, every worker start runs `sha256sum -c SHA256SUMS` over
   `/srv/dicon/models` after the copy; under `set -euo pipefail` a mismatch
   exits `start-dicon`, and systemd restarts it (a crash-loop whose journal
-  shows `FAILED` against a file name).
+  shows `FAILED` against a file name). **Exercised 2026-09-30 (#277):** one
+  byte of `se_dicon_int8/manifest.json` flipped on the VM made the check print
+  `se_dicon_int8/manifest.json: FAILED` and `WARNING: 1 computed checksum did
+  NOT match` and exit 1. Restarting the worker did **not** hit it: the
+  restart's copy overwrote the file first (hash restored, new mtime), the
+  check passed and the worker was ready 44.8 s after the kill. So a copy
+  damaged on the VM heals on the next worker start without a trace in the
+  journal, and a mismatch the host check does report means the copy itself
+  delivered wrong bytes: the source, or storage in transit.
 - In the container, the server loads artifacts with
   `require_artifact_hashes=True`: `prequant.py` refuses a manifest without
   hashes and raises `artifact size mismatch` or `artifact SHA-256 mismatch:
@@ -121,8 +148,8 @@ version prefix for every change (STANDING).
    manifest to make it pass, and never turn `require_artifact_hashes` off:
    the hashes are what makes the served model the approved one (#251).
 2. Decide whether the VM's copy or the source is bad. Each restart copies the
-   bundle again, so a mismatch that persists across restarts points at the
-   source. List the blob in the bundle (`az storage blob show … --auth-mode
+   bundle again before checking it (exercised 2026-09-30), so a mismatch the
+   host check reports at all points at the source. List the blob in the bundle (`az storage blob show … --auth-mode
    key --query properties.{size:contentLength,modified:lastModified}`; the
    session's identity has no data role on these containers, and the CLI fetches
    the key through the Owner role without printing it)
@@ -134,12 +161,15 @@ version prefix for every change (STANDING).
    capacity 0). A corrected bundle is published under a **new** version
    prefix; that upload is a change to shared storage and follows the
    bundle-publishing note in STANDING.
-4. The VM's copy bad (the source matches): replace the instance.
+4. The VM's copy bad (the source matches): restart the worker
+   (`systemctl restart dicon-serve@<n>`); its copy overwrites the file.
+   Replace the instance only if that fails.
 5. A mismatch reported by `check_deploy_assets.py` or the image build is a
    different thing (a digest the template pins that is not in the approved
    list): fix the pin in code, never on a host.
 
-Not exercised on the fleet. The in-process refusal is covered by the fast
+The host check and the healing copy were exercised on the fleet on
+2026-09-30 (#277); a bad source was not. The in-process refusal is covered by the fast
 tier (`tests/test_heat_integration.py`:
 `test_manifest_hash_and_policy_are_required`,
 `test_prequantized_artifact_must_carry_the_heat4_policy`).

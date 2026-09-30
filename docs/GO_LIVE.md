@@ -17,7 +17,7 @@ not, this file says so.
 | | |
 |---|---|
 | Four Next.js sites | **Vercel** — `app`, `play`, `www`, `docs` |
-| Database | **managed Postgres** (Neon or Supabase) |
+| Database | **managed Postgres** (Neon or Supabase); restore and its 6-hour limit: `docs/RESTORE.md` |
 | Transcription workers | **Azure only** — one `Standard_F16als_v6`, `centralindia` |
 | Fleet mode | **on demand.** The owner scales the two scale sets up and back to 0 by hand (`docs/OPERATING_WINDOW.md`). No scheduler, no autoscaler, and deliberately no Azure credential in the control plane |
 | Capacity when up | **four** concurrent 2-speaker sessions (`AZURE_VALIDATION.md` §§24–26, 2026-09-05), enforced by a per-host budget shared by the two co-tenant workers and proven on the fleet on 2026-09-05; five is marginal and six is below realtime and can refuse sessions (#82) through this path |

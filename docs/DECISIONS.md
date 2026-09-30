@@ -1,5 +1,30 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-30 — #271 accepted on HEAT4's own word times; 6 h of Neon history is enough for now; next: #275, #274, #45
+
+**Owner answers at the end of session 25.**
+
+- **#271 is accepted as built** (the recommended option). A stored turn's
+  `speech_start_s` is HEAT4's own first-word time, which trails the audio by
+  0.14–0.51 s (median about 0.3 s, measured live on image `cuv`,
+  AZURE_VALIDATION §42); the session page starts 0.3 s earlier (control
+  `9651bf7`) and measured within 0.3 s of the first word live, also after the
+  signed link expired (#272). No shift is applied in the worker. Rejected:
+  subtracting the measured bias in the worker.
+- **The restore plan assumes Neon's 6-hour point-in-time history** (free plan)
+  and no other backup, for now; `docs/RESTORE.md` states it. Revisit at launch
+  (#93). Rejected for now: a nightly dump to Azure (a new resource, and the
+  2026-09-28 grant keeps the data inside Neon) and a paid Neon plan.
+- **Next session's work, in order:** #275 (ship the spool on the stop path so a
+  scale-in or window close loses no recording, P1), #274 (HEAT4 publishes a
+  speaker's last words without waiting for them to speak again, P2), then #45's
+  remaining runbooks (overload, worker crash-loop, artifact hash mismatch,
+  region outage).
+- Session 25 ran the #45 restore drill under the 2026-09-28 grant (the branch
+  is deleted; the grant is spent), closed #272 and #273, and filed #274 and
+  #275 from live findings. Worker images `cut`, `cuu` and `cuv` were built
+  from the host under the 2026-09-29 rule; `cuv` is on the fleet.
+
 ## 2026-09-29 — Images may be built from the host while Actions is blocked; next: play from a turn
 
 **Owner answers at the end of session 24.**

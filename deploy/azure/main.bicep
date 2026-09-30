@@ -31,16 +31,15 @@ param keystoreTableName string = 'apikeys'
 param modelVersion string
 
 @description('''Immutable container image reference. Startup requires an @sha256:
-digest. Defaults to ACR Tasks tag cus, pushed 2026-09-29 from dicon_serve
-69c0ed4 by scripts/acr_build.sh --push on the host (Actions was refusing jobs
-for billing): cur's pipeline, and stored sessions keep the conversation's
-turns (#268). Its build gates passed: architecture amd64, 196/196 constraint
-pins, and an in-image tier of 815 passed, 26 skipped, 35 deselected. The
-fleet ran cur (66c0212e...) before it -- see docs/AZURE_VALIDATION.md
-section 41.''')
-param containerImage string = 'speechrelayacr.azurecr.io/dicon-serve@sha256:33d1eb6082752d5628f5abf22dd0a446515474468390b8440026ca69022d8793'
+digest. Defaults to ACR Tasks tag cuv, pushed 2026-09-30 from dicon_serve
+dbfe581 by scripts/acr_build.sh --push on the host (Actions was refusing jobs
+for billing): cus's pipeline, and each stored turn carries its words' spoken
+span, leaving out words held back from an earlier turn (#271). Its build
+gates passed: architecture amd64, 196/196 constraint pins, and an in-image
+tier of 817 passed, 26 skipped, 35 deselected. The fleet ran cus
+(33d1eb60...) before it -- see docs/AZURE_VALIDATION.md section 42.''')
+param containerImage string = 'speechrelayacr.azurecr.io/dicon-serve@sha256:5eab01cd08e94c4452824996ee73ccda519135f1997904f7c0c8b06b328b46cc'
 
-@description('Existing private Azure Container Registry containing containerImage. Defaults to speechrelayacr, the only registry this project has (Basic, centralindia, admin user and anonymous pull both disabled).')
 param containerRegistryName string = 'speechrelayacr'
 
 @description('''Resource group containing containerRegistryName. Defaults to

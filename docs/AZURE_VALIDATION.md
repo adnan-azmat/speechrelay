@@ -2270,3 +2270,43 @@ Evidence: workspace `docs/planning/2026-09-29/window-268/` and
   download of the same session (1435 characters, five "Speaking at the same
   time" stretches). The session reached history about 4.7 min after it
   ended (ship timer).
+
+## 42. Stored turns carry their spoken span (image `cuv`) — 2026-09-30
+
+**Image `cuv` (`sha256:5eab01cd…`, core `dbfe581`) deployed as `sr271-cuv`
+at capacity 0 with `sr268-cus`'s parameters and only the image changed;
+`what-if` matched an unchanged redeploy (22 entries each, identical after
+payloads), as it did for the two intermediate images `cut` (`52f2f4f`,
+`sr271-cut`) and `cuu` (`f3853b5`, `sr271-cuu`). Actions was refusing jobs
+for billing, so each image was built by `scripts/acr_build.sh --push` from a
+clean, pushed `main` after the fast tier, governance, hygiene and deploy-asset
+checks passed locally (DECISIONS 2026-09-29). Three windows: 05:36:32Z–
+06:00:50Z, 06:08:58Z–06:25:28Z and 06:42:49Z–06:56:09Z (54 min 8 s, about
+$0.61), each closed ingress first, capacity 0/0, probe closed: pass.**
+Evidence: workspace `docs/planning/2026-09-30/` (`turns-271/`,
+`play-272/live/`, `cancel-273/`, `drain-273/`, `window-271/`).
+
+- **#271:** a 128 s session of two LibriSpeech speakers taking turns with
+  2 s pauses, cut from the #245 mix at forced-alignment word boundaries so
+  each turn's first-word onset is known (`turns-271/make_clip.py`,
+  `onsets.py`; the recording lines up with the clip at offset 0.000 s). On
+  `cut`, 12 of 14 turns started 2 to 19 s early: HEAT4 held each speaker's
+  last word or two until they spoke again and published them with the next
+  turn (#274). On `cuv`, which leaves out words lagging their turn's median
+  by more than 3 s, every turn with a matched reference starts 0.14 to
+  0.51 s after its first word's aligned onset (median about 0.3 s: RNNT
+  emission timing), and 1.18 s for a turn whose first three words the ASR
+  did not recognise.
+- **#272:** on production control `9651bf7`, the stored session's page:
+  pressing a turn's time played from 12.667 s against a first-word onset of
+  12.54 s; after a 75 s pause the next press re-signed the audio link and
+  played from 111.86 s against 112.02 s. No overflow at 375/768/1440, Enter
+  on a focused time plays, no console errors.
+- **#273:** a recorded session whose client closed the socket after 45 s
+  (no finals) stored 16 `transcript.turn` lines and no `transcript.final`,
+  and its page shows them. A session drained by scaling the workers in
+  (06:23:17Z notice, `cancelled` at 06:24:03Z) never reached history: the
+  spool ships only on the 5-minute timer and the scale-in deleted the VM
+  (#275). That drain makes the #41 monitor mail "api down" and then "api
+  recovered"; the mails were not checked from here.
+

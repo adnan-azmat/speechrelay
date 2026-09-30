@@ -149,6 +149,12 @@ KEYSTORE_CAPABLE_IMAGE_DIGESTS = {
     # 196/196 pins, in-image tier 815 passed / 26 skipped / 35 deselected.
     # Stored sessions keep the conversation's turns (#268).
     "sha256:33d1eb6082752d5628f5abf22dd0a446515474468390b8440026ca69022d8793",
+    # ACR Tasks push `cuv`, 2026-09-30, from dicon_serve dbfe581 (host run of
+    # scripts/acr_build.sh --push while Actions was billing-blocked): amd64,
+    # 196/196 pins, in-image tier 817 passed / 26 skipped / 35 deselected.
+    # Stored turns carry their words' spoken span (#271). `cut` (52f2f4f) and
+    # `cuu` (f3853b5) were intermediate builds of #271, superseded the same day.
+    "sha256:5eab01cd08e94c4452824996ee73ccda519135f1997904f7c0c8b06b328b46cc",
 }
 
 # Total Regional vCPUs is the binding Azure limit and counts every family, so a

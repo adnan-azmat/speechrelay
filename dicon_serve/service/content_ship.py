@@ -153,9 +153,20 @@ def _wav_bytes(pcm: bytes, sample_rate: int) -> bytes:
 
 
 def ship_once(
-    spool_path: str, uploader: BlobUploader, *, prefix: str, now: datetime, hostname: str, pid: int
+    spool_path: str,
+    uploader: BlobUploader,
+    *,
+    prefix: str,
+    now: datetime,
+    hostname: str,
+    pid: int,
+    wait: bool = False,
 ) -> ContentShipResult:
-    """Upload completed session directories oldest-first, deleting only full successes."""
+    """Upload completed session directories oldest-first, deleting only full successes.
+
+    A timer run skips while another ship holds the lock. The shutdown ship waits instead
+    (``wait=True``): it is the last chance before a scale-in deletes the disk (#275).
+    """
     del now, hostname, pid  # Kept parallel to usage_ship's deterministic public boundary.
     spool = Path(spool_path)
     spool.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -163,7 +174,7 @@ def ship_once(
     lock_fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT, 0o600)
     try:
         try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             _LOGGER.info("content.ship_locked")
             return ContentShipResult()

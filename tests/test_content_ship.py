@@ -63,7 +63,7 @@ def _session(
     return session
 
 
-def _ship(spool, uploader):
+def _ship(spool, uploader, **options):
     return ship_once(
         str(spool),
         uploader,
@@ -71,6 +71,7 @@ def _ship(spool, uploader):
         now=datetime(2026, 8, 2, tzinfo=timezone.utc),
         hostname="host",
         pid=1,
+        **options,
     )
 
 
@@ -240,6 +241,31 @@ def test_second_shipper_returns_empty_result_while_lock_is_held(tmp_path):
     finally:
         fcntl.flock(lock_fd, fcntl.LOCK_UN)
         os.close(lock_fd)
+
+
+def test_shutdown_ship_waits_for_a_running_ship_instead_of_skipping(tmp_path, monkeypatch):
+    # The ship on the host's stop path is the last one before a scale-in deletes the
+    # disk (#275), so it must not return empty just because a timer run holds the lock.
+    _session(tmp_path)
+    held = os.open(tmp_path / ".shiplock", os.O_WRONLY | os.O_CREAT, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    real_flock = fcntl.flock
+    blocking_calls = []
+
+    def flock(fd, operation):
+        if fd != held and operation == fcntl.LOCK_EX:
+            # A blocking request while the other ship still holds the lock: that ship
+            # finishes now, and the real call must then succeed.
+            blocking_calls.append(fd)
+            real_flock(held, fcntl.LOCK_UN)
+            os.close(held)
+        return real_flock(fd, operation)
+
+    monkeypatch.setattr(fcntl, "flock", flock)
+    uploader = RecordingUploader()
+    assert _ship(tmp_path, uploader, wait=True).shipped == 1
+    assert len(blocking_calls) == 1
+    assert [name.rsplit("/", 1)[-1] for name, _ in uploader.calls][-1] == "manifest.json"
 
 
 def test_complete_sessions_are_oldest_first_by_directory_name(tmp_path):

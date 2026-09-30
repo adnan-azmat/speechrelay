@@ -348,7 +348,9 @@ write_files:
     content: |
       [Unit]
       Description=DiCoN streaming service container %i
-      After=network-online.target docker.service dicon-provision.service
+      # After dicon-spool-flush so that, at shutdown, every worker drains and
+      # stops before the flush ships what it recorded (#275).
+      After=network-online.target docker.service dicon-provision.service dicon-spool-flush.service
       Wants=network-online.target
       Requires=docker.service dicon-provision.service
 
@@ -415,6 +417,36 @@ write_files:
 
       [Install]
       WantedBy=timers.target
+  - path: /etc/systemd/system/dicon-spool-flush.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Ship recordings and usage once more when the host stops
+      # A scale-in drains the workers, then deletes the VM with its disk, so
+      # whatever the 5-minute timers have not uploaded is lost: a drained
+      # session never reached history (#275, 2026-09-30). This unit does
+      # nothing at start; its ExecStop is the last ship. Units stop in the
+      # reverse of their start order: dicon-serve@.service is After= this unit,
+      # so both workers have drained and written their manifests first, and
+      # this unit is Before= the timer-run ships, so one in flight has stopped
+      # too. --wait still waits on a ship lock rather than skipping. Docker and
+      # the network stop only after this unit. Docker is wanted, not required: a
+      # Docker restart must not stop this unit early and leave no ship for shutdown.
+      After=network-online.target docker.service
+      Wants=network-online.target docker.service
+      Before=dicon-content-ship.service dicon-usage-ship.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/bin/true
+      ExecStop=-/usr/bin/docker rm -f dicon-content-flush dicon-usage-flush
+      ExecStop=-/usr/bin/docker run --rm --name dicon-content-flush --read-only --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=64m -v /var/lib/dicon/content:/var/lib/dicon/content -e DICON_CONTENT_SPOOL=/var/lib/dicon/content -e DICON_CONTENT_BLOB_ACCOUNT=__CONTENT_BLOB_ACCOUNT__ -e DICON_CONTENT_BLOB_CONTAINER=__CONTENT_BLOB_CONTAINER__ --entrypoint dicon-serve __CONTAINER_IMAGE__ content ship --wait
+      ExecStop=-/usr/bin/docker run --rm --name dicon-usage-flush --read-only --tmpfs /tmp:rw,noexec,nosuid,mode=1777,size=64m -v /var/lib/dicon/usage:/var/lib/dicon/usage -e DICON_USAGE_JOURNAL=/var/lib/dicon/usage/usage.jsonl -e DICON_USAGE_BLOB_ACCOUNT=__USAGE_BLOB_ACCOUNT__ -e DICON_USAGE_BLOB_CONTAINER=__USAGE_BLOB_CONTAINER__ --entrypoint dicon-serve __CONTAINER_IMAGE__ usage ship --wait
+      TimeoutStopSec=120
+
+      [Install]
+      WantedBy=multi-user.target
   - path: /etc/systemd/system/dicon-content-reap.service
     permissions: '0644'
     content: |
@@ -444,6 +476,7 @@ write_files:
 runcmd:
   - [systemctl, daemon-reload]
   - [systemctl, enable, --now, dicon-provision.service]
+  - [systemctl, enable, --now, dicon-spool-flush.service]
   - [bash, -c, 'for worker_index in $(seq 0 $((__WORKERS_PER_VM__ - 1))); do systemctl enable --now dicon-serve@${worker_index}.service; done']
   - [systemctl, enable, --now, dicon-usage-ship.timer]
   - [systemctl, enable, --now, dicon-content-ship.timer]

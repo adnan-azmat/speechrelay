@@ -106,14 +106,18 @@ def ship_once(
     now: datetime,
     hostname: str,
     pid: int,
+    wait: bool = False,
 ) -> ShipResult:
-    """Claim a journal atomically, then upload every pending batch oldest-first."""
+    """Claim a journal atomically, then upload every pending batch oldest-first.
+
+    ``wait`` blocks on another ship's lock instead of skipping, for the shutdown ship.
+    """
     journal = Path(journal_path)
     lock_path = journal.with_name(f"{journal.name}.shiplock")
     lock_fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT, 0o600)
     try:
         try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             _LOGGER.info("usage.ship_locked")
             return ShipResult()

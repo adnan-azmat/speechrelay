@@ -85,6 +85,7 @@ def _usage_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     ship = commands.add_parser("ship", help="rotate and upload usage journal batches")
     ship.add_argument("--dry-run", action="store_true")
+    ship.add_argument("--wait", action="store_true", help="wait for a running ship to finish")
     lago = commands.add_parser("lago-push", help="post aggregated usage events to Lago")
     lago.add_argument("input_dir")
     lago.add_argument("--dry-run", action="store_true")
@@ -150,6 +151,7 @@ def _usage_command(argv: list[str]) -> int:
         now=now,
         hostname=hostname,
         pid=pid,
+        wait=args.wait,
     )
     if result.failed:
         print(f"usage ship failed for {result.failed} batch(es)", file=sys.stderr)
@@ -162,6 +164,7 @@ def _content_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     ship = commands.add_parser("ship", help="upload completed session recordings")
     ship.add_argument("--dry-run", action="store_true")
+    ship.add_argument("--wait", action="store_true", help="wait for a running ship to finish")
     reap = commands.add_parser("reap", help="delete expired uploaded session recordings")
     reap.add_argument("--dry-run", action="store_true")
     delete = commands.add_parser(
@@ -209,6 +212,7 @@ def _content_command(argv: list[str]) -> int:
             now=now,
             hostname=hostname,
             pid=pid,
+            wait=args.wait,
         )
         if result.failed:
             print(f"content ship failed for {result.failed} session(s)", file=sys.stderr)

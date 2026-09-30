@@ -220,10 +220,11 @@ BASE_WRITE_FILE_PATHS = [
     "/etc/systemd/system/dicon-usage-ship.timer",
     "/etc/systemd/system/dicon-content-ship.service",
     "/etc/systemd/system/dicon-content-ship.timer",
+    "/etc/systemd/system/dicon-spool-flush.service",
     "/etc/systemd/system/dicon-content-reap.service",
     "/etc/systemd/system/dicon-content-reap.timer",
 ]
-BASE_RUNCMD_COUNT = 6
+BASE_RUNCMD_COUNT = 7
 
 # Offline stand-ins for substitutions whose real values need Azure (the ACR
 # login server is a reference() call). Only STRUCTURE is under test in the
@@ -1655,6 +1656,53 @@ def check_cloud_init(results: list[tuple[str, str]]) -> None:
         "worker does not create and bind-mount its protected host content spool",
     )
     results.append(("PASS", "content spool host mount and five-minute ship timer are wired"))
+
+    # A scale-in deletes the VM and its disk after the drain, so the timers alone
+    # lose whatever they have not uploaded yet (#275). The last ship runs on the
+    # stop path: after both workers stop (serve is After= the flush unit, and
+    # units stop in reverse order) and after any timer-run ship (Before=).
+    flush = _write_file(cloud_config, "/etc/systemd/system/dicon-spool-flush.service")
+    serve_template = _write_file(cloud_config, "/etc/systemd/system/dicon-serve@.service")
+    serve_after = next(
+        (line for line in serve_template.splitlines() if line.startswith("After=")), ""
+    )
+    _check(
+        "dicon-spool-flush.service" in serve_after.split(),
+        "dicon-serve@ must be After= dicon-spool-flush so workers stop before the last ship",
+    )
+    for required in (
+        "Type=oneshot",
+        "RemainAfterExit=yes",
+        "Wants=network-online.target docker.service",
+        "Before=dicon-content-ship.service dicon-usage-ship.service",
+        "content ship --wait",
+        "usage ship --wait",
+        "-v /var/lib/dicon/content:/var/lib/dicon/content",
+        "-v /var/lib/dicon/usage:/var/lib/dicon/usage",
+        "TimeoutStopSec=",
+    ):
+        _check(required in flush, f"spool flush unit lost {required!r}")
+    _check(
+        flush.count("--tmpfs /tmp:") == flush.count("--read-only") == 2,
+        "each spool flush container runs --read-only with a /tmp tmpfs",
+    )
+    _check(
+        "Requires=" not in flush,
+        "spool flush must not Require docker: a Docker restart would stop it early",
+    )
+    _check(
+        "--network host" not in flush,
+        "spool flush must use the default bridge, like the timer-run ships",
+    )
+    _check(
+        any(
+            "enable --now dicon-spool-flush.service"
+            in (" ".join(entry) if isinstance(entry, list) else str(entry))
+            for entry in cloud_config["runcmd"]
+        ),
+        "runcmd does not start the spool flush unit, so its stop never runs",
+    )
+    results.append(("PASS", "recordings and usage ship once more after the drain at shutdown"))
 
     content_reap_service = _write_file(
         cloud_config, "/etc/systemd/system/dicon-content-reap.service"

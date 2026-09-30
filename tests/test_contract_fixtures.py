@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from dicon_serve.service.app import Principal, _enforce_entitlements, _storage_surface
 from dicon_serve.service.config import ServiceConfig
+from dicon_serve.service.engine import EngineEvent
 from dicon_serve.service.errors import Forbidden, InvalidRequest
 from dicon_serve.service.keystore import KeyRecord
 from dicon_serve.service.protocol import (
@@ -101,7 +102,7 @@ def test_fixture_is_canonical_and_versioned_to_this_supplier_revision():
     fixture = ROOT / "speechrelay-contracts.json"
     value = json.loads(fixture.read_text())
     assert fixture.read_bytes() == canonical(value)
-    assert value["supplier_revision"] == "69c0ed4c4057bd017da34d9519795f1423807d04"
+    assert value["supplier_revision"] == "c6ebf2b23635ee964022cefa219a51f6d85707f0"
     metadata_path = ROOT / "metadata.json"
     metadata = json.loads(metadata_path.read_text())
     assert metadata["supplier_git_revision"] == value["supplier_revision"]
@@ -254,8 +255,11 @@ def _recorded_transcript_lines(tmp_path):
     accepted = scheduler._create(sessions, engine, SessionCreate(mode=Mode.MT, store_content=True))
     session = sessions[accepted.session_id]
     for event in source:
+        # Engine events, private keys and all: the scheduler strips `_` keys
+        # from the wire and hands HEAT4's `_word_times` to the turns (#271).
         kind = event["type"].removeprefix("transcript.")
-        scheduler._emit(session, kind, {k: v for k, v in event.items() if k != "type"})
+        payload = {k: v for k, v in event.items() if k != "type"}
+        scheduler._engine_event(session, EngineEvent(kind, payload))
     scheduler._emit(session, "completed", {"audio_seconds": 3.0, "reason": "end_of_stream"})
     scheduler._content_recorder.shutdown()
     text = (tmp_path / session.session_id / "transcript.jsonl").read_text(encoding="utf-8")
@@ -277,7 +281,8 @@ def test_stored_transcript_lines_are_what_the_recorder_writes(tmp_path):
     assert _recorded_transcript_lines(tmp_path) == pinned
     for event in examples["stored_transcript_source"]:
         model = PartialTranscript if event["type"] == "transcript.partial" else FinalTranscript
-        model.model_validate({**event, "session_id": "s", "request_id": "r", "seq": 0})
+        wire = {k: v for k, v in event.items() if not k.startswith("_")}
+        model.model_validate({**wire, "session_id": "s", "request_id": "r", "seq": 0})
     lines = [json.loads(line) for line in pinned]
     finals = [line for line in lines if line["type"] == "transcript.final"]
     turns = [line for line in lines if line["type"] == "transcript.turn"]
@@ -289,6 +294,12 @@ def test_stored_transcript_lines_are_what_the_recorder_writes(tmp_path):
         spoken = [t["text"] for t in turns if t["speaker"] == final["speaker"]]
         assert " ".join(spoken) == final["text"]
     assert [t["start_s"] for t in turns] == sorted(t["start_s"] for t in turns)
+    # A turn's spoken span comes from its own words and precedes publication;
+    # words only a final added have no time, so their turns have no span.
+    timed = [t for t in turns if "speech_start_s" in t]
+    assert 0 < len(timed) < len(turns)
+    for turn in timed:
+        assert turn["speech_start_s"] < turn["speech_end_s"] <= turn["end_s"]
 
 
 def _recorded_playground_manifest(tmp_path):

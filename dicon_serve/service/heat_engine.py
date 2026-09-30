@@ -276,6 +276,8 @@ class HeatStreamingEngine(RealStreamingEngine):
                             "appended": [w.word for w in ready],
                             "open_word": "",
                             "audio_end_s": state.probabilities.end * 0.08,
+                            # Session time, for stored turns only (#271).
+                            "_word_times": [(w.start, w.end) for w in ready],
                         },
                     )
                 )

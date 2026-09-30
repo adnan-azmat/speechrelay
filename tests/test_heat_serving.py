@@ -91,6 +91,8 @@ def test_final_is_grouped_by_physical_owner_and_late_times_are_global():
     obj._flush_committed(state, events, final=True)
     assert events[0].payload["speaker"] == "speaker_6"
     assert obj.heat["a"].transcripts[6][0].start == 8.0
+    # Stored turns get the late row's word in session time too (#271).
+    assert events[0].payload["_word_times"] == [(8.0, 8.16)]
     assert not state.rows
 
 

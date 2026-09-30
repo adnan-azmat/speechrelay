@@ -1204,6 +1204,7 @@ class Scheduler:
             session,
             event.kind,
             {key: value for key, value in event.payload.items() if not key.startswith("_")},
+            word_times=event.payload.get("_word_times"),
         )
 
     @staticmethod
@@ -1354,7 +1355,9 @@ class Scheduler:
             self._schedule_usage, session.key_id, delta / self.config.sample_rate
         )
 
-    def _emit(self, session: Session, kind: str, payload: dict) -> None:
+    def _emit(
+        self, session: Session, kind: str, payload: dict, word_times: list | None = None
+    ) -> None:
         if kind == "completed" and session.store_content and self._content_recorder is not None:
             # Turns go last: a final can still extend or correct them (#268).
             for turn in session.turns.lines() if session.turns is not None else ():
@@ -1413,7 +1416,7 @@ class Scheduler:
             **payload,
         }
         if kind == "partial" and session.store_content and session.turns is not None:
-            session.turns.partial(event)
+            session.turns.partial(event, word_times)
         if kind == "final" and session.store_content and self._content_recorder is not None:
             # Store the wire event, not the payload: stored transcript readers
             # depend on `type` and the contracts/v1 stored_transcript_lines pin (#102).

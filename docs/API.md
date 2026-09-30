@@ -91,10 +91,16 @@ A session recorded with `store_content` stores `transcript.jsonl`: every
 partials the way the playground shows them: consecutive committed words of one
 speaker form a turn, and `start_s` and `end_s` are the `audio_end_s` of the
 partials that started and last extended it, so they are session time and
-follow the speech by the partial latency. A cancelled session has no finals but
+follow the speech by the partial latency. On HEAT4 a turn also carries
+`speech_start_s` and `speech_end_s`, the session-time span of its own words
+(#271); seek audio to `speech_start_s`. They are absent when any word in the
+turn has no time (words only a final added, a final that corrected committed
+words, and every turn on the `dicon` engine, whose word times are relative to
+the ASR row). The wire is unchanged. A cancelled session has no finals but
 keeps its turns. Sessions stored before #268 have finals only.
 `contracts/v1` `stored_transcript_source` and `stored_transcript_lines` pin one
-example.
+example; the source is engine events, so its partials include the private
+`_word_times` that never reach the wire.
 
 Browsers cannot set an `Authorization` header on a WebSocket. For
 `/v1/stream`, they may instead offer `bearer.<token>` in the

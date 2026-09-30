@@ -5,6 +5,7 @@ from collections import OrderedDict
 from unittest.mock import Mock
 
 from dicon_serve.service.config import ServiceConfig
+from dicon_serve.service.engine import EngineEvent
 from dicon_serve.service.protocol import Mode, SessionCreate
 from dicon_serve.service.scheduler import Scheduler
 from dicon_serve.service.turns import TurnLog
@@ -47,6 +48,22 @@ def test_a_missed_partial_waits_for_the_final():
     assert (log.lines()[0]["start_s"], log.lines()[0]["end_s"]) == (1.0, 2.0)
 
 
+def test_a_turn_carries_its_words_spoken_span_only_when_every_word_is_timed():
+    log = TurnLog()
+    log.partial(partial("speaker_0", 1, 0, ["a", "b"], 1.28), [(0.1, 0.4), (0.5, 0.9)])
+    log.partial(partial("speaker_1", 1, 0, ["x"], 1.92))
+    log.partial(partial("speaker_0", 2, 2, ["c"], 2.56), [(2.0, 2.2)])
+    first, untimed, last = log.lines()
+    # Spoken span inside the publication span, which lags it (#271).
+    assert (first["speech_start_s"], first["speech_end_s"]) == (0.1, 0.9)
+    assert (first["start_s"], first["end_s"]) == (1.28, 1.28)
+    assert "speech_start_s" not in untimed
+    assert (last["speech_start_s"], last["speech_end_s"]) == (2.0, 2.2)
+    # A corrected final cannot say which time belongs to which new word.
+    log.final({"speaker": "speaker_0", "text": "A b c"})
+    assert all("speech_start_s" not in line for line in log.lines())
+
+
 def test_a_cancelled_session_stores_the_turns_it_had(tmp_path):
     # A cancelled session gets no finals, so before #268 it stored no text.
     scheduler = Scheduler(Mock, ServiceConfig(content_spool_path=str(tmp_path)))
@@ -56,12 +73,17 @@ def test_a_cancelled_session_stores_the_turns_it_had(tmp_path):
     sessions = OrderedDict()
     accepted = scheduler._create(sessions, engine, SessionCreate(mode=Mode.MT, store_content=True))
     session = sessions[accepted.session_id]
-    scheduler._emit(session, "partial", partial("speaker_0", 1, 0, ["hello"], 0.64))
+    wire = scheduler._event_queues[session.session_id] = Mock()
+    wire.put.return_value = "queued"
+    event = partial("speaker_0", 1, 0, ["hello"], 0.64)
+    scheduler._engine_event(session, EngineEvent("partial", {**event, "_word_times": [(0.2, 0.5)]}))
     scheduler._cancel(sessions, engine, session.session_id, "drain")
     scheduler._content_recorder.shutdown()
+    # The word times reach the stored turn and never the wire.
+    assert "_word_times" not in wire.put.call_args_list[0].args[0]
     path = tmp_path / session.session_id
     lines = [json.loads(line) for line in (path / "transcript.jsonl").read_text().splitlines()]
-    assert [(line["type"], line["text"], line["start_s"]) for line in lines] == [
-        ("transcript.turn", "hello", 0.64)
-    ]
+    assert [
+        (line["type"], line["text"], line["start_s"], line["speech_start_s"]) for line in lines
+    ] == [("transcript.turn", "hello", 0.64, 0.2)]
     assert json.loads((path / "manifest.json").read_text())["transcript_lines"] == 1

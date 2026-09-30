@@ -64,6 +64,22 @@ def test_a_turn_carries_its_words_spoken_span_only_when_every_word_is_timed():
     assert all("speech_start_s" not in line for line in log.lines())
 
 
+def test_a_word_held_back_from_the_last_turn_does_not_move_the_next_one():
+    # Live shape (2026-09-30): speaker 0's last word "no", spoken at 10.4 s,
+    # was published with their next turn at 31.36 s.
+    log = TurnLog()
+    log.partial(partial("speaker_0", 1, 0, ["all", "round"], 7.68), [(5.2, 5.5), (5.5, 5.9)])
+    log.partial(partial("speaker_1", 1, 0, ["like"], 15.36), [(12.96, 13.2)])
+    log.partial(
+        partial("speaker_0", 2, 2, ["no", "needed", "to"], 31.36),
+        [(10.4, 10.6), (29.4, 29.8), (29.8, 30.0)],
+    )
+    log.partial(partial("speaker_1", 2, 1, ["energy"], 131.6), [(125.84, 125.92)])
+    spans = [(line.get("speech_start_s"), line.get("speech_end_s")) for line in log.lines()]
+    # A turn that is nothing but a late word keeps the time it was spoken.
+    assert spans == [(5.2, 5.9), (12.96, 13.2), (29.4, 30.0), (125.84, 125.92)]
+
+
 def test_a_cancelled_session_stores_the_turns_it_had(tmp_path):
     # A cancelled session gets no finals, so before #268 it stored no text.
     scheduler = Scheduler(Mock, ServiceConfig(content_spool_path=str(tmp_path)))

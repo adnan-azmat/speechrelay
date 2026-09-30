@@ -93,7 +93,10 @@ speaker form a turn, and `start_s` and `end_s` are the `audio_end_s` of the
 partials that started and last extended it, so they are session time and
 follow the speech by the partial latency. On HEAT4 a turn also carries
 `speech_start_s` and `speech_end_s`, the session-time span of its own words
-(#271); seek audio to `speech_start_s`. They are absent when any word in the
+(#271); seek audio to `speech_start_s`. HEAT4 can hold a speaker's last word
+until they speak again and publish it with their next turn; the span leaves out
+such a word when it was published more than 5 s later than the turn's typical
+word, so it covers the turn's own speech. They are absent when any word in the
 turn has no time (words only a final added, a final that corrected committed
 words, and every turn on the `dicon` engine, whose word times are relative to
 the ASR row). The wire is unchanged. A cancelled session has no finals but

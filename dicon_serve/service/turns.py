@@ -12,12 +12,22 @@ than engine word times, which restart for a late-admitted ASR row (#245).
 `speech_start_s`/`speech_end_s`, its words' own span, when every word in it
 came with a session time (#271). Only HEAT4 supplies them; the `dicon` engine's
 word times are row-relative, so its turns have no speech span.
+
+HEAT4 holds a speaker's last word or two until that speaker talks again, then
+publishes them with the new turn: live (2026-09-30), such stragglers were
+spoken 8 to 36 s before the rest of their turn, so the plain earliest word put
+a turn's start in the previous one. The span leaves out a word published more
+than `STRAGGLER_S` later, after it ended, than the turn's typical word.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+
+# Words of one turn published together differ in lag by at most a few seconds;
+# the stragglers seen live lagged their turn by 8 s or more.
+STRAGGLER_S = 5.0
 
 
 @dataclass
@@ -35,8 +45,9 @@ class TurnLog:
 
     def __init__(self) -> None:
         self._words: dict[str, list[str]] = {}
-        # One (start, end) per committed word, None where the time is unknown.
-        self._times: dict[str, list[tuple[float, float] | None]] = {}
+        # One (start, end, published at) per committed word, None where the
+        # time is unknown.
+        self._times: dict[str, list[tuple[float, float, float] | None]] = {}
         self._revisions: dict[str, int] = {}
         self._gaps: set[str] = set()
         self._turns: list[_Turn] = []
@@ -65,7 +76,7 @@ class TurnLog:
         words.extend(appended)
         timed = word_times is not None and len(word_times) == len(appended)
         self._times.setdefault(speaker, []).extend(
-            [(float(a), float(b)) for a, b in word_times] if timed else [None] * len(appended)
+            [(float(a), float(b), at) for a, b in word_times] if timed else [None] * len(appended)
         )
         self._add(speaker, start, len(words), at)
 
@@ -110,8 +121,11 @@ class TurnLog:
             }
             times = self._times[turn.speaker][turn.start : turn.end]
             if all(times):
-                line["speech_start_s"] = round(min(t[0] for t in times), 3)
-                line["speech_end_s"] = round(max(t[1] for t in times), 3)
+                lags = sorted(at - end for _, end, at in times)
+                typical = lags[len(lags) // 2]
+                spoken = [t for t in times if t[2] - t[1] <= typical + STRAGGLER_S]
+                line["speech_start_s"] = round(min(t[0] for t in spoken), 3)
+                line["speech_end_s"] = round(max(t[1] for t in spoken), 3)
             lines.append(line)
         return lines
 

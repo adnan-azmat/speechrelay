@@ -1,5 +1,27 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-09-30 — The key-store and usage restore path adds no backup for now; next: #276, #277, #45
+
+**Owner answer at the end of session 26.**
+
+- **#45's key-store and usage restore path assumes no new backup** (the
+  recommended option). It is documented from what exists: playground keys
+  expire within an hour, so a lost `apikeys` table is repaired by re-issuing
+  from the database (#217's fence and `checkDatabaseKeys`), and usage is
+  rebuilt from what the database and any uploaded journals hold. This matches
+  the 6-hour Neon decision above; revisit at launch (#93). Rejected for now: a
+  daily export of the table and usage blobs to a second container, and
+  switching the storage account from LRS to geo-redundant storage (both need a
+  cost and storage approval).
+- **Next session's work, in order:** #276 (a 3600 s soak on image `cux`,
+  #245's word rule with #274's idle word close), #277 (drill a worker
+  crash-loop and a local artifact hash mismatch against `RUNBOOKS.md`, in the
+  same window), then #45's key-store and usage restore path.
+- Session 26 closed #275 (the spool ships at shutdown, live) and #274 (last
+  words within 2.44 s live), wrote the four #45 runbooks, and put image `cux`
+  on the fleet (core `c3244ca`, deployment `sr275-cux`), built from the host
+  under the 2026-09-29 rule.
+
 ## 2026-09-30 — #271 accepted on HEAT4's own word times; 6 h of Neon history is enough for now; next: #275, #274, #45
 
 **Owner answers at the end of session 25.**

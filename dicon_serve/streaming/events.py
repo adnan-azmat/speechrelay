@@ -60,6 +60,16 @@ class WordAssembler:
         self._pieces.append(piece)
         self._frames.append(global_frame)
 
+    def close_if_idle(self, end_frame: int, idle_frames: int, emitted_at: float) -> None:
+        """Close the open word once `idle_frames` decoded frames follow its last piece.
+
+        Without this a speaker's last word waits for their next word, which can be
+        tens of seconds away (#274). A piece of the same word arriving that late
+        is not expected; if one does, it starts a word of its own.
+        """
+        if self._frames and end_frame - (self._frames[-1] + 1) >= idle_frames:
+            self._close_word(emitted_at)
+
     def finish(self, emitted_at: float) -> list[WordEvent]:
         self._close_word(emitted_at)
         return self.words

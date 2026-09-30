@@ -70,10 +70,13 @@ class AsrBatchScheduler:
         att_context_size: Sequence[int] = (70, 9),
         device: str = "cpu",
         max_batch_rows: int = 24,
+        idle_close_frames: int | None = None,
     ):
         self.model = model.to(device).eval()
         self.device = device
         self.max_batch_rows = max_batch_rows
+        # None keeps a word open until the next word starts (the dicon engine).
+        self.idle_close_frames = idle_close_frames
         _configure_streaming(model, list(att_context_size))
         self._rows: OrderedDict[RowRef, _RowState] = OrderedDict()
         self._ready: dict[RowRef, deque[AsrWork]] = {}
@@ -351,6 +354,10 @@ class AsrBatchScheduler:
             state.assembler.add(piece, frame, work.audio_time)
         if work.final:
             state.assembler.finish(work.audio_time)
+        elif self.idle_close_frames is not None:
+            state.assembler.close_if_idle(
+                state.emitted_frames + int(encoded_len[0]), self.idle_close_frames, work.audio_time
+            )
         state.hypothesis = best
         words = tuple(state.assembler.words[before:])
         return AsrEmission(

@@ -146,8 +146,11 @@ async def one_session(
     }
     # [speaker, words appended, audio_end_s] per partial, so a long soak can be
     # checked for a speaker swap against the clip's reference turns (#53).
+    # "partial_words" keeps the appended words themselves, so each word's
+    # publication time can be scored against the clip and split words found (#276).
     if record_partials:
         result["partials"] = []
+        result["partial_words"] = []
     view = TranscriptAccumulator()
     websocket = None
     stream_start: float | None = None
@@ -207,6 +210,13 @@ async def one_session(
                                         str(event["speaker"]),
                                         len(event["appended"]),
                                         float(event["audio_end_s"]),
+                                    ]
+                                )
+                                result["partial_words"].append(
+                                    [
+                                        str(event["speaker"]),
+                                        float(event["audio_end_s"]),
+                                        list(event["appended"]),
                                     ]
                                 )
                             # The sender assigns this immediately before its first

@@ -37,6 +37,8 @@ class WordAssembler:
         self.frame_seconds = frame_seconds
         self._pieces: list[str] = []  # pieces of the currently open word
         self._frames: list[int] = []
+        # Set by an idle close until the next word starts; see close_if_idle.
+        self._idle_closed = False
         self.words: list[WordEvent] = []
 
     def _close_word(self, emitted_at: float):
@@ -55,8 +57,12 @@ class WordAssembler:
         self._pieces, self._frames = [], []
 
     def add(self, piece: str, global_frame: int, emitted_at: float):
-        if piece.startswith("▁") and self._pieces:
-            self._close_word(emitted_at)
+        if piece.startswith("▁"):
+            self._idle_closed = False
+            if self._pieces:
+                self._close_word(emitted_at)
+        elif self._idle_closed:
+            return
         self._pieces.append(piece)
         self._frames.append(global_frame)
 
@@ -64,11 +70,13 @@ class WordAssembler:
         """Close the open word once `idle_frames` decoded frames follow its last piece.
 
         Without this a speaker's last word waits for their next word, which can be
-        tens of seconds away (#274). A piece of the same word arriving that late
-        is not expected; if one does, it starts a word of its own.
+        tens of seconds away (#274). The protocol cannot extend a published word,
+        so a piece of it arriving later is dropped until the next word starts:
+        published on its own it read as a word (`ing`, `ly`; four an hour, #279).
         """
         if self._frames and end_frame - (self._frames[-1] + 1) >= idle_frames:
             self._close_word(emitted_at)
+            self._idle_closed = True
 
     def finish(self, emitted_at: float) -> list[WordEvent]:
         self._close_word(emitted_at)
@@ -83,6 +91,7 @@ class WordAssembler:
         fork = WordAssembler(self.frame_seconds)
         fork._pieces = list(self._pieces)
         fork._frames = list(self._frames)
+        fork._idle_closed = self._idle_closed
         return fork
 
     def commit_pending(self, fork: "WordAssembler") -> None:
@@ -90,3 +99,4 @@ class WordAssembler:
         self.words.extend(fork.words)
         self._pieces = list(fork._pieces)
         self._frames = list(fork._frames)
+        self._idle_closed = fork._idle_closed

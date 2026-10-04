@@ -338,3 +338,71 @@ def test_reaper_deletes_exactly_what_the_shipper_uploaded(monkeypatch, tmp_path)
 
     assert result.deleted_sessions == 2 and result.failed == 0
     assert store.blobs == {}
+
+
+class FailingOnceStore(MemoryBlobStore):
+    """A store whose deletion of one leaf fails once, as a transient Azure error would."""
+
+    def __init__(self, fail_leaf):
+        super().__init__()
+        self.fail_leaf = fail_leaf
+
+    def delete(self, name):
+        if self.fail_leaf and name.endswith(f"/{self.fail_leaf}"):
+            self.fail_leaf = None
+            raise OSError("transient failure")
+        super().delete(name)
+
+
+@pytest.mark.parametrize("leaf", ["manifest.json", "transcript.jsonl", "audio.wav"])
+@pytest.mark.parametrize("selector", [{"project_id": "wanted"}, {"session_id": "wanted-session"}])
+def test_selected_delete_retries_to_nothing_after_a_failed_step(monkeypatch, leaf, selector):
+    """#288: a retry must find leaves whose manifest the failed attempt already deleted."""
+    monkeypatch.setenv("DICON_USAGE_BLOB_PREFIX", "usage/v1")
+    store = FailingOnceStore(leaf)
+    wanted = _manifest("wanted-session", project_id="wanted", retention_seconds=7776000)
+    other = _manifest("other-session", project_id="other", retention_seconds=7776000)
+    for manifest in (wanted, other):
+        base = _name(manifest).removesuffix("/manifest.json")
+        store.put(f"{base}/audio.wav", b"a")
+        store.put(f"{base}/transcript.jsonl", b"t")
+        store.put(f"{base}/manifest.json", json.dumps(manifest).encode())
+    store.put("usage/v1/wanted/record.jsonl", b"u")
+    untouched = {
+        name for name in store.blobs if "/wanted/" not in name or name.startswith("usage/")
+    }
+
+    first = reap_once(store, store, prefix="content/v1", now=NOW, **selector)
+    second = reap_once(store, store, prefix="content/v1", now=NOW, **selector)
+    third = reap_once(store, store, prefix="content/v1", now=NOW, **selector)
+
+    assert first.failed == 1
+    assert second.failed == 0 and third.failed == 0
+    assert set(store.blobs) == untouched
+
+
+def test_leaves_without_a_manifest_are_deleted_only_when_selected_at_their_location(
+    monkeypatch,
+):
+    # Leaves with no manifest may be an upload in progress, which only an explicit
+    # selection may remove, and only where the shipper's own layout puts them.
+    monkeypatch.setenv("DICON_USAGE_BLOB_PREFIX", "usage/v1")
+    store = MemoryBlobStore()
+    for name in (
+        "content/v1/7d/wanted/uploading/audio.wav",
+        "content/v1/wanted/stray/audio.wav",
+        "content/v1/7d/wanted/deep/nested/audio.wav",
+        "content/v1/7d/other/wanted/transcript.jsonl",
+    ):
+        store.put(name, b"x")
+
+    scan = reap_once(store, store, prefix="content/v1", now=NOW + timedelta(days=365))
+    assert scan.deleted_blobs == 0 and len(store.blobs) == 4
+
+    reap_once(store, store, prefix="content/v1", now=NOW, project_id="wanted")
+    reap_once(store, store, prefix="content/v1", now=NOW, session_id="wanted")
+
+    assert sorted(store.blobs) == [
+        "content/v1/7d/wanted/deep/nested/audio.wav",
+        "content/v1/wanted/stray/audio.wav",
+    ]

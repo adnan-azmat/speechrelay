@@ -152,14 +152,59 @@ def _assert_usage_isolation(prefix: str) -> None:
         raise ValueError("content and usage blob prefixes overlap; refusing to reap content")
 
 
-def _manifest_names(lister: BlobLister, prefix: str) -> list[str]:
+def _blob_names(lister: BlobLister, prefix: str) -> list[str]:
     names: list[str] = []
     marker: str | None = None
     while True:
         page, marker = lister.list(prefix, marker)
-        names.extend(name for name in page if name.endswith("/manifest.json"))
+        names.extend(page)
         if marker is None:
             return names
+
+
+def _orphan_bases(
+    names: list[str], root: str, project_id: str | None, session_id: str | None
+) -> list[str]:
+    """Selected session locations holding content leaves but no manifest.
+
+    Deletion removes the manifest first, so a recording whose later leaves failed to
+    delete is left without one, and only its location can say whose it is (#288). That
+    location is trusted only in the exact <tier>/<owner>/<session> shape the shipper
+    writes and only for an explicit selection: a scan cannot tell such leaves from an
+    upload still in progress, and the tier lifecycle rule expires them anyway.
+    """
+    if project_id is None and session_id is None:
+        return []
+    content_leaves = {leaf for _, leaf in UPLOADS if leaf != "manifest.json"}
+    manifests, bases = set(), set()
+    for name in names:
+        base, _, leaf = name.rpartition("/")
+        if leaf == "manifest.json":
+            manifests.add(base)
+            continue
+        parts = base.removeprefix(f"{root}/").split("/")
+        if (
+            leaf in content_leaves
+            and base.startswith(f"{root}/")
+            and len(parts) == 3
+            and parts[0] in TIERS.values()
+            and (project_id is None or parts[1] == urllib.parse.quote(project_id, safe=""))
+            and (session_id is None or parts[2] == urllib.parse.quote(session_id, safe=""))
+        ):
+            bases.add(base)
+    return sorted(bases - manifests)
+
+
+def _delete_leaves(deleter: BlobDeleter, base: str) -> int:
+    # Reverse upload order: manifest first makes a partial delete look
+    # incomplete, never like intact content promised by a manifest.
+    for _, leaf in reversed(UPLOADS):
+        try:
+            deleter.delete(f"{base}/{leaf}")
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
+    return len(UPLOADS)
 
 
 def reap_once(
@@ -182,8 +227,17 @@ def reap_once(
         if project_id is not None
         else [f"{root}/"]
     )
-    manifest_names = [name for p in list_prefixes for name in _manifest_names(lister, p)]
-    for manifest_name in manifest_names:
+    names = [name for p in list_prefixes for name in _blob_names(lister, p)]
+    for base in _orphan_bases(names, root, project_id, session_id):
+        scanned += 1
+        try:
+            deleted_blobs += _delete_leaves(deleter, base)
+        except Exception as exc:
+            _LOGGER.error("content.reap_failed name=%s error=%s", base, type(exc).__name__)
+            failed += 1
+            continue
+        deleted_sessions += 1
+    for manifest_name in (name for name in names if name.endswith("/manifest.json")):
         scanned += 1
         try:
             manifest = json.loads(lister.get(manifest_name))
@@ -200,15 +254,7 @@ def reap_once(
             # anywhere else is not trusted to name what may be deleted.
             if base != session_blob_prefix(prefix, manifest):
                 raise ValueError("manifest is not at its own blob location")
-            # Reverse upload order: manifest first makes a partial delete look
-            # incomplete, never like intact content promised by a manifest.
-            for _, leaf in reversed(UPLOADS):
-                try:
-                    deleter.delete(f"{base}/{leaf}")
-                except urllib.error.HTTPError as exc:
-                    if exc.code != 404:
-                        raise
-                deleted_blobs += 1
+            deleted_blobs += _delete_leaves(deleter, base)
         except Exception as exc:
             _LOGGER.error("content.reap_failed name=%s error=%s", manifest_name, type(exc).__name__)
             failed += 1

@@ -1,5 +1,36 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-10-04 — Cookieless visitor statistics on all four sites (#313); next: control #285, #287, #291, #292
+
+**Owner answers at the end of session 29.**
+
+- **Visitor statistics are allowed** (owner question, asked mid-session). The
+  four deployed sites (`speechrelay-www`, `speechrelay-docs`,
+  `speechrelay-play`, `speechrelay-control`) may use Vercel Web Analytics:
+  aggregated page views, referrers, countries, and browser and device type,
+  first-party (`/_vercel/insights/*`), with no cookies, page views only, with
+  identifier-bearing paths shortened and query strings dropped. This replaces
+  the standing "no analytics, no trackers" rule for that use only; every other
+  third-party script, tracker or off-origin call stays forbidden. The owner
+  chose **all four sites**; the recommended option was www and docs only, to
+  keep scripts off the pages that hold the playground token and the
+  microphone. Rejected: not now. Enabling it on the current Vercel Hobby
+  plan is authorized; a paid tier or overage is still an explicit ask.
+- **The privacy wording is approved as drafted** and is published on www
+  before analytics is switched on anywhere: "Website statistics: when you
+  visit our websites, including the playground and your dashboard, Vercel
+  counts the visit and records the page, the site that linked you, your
+  country, and your browser and device type. It sets no cookies, and these
+  statistics do not identify you. Page addresses that contain a session
+  identifier are shortened before they are recorded." Any further change goes
+  back to the owner. Work is #313.
+- **Next session's work, in order** (the recommended option): control's
+  #285 (one database pool), #287 (bound deletion retry work), #291 (bound
+  stalled history and delete requests) and #292 (keep deleted sessions out of
+  delayed history). Rejected for now: play's #295, #296, #298 and #302.
+- Session 29 closed #284, #297, #306 and #290 in `speechrelay-play`
+  (`a9c61cf`, `3b68d23`, `2ede9bc`, `99d63b6`), all on fixture evidence.
+
 ## 2026-09-30 — #276 closes with its four fragments tracked in #279; next: #279, #278, #196
 
 **Owner answers at the end of session 27.**

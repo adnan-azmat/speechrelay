@@ -4,8 +4,10 @@ import asyncio
 import json
 import re
 import threading
+from collections import OrderedDict
 
 import numpy as np
+import pytest
 
 from dicon_serve.service.config import ServiceConfig
 from dicon_serve.service.engine import EchoEngine
@@ -296,3 +298,125 @@ def test_quota_usage_is_processed_seconds_without_a_journal_and_failures_are_saf
             await scheduler.shutdown()
 
     asyncio.run(scenario())
+
+
+class _Writebacks:
+    """Stands in for the event loop and records each quota write-back synchronously."""
+
+    def __init__(self):
+        self.seconds = []
+
+    def call_soon_threadsafe(self, _callback, _key_id, seconds):
+        self.seconds.append(seconds)
+
+
+def _terminal_case(tmp_path, engine):
+    """A scheduler whose terminal paths are driven by hand, in command-loop order.
+
+    One-second checkpoint and write-back intervals, so the mid-session write-back
+    leaves a known remainder owed at the end. Returns the scheduler, its
+    sessions holding one streaming session, the write-backs and the emitted events.
+    """
+    config = ServiceConfig(
+        usage_journal_path=str(tmp_path / "usage.jsonl"),
+        usage_checkpoint_seconds=1.0,
+        quota_writeback_seconds=1.0,
+    )
+
+    async def unused(_key_id, _seconds):
+        raise AssertionError("write-backs are captured at the loop boundary")
+
+    scheduler = Scheduler(lambda: engine, config, on_usage=unused)
+    writebacks = _Writebacks()
+    scheduler._loop = writebacks
+    emitted = []
+    emit = scheduler._emit
+
+    def spy(session, kind, payload, word_times=None):
+        emitted.append((kind, payload))
+        emit(session, kind, payload, word_times)
+
+    scheduler._emit = spy
+    session = _session()
+    session.state = SessionState.STREAMING
+    engine.open(session)
+    return scheduler, OrderedDict({session.session_id: session}), writebacks, emitted
+
+
+def _admit(session, samples):
+    """What the AUDIO command does: reserve, then join a new cohort."""
+    cohort = OrderedDict()
+    session.reserve_audio(samples, max_total=10**9, max_queued=10**9)
+    cohort.setdefault(session.session_id, []).append(np.zeros(samples, dtype=np.float32))
+    return cohort
+
+
+@pytest.mark.parametrize("terminal", ["cancel", "shutdown"])
+def test_audio_dropped_by_a_terminal_command_is_never_charged(tmp_path, terminal):
+    """#281: queued audio dropped before inference is submitted, not processed.
+
+    The journal and the quota write-back must stop at the 1.5 s the engine
+    consumed, and the write-back must send only the 0.5 s still owed after its
+    mid-session flush. The client's `audio_seconds` stays the submitted 3.5 s.
+    """
+    engine = EchoEngine()
+    scheduler, sessions, writebacks, emitted = _terminal_case(tmp_path, engine)
+    session = sessions["session-a"]
+    scheduler._process_audio(sessions, engine, _admit(session, 16_000), set(), {})
+    scheduler._process_audio(sessions, engine, _admit(session, 8_000), set(), {})
+    assert writebacks.seconds == [1.0]
+
+    cohort = _admit(session, 32_000)
+    if terminal == "cancel":
+        scheduler._discard_pending(session.session_id, cohort, set(), {})
+        scheduler._cancel(sessions, engine, session.session_id, "cancelled")
+    else:
+        scheduler._stop_sessions(sessions, engine, cohort, set(), {})
+    scheduler._usage_journal.close()
+
+    assert writebacks.seconds == [1.0, 0.5]
+    terminal_records = [r for r in _records(tmp_path / "usage.jsonl") if r["terminal"]]
+    assert [r["cumulative_audio_seconds"] for r in terminal_records] == [1.5]
+    assert terminal_records[0]["cumulative_submitted_audio_seconds"] == 3.5
+    assert [p["audio_seconds"] for k, p in emitted if k == "completed"] == [3.5]
+
+
+def test_a_batch_the_engine_fails_is_not_charged(tmp_path):
+    """#281: an engine that raises before consuming its input processed nothing new."""
+
+    class FailsSecondBatch(EchoEngine):
+        def process(self, work):
+            if self.batches:
+                raise RuntimeError("failure before consuming input")
+            return super().process(work)
+
+    engine = FailsSecondBatch()
+    scheduler, sessions, writebacks, emitted = _terminal_case(tmp_path, engine)
+    session = sessions["session-a"]
+    scheduler._process_audio(sessions, engine, _admit(session, 8_000), set(), {})
+    with pytest.raises(RuntimeError, match="batched inference failed"):
+        scheduler._process_audio(sessions, engine, _admit(session, 16_000), set(), {})
+    scheduler._usage_journal.close()
+
+    assert session.state is SessionState.FAILED
+    assert writebacks.seconds == [0.5]
+    terminal_records = [r for r in _records(tmp_path / "usage.jsonl") if r["terminal"]]
+    assert [(r["cumulative_audio_seconds"], r["reason"]) for r in terminal_records] == [
+        (0.5, "failed")
+    ]
+    assert [p["audio_seconds"] for k, p in emitted if k == "completed"] == [1.5]
+
+
+def test_a_finished_session_is_charged_everything_it_consumed(tmp_path):
+    engine = EchoEngine()
+    scheduler, sessions, writebacks, _emitted = _terminal_case(tmp_path, engine)
+    session = sessions["session-a"]
+    scheduler._process_audio(sessions, engine, _admit(session, 24_000), set(), {})
+    session.transition(SessionState.FLUSHING)
+    scheduler._process_audio(sessions, engine, OrderedDict(), {session.session_id}, {})
+    scheduler._usage_journal.close()
+
+    assert session.state is SessionState.COMPLETED
+    assert writebacks.seconds == [1.5]
+    terminal_records = [r for r in _records(tmp_path / "usage.jsonl") if r["terminal"]]
+    assert [r["cumulative_audio_seconds"] for r in terminal_records] == [1.5]

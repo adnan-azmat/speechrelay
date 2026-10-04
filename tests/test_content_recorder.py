@@ -33,8 +33,7 @@ def test_recorder_writes_bit_exact_pcm_transcript_and_manifest_last(tmp_path):
     recorder = ContentRecorder(str(tmp_path), Metrics())
     session = _session()
     incoming = np.array([-32768, -1, 0, 1, 32767], dtype="<i2").tobytes()
-    session.audio_samples = 20
-    session.queued_audio_samples = 4
+    session.processed_audio_samples = 16
     written = threading.Event()
     original_write = recorder._write
     transcript_writes = 0

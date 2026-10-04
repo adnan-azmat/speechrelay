@@ -57,6 +57,14 @@ class Session:
     first_partial_monotonic: float | None = None
     audio_samples: int = 0
     queued_audio_samples: int = 0
+    # Audio the engine actually consumed; only `release_audio` advances it.
+    # Billing and quota charge this, never `audio_samples`, which counts audio
+    # ACCEPTED at admission. It is its own counter rather than accepted minus
+    # queued because a cancel, a shutdown or a failed batch zeroes the queue,
+    # and the difference would then charge the dropped audio as processed (#281).
+    # Non-decreasing, which keeps the usage journal's max-per-session
+    # aggregation idempotent.
+    processed_audio_samples: int = 0
     active_rows: int = 0
     enrolled: bool = False
     event_seq: int = 0
@@ -115,23 +123,6 @@ class Session:
         self.event_seq += 1
         return seq
 
-    @property
-    def processed_audio_samples(self) -> int:
-        """Audio the engine has actually consumed.
-
-        ``audio_samples`` counts audio ACCEPTED — ``reserve_audio`` advances it
-        at admission, before inference runs — while ``queued_audio_samples`` is
-        the accepted part not yet consumed. Billing must not charge for audio
-        that was accepted and then dropped by a cancellation or a timeout, so
-        metering uses this difference rather than ``audio_samples``.
-
-        Non-decreasing, which is what keeps the usage journal's max-per-session
-        aggregation idempotent: ``reserve_audio`` advances both counters by the
-        same amount (leaving this unchanged) and only ``release_audio`` moves
-        it forward.
-        """
-        return self.audio_samples - self.queued_audio_samples
-
     def reserve_audio(self, samples: int, *, max_total: int, max_queued: int) -> None:
         if self.state is not SessionState.STREAMING:
             raise ValueError(f"audio is not accepted while session is {self.state.value}")
@@ -149,3 +140,4 @@ class Session:
         if not 0 <= samples <= self.queued_audio_samples:
             raise RuntimeError("audio queue accounting underflow")
         self.queued_audio_samples -= samples
+        self.processed_audio_samples += samples

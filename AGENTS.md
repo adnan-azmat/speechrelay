@@ -168,6 +168,9 @@ A row admitted late (a replaced slot) reports words from its own start, so bucke
 **A scale-in deletes the VM's disk, so the spool ships once more at shutdown.**
 The timers upload every 5 minutes; a scale-in drains and then deletes the VM, which lost a drained session (2026-09-30, #275). `dicon-spool-flush.service` ships on the stop path after both workers stop (`dicon-serve@` is `After=` it; stop order is the reverse) and needs an image with `ship --wait` (`cux` or later). Keep that ordering, and never deploy an older image with this template without waiting for recordings to reach history before a close. Measured live: both sessions stored about a second after the drain (AZURE_VALIDATION §43).
 
+**Processed audio is its own counter, and an expired spool recording is deleted, not shipped.**
+`Session.processed_audio_samples` advances only in `release_audio`. Deriving it as accepted minus queued charged dropped audio whenever a cancel, shutdown or failed batch zeroed the queue (#281). Since #282 `ship_once` and `expire_spool` delete a completed recording once its manifest's `ended_utc + retention_seconds` has passed, so a shipping fixture's `now` must fall inside its retention or the test sees a deletion where it expected an upload.
+
 **A `--read-only` container needs a writable `/tmp` to import torch.**
 dill calls `tempfile.gettempdir()` at import. With no `/tmp`, every `dicon-content-ship` run exited 1 and recorded sessions never left the spool (#107, 2026-09-24). `check_deploy_assets.py` now guards the upload units; a new one-shot container needs the same `--tmpfs /tmp:`.
 The serving container's `/tmp` is a 768 MB tmpfs, and restoring a `.nemo` unpacks it there: the 2.47 GB HEAT4 export failed at start with `OSError`, and the container's auto-remove took the log with it (2026-09-27, #251). Size `/tmp` for any `.nemo` restore or ship a pre-extracted artifact, and debug a crashing start with auto-remove off.

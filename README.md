@@ -163,13 +163,38 @@ manifest for measurement reproduction. The cluster reproduction is
 
 ## Run the service
 
-Mount the prequantized ASR artifact and fp32 Sortformer, then pin the worker to
-16 physical cores:
+The service serves the HEAT4 engine by default: released N3 fp32 for up to
+eight speakers, recognized four at a time by the HEAT4 ASR in int8, MT only,
+one session per worker. Its artifact is a pre-quantized directory built once
+from the HEAT4 `.nemo` export, whose adjacent `manifest.json` the build checks
+([`docs/research/HEAT4_INTEGRATION.md`](docs/research/HEAT4_INTEGRATION.md)):
 
 ```bash
+python scripts/build_prequant_artifact.py --heat4 \
+    --nemo /srv/models/heat4/heat4.nemo --out /srv/models/heat4_int8
+```
+
+Mount it and the released N3 checkpoint, then pin the worker to 16 physical
+cores:
+
+```bash
+export DICON_HEAT4_ARTIFACT=/srv/models/heat4_int8
+export DICON_SORTFORMER_NEMO=/srv/models/sortformer.nemo   # released N3
+export DICON_THREADS=16          # worker width in WHOLE PHYSICAL cores
+taskset -c 0-15 dicon-serve-api
+```
+
+The worker refuses any `DICON_MAX_SESSIONS` but 1. Two workers on one 16-core
+host each take 8 cores and `DICON_WORKERS_PER_VM=2`, as the fleet runs.
+
+The previous engine is the rollback, and the only one serving TS-ASR (at most
+four speakers). Select it explicitly with its SE-DiCoN artifact:
+
+```bash
+export DICON_ASR_ENGINE=dicon
 export DICON_PREQUANT_ARTIFACT=/srv/models/se_dicon_int8
 export DICON_SORTFORMER_NEMO=/srv/models/sortformer.nemo
-export DICON_THREADS=16          # worker width in WHOLE PHYSICAL cores
+export DICON_THREADS=16
 taskset -c 0-15 dicon-serve-api
 ```
 
@@ -192,8 +217,8 @@ the worker is loaded and warmed. `GET /metrics` is Prometheus text format and
 Binary WebSocket messages are little-endian signed 16-bit, mono, 16 kHz PCM.
 The one-connection handshake is safe behind a multi-worker load balancer; the
 legacy POST-then-WebSocket route requires worker affinity.
-For TS-ASR use `"mode":"ts_asr"`, send `enrollment.submit`, then
-`stream.start`. The runnable client covers both modes:
+For TS-ASR, on a worker started with `DICON_ASR_ENGINE=dicon`, use
+`"mode":"ts_asr"`, send `enrollment.submit`, then `stream.start`. The runnable client covers both modes:
 
 ```bash
 python scripts/client.py --url ws://127.0.0.1:8000 --wav meeting.wav \

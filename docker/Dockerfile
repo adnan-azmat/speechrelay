@@ -17,7 +17,7 @@
 #       --cpuset-cpus 0-15 \
 #       -p 127.0.0.1:8000:8000 \
 #       -e DICON_HOST=0.0.0.0 -e DICON_AUTH_HEADER="$token" \
-#       -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
+#       -e DICON_HEAT4_ARTIFACT=/models/heat4_int8 \
 #       -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo dicon-serve:1.1.0
 #
 # Without a published port, leave both off: the defaults bind the container's

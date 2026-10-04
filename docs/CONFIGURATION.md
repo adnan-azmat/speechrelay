@@ -111,12 +111,14 @@ Service variables:
 
 | variable | default | meaning |
 |---|---:|---|
-| `DICON_PREQUANT_ARTIFACT` | required | mounted production ASR artifact |
-| `DICON_SORTFORMER_NEMO` | cached lookup | explicit local fp32 Sortformer checkpoint |
-| `DICON_MAX_SESSIONS` | resolved by worker width + speaker cap | active-session ceiling per worker. The worker resolves its speaker cap first, then uses the measured `(threads, speaker cap)` capacity point; an unmeasured pair falls back to 4 and logs a warning. |
-| `DICON_MAX_SPEAKERS_PER_SESSION` | resolved by worker width | per-session declared-speaker cap. Measured widths resolve to 2 on 2 cores and 4 on 4 or 8 cores; unmeasured widths retain the permissive cap of 4 and log a warning. Sortformer has exactly 4 speaker slots. |
+| `DICON_ASR_ENGINE` | `heat4` | the served engine (owner, 2026-09-27): HEAT4 with N3, MT only. `dicon` is the rollback and the only TS engine |
+| `DICON_HEAT4_ARTIFACT` | required with `heat4` | the pre-quantized HEAT4 int8 directory (`scripts/build_prequant_artifact.py --heat4`); a `.nemo` export is restored and quantized at load instead |
+| `DICON_PREQUANT_ARTIFACT` | required with `dicon` | mounted SE-DiCoN ASR artifact |
+| `DICON_SORTFORMER_NEMO` | cached lookup | explicit local fp32 diarizer checkpoint; the released N3 for both engines |
+| `DICON_MAX_SESSIONS` | 1 on `heat4`, the only value it accepts; on `dicon` resolved by worker width + speaker cap | active-session ceiling per worker. On `dicon` the worker resolves its speaker cap first, then uses the measured `(threads, speaker cap)` capacity point; an unmeasured pair falls back to 4 and logs a warning. |
+| `DICON_MAX_SPEAKERS_PER_SESSION` | 8 on `heat4`; on `dicon` resolved by worker width | per-session declared-speaker cap. Measured widths resolve to 2 on 2 cores and 4 on 4 or 8 cores; unmeasured widths retain the permissive cap of 4 and log a warning. Sortformer has exactly 4 speaker slots. |
 | `DICON_MAX_SORTFORMER_SESSIONS` | 4 | maximum sessions in a Sortformer tick |
-| `DICON_MAX_ASR_ROWS` | 16 | aggregate admitted MT speaker-row budget |
+| `DICON_MAX_ASR_ROWS` | 4 per session on `heat4`; 16 on `dicon` | aggregate admitted MT speaker-row budget |
 | `DICON_MAX_ASR_BATCH_ROWS` | 2 | maximum rows in one int8 forward; the largest ceiling passing the full paired accuracy gate |
 | `DICON_MAX_ENROLLED_ASR_ROWS` | 1 | aggregate admitted TS row budget; measured safe 16-core default |
 | `DICON_MAX_SESSIONS_WITH_ENROLLMENT` | 1 | total sessions allowed while any TS session is active; job `617864` measured 1 TS + 2 MT at 81.2% CPU/2.35 s lag with no MT-specific penalty, but one campaign does not raise a shipped limit; see OPEN_ITEMS |

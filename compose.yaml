@@ -22,6 +22,12 @@ services:
       # Authorization header. It is visible in `docker inspect`.
       DICON_HOST: 0.0.0.0
       DICON_AUTH_HEADER: ${DICON_AUTH_HEADER:?set DICON_AUTH_HEADER to a random secret of at least 16 characters, e.g. Bearer plus 32 hex digits}
+      # HEAT4 is the served engine: one session per worker, up to eight
+      # speakers, MT only. DICON_ASR_ENGINE=dicon is the rollback and the only
+      # TS engine; it reads DICON_PREQUANT_ARTIFACT instead (at most four
+      # speakers). DICON_SORTFORMER_NEMO is the released N3 checkpoint for both.
+      DICON_ASR_ENGINE: ${DICON_ASR_ENGINE:-heat4}
+      DICON_HEAT4_ARTIFACT: /models/heat4_int8
       DICON_PREQUANT_ARTIFACT: /models/se_dicon_int8
       DICON_SORTFORMER_NEMO: /models/sortformer.nemo
       # NUMBA_CACHE_DIR and MPLCONFIGDIR are NOT set here: the image bakes them
@@ -35,9 +41,9 @@ services:
       # a floor here, not the operating value. If DICON_THREADS asks for more
       # whole cores than `cpuset` allows, the worker aborts on purpose.
       DICON_THREADS: ${DICON_THREADS:-16}
-      DICON_MAX_SESSIONS: "4"
+      # HEAT4 refuses anything but one session per worker.
+      DICON_MAX_SESSIONS: "1"
       DICON_MAX_SORTFORMER_SESSIONS: "4"
-      DICON_MAX_ASR_ROWS: "16"
       DICON_MAX_ASR_BATCH_ROWS: "2"
       DICON_MAX_ENROLLED_ASR_ROWS: "1"
       DICON_MAX_SESSIONS_WITH_ENROLLMENT: "1"

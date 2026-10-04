@@ -131,11 +131,16 @@ podman run --rm \
     -p 127.0.0.1:8000:8000 \
     -e DICON_HOST=0.0.0.0 \
     -e DICON_AUTH_HEADER="$token" \
-    -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8 \
+    -e DICON_HEAT4_ARTIFACT=/models/heat4_int8 \
     -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo \
     -e DICON_THREADS=16 \
     dicon-serve:1.1.0
 ```
+
+This serves the default HEAT4 engine, one session per worker; build
+`heat4_int8/` as the top-level README's "Run the service" shows. For the
+`dicon` rollback, the only engine serving TS-ASR, replace the artifact line
+with `-e DICON_ASR_ENGINE=dicon -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8`.
 
 ```bash
 DICON_AUTHORIZATION="$token" python scripts/client.py sample.wav --mode mt_asr

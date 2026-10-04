@@ -169,6 +169,40 @@ def test_reap_spool_removes_only_old_orphan(tmp_path):
     assert not orphan.exists() and complete.exists() and recent.exists()
 
 
+def test_reap_spool_expires_completed_recordings_by_their_manifest(tmp_path):
+    """#282: the local reaper enforces retention for recordings that never shipped."""
+    for name, ended in (("expired", NOW - timedelta(days=8)), ("live", NOW - timedelta(days=6))):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "manifest.json").write_text(
+            json.dumps({"ended_utc": ended.isoformat(), "retention_seconds": 604800})
+        )
+
+    assert reap_spool(str(tmp_path), NOW, 86400) == 1
+    assert not (tmp_path / "expired").exists() and (tmp_path / "live").exists()
+
+
+def test_reap_expires_local_recordings_even_when_blob_listing_fails(monkeypatch, tmp_path):
+    """Local expiry needs no network, so a storage outage must not hold it back (#282)."""
+    monkeypatch.setenv("DICON_CONTENT_SPOOL", str(tmp_path))
+    monkeypatch.setenv("DICON_CONTENT_BLOB_ACCOUNT", "account")
+    expired = tmp_path / "expired"
+    expired.mkdir()
+    (expired / "manifest.json").write_text(
+        json.dumps({"ended_utc": "2026-08-01T00:00:00+00:00", "retention_seconds": 604800})
+    )
+
+    class Unreachable:
+        def list(self, prefix, marker=None):
+            raise OSError("storage unavailable")
+
+    monkeypatch.setattr(
+        "dicon_serve.service.content_reap.AzureBlobLister", lambda *args: Unreachable()
+    )
+    with pytest.raises(OSError, match="storage unavailable"):
+        _content_command(["reap"])
+    assert not expired.exists()
+
+
 def test_content_delete_requires_selector_and_cli_scopes(monkeypatch, tmp_path):
     monkeypatch.setenv("DICON_CONTENT_SPOOL", str(tmp_path))
     monkeypatch.setenv("DICON_CONTENT_BLOB_ACCOUNT", "account")
@@ -294,7 +328,10 @@ def test_reaper_deletes_exactly_what_the_shipper_uploaded(monkeypatch, tmp_path)
             )
         )
     store = MemoryBlobStore()
-    shipped = ship_once(str(tmp_path), store, prefix="content/v1", now=NOW, hostname="h", pid=1)
+    # Shipped while still within retention, then reaped once it has expired.
+    shipped = ship_once(
+        str(tmp_path), store, prefix="content/v1", now=NOW - timedelta(days=1), hostname="h", pid=1
+    )
     assert shipped.shipped == 2 and len(store.blobs) == 6
 
     result = reap_once(store, store, prefix="content/v1", now=NOW)

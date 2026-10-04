@@ -261,6 +261,12 @@ def _content_command(argv: list[str]) -> int:
     with single_reaper(spool) as acquired:
         if not acquired:
             return 0
+        if args.command == "reap":
+            # Local first: it needs no network, so a storage outage that stops the
+            # blob listing must not also keep expired recordings on this disk (#282).
+            reap_spool(
+                spool, now, int(os.environ.get("DICON_CONTENT_SPOOL_ORPHAN_SECONDS", "86400"))
+            )
         result = reap_once(
             lister,
             lister,
@@ -269,10 +275,6 @@ def _content_command(argv: list[str]) -> int:
             project_id=getattr(args, "project_id", None),
             session_id=getattr(args, "session_id", None),
         )
-        if args.command == "reap":
-            reap_spool(
-                spool, now, int(os.environ.get("DICON_CONTENT_SPOOL_ORPHAN_SECONDS", "86400"))
-            )
     if result.failed:
         print(f"content {args.command} failed for {result.failed} session(s)", file=sys.stderr)
         return 1

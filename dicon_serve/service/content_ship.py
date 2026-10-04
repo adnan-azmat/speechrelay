@@ -12,8 +12,10 @@ import stat
 import struct
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from dicon_serve.service.usage_ship import BlobUploader
@@ -79,6 +81,7 @@ class ContentShipResult:
     failed: int = 0
     bytes_uploaded: int = 0
     deleted: int = 0
+    expired: int = 0
 
 
 def _tighten_content_mode(path: Path) -> None:
@@ -96,6 +99,74 @@ def complete_sessions(spool_path: str) -> list[Path]:
         (path for path in spool.iterdir() if path.is_dir() and (path / "manifest.json").is_file()),
         key=lambda path: path.name,
     )
+
+
+def _as_utc(value: object) -> datetime:
+    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("ended_utc must include a timezone")
+    return parsed.astimezone(timezone.utc)
+
+
+def expired(manifest: dict, now: datetime) -> bool:
+    """Return whether the retention promise recorded in this manifest has elapsed."""
+    return now.astimezone(timezone.utc) >= _as_utc(manifest["ended_utc"]) + timedelta(
+        seconds=int(manifest["retention_seconds"])
+    )
+
+
+def _delete_if_expired(session: Path, manifest: dict, now: datetime) -> bool:
+    """Delete a completed recording whose retention ended before it could ship (#282).
+
+    Uploading it then would publish content that should already be gone, and Azure's
+    lifecycle rules cannot reach a recording still on this disk.
+    """
+    if not expired(manifest, now):
+        return False
+    shutil.rmtree(session)
+    return True
+
+
+@contextmanager
+def _ship_lock(spool: Path, *, wait: bool) -> Iterator[bool]:
+    spool.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock_fd = os.open(spool / ".shiplock", os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+    finally:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        finally:
+            os.close(lock_fd)
+
+
+def expire_spool(spool_path: str, now: datetime) -> int:
+    """Delete expired completed recordings without shipping; needs no network.
+
+    Holds the ship lock so a recording is never removed while it is being uploaded.
+    A ship that holds the lock expires recordings itself, so skipping then is safe.
+    """
+    spool = Path(spool_path)
+    if not spool.exists():
+        return 0
+    deleted = 0
+    with _ship_lock(spool, wait=False) as acquired:
+        if not acquired:
+            return 0
+        for session in complete_sessions(spool_path):
+            try:
+                manifest = json.loads((session / "manifest.json").read_bytes())
+                deleted += _delete_if_expired(session, manifest, now)
+            except Exception as exc:
+                _LOGGER.error(
+                    "content.expire_failed name=%s error=%s", session.name, type(exc).__name__
+                )
+    return deleted
 
 
 # The reaper deletes by these names, so this function is the one definition of the layout.
@@ -167,15 +238,10 @@ def ship_once(
     A timer run skips while another ship holds the lock. The shutdown ship waits instead
     (``wait=True``): it is the last chance before a scale-in deletes the disk (#275).
     """
-    del now, hostname, pid  # Kept parallel to usage_ship's deterministic public boundary.
+    del hostname, pid  # Kept parallel to usage_ship's deterministic public boundary.
     spool = Path(spool_path)
-    spool.mkdir(mode=0o700, parents=True, exist_ok=True)
-    lock_path = spool / ".shiplock"
-    lock_fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT, 0o600)
-    try:
-        try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+    with _ship_lock(spool, wait=wait) as acquired:
+        if not acquired:
             _LOGGER.info("content.ship_locked")
             return ContentShipResult()
 
@@ -183,13 +249,16 @@ def ship_once(
         skipped_incomplete = sum(
             1 for path in spool.iterdir() if path.is_dir() and path not in complete
         )
-        shipped = failed = bytes_uploaded = deleted = 0
+        shipped = failed = bytes_uploaded = deleted = expired_count = 0
         for session in complete:
             try:
                 manifest_path = session / "manifest.json"
                 _tighten_content_mode(manifest_path)
                 manifest_data = manifest_path.read_bytes()
                 manifest = json.loads(manifest_data)
+                if _delete_if_expired(session, manifest, now):
+                    expired_count += 1
+                    continue
                 base_name = session_blob_prefix(prefix, manifest)
                 session_bytes = 0
                 for local_name, blob_leaf in UPLOADS:
@@ -227,12 +296,8 @@ def ship_once(
             failed=failed,
             bytes_uploaded=bytes_uploaded,
             deleted=deleted,
+            expired=expired_count,
         )
-    finally:
-        try:
-            fcntl.flock(lock_fd, fcntl.LOCK_UN)
-        finally:
-            os.close(lock_fd)
 
 
 def default_identity() -> tuple[datetime, str, int]:

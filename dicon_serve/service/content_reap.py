@@ -14,11 +14,17 @@ import xml.etree.ElementTree as ElementTree
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
-from dicon_serve.service.content_ship import TIERS, UPLOADS, session_blob_prefix
+from dicon_serve.service.content_ship import (
+    TIERS,
+    UPLOADS,
+    expire_spool,
+    expired,
+    session_blob_prefix,
+)
 
 _IMDS_URL = (
     "http://169.254.169.254/metadata/identity/oauth2/token?"
@@ -129,20 +135,6 @@ def single_reaper(spool_path: str) -> Iterator[bool]:
             os.close(fd)
 
 
-def _as_utc(value: object) -> datetime:
-    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    if parsed.tzinfo is None:
-        raise ValueError("ended_utc must include a timezone")
-    return parsed.astimezone(timezone.utc)
-
-
-def expired(manifest: dict, now: datetime) -> bool:
-    """Return whether the retention promise recorded in this manifest has elapsed."""
-    return now.astimezone(timezone.utc) >= _as_utc(manifest["ended_utc"]) + timedelta(
-        seconds=int(manifest["retention_seconds"])
-    )
-
-
 def _prefixes_overlap(left: str, right: str) -> bool:
     left_parts, right_parts = (
         tuple(part for part in left.strip("/").split("/") if part),
@@ -226,12 +218,16 @@ def reap_once(
 
 
 def reap_spool(spool_path: str, now: datetime, max_age_seconds: int) -> int:
-    """Remove stale incomplete session directories; completed sessions belong to shipping."""
+    """Remove expired completed recordings and stale incomplete session directories.
+
+    A completed recording normally leaves through shipping; one stuck here past its
+    retention (an upload outage) is deleted by its own manifest's expiry (#282).
+    """
     now_timestamp = now.astimezone(timezone.utc).timestamp()
     spool = Path(spool_path)
     if not spool.exists():
         return 0
-    deleted = 0
+    deleted = expire_spool(spool_path, now)
     for path in spool.iterdir():
         if (
             not path.is_dir()

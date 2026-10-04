@@ -1,9 +1,16 @@
 import fcntl
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from dicon_serve.service.content_ship import ContentShipResult, complete_sessions, ship_once
+import pytest
+
+from dicon_serve.service.content_ship import (
+    ContentShipResult,
+    complete_sessions,
+    expire_spool,
+    ship_once,
+)
 
 
 class RecordingUploader:
@@ -179,14 +186,15 @@ def test_playground_surface_without_key_is_not_shipped(tmp_path):
     assert (session / "manifest.json").exists()
 
 
-def test_zero_retention_keeps_session_and_uploads_nothing(tmp_path):
+def test_zero_retention_is_deleted_and_never_uploaded(tmp_path):
+    # Zero retention has already expired by its manifest; it is never a tier.
     session = _session(tmp_path, "zero", retention_seconds=0)
     uploader = RecordingUploader()
 
     result = _ship(tmp_path, uploader)
 
-    assert result.shipped == 0 and result.failed == 1
-    assert session.exists() and uploader.calls == []
+    assert result == ContentShipResult(expired=1)
+    assert not session.exists() and uploader.calls == []
 
 
 def test_missing_retention_keeps_session_and_uploads_nothing(tmp_path):
@@ -279,3 +287,82 @@ def test_complete_sessions_are_oldest_first_by_directory_name(tmp_path):
         "20260802-b",
         "20260803-c",
     ]
+
+
+ENDED = datetime(2026, 8, 1, 23, 59, 59, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("retention_seconds", [604800, 2592000, 7776000])
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+def test_a_recording_past_its_retention_is_deleted_never_uploaded(
+    tmp_path, retention_seconds, offset
+):
+    """#282: a recording held back by an upload outage must not ship after its promise ends.
+
+    Expiry is the manifest's `ended_utc + retention_seconds`, the moment the
+    blob reaper uses; one second earlier the recording still ships.
+    """
+    session = _session(tmp_path, retention_seconds=retention_seconds)
+    uploader = RecordingUploader()
+    now = ENDED + timedelta(seconds=retention_seconds + offset)
+
+    result = ship_once(str(tmp_path), uploader, prefix="content/v1", now=now, hostname="h", pid=1)
+
+    if offset < 0:
+        assert len(uploader.calls) == 3 and result.shipped == 1 and result.expired == 0
+    else:
+        assert uploader.calls == [] and result == ContentShipResult(expired=1)
+    assert not session.exists()
+
+
+@pytest.mark.parametrize("wait", [False, True])
+def test_an_outage_that_outlasts_retention_ends_in_deletion(tmp_path, wait):
+    session = _session(tmp_path)
+    before = ENDED + timedelta(days=6)
+    failing = RecordingUploader(fail_leaf="audio.wav")
+    ship_once(str(tmp_path), failing, prefix="content/v1", now=before, hostname="h", pid=1)
+    assert session.exists()
+
+    recovered = RecordingUploader()
+    after = ENDED + timedelta(days=8)
+    result = ship_once(
+        str(tmp_path), recovered, prefix="content/v1", now=after, hostname="h", pid=1, wait=wait
+    )
+
+    assert recovered.calls == [] and result.expired == 1 and not session.exists()
+
+
+def test_an_unreadable_manifest_is_neither_uploaded_nor_deleted(tmp_path):
+    session = _session(tmp_path)
+    (session / "manifest.json").write_text("{not json")
+    uploader = RecordingUploader()
+    late = ENDED + timedelta(days=365)
+
+    result = ship_once(str(tmp_path), uploader, prefix="content/v1", now=late, hostname="h", pid=1)
+
+    assert uploader.calls == [] and result.failed == 1
+    assert expire_spool(str(tmp_path), late) == 0
+    assert session.exists()
+
+
+def test_local_expiry_waits_for_no_ship_and_spares_active_recordings_and_usage(tmp_path):
+    """Expiry outside a ship takes the ship lock, so it never deletes mid-upload."""
+    expired = _session(tmp_path, "20260801-expired")
+    live = _session(tmp_path, "20260801-live", retention_seconds=7776000)
+    active = _session(tmp_path, "20260801-active", complete=False)
+    usage = tmp_path / "usage.jsonl"
+    usage.write_text("{}\n")
+    later = ENDED + timedelta(days=8)
+
+    lock_fd = os.open(tmp_path / ".shiplock", os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        assert expire_spool(str(tmp_path), later) == 0
+        assert expired.exists()
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+
+    assert expire_spool(str(tmp_path), later) == 1
+    assert not expired.exists()
+    assert live.exists() and active.exists() and usage.exists()

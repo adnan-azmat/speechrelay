@@ -1,5 +1,31 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-10-05 — Visitor statistics are live on all four sites (#313 closed); the policy change is not material; next: play #319, live evidence #320, #263
+
+**Owner answers in session 37.**
+
+- **Switch-on.** The agent's `vercel project web-analytics enable` was
+  refused by its permission layer, and the CLI needs an interactive
+  confirmation a `!` command cannot give. As decided in session 36, the
+  owner enabled Web Analytics on `speechrelay-www`, `speechrelay-docs`,
+  `speechrelay-play` and `speechrelay-app` in their own terminal (each
+  `"enabled": true`), on Hobby: 50,000 events a month for the team, read
+  from Vercel's pricing page on 2026-10-05; past it collection pauses and
+  nothing is charged. #313 shipped in www `acbda6f` (policy sentence first)
+  and `7e8cb21`, docs `c0c01ac`, play `04d1a23` and control `d9ec540`, and
+  was verified live (workspace `docs/planning/2026-10-05/analytics-313/`).
+- **The privacy-policy change is not material.** The policy promises to tell
+  account holders of a material change before it takes effect. Asked whether
+  the website-statistics item is one, the owner chose the recommended answer:
+  not material, because it is cookieless and aggregated, adds no processor
+  (Vercel is already listed) and touches no account or content data. No
+  notice is sent. Rejected: notify account holders; ask a lawyer first.
+- **Next session's work** (the recommended option, since no issue was
+  ready): play #319 (the `exhaustive-deps` warning in `playground.tsx`,
+  teardown unchanged), #320 (one fleet window for live evidence of the
+  fixes accepted on fixtures), then #263 from 2026-10-07. Rejected: starting
+  #280's quality gate now; a short #263-only session.
+
 ## 2026-10-05 — The home page keeps its single column (#304 closed); #313's switch-on; next: #313 in three steps, #263
 
 **Owner answers in session 36.**

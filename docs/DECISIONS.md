@@ -1,6 +1,6 @@
 # Decisions — what was tried, and what it cost
 
-## 2026-10-05 — Play's sign-in line leaves the consent paragraph (#330); play's example shows three speakers (#331)
+## 2026-10-05 — Play's sign-in line leaves the consent paragraph (#330); play's example shows three speakers (#331); one no-fix advisory is ignored (#333)
 
 **Owner answers in session 40**, after the signed-in journey audit (#323)
 filed #324–#332.
@@ -15,6 +15,14 @@ filed #324–#332.
   two-speaker playground (#222), is dropped. This is a shared design change
   in speechrelay-www, then re-pinned in the four consumers. Rejected: two
   speakers with Jon replying; no change.
+- **#333: the audit may ignore one advisory, GHSA-vfj7-8cjw-p6xm (`braces`
+  <=3.0.3, no fixed version).** It reaches the front ends only through lint
+  tooling (`eslint-config-next` → `fast-glob` → `micromatch`) and ships in
+  no bundle. Each front end lists that one GHSA in
+  `pnpm.auditConfig.ignoreGhsas`, with the reason, and removes it when
+  `braces` ships a fix. Every other high or critical advisory still fails the
+  audit (2026-09-17, #137, otherwise unchanged). Rejected: keeping the audit
+  red until a fix exists.
 - **#93 stays parked** (reminder only; no exposure granted).
 
 ## 2026-10-05 — Next session audits the signed-in journey (#323); #93 stays parked

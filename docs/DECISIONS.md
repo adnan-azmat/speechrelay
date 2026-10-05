@@ -1,5 +1,23 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-10-05 — Next session audits the signed-in journey (#323); #93 stays parked
+
+**Owner answers in session 39**, after #321 and #322 closed and only #263
+(date-gated to 2026-10-07) was ready.
+
+- **Next session: audit, then fix.** The agent walks the signed-in journey
+  on production (www → play sign-in → Prepare → control Overview,
+  Recordings, a recording's page, Usage, Settings, shared chrome) as the two
+  test-login users at 375/768/1440 px with keyboard, files each real finding
+  as its own issue, and fixes the two or three smallest in the same session;
+  #263 runs on or after 2026-10-07. A fleet window opens only if a finding
+  cannot be judged without one, under the standing fleet rule. Filed as
+  #323. Rejected: profiling HEAT4's per-session CPU (#8 re-scoped); a
+  one-task session of #263 alone.
+- **#93 stays parked.** The owner has not chosen the live-traffic operating
+  model; no exposure is granted, and the reminder repeats each session.
+  Rejected: preparing an operating-model proposal next session.
+
 ## 2026-10-05 — #280's quality gate stays parked; next: play #321, control #322, #263
 
 **Owner answers in session 38**, after #319 and #320 closed and only small

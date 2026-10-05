@@ -1,5 +1,27 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-10-05 — The home page keeps its single column (#304 closed); #313's switch-on; next: #313 in three steps, #263
+
+**Owner answers in session 36.**
+
+- **#304: keep the stack.** Every paper page, the home page included, is one
+  680px column (`--layout-page` = 68ch) from 768px up. Inside it, a
+  side-by-side hero shrinks the recorded example to 324px and its
+  overlapping lanes from 308px to 130px. Only a home page at `--layout-wide`
+  from 64rem improves the hero (example 709px, lanes 323px), and that breaks
+  the rule that paper pages share the prose column and leaves the sections
+  below in the left half of a 1280px page. Shown the renders (workspace
+  `docs/planning/2026-10-05/home-304/`), the owner chose the recommended
+  option: keep today's stack and close #304. Rejected: the wide home page,
+  and two columns inside the column.
+- **#313: who switches Analytics on.** The agent enables Vercel Web Analytics
+  in each of the four projects through the Vercel CLI or API, on Hobby, after
+  the privacy sentence is live and after reading the plan's allowance. If the
+  permission layer refuses, the agent asks the owner in the session to click
+  Enable on each project's Analytics tab, then verifies the page views
+  itself. Rejected: the owner always clicks; the agent only, holding #313 if
+  refused.
+
 ## 2026-10-05 — A docs push Vercel missed is deployed once by CLI (#317); next: www #293, #304, core #318, #263
 
 **Owner answer in session 35.** Vercel created no deployment for

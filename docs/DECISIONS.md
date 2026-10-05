@@ -1,5 +1,17 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-10-05 — A docs push Vercel missed is deployed once by CLI (#317); next: www #293, #304, core #318, #263
+
+**Owner answer in session 35.** Vercel created no deployment for
+speechrelay-docs `9a3dcf1` (#317): no deployment, status or check run on the
+commit 28 minutes after the push, while the previous commit deployed within
+a minute; GitHub reported no incident and the project was linked to `main`.
+Asked how to publish it, the owner chose a one-off `vercel deploy --prod` of
+that exact pushed, CI-green commit, from its clean tree, over waiting for the
+next push. The grant covers that one deployment only; the push stays the
+normal deploy path. The agent's permission layer refused the command, so the
+owner runs it, and the live page is checked before #317 closes.
+
 ## 2026-10-04 — Cookieless visitor statistics on all four sites (#313); next: control #285, #287, #291, #292
 
 **Owner answers at the end of session 29.**

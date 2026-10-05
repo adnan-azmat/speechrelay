@@ -1,12 +1,15 @@
 """The documented ways to start the service must configure a worker that starts (#289).
 
 README's commands and compose.yaml once set only the old engine's artifacts after
-HEAT4 became the default, so a new operator's worker refused to start.
+HEAT4 became the default, so a new operator's worker refused to start. The
+benchmark and smoke harnesses had the same gap (#318).
 """
 
 import os
 import re
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -84,3 +87,49 @@ def test_compose_starts_the_selected_engine_on_its_cores(monkeypatch, engine_nam
     assert engine.pipeline.prequant_artifact == artifact
     first, last = map(int, cpuset.split("-"))
     assert engine.pipeline.threads == last - first + 1
+
+
+def _scripts():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import benchmark_overload
+    import benchmark_service
+    import reproduce_session_tail
+
+    return benchmark_service, benchmark_overload, reproduce_session_tail
+
+
+def _smoke_common_env() -> dict[str, str]:
+    sbatch = (ROOT / "slurm" / "smoke_container.sbatch").read_text()
+    block = sbatch.split("\nCOMMON_ENV=(\n", 1)[1].split("\n)\n", 1)[0]
+    pairs = re.findall(r"^\s*-e (\w+)=(\S+)", block, re.M)
+    return {name: value.replace('"$THREADS"', "8") for name, value in pairs}
+
+
+def test_old_engine_harnesses_name_the_engine_they_measure(monkeypatch):
+    # _build clears every DICON_ variable first, so a harness that inherited the
+    # engine from the caller would get HEAT4 here and refuse to start.
+    service, overload, tail = _scripts()
+    args = SimpleNamespace(
+        artifact="/models/se_dicon_int8",
+        sortformer="/models/sortformer.nemo",
+        threads=8,
+        port=8765,
+        max_sessions=4,
+        max_rows=16,
+        max_batch_rows=2,
+    )
+    harnesses = {
+        "benchmark_service": (service.service_environment(args, args.port), 4),
+        "benchmark_overload": (
+            overload.arm_environment(args, {"threads": 8, "max_sessions": 3}),
+            3,
+        ),
+        "reproduce_session_tail": (tail.live_environment(args, args.port), None),
+        "smoke_container": (_smoke_common_env(), None),
+    }
+    for name, (env, sessions) in harnesses.items():
+        kind, engine, built = _build(monkeypatch, env)
+        assert kind == "dicon", name
+        assert engine.pipeline.prequant_artifact == "/models/se_dicon_int8", name
+        if sessions is not None:
+            assert built.max_sessions == sessions, name

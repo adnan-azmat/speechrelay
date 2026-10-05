@@ -255,30 +255,36 @@ async def _run_established(base: str, pcm: bytes, args) -> list[dict]:
     return await asyncio.gather(*(one(index) for index in range(args.established)))
 
 
+def arm_environment(args, arm: dict) -> dict[str, str]:
+    """The worker variables one arm sets over the caller's environment."""
+    # The old `dicon` engine is what this harness measures (the prequant
+    # artifact). Named here because HEAT4 is the service default and refuses to
+    # start without its own artifact (#318).
+    return {
+        "DICON_ASR_ENGINE": "dicon",
+        "DICON_PREQUANT_ARTIFACT": args.artifact,
+        "DICON_SORTFORMER_NEMO": args.sortformer,
+        "DICON_THREADS": str(arm["threads"]),
+        "DICON_PORT": str(args.port),
+        "OMP_NUM_THREADS": str(arm["threads"]),
+        "MKL_NUM_THREADS": str(arm["threads"]),
+        "OMP_PROC_BIND": "close",
+        "OMP_PLACES": "cores",
+        "DICON_MAX_SESSIONS": str(arm["max_sessions"]),
+        "DICON_MAX_SORTFORMER_SESSIONS": str(arm["max_sessions"]),
+        "DICON_MAX_ASR_ROWS": str(args.max_rows),
+        "DICON_MAX_ASR_BATCH_ROWS": "2",
+        "DICON_MAX_ENROLLED_ASR_ROWS": str(args.max_rows),
+        "DICON_IDLE_TIMEOUT_SECONDS": "120",
+        "DICON_WS_PING_SECONDS": "120",
+    }
+
+
 async def run_arm(args, arm: dict) -> dict:
     """Launch one service for one admission path; never mix refusal kinds."""
     pcm = benchmark_service._load_pcm(args.wav, args.seconds)
     base = f"http://127.0.0.1:{args.port}"
-    environment = dict(os.environ)
-    environment.update(
-        {
-            "DICON_PREQUANT_ARTIFACT": args.artifact,
-            "DICON_SORTFORMER_NEMO": args.sortformer,
-            "DICON_THREADS": str(arm["threads"]),
-            "DICON_PORT": str(args.port),
-            "OMP_NUM_THREADS": str(arm["threads"]),
-            "MKL_NUM_THREADS": str(arm["threads"]),
-            "OMP_PROC_BIND": "close",
-            "OMP_PLACES": "cores",
-            "DICON_MAX_SESSIONS": str(arm["max_sessions"]),
-            "DICON_MAX_SORTFORMER_SESSIONS": str(arm["max_sessions"]),
-            "DICON_MAX_ASR_ROWS": str(args.max_rows),
-            "DICON_MAX_ASR_BATCH_ROWS": "2",
-            "DICON_MAX_ENROLLED_ASR_ROWS": str(args.max_rows),
-            "DICON_IDLE_TIMEOUT_SECONDS": "120",
-            "DICON_WS_PING_SECONDS": "120",
-        }
-    )
+    environment = {**os.environ, **arm_environment(args, arm)}
     output = Path(args.output)
     log = output.with_name(f"{output.stem}.{arm['name']}.server.log").open("w")
     process = subprocess.Popen(

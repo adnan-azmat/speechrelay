@@ -361,21 +361,27 @@ def verdict(runs: list[dict]) -> dict:
     }
 
 
+def live_environment(args, port: int) -> dict[str, str]:
+    """The worker variables the live run sets over the caller's environment."""
+    # The old `dicon` engine is what this harness measures (the prequant
+    # artifact). Named here because HEAT4 is the service default and refuses to
+    # start without its own artifact (#318).
+    return {
+        "DICON_ASR_ENGINE": "dicon",
+        "DICON_PREQUANT_ARTIFACT": args.artifact,
+        "DICON_SORTFORMER_NEMO": args.sortformer,
+        "DICON_THREADS": str(args.threads),
+        "DICON_PORT": str(port),
+        "DICON_MAX_SPEAKERS_PER_SESSION": "2",
+        "DICON_MAX_SORTFORMER_SESSIONS": "4",
+        "DICON_MAX_ASR_BATCH_ROWS": "2",
+    }
+
+
 async def run_live(args, clips: list[dict], offline: dict | None) -> dict:
     port = args.port
     base = f"http://127.0.0.1:{port}"
-    env = dict(os.environ)
-    env.update(
-        {
-            "DICON_PREQUANT_ARTIFACT": args.artifact,
-            "DICON_SORTFORMER_NEMO": args.sortformer,
-            "DICON_THREADS": str(args.threads),
-            "DICON_PORT": str(port),
-            "DICON_MAX_SPEAKERS_PER_SESSION": "2",
-            "DICON_MAX_SORTFORMER_SESSIONS": "4",
-            "DICON_MAX_ASR_BATCH_ROWS": "2",
-        }
-    )
+    env = {**os.environ, **live_environment(args, port)}
     log = Path(args.output).with_suffix(".server.log").open("w")
     process = subprocess.Popen(
         benchmark_service.service_command(args.service_cpus),

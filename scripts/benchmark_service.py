@@ -371,30 +371,36 @@ def service_command(service_cpus: str | None, executable: str | None = None) -> 
     return argv
 
 
+def service_environment(args, port: int) -> dict[str, str]:
+    """The worker variables one benchmark run sets over the caller's environment."""
+    # The old `dicon` engine is what this harness measures (the prequant
+    # artifact, several sessions per worker). Named here because HEAT4 is the
+    # service default and refuses to start without its own artifact (#318).
+    return {
+        "DICON_ASR_ENGINE": "dicon",
+        "DICON_PREQUANT_ARTIFACT": args.artifact,
+        "DICON_SORTFORMER_NEMO": args.sortformer,
+        "DICON_THREADS": str(args.threads),
+        "DICON_PORT": str(port),
+        "DICON_MAX_SESSIONS": str(args.max_sessions),
+        "DICON_MAX_SORTFORMER_SESSIONS": str(args.max_sessions),
+        "DICON_MAX_ASR_ROWS": str(args.max_rows),
+        "DICON_MAX_ASR_BATCH_ROWS": str(args.max_batch_rows),
+        "DICON_MAX_ENROLLED_ASR_ROWS": str(args.max_rows),
+        # Capacity experiments deliberately exceed the conservative production
+        # mixed/enrolled-session limit so overload can be observed.
+        "DICON_MAX_SESSIONS_WITH_ENROLLMENT": str(args.max_sessions),
+        "DICON_IDLE_TIMEOUT_SECONDS": "120",
+        "DICON_WS_PING_SECONDS": "120",
+    }
+
+
 async def main_async(args) -> dict:
     pcm = _load_pcm(args.wav, args.seconds)
     enrollment = _load_pcm(args.enrollment, 12) if args.enrollment else None
     port = args.port
     base = f"http://127.0.0.1:{port}"
-    environment = dict(os.environ)
-    environment.update(
-        {
-            "DICON_PREQUANT_ARTIFACT": args.artifact,
-            "DICON_SORTFORMER_NEMO": args.sortformer,
-            "DICON_THREADS": str(args.threads),
-            "DICON_PORT": str(port),
-            "DICON_MAX_SESSIONS": str(args.max_sessions),
-            "DICON_MAX_SORTFORMER_SESSIONS": str(args.max_sessions),
-            "DICON_MAX_ASR_ROWS": str(args.max_rows),
-            "DICON_MAX_ASR_BATCH_ROWS": str(args.max_batch_rows),
-            "DICON_MAX_ENROLLED_ASR_ROWS": str(args.max_rows),
-            # Capacity experiments deliberately exceed the conservative production
-            # mixed/enrolled-session limit so overload can be observed.
-            "DICON_MAX_SESSIONS_WITH_ENROLLMENT": str(args.max_sessions),
-            "DICON_IDLE_TIMEOUT_SECONDS": "120",
-            "DICON_WS_PING_SECONDS": "120",
-        }
-    )
+    environment = {**os.environ, **service_environment(args, port)}
     log = Path(args.output).with_suffix(".server.log").open("w")
     process = subprocess.Popen(
         service_command(getattr(args, "service_cpus", None)),

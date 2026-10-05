@@ -501,6 +501,9 @@ wait_for_ready() {
 # non-loopback DICON_HOST without a credential refuses to start outright, so
 # this line is now explicit rather than corrective.
 COMMON_ENV=(
+    # The old engine is what this smoke test starts; HEAT4, the service
+    # default, refuses to start without its own artifact (#318).
+    -e DICON_ASR_ENGINE=dicon
     -e DICON_PREQUANT_ARTIFACT=/models/se_dicon_int8
     -e DICON_SORTFORMER_NEMO=/models/sortformer.nemo
     -e DICON_HOST=127.0.0.1

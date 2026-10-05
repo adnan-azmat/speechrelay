@@ -1,5 +1,22 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-10-05 — Play's sign-in line leaves the consent paragraph (#330); play's example shows three speakers (#331)
+
+**Owner answers in session 40**, after the signed-in journey audit (#323)
+filed #324–#332.
+
+- **#330: the sign-in line moves out of the consent paragraph.** "Sign in
+  with Google or GitHub to start." is shown only while nobody is signed in,
+  including the signed-out server render before Start (#129). The rest of
+  the consent paragraph (2026-09-27) stays word for word. Rejected: leaving
+  a signed-in visitor told to sign in.
+- **#331: play's example shows the same three speakers as www.** The
+  `playground` variant's remap of Noor's reply to Mara, a leftover from the
+  two-speaker playground (#222), is dropped. This is a shared design change
+  in speechrelay-www, then re-pinned in the four consumers. Rejected: two
+  speakers with Jon replying; no change.
+- **#93 stays parked** (reminder only; no exposure granted).
+
 ## 2026-10-05 — Next session audits the signed-in journey (#323); #93 stays parked
 
 **Owner answers in session 39**, after #321 and #322 closed and only #263

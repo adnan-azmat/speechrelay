@@ -1,5 +1,25 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-10-05 — #280's quality gate stays parked; next: play #321, control #322, #263
+
+**Owner answers in session 38**, after #319 and #320 closed and only small
+items were ready.
+
+- **#280 stays parked.** Asked for the evidence bar of HEAT4's matched
+  quality gate against Sortformer, the owner chose not to run it: no
+  quality claim is planned, so the gate stays unrun and nothing about the
+  served product changes. "Up to eight speakers, four at a time" remains a
+  capability statement, and no quality or "no worse" claim may be made.
+  Rejected: a +1.0 pp per-corpus non-inferiority margin on the full
+  AMI-SDM and NOTSOFAR ≤4-speaker sets (the agent's recommendation);
+  +2.0 pp per corpus.
+- **Next session: only the three small tasks.** Play #321 (the open-word
+  legend shows on HEAT4, which never sends an open word), control #322 (a
+  failed Check again states its failure twice) and #263 on or after
+  2026-10-07. The owner accepted a short session below the five-task size
+  for small work, because nothing else is ready. Rejected: adding #280;
+  naming other work.
+
 ## 2026-10-05 — Visitor statistics are live on all four sites (#313 closed); the policy change is not material; next: play #319, live evidence #320, #263
 
 **Owner answers in session 37.**

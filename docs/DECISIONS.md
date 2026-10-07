@@ -1,5 +1,18 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-10-07 — Serve ASR `[70, 1]` and N3 `3:1` for lower latency (#337)
+
+The owner asked for ASR attention `[70, 1]` (160 ms lookahead) and chose N3's
+model-card ultra-low-latency cadence `3:1` (chunk 3, lookahead 1, 320 ms input
+buffer, the lowest the card recommends) over the 2026-09-27 800 ms profile
+(`[70, 9]`, `8:2`). The owner chose to deploy now and measure live instead of
+benchmarking on Slurm first, knowing `[70, 1]` measured +1.76 pp cpWER and 4.7x
+the RTF of `[70, 13]` before N3/HEAT4 (`ACCURACY.md`). This authorizes the
+worker-tier rollout of the image built from that commit with the ingress up for
+the live check. HEAT4's FIFO stays 192; its update period is stated as 195,
+the clamp (fifo + chunk) the code already applied. Rollback is image `cuy`.
+Everything else in the serving invariants is unchanged.
+
 ## 2026-10-05 — Play's sign-in line leaves the consent paragraph (#330); play's example shows three speakers (#331); one no-fix advisory is ignored (#333)
 
 **Owner answers in session 40**, after the signed-in journey audit (#323)

@@ -243,14 +243,14 @@ def test_blank_bias_only_shifts_the_blank_logit():
     torch.testing.assert_close(model.joint.joint_net(x), torch.tensor([[1.0, 2.0, 3.0, 4.0]]))
 
 
-def test_defaults_follow_owner_n3_800ms_profile():
+def test_defaults_follow_owner_low_latency_profile():
     """The defaults ARE the recommendation. Changing one should be deliberate."""
     from dicon_serve.pipeline import PipelineConfig
     from dicon_serve.service.config import ServiceConfig
 
     cfg = PipelineConfig(nemo_path="a.nemo")
-    assert cfg.att_context == [70, 9]  # 800 ms nominal ASR buffer
-    assert (cfg.diar_chunk_len, cfg.diar_right_context) == (8, 2)  # 800 ms
+    assert cfg.att_context == [70, 1]  # 160 ms nominal ASR buffer
+    assert (cfg.diar_chunk_len, cfg.diar_right_context) == (3, 1)  # 320 ms
     assert cfg.diar_fifo_len == cfg.diar_spkcache_len == 264
     assert cfg.diar_spkcache_update_period == 222
     assert cfg.quantize_diar is False  # int8 diarizer: no speed, -accuracy

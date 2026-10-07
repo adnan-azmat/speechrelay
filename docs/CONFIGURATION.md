@@ -4,9 +4,10 @@ Model settings live in `PipelineConfig`; operational limits live in the typed
 `ServiceConfig`. The CLI is a compatibility wrapper. The production entrypoint
 maps validated environment values into both configurations.
 
-The owner-requested defaults use released Nemotron-3-Diarization and 800 ms
-nominal input buffering for both diarizer and ASR. This is not a measured
-end-to-end latency or a new capacity claim. ASR weights, precision and decoding
+The owner-requested defaults (2026-10-07) use released Nemotron-3-Diarization
+at its ultra-low-latency cadence, 320 ms nominal input buffering, and ASR
+attention `[70, 1]`, 160 ms. This is not a measured end-to-end latency or a new
+capacity claim. ASR weights, precision and decoding
 are unchanged. See [`DECISIONS.md`](DECISIONS.md).
 
 ```python
@@ -54,7 +55,7 @@ The ASR checkpoint is also found via `$DICON_NEMO_PATH` if no path is given.
 
 | setting | default | notes |
 |---|---|---|
-| `att_context` | `[70, 9]` | ten encoder frames per chunk: **800 ms nominal buffering** |
+| `att_context` | `[70, 1]` | two encoder frames per chunk: **160 ms nominal buffering**. Measured before N3: +1.76 pp cpWER and 4.7x the RTF of `[70, 13]` ([`ACCURACY.md`](ACCURACY.md)) |
 | `quantize_asr` | `False` | dynamic per-channel int8. **Turn this on** (`--quantize`): 1.37x faster, measured accuracy-neutral (+0.04 pp cpWER end to end). Implied by `prequant_artifact` |
 | `quant_keep_fp32` | `()` | dotted-name substrings to hold at fp32. Nothing needs it on this checkpoint |
 | `batched` | `True` | all ready rows in one encoder pass. fp32 is bit-equivalent to separate rows; dynamic-int8 activation scaling is cohort-dependent and needs corpus WER equivalence |
@@ -65,8 +66,8 @@ The ASR checkpoint is also found via `$DICON_NEMO_PATH` if no path is given.
 
 | setting | default | notes |
 |---|---|---|
-| `diar_chunk_len` | `8` | N3 chunk frames at 80 ms each |
-| `diar_right_context` | `2` | N3 lookahead frames |
+| `diar_chunk_len` | `3` | N3 chunk frames at 80 ms each (model-card ultra-low latency, 320 ms with lookahead) |
+| `diar_right_context` | `1` | N3 lookahead frames |
 | `diar_left_context` | `0` | N3 feature stacking needs no extra convolution history |
 | `diar_fifo_len` | `264` | past context; does not add lookahead |
 | `diar_spkcache_len` | `264` | past speaker cache |

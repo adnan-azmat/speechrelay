@@ -188,10 +188,10 @@ def build_app_from_env():
         diar_mask_mode="hard",
         blank_bias=0.5,
         # HEAT4 keeps a 192-frame N3 FIFO (owner, 2026-09-28): N3 about 8%
-        # cheaper, words within noise. With chunk 8 the update period clamps
-        # to 200 anyway (fifo + chunk); it is stated rather than implied.
+        # cheaper, words within noise. With chunk 3 the update period clamps
+        # to 195 anyway (fifo + chunk); it is stated rather than implied.
         **(
-            {"diar_fifo_len": 192, "diar_spkcache_update_period": 200}
+            {"diar_fifo_len": 192, "diar_spkcache_update_period": 195}
             if asr_engine == "heat4"
             else {}
         ),

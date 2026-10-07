@@ -199,7 +199,7 @@ def fill_short_negative_gaps(mask: np.ndarray, max_gap_frames: int) -> np.ndarra
 class SortformerStreamingStno:
     """Online slot-based diarization, one session at a time.
 
-    N3 defaults use chunk8/right2, or 800 ms nominal input buffering.
+    N3 serving uses chunk3/right1 (pipeline defaults), or 320 ms nominal input buffering.
 
     Two consumption modes:
       - `slot_probs_for_audio(audio)` — whole-utterance causal run. The internal

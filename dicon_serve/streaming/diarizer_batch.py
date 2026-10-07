@@ -356,9 +356,6 @@ class SortformerBatchScheduler:
     immediately after, so an idle session costs nothing that tick.
     """
 
-    #: N3 emits eight 80 ms frames per tick; ASR buffers ten frames.
-    asr_tick_seconds = 0.8
-
     _STATE_FIELDS = (
         "spkcache",
         "spkcache_lengths",

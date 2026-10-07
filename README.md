@@ -44,7 +44,7 @@ have changed in the configuration row.
 | | |
 |---|---|
 | **Real-time factor** | **0.31** for 2 speakers on 16 physical cores |
-| **Algorithmic latency** | **800 ms per model input buffer** (N3 + ASR; live latency unmeasured) |
+| **Algorithmic latency** | **320 ms N3 + 160 ms ASR input buffers** (live latency unmeasured) |
 | **Memory** | **2.63 GB** after production load/warm-up; 3.07 GB after one MT session and 3.98 GB at the end of the TS capacity campaign |
 | **Measured service capacity** | **4 MT sessions / 1 enrolled TS session** per 16-physical-core worker; historical 24/16 values are component batch rows, not sessions (see [`DEPLOYMENT.md`](docs/DEPLOYMENT.md#3-capacity)) |
 | **Measured live admission** | **4 MT or 1 TS session** per 16-physical-core worker; see workload-specific limits below |

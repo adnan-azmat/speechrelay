@@ -55,9 +55,11 @@ class PipelineConfig:
     sortformer_nemo: str | None = None
 
     # --- ASR --------------------------------------------------------------- #
-    #: Ten 80 ms encoder frames per chunk: 800 ms nominal input buffering.
+    #: Two 80 ms encoder frames per chunk: 160 ms nominal input buffering
+    #: (owner, 2026-10-07). [70,1] measured +1.76 pp cpWER and 4.7x the RTF of
+    #: [70,13] before N3 (ACCURACY.md); the owner accepted that for latency.
     #: The ASR checkpoint, decoder and quantization are unchanged.
-    att_context: list[int] = field(default_factory=lambda: [70, 9])
+    att_context: list[int] = field(default_factory=lambda: [70, 1])
     #: Dynamic per-channel int8 for the ASR encoder. Measured accuracy-neutral
     #: (+0.04 pp cpWER end to end over 25,736 reference words) for 1.37x speed.
     quantize_asr: bool = False
@@ -78,10 +80,11 @@ class PipelineConfig:
     #: costs +0.58 pp cpWER / +1.39 pp DER. It is 14x more expensive per point
     #: than quantizing the ASR. Exposed only so the measurement is reproducible.
     quantize_diar: bool = False
-    #: N3 chunk8/right2: (8 + 2) * 80 ms = 800 ms input buffering.
-    diar_chunk_len: int = 8
+    #: N3 ultra-low-latency chunk3/right1: (3 + 1) * 80 ms = 320 ms input
+    #: buffering, the lowest the model card recommends (owner, 2026-10-07).
+    diar_chunk_len: int = 3
     diar_left_context: int = 0
-    diar_right_context: int = 2
+    diar_right_context: int = 1
     #: Past speaker history does not add lookahead.
     diar_fifo_len: int = 264
     diar_spkcache_len: int = 264

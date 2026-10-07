@@ -31,16 +31,15 @@ param keystoreTableName string = 'apikeys'
 param modelVersion string
 
 @description('''Immutable container image reference. Startup requires an @sha256:
-digest. Defaults to ACR Tasks tag cuy, pushed 2026-09-30 from dicon_serve
-6d31920 by scripts/acr_build.sh --push on the host (Actions was refusing jobs
-for billing): cux's pipeline, and a piece of a word arriving after HEAT4's
-idle close is dropped instead of published as a word of its own (#279). This
-template's ingress gives up on a silent worker after 2 s (#278) and its
-dicon-spool-flush unit needs an image with `ship --wait` (#275). Its build
-gates passed: architecture amd64, 196/196 constraint pins, and an in-image
-tier of 822 passed, 26 skipped, 35 deselected. The fleet ran cux
-(f7cb9c40...) before it -- see docs/AZURE_VALIDATION.md section 45.''')
-param containerImage string = 'speechrelayacr.azurecr.io/dicon-serve@sha256:86aaf37c8187d3b33c5027f98dc0ba865cbd1b3475cab27081aa7ad97a94a74f'
+digest. Defaults to the image CI published 2026-10-07 from dicon_serve
+7ea73c4 (run 37591445636): N3 6:2 with ASR [70,6], and HEAT4 holds a word
+back only to the first speech on a stream without a row instead of a fixed
+2 s (#337). This template's ingress gives up on a silent worker after 2 s
+(#278) and its dicon-spool-flush unit needs an image with `ship --wait`
+(#275). Its build gates passed: architecture amd64, 196/196 constraint pins,
+and an in-image tier of 849 passed, 26 skipped, 39 deselected. The fleet ran
+cuy (86aaf37c...) before it -- see docs/AZURE_VALIDATION.md section 46.''')
+param containerImage string = 'speechrelayacr.azurecr.io/dicon-serve@sha256:6cf66b9c4ece3405171d0c0e5babdb2347c0c75f4d759ec9da2af842b328c3a8'
 
 param containerRegistryName string = 'speechrelayacr'
 

@@ -2427,3 +2427,31 @@ workspace `docs/planning/2026-09-30/ingress-278/`.
   identical to `cux`'s run of the same clip. The fragment itself is rare
   (four in an hour) and was verified on the offline 3600 s replay (workspace
   `docs/planning/2026-09-30/idle-279/`, Slurm 17838): none, against four.
+
+## 46. Lower latency: N3 `6:2`, ASR `[70, 6]`, and a narrower publication hold (#337) — 2026-10-07
+
+**One `F16als_v6`, two 8-core workers, ingress up for each window. Four
+windows: 03:42:02–04:27:17Z (`cuy`), 04:29:31–04:43:43Z (`[70,1]`/`3:1`),
+04:44:58–06:39:47Z (`cuy`, open for owner use), 08:16:53–08:29:17Z (the new
+image); 3 h 6 min 40 s in all, about $2.12. Each closed ingress first, capacity
+0/0, probe closed: pass.** Evidence: workspace
+`docs/planning/2026-10-07/latency-337/`. Client: `soak_concurrent.py` on a
+compute node, `mix_2spk_120s`, eight speakers requested, exempt token, one
+session; word delay scored by `word_lag.py` against the forced alignments.
+
+| image | partial lag p50 / p99 / max | trend | word published after its end p50 / p95 / max |
+|---|---|---|---|
+| `cuy` (`8:2`, `[70,9]`, fixed 2 s hold), Slurm 20973 | 0.66 / 0.78 / 1.14 s | flat | 2.12 / 2.58 / 2.92 s |
+| `717131c2…` (`3:1`, `[70,1]`, `sr337-lowlat`), Slurm 20978 | 15.6 / 36.2 / 37.0 s | rising 0.35 s/s | (audio-time scorer, not meaningful while behind) |
+| `6cf66b9c…` (`6:2`, `[70,6]`, replay-floor hold, `sr337-hold`), Slurm 21056 | 0.73 / 1.06 / 1.83 s | flat (slope 0.005) | **0.93 / 1.43 / 1.88 s** |
+
+`[70,1]` with `3:1` computed about 1.35 s per audio second on one 8-core
+worker and was rolled back to `cuy` (`sr337-rollback-cuy`). The Slurm study
+that chose the shipped profile (24 held-out windows, 8 and 16 cores, all arms
+paired on one node) and the 24/24 identical-words check of the publication
+hold are in the workspace folder and `DECISIONS.md` (2026-10-07). The Slurm
+`3:1`/`[70,1]` arm needed 1.40 s/s on 8 Xeon cores against about 1.35 live,
+so the cluster tracked the fleet here. 16 cores were barely faster than 8 on
+any arm. One run, one clip, two speakers: evidence, not a published latency or
+capacity figure; sessions with three or four speakers were not measured on the
+new image.

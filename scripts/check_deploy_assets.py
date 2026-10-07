@@ -167,6 +167,10 @@ KEYSTORE_CAPABLE_IMAGE_DIGESTS = {
     # 196/196 pins, in-image tier 822 passed / 26 skipped / 35 deselected.
     # A word's piece arriving after HEAT4's idle close is dropped (#279).
     "sha256:86aaf37c8187d3b33c5027f98dc0ba865cbd1b3475cab27081aa7ad97a94a74f",
+    # CI publish run 37591445636, 2026-10-07, from dicon_serve 7ea73c4: amd64,
+    # 196/196 pins, in-image tier 849 passed / 26 skipped / 39 deselected.
+    # N3 6:2, ASR [70,6], and the replay-floor publication hold (#337).
+    "sha256:6cf66b9c4ece3405171d0c0e5babdb2347c0c75f4d759ec9da2af842b328c3a8",
 }
 
 # Total Regional vCPUs is the binding Azure limit and counts every family, so a

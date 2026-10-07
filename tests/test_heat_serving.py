@@ -159,3 +159,27 @@ def test_heat4_closes_a_speakers_last_word_while_the_dicon_engine_does_not(monke
     assert HeatStreamingEngine(config, pipeline=object()).asr.idle_close_frames == 13
     default = inspect.signature(AsrBatchScheduler).parameters["idle_close_frames"].default
     assert default is None
+
+
+def test_publication_waits_only_for_speech_a_new_row_could_replay():
+    # #337: a row admitted later replays 2 s of audio, but only frames its
+    # stream carried speech in can yield words, so silence holds nothing back.
+    obj = engine()
+    obj.config.slot_min_evidence_frames = 50  # too short to admit, so no row opens
+    obj.open(Session("a", "a", Mode.MT, "auto"))
+    state, heat = obj.sessions["a"], obj.heat["a"]
+    push(obj, "a", np.zeros((90, 8)))
+    heat.waiting = {3: [WordEvent("recent", 6.8, 7.0, 2.0)]}
+    events = []
+    obj._flush_committed(state, events)
+    assert [e.payload["appended"] for e in events] == [["recent"]]  # not held 2 s
+
+    # Speaker 0 starts at frame 90 (7.2 s) on a stream with no row yet: a row
+    # admitted for it could replay from there, so later words wait, earlier don't.
+    push(obj, "a", np.eye(8)[[0] * 10])
+    assert not state.rows
+    heat.waiting = {3: [WordEvent("before", 7.0, 7.2, 2.0), WordEvent("after", 7.2, 7.4, 2.0)]}
+    events = []
+    obj._flush_committed(state, events)
+    assert [e.payload["appended"] for e in events] == [["before"]]
+    assert [w.word for w in heat.waiting[3]] == ["after"]

@@ -1,5 +1,28 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-10-07 — Serve N3 `6:2` and ASR `[70, 6]`, and hold words only for speech a new row could replay (#337)
+
+**Supersedes the entry below.** `[70, 1]` with N3 `3:1` fell behind real time
+live on one 8-core worker (lag p50 15.6 s, rising 0.35 s per audio second) and
+was rolled back to `cuy`. A Slurm study on the 24 held-out windows at 8 cores
+(workspace `docs/planning/2026-10-07/latency-337/`) found:
+
+- N3 `1:0` with `[70, 0]` (80 ms each) needs about 3.2 s of compute per audio
+  second and is about 7 pp worse on tcpWER: not feasible.
+- N3 `6:2` with `[70, 6]` matches `8:2`/`[70, 9]` within noise and keeps real
+  time (0.56 s/s mean, 0.76 worst), but finished words appeared no sooner
+  (2.91 against 2.85 s), because HEAT4 held every word 2 s for a row that
+  might be admitted and replay its preroll.
+- Holding a word back only to the first speech, inside that 2 s, on a stream
+  with no row yet published **identical words, speakers and times in 24/24
+  windows** and cut the median word delay from 2.86 to 1.67 s on `6:2`/`[70, 6]`
+  (2.80 to 1.80 s on the old cadence), with no extra compute.
+
+**Owner decision:** serve N3 `6:2` (640 ms) with ASR `[70, 6]` (560 ms) and the
+new hold rule, deployed and checked live like the entry below; rollback is
+image `cuy`. HEAT4's update period is stated as 198 (fifo + chunk). The
+`[70, 1]`/`3:1` profile is withdrawn.
+
 ## 2026-10-07 — Serve ASR `[70, 1]` and N3 `3:1` for lower latency (#337)
 
 The owner asked for ASR attention `[70, 1]` (160 ms lookahead) and chose N3's

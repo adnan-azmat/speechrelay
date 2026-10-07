@@ -228,6 +228,30 @@ class HeatStreamingEngine(RealStreamingEngine):
             self._flush_committed(state, events[state.session_id])
         return progressed
 
+    def _replay_floor(self, state):
+        """Seconds before which no row admitted later can replay a word (#337).
+
+        A row admitted later replays the last `slot_preroll_frames` of audio, but
+        only the frames its stream carried speech in can yield words. A stream
+        that already has a row never replays, and one silent over that window
+        adds nothing before the present, so publication waits only for the first
+        speech on a stream still without a row, not a fixed 2 s. On 24 held-out
+        windows every word, speaker and time matched the fixed hold and words
+        appeared about 1 s sooner (workspace docs/planning/2026-10-07/latency-337/).
+        """
+        ring = self.heat[state.session_id].owners
+        end = state.probabilities.end
+        begin = max(state.probabilities.start, ring.start, end - self.config.slot_preroll_frames)
+        window = ring.slice(begin, min(end, ring.end))
+        floor = end
+        for stream in range(self.streams):
+            if stream in state.rows:
+                continue
+            active = np.flatnonzero(window[:, stream] >= 0)
+            if active.size:
+                floor = min(floor, begin + int(active[0]))
+        return floor * 0.08
+
     def _flush_committed(self, state, events, final=False):
         heat = self.heat[state.session_id]
         frontier = min(
@@ -240,9 +264,7 @@ class HeatStreamingEngine(RealStreamingEngine):
         )
         if not final:
             # A newly admitted row can replay the retained admission preroll.
-            frontier = min(
-                frontier, max(0, state.probabilities.end - self.config.slot_preroll_frames) * 0.08
-            )
+            frontier = min(frontier, self._replay_floor(state))
         for owner in sorted(heat.waiting, key=lambda value: (value < 0, value)):
             if owner < 0 and not final:
                 continue

@@ -249,8 +249,8 @@ def test_defaults_follow_owner_low_latency_profile():
     from dicon_serve.service.config import ServiceConfig
 
     cfg = PipelineConfig(nemo_path="a.nemo")
-    assert cfg.att_context == [70, 1]  # 160 ms nominal ASR buffer
-    assert (cfg.diar_chunk_len, cfg.diar_right_context) == (3, 1)  # 320 ms
+    assert cfg.att_context == [70, 6]  # 560 ms nominal ASR buffer
+    assert (cfg.diar_chunk_len, cfg.diar_right_context) == (6, 2)  # 640 ms
     assert cfg.diar_fifo_len == cfg.diar_spkcache_len == 264
     assert cfg.diar_spkcache_update_period == 222
     assert cfg.quantize_diar is False  # int8 diarizer: no speed, -accuracy

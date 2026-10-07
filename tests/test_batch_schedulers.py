@@ -273,7 +273,7 @@ class _FakeAsrModel:
         self.cfg = SimpleNamespace(decoding=SimpleNamespace(strategy="greedy_batch"))
         self.aligner = SimpleNamespace(frame_seconds=0.08)
         self._stno = self._stno_buffer = self._enroll_memories = None
-        self._dicon_streaming_att = [70, 1]
+        self._dicon_streaming_att = [70, 6]
 
     def to(self, _device):
         return self

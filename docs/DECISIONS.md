@@ -1,5 +1,99 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-11-26 — Test native SAMT r13 and N3D on a Modal T4
+
+The owner requested a follow-up load test on one T4 with live-paced audio
+and increasing concurrent streams. Reuse the same temporary artifact scope.
+
+Two live-paced two-speaker streams passed for five minutes with incremental
+conditioning at 2.97 s worst p99 token delay. The three-replica worker was
+killed during startup on its diagnostic run. See workspace
+`docs/planning/2026-11-26/modal-samt-r13/LIVE.md`.
+
+The owner authorized a private Modal T4 test of native SAMT r13 and N3D.
+Use the accepted u1200 artifact and class-merged decoder, the prior synthetic
+two-speaker audio, one T4, and no public endpoint. A sequential smoke test
+measures component runtime before live session capacity. Remove temporary
+resources after the experiment.
+
+One 120-second synthetic replay completed. N3D took 20.85 s using its
+dense masked attention path and SAMT took 20.96 s with native punctuation.
+Live concurrency remains unmeasured. See workspace
+`docs/planning/2026-11-26/modal-samt-r13/README.md`.
+
+## 2026-11-26 — Measure a Modal T4 worker
+
+The owner requested a private T4 capacity experiment after the CPU sweep.
+Use one temporary T4 with the prior GPU HEAT4 plus N3 path and existing
+synthetic audio, without production credentials or a public endpoint. Stop
+the experiment and delete its temporary volume after measurements.
+
+Three concurrent two-speaker sessions passed for five minutes at 1.24 s
+worst p99 partial delay. Four sessions fell behind. The benchmark measures
+HEAT4 plus N3, and native SAMT remains unmeasured. See
+`docs/planning/2026-11-26/modal-t4/README.md` in the workspace.
+
+## 2026-11-26 — Measure a two-core Modal CPU worker
+
+The owner authorized a private Modal CPU experiment. Use one temporary worker
+with two physical cores and 8 GiB, the existing experiment audio, and no public
+endpoint. First measure the runnable HEAT4 int8 plus N3 baseline. SAMT native
+punctuation capacity requires its own CPU serving build and benchmark. Stop
+the experiment and delete its temporary volume after measurements.
+Follow-up at owner request tests four, six, seven and eight physical cores at the same
+8 GiB on the same private HEAT4 plus N3 baseline.
+At eight cores, one two-minute session passed, two concurrent sessions fell
+behind, and one five-minute session also fell behind. Peak process RSS was
+3.78 GiB in the five-minute run. See workspace
+`docs/planning/2026-11-26/modal-cpu/README.md` for the full sweep.
+
+## 2026-10-20 — Optimize Modal startup and test the streaming connection (#338)
+
+The owner replied “ok try and also see online how we can reduce load times”
+after the recommendation to optimize initialization and test the actual
+WebSocket path. This authorizes a second bounded Modal experiment, including
+an authenticated, temporary experiment endpoint if needed for the connection
+test. Keep production untouched; use existing artifacts and synthetic/public
+audio, at most one L4 per variant, a $5 compute target, and stop apps and delete
+temporary storage afterwards. No production migration or launch is authorized.
+Compare avoiding JIT compilation first; document measured results separately
+from online guidance and estimates. Evidence: workspace
+`docs/planning/2026-10-20/modal-startup/`.
+
+**Follow-up measured outcome:** guarded dense attention on the isolated GPU
+copy reduced warm-up from 128 s to 4.7–7.2 s. Fresh private readiness was
+37–99 s; verified fresh/warm WebSocket readiness was 37.25/1.27 s. One engine
+and three network sessions of 120 s completed with the original GPU clip's
+word-sequence hash. This does not establish meeting quality or diarization
+parity. The new snapshot attempt did not return readiness before cancellation.
+The three follow-up apps are stopped and their temporary volume is deleted.
+No production adoption, migration or launch is authorized by this measurement.
+
+## 2026-10-20 — Measure usage-based hosting on Modal before choosing the launch platform
+
+The owner wants usage-based hosting rather than an always-running Azure VM,
+has installed and authenticated Modal, and asked the agent to run experiments
+and report measured numbers. This authorizes a bounded private Modal experiment:
+upload the existing model artifacts and synthetic/public benchmark audio, build
+the runtime, and measure startup, warm inference and cost on CPU and a GPU.
+The agent sets a $5 compute target for this first pass, limits containers and
+timeouts, and stops its experiment apps when finished. No customer recordings,
+production credentials, public endpoint, production migration or launch is
+authorized. The current CPU serving defaults stay unchanged.
+
+Evidence and the reproducible harness belong in the workspace at
+`docs/planning/2026-10-20/modal-experiments/`. Modal billing and performance
+must be measured separately from estimates and existing Azure evidence.
+
+**Measured outcome:** CPU fresh readiness was 29–65 s; L4 was 191–270 s;
+two GPU snapshot restores were 30–67 s. L4 completed one 120 s stream at
+partial-delay median/p99 0.50/0.79 s and two concurrent 120 s streams at
+0.67/1.04 s (worst session). These private engine probes do not establish
+production integration, long-session capacity or GPU quality parity. The
+experiment apps are stopped and its temporary model volume is deleted. Actual
+provider charges had not appeared in the hourly billing report at 08:40 UTC.
+No migration or launch was authorized by these results.
+
 ## 2026-10-07 — Serve N3 `6:2` and ASR `[70, 6]`, and hold words only for speech a new row could replay (#337)
 
 **Supersedes the entry below.** `[70, 1]` with N3 `3:1` fell behind real time

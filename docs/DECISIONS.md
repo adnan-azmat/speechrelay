@@ -1,5 +1,15 @@
 # Decisions — what was tried, and what it cost
 
+## 2026-12-22 — Public GitHub repositories
+
+The owner requested public visibility for the existing GitHub repositories
+under adnan-azmat named speechrelay, speechrelay-workspace, speechrelay-www,
+speechrelay-control, speechrelay-docs, speechrelay-play, speechrelay-status
+and DiCoN_v2. This supersedes the August source visibility decision.
+DiCoN_NTU remains private. The public showcase text focuses on SpeechRelay
+and the use of agents in research, deployment and maintenance. The request
+covers repository visibility only. It does not change service access.
+
 ## 2026-11-26 — Test native SAMT r13 and N3D on a Modal T4
 
 The owner requested a follow-up load test on one T4 with live-paced audio
